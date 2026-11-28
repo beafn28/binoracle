@@ -1369,25 +1369,60 @@ def _static_vuln_precheck(local_path: str, plugin_dir: str, vuln_class: str,
                 "confidence": 0.80,
             }
 
-    # --- Check 4: path-traversal en Node.js / npm — detectar capas de validación ---
-    # Lección: isomorphic-git tenía 2 checks propios + el paquete `ignore` como 3ª capa.
-    # Si el código fuente contiene funciones de validación de rutas, el ataque puede
-    # estar bloqueado aunque el CVE sea real para otra versión.
+    # --- Check 4: path-traversal en Node.js — defensas efectivas con scope al endpoint ---
+    # Razonamiento: (a) path.normalize() SOLO no previene traversal — necesita además comparar
+    # el resultado contra un base path (startsWith, relative, etc.); (b) una defensa en un
+    # fichero de utilidades genéricas no protege un endpoint concreto si su handler no la llama.
+    # Mejora: distinguir defensa FUERTE (checks explícitos) de defensa DÉBIL (normalize aislado),
+    # y solo bloquear si la defensa fuerte está co-localizada con el handler del endpoint atacado.
     if vuln_class in ("path-traversal", "lfi") and local_path:
         import os as _os_pt
-        _PT_DEFENSE_RE = re.compile(
+        # STRONG: explicit traversal rejection or complete base-path comparison
+        _PT_STRONG_RE = re.compile(
             r'includes\s*\(\s*[\'"]\.\.[\\/][\'"]'           # includes('../') includes('..\')
             r'|includes\s*\(\s*[\'"]\.\.[\'/"]'              # includes('..')
-            r'|startsWith\s*\(\s*[\'"]/'                     # startsWith('/')
-            r'|path\.(?:normalize|resolve|isAbsolute)\s*\('  # path.normalize/resolve/isAbsolute
+            r'|\.replace\s*\(.*\.\.'                          # replace('../', '')
             r'|sanitize[-_]filename'                         # sanitize-filename lib
-            r'|\.replace\s*\(.*\.\..*,\s*[\'\'\"]\s*[\'\'\"]\)'  # replace('../', '')
             r'|hfsClean\s*===\s*[\'"]\.\.[\'"]\s*'           # hfsClean === '..'
-            r'|normalized\s*===\s*[\'"]\.git[\'"]',          # normalized === '.git'
+            r'|normalized\s*===\s*[\'"]\.git[\'"]'           # normalized === '.git'
+            r'|path\.resolve[^)]*\)\s*\.startsWith'          # resolve().startsWith(base) — complete
+            r'|startsWith\s*\([^)]*path\.resolve'            # startsWith(path.resolve(base))
+            r'|\.relative\s*\([^)]*\)\s*\.startsWith\s*\(\s*[\'"]\.\.', # relative().startsWith('..')
+            re.IGNORECASE | re.DOTALL,
+        )
+        # WEAK: normalize/resolve alone without a subsequent comparison against base path
+        _PT_WEAK_RE = re.compile(
+            r'path\.(?:normalize|resolve|isAbsolute)\s*\(',
             re.IGNORECASE,
         )
-        _pt_defense_hits: list[str] = []
         _exts_pt = {".js", ".ts", ".mjs", ".cjs"}
+
+        # Identify files that handle the target endpoint (by route string proximity)
+        _ep_route_files: set[str] = set()
+        if endpoint:
+            _ep_parts = [p for p in endpoint.split('/') if p and not p.startswith(('{', ':'))]
+            _ep_key = _ep_parts[-1] if _ep_parts else ''
+            if _ep_key:
+                try:
+                    for _root_ep, _dirs_ep, _files_ep in _os_pt.walk(local_path):
+                        _dirs_ep[:] = [d for d in _dirs_ep
+                                       if d not in ("node_modules", ".git", "dist", "build")]
+                        for _fname_ep in _files_ep:
+                            if not any(_fname_ep.endswith(e) for e in _exts_pt):
+                                continue
+                            _fp_ep = _os_pt.path.join(_root_ep, _fname_ep)
+                            try:
+                                _src_ep = open(_fp_ep, encoding="utf-8", errors="ignore").read(200_000)
+                                if re.search(rf"""['"/\s]{re.escape(_ep_key)}['"/:(]""", _src_ep):
+                                    _ep_route_files.add(_os_pt.path.relpath(_fp_ep, local_path))
+                            except Exception:
+                                continue
+                except Exception:
+                    pass
+
+        _strong_in_ep: list[str] = []
+        _strong_global: list[str] = []
+        _weak_in_ep: list[str] = []
         try:
             for _root_pt, _dirs_pt, _files_pt in _os_pt.walk(local_path):
                 _dirs_pt[:] = [d for d in _dirs_pt
@@ -1396,29 +1431,53 @@ def _static_vuln_precheck(local_path: str, plugin_dir: str, vuln_class: str,
                     if not any(_fname_pt.endswith(e) for e in _exts_pt):
                         continue
                     _fp_pt = _os_pt.path.join(_root_pt, _fname_pt)
+                    _rel = _os_pt.path.relpath(_fp_pt, local_path)
+                    _in_ep = bool(_ep_route_files) and _rel in _ep_route_files
                     try:
                         _txt_pt = open(_fp_pt, encoding="utf-8", errors="ignore").read(200_000)
-                        for _m_pt in _PT_DEFENSE_RE.finditer(_txt_pt):
-                            _rel = _os_pt.path.relpath(_fp_pt, local_path)
+                        for _m_pt in _PT_STRONG_RE.finditer(_txt_pt):
                             _hit = f"{_rel}: `{_m_pt.group(0)[:60].strip()}`"
-                            if _hit not in _pt_defense_hits:
-                                _pt_defense_hits.append(_hit)
-                            if len(_pt_defense_hits) >= 6:
-                                break
+                            if _hit not in _strong_global:
+                                _strong_global.append(_hit)
+                                if _in_ep:
+                                    _strong_in_ep.append(_hit)
+                        for _m_pt in _PT_WEAK_RE.finditer(_txt_pt):
+                            _hit = f"{_rel}: `{_m_pt.group(0)[:60].strip()}`"
+                            if _in_ep and _hit not in _weak_in_ep:
+                                _weak_in_ep.append(_hit)
+                        if len(_strong_global) >= 6:
+                            break
                     except Exception:
                         continue
-                if len(_pt_defense_hits) >= 6:
-                    break
         except Exception:
             pass
-        if _pt_defense_hits:
-            _defense_summary = "; ".join(_pt_defense_hits[:3])
+
+        # Decision: only block if STRONG defense is co-located with the target endpoint handler.
+        # path.normalize() alone is incomplete (exploitable via encoding); defenses in unrelated
+        # utility files don't protect a specific route unless that route calls them.
+        if _strong_in_ep:
             return {
                 "ok": False,
-                "reason": (f"pre-check path-traversal: se detectaron {len(_pt_defense_hits)} "
-                           f"función(es) de validación de ruta en el código — "
-                           f"{_defense_summary} — el ataque puede estar bloqueado a nivel de código"),
-                "confidence": 0.72,
+                "reason": (f"pre-check path-traversal: defensa explícita co-localizada con el "
+                           f"handler del endpoint '{endpoint}' — "
+                           f"{'; '.join(_strong_in_ep[:2])} — el ataque está bloqueado en la ruta"),
+                "confidence": 0.82,
+            }
+        if _strong_global and not _strong_in_ep:
+            return {
+                "ok": True,
+                "reason": (f"pre-check path-traversal: defensa contra traversal en utilidades "
+                           f"pero NO en el handler de '{endpoint}' — puede no proteger esta ruta "
+                           f"({'; '.join(_strong_global[:2])})"),
+                "confidence": 0.0,  # signal positivo: continuar
+            }
+        if _weak_in_ep:
+            return {
+                "ok": True,
+                "reason": (f"pre-check path-traversal: solo path.normalize() en handler de "
+                           f"'{endpoint}' sin comparación contra base path — defensa incompleta, "
+                           f"traversal codificado puede ser posible ({'; '.join(_weak_in_ep[:1])})"),
+                "confidence": 0.0,  # signal positivo: continuar
             }
 
     # --- Check 5: DoS en parsers (loops) — detectar guardas que evitan bucles infinitos ---
@@ -16575,6 +16634,11 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # Flask) de forma autonoma (ver _scan_web_routes en genericverify.py).
             elif (not plugin_dir and inv.vuln_class in ("path-traversal", "lfi") and
                   not notes.get("json_body") and  # POST JSON body → use generic http_confirm instead
+                  # Si el analyst definió un request_chain explícito (analyst_request_chain=True),
+                  # deferimos al handler de request_chain (más abajo) que ejecuta la secuencia
+                  # completa. Esto es necesario cuando el traversal requiere login previo
+                  # (p.ej. audiobookshelf /api/setup → /hls traversal).
+                  not (notes.get("analyst_request_chain") and notes.get("request_chain")) and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   (notes.get("endpoint") or (fr.local_path and os.path.isdir(str(fr.local_path))))):
                 from .genericverify import verify_generic_path_traversal, _pick_param

@@ -13652,7 +13652,7 @@ def verify_wordpress_missing_auth_probe(
                 r"Call to undefined (?:function|method) ([A-Za-z_:]+)",
                 r"Undefined (?:variable|property)[^<\n]{0,80}",
             ]:
-                _m500 = _re500.search(body, _re500.IGNORECASE)
+                _m500 = _re500.search(_ep500, body, _re500.IGNORECASE)
                 if _m500:
                     _php_err_signals.append(_m500.group(0)[:120])
             if _php_err_signals:

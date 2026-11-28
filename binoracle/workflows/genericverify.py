@@ -2380,10 +2380,55 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
     step("construyendo y arrancando el objetivo (docker build/compose, puede tardar)...")
     r = lab.build_and_run(target)
     if r.returncode != 0:
-        res.detail = f"fallo al construir/arrancar el objetivo: {(r.stderr or r.stdout or '')[:2000]}"
-        if lab is not None:
-            lab.teardown()
-        return None
+        _build_err = (r.stderr or r.stdout or "")
+        # --- Recuperación automática para fallos npm de versión exacta ---
+        # Patrón: "No matching version found for pkg@X.Y.Z" → reintenta con ^X.Y.Z
+        # Esto ocurre cuando extra_files/package.json pina una versión exacta que no
+        # existe en el registry (ej. typescript@5.0.0 no existe, existe 5.0.2).
+        _npm_etarget = re.search(
+            r'No matching version found for ([^\s@]+)@(\d+\.\d+\.\d+)',
+            _build_err, re.IGNORECASE,
+        )
+        _recovered = False
+        if _npm_etarget:
+            _ctx_dir = target.get("_analyst_ctx") or target.get("context", "")
+            if _ctx_dir:
+                import json as _json_npm
+                _pkg_path = os.path.join(_ctx_dir, "package.json")
+                if os.path.isfile(_pkg_path):
+                    try:
+                        _pkg = _json_npm.loads(open(_pkg_path).read())
+                        _bad_name = _npm_etarget.group(1)
+                        _bad_ver = _npm_etarget.group(2)
+                        _patched = False
+                        for _dep_key in ("dependencies", "devDependencies", "peerDependencies"):
+                            if _dep_key in _pkg and _bad_name in _pkg[_dep_key]:
+                                _curr = str(_pkg[_dep_key][_bad_name])
+                                # Solo corregir si está pinado exactamente (sin ^, ~, >=, etc.)
+                                if _curr == _bad_ver or _curr == f"={_bad_ver}":
+                                    _pkg[_dep_key][_bad_name] = f"^{_bad_ver}"
+                                    _patched = True
+                        if _patched:
+                            with open(_pkg_path, "w") as _f:
+                                _json_npm.dump(_pkg, _f, indent=2)
+                            step(f"recuperacion npm: {_bad_name}@{_bad_ver} → ^{_bad_ver}, reintentando build...")
+                            _lab2 = _GenericLab(_token())
+                            _r2 = _lab2.build_and_run(target)
+                            if _r2.returncode == 0:
+                                lab = _lab2
+                                r = _r2
+                                _recovered = True
+                                res.evidence["npm_version_recovered"] = f"{_bad_name}: {_bad_ver} → ^{_bad_ver}"
+                            else:
+                                _lab2.teardown()
+                                _build_err = (_r2.stderr or _r2.stdout or _build_err)
+                    except Exception as _e_npm:
+                        step(f"recuperacion npm: {_e_npm}")
+        if not _recovered:
+            res.detail = f"fallo al construir/arrancar el objetivo: {_build_err[:2000]}"
+            if lab is not None:
+                lab.teardown()
+            return None
 
     # Wrap the post-build steps in a try/finally so that any unexpected exception
     # (e.g. discover_http() throwing, setup_commands raising) tears the container down
