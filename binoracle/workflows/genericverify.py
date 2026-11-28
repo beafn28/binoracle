@@ -2378,7 +2378,11 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
 
     lab = _GenericLab(_token())
     step("construyendo y arrancando el objetivo (docker build/compose, puede tardar)...")
-    r = lab.build_and_run(target)
+    # Adaptar el timeout de build al presupuesto total: reservar ~20% para las peticiones HTTP
+    # de verificacion. Mínimo 300s, máximo 1200s — builds pesados (Next.js, Java, Rust) pueden
+    # tardar 10-15 minutos en ARM bajo emulación amd64 (Docker Desktop Mac).
+    _build_timeout = max(300.0, min(budget_s * 0.75, 1200.0))
+    r = lab.build_and_run(target, timeout_build=_build_timeout)
     if r.returncode != 0:
         _build_err = (r.stderr or r.stdout or "")
         # --- Recuperación automática para fallos npm de versión exacta ---
@@ -2413,7 +2417,7 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
                                 _json_npm.dump(_pkg, _f, indent=2)
                             step(f"recuperacion npm: {_bad_name}@{_bad_ver} → ^{_bad_ver}, reintentando build...")
                             _lab2 = _GenericLab(_token())
-                            _r2 = _lab2.build_and_run(target)
+                            _r2 = _lab2.build_and_run(target, timeout_build=_build_timeout)
                             if _r2.returncode == 0:
                                 lab = _lab2
                                 r = _r2
@@ -7156,16 +7160,22 @@ def verify_generic_header_bypass(
         string_ok = (not confirm_string) or (confirm_string in body_bypass) or _xss_reflected
 
         if blocked_normally and bypassed and string_ok:
-            res.verified = True
             res.ok = True
-            res.confidence = "confirmed"
             if _redirect_bypass and status_bypass not in range(200, 300):
+                # Redirect destination changed: bypass likely, but need to verify the final
+                # page actually serves the protected content (not just a different auth flow).
+                # Mark as plausible, not confirmed — the verifier sees 302, not 200.
+                res.verified = False
+                res.confidence = "plausible"
                 res.detail = (
-                    f"BYPASS confirmado (via redirect): sin {_bypass_desc} el servidor redirige "
+                    f"BYPASS probable (via redirect): sin {_bypass_desc} el servidor redirige "
                     f"a login ({_loc_normal}); con {_bypass_desc} redirige a '{_loc_bypass}' "
-                    f"-- el control de autorizacion fue eludido (redirección cambiada)"
+                    f"-- el destino del redirect cambio (sigue el redirect para confirmar "
+                    f"que sirve el recurso protegido sin autenticacion)"
                 )
             else:
+                res.verified = True
+                res.confidence = "confirmed"
                 res.detail = (
                     f"BYPASS confirmado: sin {_bypass_desc} el servidor responde "
                     f"{status_normal}; con {_bypass_desc} responde "
@@ -7174,9 +7184,10 @@ def verify_generic_header_bypass(
                     " -- el control de autorizacion fue eludido"
                 )
             # Impact escalation: probe what this unprotected access can actually do
+            # Only escalate when we have a confirmed bypass (not plausible redirect-based one)
             _ESCALATE_CLASSES = {"missing-authorization", "auth-bypass",
                                   "broken-access-control", "idor"}
-            if vuln_class and vuln_class.lower().replace(" ", "-") in _ESCALATE_CLASSES:
+            if res.verified and vuln_class and vuln_class.lower().replace(" ", "-") in _ESCALATE_CLASSES:
                 _bypass_hdrs = {}
                 if bypass_header and bypass_value:
                     _bypass_hdrs[bypass_header] = bypass_value
@@ -8325,32 +8336,40 @@ def verify_generic_header_bypass_candidates(
                 "respuesta_cuerpo_recorte": body_bypass[:500],
             }
             if blocked and bypassed and string_ok:
-                cand_res.verified = True
                 cand_res.ok = True
                 if _cand_redirect_bypass and status_bypass not in range(200, 300):
+                    cand_res.verified = False
+                    cand_res.confidence = "plausible"
                     cand_res.detail = (
-                        f"BYPASS confirmado (redirect): sin '{hdr}' redirige a login ({_loc_normal_cand}); "
+                        f"BYPASS probable (redirect): sin '{hdr}' redirige a login ({_loc_normal_cand}); "
                         f"con '{hdr}: {val[:40]}' redirige a '{_loc_bypass_cand}' "
-                        f"-- el control de autorizacion fue eludido"
+                        f"-- destino de redirect cambiado (sigue el redirect para confirmar acceso real)"
                     )
                 else:
+                    cand_res.verified = True
                     cand_res.detail = (
                         f"BYPASS confirmado: sin '{hdr}' el servidor responde {status_normal}; "
                         f"con '{hdr}: {val[:40]}' responde {status_bypass}"
                         + (f" y el cuerpo contiene '{confirm_string}'" if confirm_string else "")
                     )
-                step(f"  BYPASS CONFIRMADO con {hdr}: {val[:60]!r}")
-                # Escalate impact for missing-auth/bypass vuln classes
-                _ESCALATE_CLASSES = {"missing-authorization", "auth-bypass",
-                                      "broken-access-control", "idor"}
-                if vuln_class and vuln_class.lower().replace(" ", "-") in _ESCALATE_CLASSES:
-                    _esc = _escalate_missing_auth_impact(
-                        base_url, endpoint, {hdr: val}, step, budget_s=60.0)
-                    if _esc:
-                        cand_res.evidence["impact_escalation"] = _esc
-                        cand_res.detail += f"\n\nImpacto escalado: {_esc['escalation_summary']}"
-                        step(f"  escalación: {_esc['impact_class']} / {_esc['max_impact_found']}")
-                return cand_res
+                if cand_res.verified:
+                    step(f"  BYPASS CONFIRMADO con {hdr}: {val[:60]!r}")
+                    # Escalate impact for missing-auth/bypass vuln classes
+                    _ESCALATE_CLASSES = {"missing-authorization", "auth-bypass",
+                                          "broken-access-control", "idor"}
+                    if vuln_class and vuln_class.lower().replace(" ", "-") in _ESCALATE_CLASSES:
+                        _esc = _escalate_missing_auth_impact(
+                            base_url, endpoint, {hdr: val}, step, budget_s=60.0)
+                        if _esc:
+                            cand_res.evidence["impact_escalation"] = _esc
+                            cand_res.detail += f"\n\nImpacto escalado: {_esc['escalation_summary']}"
+                            step(f"  escalación: {_esc['impact_class']} / {_esc['max_impact_found']}")
+                    return cand_res
+                else:
+                    # Redirect-based bypass: plausible but not confirmed.
+                    # Keep iterating — maybe another candidate gives a true 2xx bypass.
+                    step(f"  candidato '{hdr}': redirect-bypass probable, buscando candidato mejor...")
+                    last_res = cand_res
             else:
                 cand_res.ok = True
                 cand_res.detail = (
