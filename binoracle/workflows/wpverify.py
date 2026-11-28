@@ -3895,10 +3895,26 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
     r = lab.wp_cli("user", "create", sub_user, "subscriber@binoracle-lab.invalid",
                    f"--role={required_role}", f"--user_pass={sub_pass}", timeout=30)
     if r.returncode != 0:
-        res.detail = (f"creacion del usuario de bajo privilegio ({required_role}) fallo: "
-                      f"{(r.stderr or r.stdout or '')[:300]}")
-        res.evidence["screenshots"] = shots
-        return None
+        _user_err = (r.stderr or r.stdout or "").strip()
+        # Retry with --skip-plugins when the active plugin crashes WP-CLI during
+        # user creation (PHP 8 fatal from plugin code loaded at bootstrap).
+        _user_has_fatal = any(s in _user_err.lower() for s in
+                               ("fatal error", "typeerror", "session_start", "php fatal"))
+        if _user_has_fatal:
+            step("plugin causa fatal en wp user create — reintentando con --skip-plugins...")
+            r2 = lab.wp_cli("user", "create", sub_user, "subscriber@binoracle-lab.invalid",
+                            f"--role={required_role}", f"--user_pass={sub_pass}",
+                            "--skip-plugins", timeout=30)
+            if r2.returncode == 0:
+                r = r2
+                step("usuario creado con --skip-plugins (plugins omitidos en creacion)")
+            else:
+                _user_err = (r2.stderr or r2.stdout or _user_err).strip()
+        if r.returncode != 0:
+            res.detail = (f"creacion del usuario de bajo privilegio ({required_role}) fallo: "
+                          f"{_user_err[:300]}")
+            res.evidence["screenshots"] = shots
+            return None
     step("capturando pantalla: usuario de bajo privilegio creado de verdad (lista de "
          "usuarios, vista admin)...")
     if admin_sess is not None:

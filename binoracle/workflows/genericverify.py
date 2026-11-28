@@ -1558,6 +1558,14 @@ class _GenericLab:
                        "--network", self.net, "-P",
                        "--cpus", "2.0", "--memory", "1g", "--pids-limit", "500",
                        self.image, timeout=timeout_run)
+            # Race: Docker Buildkit or concurrent cleanup may have removed the network
+            # between creation and docker run — recreate it and retry once.
+            if r.returncode != 0 and "network" in ((r.stderr or "") + (r.stdout or "")).lower() and "not found" in ((r.stderr or "") + (r.stdout or "")).lower():
+                self.sh("network", "create", self.net, timeout=30)
+                r = self.sh("run", "-d", "--platform", "linux/amd64", "--name", self.container,
+                            "--network", self.net, "-P",
+                            "--cpus", "2.0", "--memory", "1g", "--pids-limit", "500",
+                            self.image, timeout=timeout_run)
             if r.returncode == 0:
                 self._created.append(("container", self.container))
             return r
@@ -1765,7 +1773,10 @@ class _GenericLab:
     def logs_tail(self, name: str, lines: int = 80) -> str:
         try:
             r = self.sh("logs", "--tail", str(lines), name, timeout=15)
-            return ((r.stdout or "") + (r.stderr or "")).strip()
+            _out = ((r.stdout or "") + (r.stderr or "")).strip()
+            if "no such container" in _out.lower():
+                return f"[contenedor {name} eliminado antes de capturar logs — probable crash al arrancar]"
+            return _out
         except Exception as e:
             return f"(no se pudieron leer logs de {name}: {e})"
 
