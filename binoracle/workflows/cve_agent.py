@@ -21646,7 +21646,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 wr = verify_generic_werkzeug_debug_rce(
                     fr.local_path, _wz_ep,
                     on_step=step, budget_s=budget_s,
-                    dockerfile_body=_wz_df, extra_files=_wz_ext)
+                    dockerfile_body=_wz_df, extra_files=_wz_ext,
+                    setup_commands=notes.get("setup_cmds") or None)
                 _apply_wpverify_result(inv, wr, es, llm)
             # --- Broken access control / BOLA (HTTP bypass headers, missing auth) ---
             elif (not plugin_dir and
