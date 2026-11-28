@@ -125,16 +125,52 @@ def _ghost_get_content_api_key(base_url: str, auth_cookie: str, step) -> str:
 
 
 def _ghost_run_request_chain(base_url: str, chain: list,
-                              auth_cookie: str, step) -> tuple:
+                              auth_cookie: str, step,
+                              network: str = "") -> tuple:
     """Execute a multi-step request chain against Ghost.
 
     Each step dict: method, endpoint, body (JSON string), headers, extract, confirm_string.
     'extract' maps var_name -> 'json:path.to.field' or a regex pattern.
     '{{var}}' placeholders in endpoint/body are substituted with extracted values.
+    ssrf_url_param: when set, starts an internal SSRF listener and substitutes
+      {{ssrf_callback_url}} in the body; verification is based on callback receipt.
     Returns (verified: bool, detail: str, evidence: dict).
     """
     import re as _re
+    import secrets as _sec
     vars_: dict = {}
+
+    # SSRF listener setup — start before the chain if any step uses ssrf_url_param
+    _ssrf_listener_name: str = ""
+    _ssrf_token: str = ""
+    _needs_ssrf = any(s.get("ssrf_url_param") for s in chain)
+    if _needs_ssrf and network:
+        _ssrf_token = _sec.token_hex(12)
+        _ssrf_listener_name = f"bo_ghost_ssrf_{os.urandom(4).hex()}"
+        _listener_port = 9977
+        _listener_cmd = (
+            f"python3 -c \""
+            f"import http.server,socketserver;"
+            f"class H(http.server.BaseHTTPRequestHandler):"
+            f"  def do_GET(self):"
+            f"    body=b'<html><body><a href=\\\"{base_url}/\\\">link</a></body></html>';"
+            f"    self.send_response(200);"
+            f"    self.send_header('Content-Type','text/html');"
+            f"    self.send_header('Content-Length',str(len(body)));"
+            f"    self.end_headers();"
+            f"    self.wfile.write(body);"
+            f"    print('CALLBACK:'+self.path,flush=True);"
+            f"  def log_message(self,*a):pass;"
+            f"socketserver.TCPServer(('0.0.0.0',{_listener_port}),H).handle_request()\""
+        )
+        _run(["docker", "run", "-d", "--rm", "--name", _ssrf_listener_name,
+              "--network", network,
+              "python:3.11-slim", "sh", "-c", _listener_cmd], timeout=20)
+        import time as _t_ssrf; _t_ssrf.sleep(1)
+        vars_["ssrf_callback_url"] = (
+            f"http://{_ssrf_listener_name}:{_listener_port}/?token={_ssrf_token}"
+        )
+        step(f"  ghost/chain: SSRF listener arrancado ({_ssrf_listener_name})")
 
     def _substitute(text: str) -> str:
         for k, v in vars_.items():
@@ -230,12 +266,38 @@ def _ghost_run_request_chain(base_url: str, chain: list,
         is_final = step_def.get("is_final", idx == len(chain) - 1)
         if is_final:
             final_evidence = {"status": status, "body_snippet": body_text[:300], "vars": vars_}
+            # SSRF step: verification is based on callback receipt, not response body
+            if step_def.get("ssrf_url_param") and _ssrf_listener_name and _ssrf_token:
+                import time as _t_wait
+                _got_cb = False
+                for _w in range(45):
+                    _t_wait.sleep(1)
+                    try:
+                        _logs = subprocess.run(
+                            ["docker", "logs", _ssrf_listener_name],
+                            capture_output=True, text=True, timeout=5)
+                        _log_out = (_logs.stdout or "") + (_logs.stderr or "")
+                        if "CALLBACK:" in _log_out or _ssrf_token in _log_out:
+                            _got_cb = True
+                            final_evidence["ssrf_callback_log"] = _log_out.strip()[:300]
+                            break
+                    except Exception:
+                        break
+                subprocess.run(["docker", "rm", "-f", _ssrf_listener_name],
+                               capture_output=True, timeout=10)
+                if _got_cb:
+                    return True, f"SSRF VERIFICADO: callback recibido (token={_ssrf_token[:8]}…)", final_evidence
+                return False, f"SSRF no verificado: callback no recibido — HTTP {status}", final_evidence
             if cs:
                 if cs in body_text:
                     return True, f"VERIFICADO: '{cs}' en respuesta Ghost (chain)", final_evidence
                 return False, f"chain final: '{cs}' no encontrado — HTTP {status}", final_evidence
-            return True, f"chain final: HTTP {status} OK (no confirm_string)", final_evidence
+            return status < 400, f"chain final: HTTP {status}", final_evidence
 
+    # Cleanup SSRF listener if still running
+    if _ssrf_listener_name:
+        subprocess.run(["docker", "rm", "-f", _ssrf_listener_name],
+                       capture_output=True, timeout=10)
     return False, "request_chain vacío", {}
 
 
@@ -460,7 +522,7 @@ def verify_ghost_cve(
         # Multi-step chain takes priority
         if request_chain:
             verified, detail, evidence = _ghost_run_request_chain(
-                base_url, request_chain, auth_cookie, step)
+                base_url, request_chain, auth_cookie, step, network=network)
             res.verified = verified
             res.ok = verified
             res.confidence = "confirmed" if verified else "failed"
