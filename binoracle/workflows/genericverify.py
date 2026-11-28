@@ -4625,11 +4625,25 @@ def verify_generic_ssrf(
             )
         else:
             res.ok = True
-            res.detail = (f"se probaron {len(tried)} variantes de URL/codificacion (hostname, IP "
-                          f"literal, decimal, hex, octal, truco de userinfo) y ninguna hizo que "
-                          f"el token llegara al listener interno -- el SSRF no se confirmo (puede "
-                          f"que el endpoint/parametro no sean los reales, o que el servidor "
-                          f"filtre de verdad las URLs internas antes de seguirlas)")
+            # Diagnóstico de 503: si TODOS los intentos devolvieron 503, la app no arrancó
+            # (no es que SSRF esté bloqueado — es que el servidor no respondió en absoluto).
+            # Esto da información accionable al analista sin necesidad de reproducir el fallo.
+            _all_statuses = [e.get("status") for e in tried if "status" in e]
+            _all_503 = bool(_all_statuses) and all(s == 503 for s in _all_statuses)
+            _majority_503 = (bool(_all_statuses) and
+                             sum(1 for s in _all_statuses if s == 503) / len(_all_statuses) >= 0.8)
+            if _all_503 or _majority_503:
+                res.detail = (f"el objetivo devolvio HTTP 503 en {sum(1 for s in _all_statuses if s == 503)}/"
+                              f"{len(_all_statuses)} intentos — el servicio no arranco correctamente "
+                              f"o el endpoint no existe aun (el SSRF no pudo intentarse, no es "
+                              f"evidencia de que filtre URLs internas; revisa setup_cmds / docker_image "
+                              f"o añade un setup_wait_extra_s mas largo)")
+            else:
+                res.detail = (f"se probaron {len(tried)} variantes de URL/codificacion (hostname, IP "
+                              f"literal, decimal, hex, octal, truco de userinfo) y ninguna hizo que "
+                              f"el token llegara al listener interno -- el SSRF no se confirmo (puede "
+                              f"que el endpoint/parametro no sean los reales, o que el servidor "
+                              f"filtre de verdad las URLs internas antes de seguirlas)")
             _capture_container_logs_on_failure(container, res, step)
         return res
     except subprocess.TimeoutExpired as e:
@@ -7043,10 +7057,13 @@ def verify_generic_header_bypass(
             r_normal = _http_request(m, url, timeout=15, allow_redirects=False)
             status_normal = r_normal.status_code
             body_normal = getattr(r_normal, "text", "") or ""
+            _loc_normal = r_normal.headers.get("Location", "")
         except Exception as e:
             status_normal = -1
+            _loc_normal = ""
             step(f"error en peticion normal: {e}")
 
+        _loc_bypass = ""
         if bypass_url:
             step(f"probando CON URL manipulada (path confusion): {m} {base_url + bypass_url}")
             try:
@@ -7054,6 +7071,7 @@ def verify_generic_header_bypass(
                                          allow_redirects=False)
                 status_bypass = r_bypass.status_code
                 body_bypass = r_bypass.text or ""
+                _loc_bypass = r_bypass.headers.get("Location", "")
             except Exception as e:
                 status_bypass = -1
                 body_bypass = ""
@@ -7065,6 +7083,7 @@ def verify_generic_header_bypass(
                                          headers={bypass_header: bypass_value})
                 status_bypass = r_bypass.status_code
                 body_bypass = r_bypass.text or ""
+                _loc_bypass = r_bypass.headers.get("Location", "")
             except Exception as e:
                 status_bypass = -1
                 body_bypass = ""
@@ -7100,6 +7119,17 @@ def verify_generic_header_bypass(
 
         _bypass_desc = (f"URL manipulada '{bypass_url}'" if bypass_url
                         else f"cabecera '{bypass_header}: {bypass_value}'")
+        # Location header redirect-target comparison (3xx bypass detection):
+        # Some auth middlewares redirect authenticated → app, unauthenticated → /login.
+        # Both normal and bypass respond 302, but Location differs — the bypass changed
+        # WHERE the redirect goes, which is the actual access control signal.
+        _login_path_hints = ("/login", "/signin", "/auth", "/session", "?next=", "?redirect=")
+        _loc_normal_is_login = any(h in (_loc_normal or "").lower() for h in _login_path_hints)
+        _loc_bypass_is_login = any(h in (_loc_bypass or "").lower() for h in _login_path_hints)
+        # Redirect-based bypass: normal→login, bypass→non-login (or no redirect)
+        _redirect_bypass = (bool(_loc_normal_is_login) and not _loc_bypass_is_login
+                            and bool(_loc_bypass) and _loc_bypass != _loc_normal)
+
         res.evidence = {
             "base_url": base_url,
             "contenedor": container,
@@ -7110,13 +7140,15 @@ def verify_generic_header_bypass(
             "bypass_value": bypass_value,
             "status_sin_bypass": status_normal,
             "status_con_bypass": status_bypass,
+            "location_sin_bypass": _loc_normal,
+            "location_con_bypass": _loc_bypass,
             "confirm_string": confirm_string,
             "confirm_string_presente": bool(confirm_string and confirm_string in body_bypass),
             "respuesta_cuerpo_recorte": body_bypass[:500],
         }
 
         blocked_normally = status_normal not in range(200, 300)
-        bypassed = status_bypass in range(200, 300)
+        bypassed = status_bypass in range(200, 300) or _redirect_bypass
         # For XSS payloads in confirm_string, also check unescaped reflection
         _xss_reflected = (confirm_string and
                           any(c in confirm_string for c in ("<", "alert(", "onerror")) and
@@ -7127,13 +7159,20 @@ def verify_generic_header_bypass(
             res.verified = True
             res.ok = True
             res.confidence = "confirmed"
-            res.detail = (
-                f"BYPASS confirmado: sin {_bypass_desc} el servidor responde "
-                f"{status_normal}; con {_bypass_desc} responde "
-                f"{status_bypass}" +
-                (f" y el cuerpo contiene '{confirm_string}'" if confirm_string else "") +
-                " -- el control de autorizacion fue eludido"
-            )
+            if _redirect_bypass and status_bypass not in range(200, 300):
+                res.detail = (
+                    f"BYPASS confirmado (via redirect): sin {_bypass_desc} el servidor redirige "
+                    f"a login ({_loc_normal}); con {_bypass_desc} redirige a '{_loc_bypass}' "
+                    f"-- el control de autorizacion fue eludido (redirección cambiada)"
+                )
+            else:
+                res.detail = (
+                    f"BYPASS confirmado: sin {_bypass_desc} el servidor responde "
+                    f"{status_normal}; con {_bypass_desc} responde "
+                    f"{status_bypass}" +
+                    (f" y el cuerpo contiene '{confirm_string}'" if confirm_string else "") +
+                    " -- el control de autorizacion fue eludido"
+                )
             # Impact escalation: probe what this unprotected access can actually do
             _ESCALATE_CLASSES = {"missing-authorization", "auth-bypass",
                                   "broken-access-control", "idor"}
@@ -7169,14 +7208,23 @@ def verify_generic_header_bypass(
             else:
                 # Middleware SI bloquea (correcto). Analiza por que el bypass no funciono.
                 if status_bypass == status_normal:
-                    _diag.append(
-                        f"el bypass NO cambio el status ({status_normal} → {status_bypass}) -- "
-                        f"el header '{bypass_header}: {bypass_value}' no fue procesado; "
-                        f"posibles causas: (1) version del servidor incorrecta para esta CVE, "
-                        f"(2) valor del bypass incorrecto (prueba variantes: 'src/middleware', "
-                        f"'pages/_middleware', 'middleware:middleware'), "
-                        f"(3) el middleware no lee ese header internamente"
-                    )
+                    if (_loc_normal and _loc_bypass and _loc_normal != _loc_bypass):
+                        # Location changed even though status didn't — could be partial bypass
+                        _diag.append(
+                            f"status sin cambio ({status_normal} → {status_bypass}) pero Location "
+                            f"cambia: '{_loc_normal}' → '{_loc_bypass}' — posible bypass de redirect "
+                            f"(la app redirige a login sin bypass, a otro destino con bypass); "
+                            f"verifica si '{_loc_bypass}' sirve el recurso protegido sin autenticacion"
+                        )
+                    else:
+                        _diag.append(
+                            f"el bypass NO cambio el status ({status_normal} → {status_bypass}) -- "
+                            f"el header '{bypass_header}: {bypass_value}' no fue procesado; "
+                            f"posibles causas: (1) version del servidor incorrecta para esta CVE, "
+                            f"(2) valor del bypass incorrecto (prueba variantes: 'src/middleware', "
+                            f"'pages/_middleware', 'middleware:middleware'), "
+                            f"(3) el middleware no lee ese header internamente"
+                        )
                 elif status_bypass in range(200, 300) and confirm_string and not string_ok:
                     _diag.append(
                         f"bypass llego al endpoint (status {status_bypass}) pero confirm_string "
@@ -8190,10 +8238,12 @@ def verify_generic_header_bypass_candidates(
         step(f"probando SIN bypass: {m} {url}")
         status_normal = -1
         body_normal = ""
+        _loc_normal_cand = ""
         try:
             r_normal = _http_request(m, url, timeout=10, allow_redirects=False)
             status_normal = r_normal.status_code
             body_normal = getattr(r_normal, "text", "") or ""
+            _loc_normal_cand = r_normal.headers.get("Location", "")
         except Exception as e:
             step(f"  error en peticion normal: {e}")
 
@@ -8249,12 +8299,20 @@ def verify_generic_header_bypass_candidates(
                                          headers={hdr: val})
                 status_bypass = r_bypass.status_code
                 body_bypass = getattr(r_bypass, "text", "") or ""
+                _loc_bypass_cand = r_bypass.headers.get("Location", "")
             except Exception as e:
                 step(f"  candidato fallido ({hdr}): error — {e}")
                 continue
 
+            # Redirect-based bypass: normal→login Location, bypass→non-login Location
+            _login_hints = ("/login", "/signin", "/auth", "/session", "?next=", "?redirect=")
+            _cand_loc_norm_login = any(h in _loc_normal_cand.lower() for h in _login_hints)
+            _cand_loc_byp_login = any(h in _loc_bypass_cand.lower() for h in _login_hints)
+            _cand_redirect_bypass = (bool(_cand_loc_norm_login) and not _cand_loc_byp_login
+                                     and bool(_loc_bypass_cand) and _loc_bypass_cand != _loc_normal_cand)
+
             blocked = status_normal not in range(200, 300)
-            bypassed = status_bypass in range(200, 300)
+            bypassed = status_bypass in range(200, 300) or _cand_redirect_bypass
             string_ok = (not confirm_string) or (confirm_string in body_bypass)
 
             cand_res = WpVerifyResult()
@@ -8262,17 +8320,25 @@ def verify_generic_header_bypass_candidates(
                 "base_url": base_url, "endpoint": endpoint, "metodo": m,
                 "bypass_header": hdr, "bypass_value": val,
                 "status_sin_bypass": status_normal, "status_con_bypass": status_bypass,
+                "location_sin_bypass": _loc_normal_cand, "location_con_bypass": _loc_bypass_cand,
                 "confirm_string": confirm_string,
                 "respuesta_cuerpo_recorte": body_bypass[:500],
             }
             if blocked and bypassed and string_ok:
                 cand_res.verified = True
                 cand_res.ok = True
-                cand_res.detail = (
-                    f"BYPASS confirmado: sin '{hdr}' el servidor responde {status_normal}; "
-                    f"con '{hdr}: {val[:40]}' responde {status_bypass}"
-                    + (f" y el cuerpo contiene '{confirm_string}'" if confirm_string else "")
-                )
+                if _cand_redirect_bypass and status_bypass not in range(200, 300):
+                    cand_res.detail = (
+                        f"BYPASS confirmado (redirect): sin '{hdr}' redirige a login ({_loc_normal_cand}); "
+                        f"con '{hdr}: {val[:40]}' redirige a '{_loc_bypass_cand}' "
+                        f"-- el control de autorizacion fue eludido"
+                    )
+                else:
+                    cand_res.detail = (
+                        f"BYPASS confirmado: sin '{hdr}' el servidor responde {status_normal}; "
+                        f"con '{hdr}: {val[:40]}' responde {status_bypass}"
+                        + (f" y el cuerpo contiene '{confirm_string}'" if confirm_string else "")
+                    )
                 step(f"  BYPASS CONFIRMADO con {hdr}: {val[:60]!r}")
                 # Escalate impact for missing-auth/bypass vuln classes
                 _ESCALATE_CLASSES = {"missing-authorization", "auth-bypass",

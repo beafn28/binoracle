@@ -7864,6 +7864,11 @@ def verify_wordpress_sqli(
                                 ["docker", "logs", "--tail", "30", _ct_name],
                                 capture_output=True, text=True, timeout=5)
                             _last_logs = ((_r_logs.stdout or "") + (_r_logs.stderr or ""))[-500:]
+                            # Si docker logs falla con "No such container", el contenedor ya fue
+                            # limpiado por el teardown — anotamos eso en vez del error confuso.
+                            if "no such container" in _last_logs.lower():
+                                _last_logs = (f"[contenedor {_ct_name} eliminado antes de capturar logs "
+                                              f"— probable crash de Apache/PHP tras el arranque]")
                             _php_patterns = (
                                 "cannot make non static method",
                                 "must be compatible with",
