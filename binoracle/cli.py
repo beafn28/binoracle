@@ -2203,6 +2203,9 @@ def _run_investigate_batch_and_report(cve_ids, config, parallel: int, budget_s: 
         "bypass_header", "bypass_value", "bypass_url", "poc_cmd",
     }
     hints_by_cve: dict = {}
+    # CVEs whose batch report carries _skip_reason are excluded from investigation
+    # (e.g. ColdFusion targets with no Docker image) to avoid wasting time.
+    _skip_cve_ids: set = set()
     import json as _j
     for _cve_id in cve_ids:
         _bp = out_dir / f"{_cve_id}.json"
@@ -2210,6 +2213,10 @@ def _run_investigate_batch_and_report(cve_ids, config, parallel: int, budget_s: 
             continue
         try:
             _stored_notes = _j.loads(_bp.read_text(encoding="utf-8")).get("llm_notes") or {}
+            if _stored_notes.get("_skip_reason"):
+                _skip_cve_ids.add(_cve_id)
+                colorlog.warn(f"[{_cve_id}] SKIP: {_stored_notes['_skip_reason']}")
+                continue
             if not _stored_notes.get("analyst_endpoint_lock"):
                 continue
             _hints = {}
@@ -2238,8 +2245,9 @@ def _run_investigate_batch_and_report(cve_ids, config, parallel: int, budget_s: 
             else:
                 colorlog.ok(f"[{cve_id}] terminado ({ev['elapsed_s']:.0f}s)")
 
+    _active_cve_ids = [c for c in cve_ids if c not in _skip_cve_ids]
     items = investigate_cves_batch(
-        cve_ids, config=config, lang=config.lang, budget_s=budget_s, parallel=parallel,
+        _active_cve_ids, config=config, lang=config.lang, budget_s=budget_s, parallel=parallel,
         on_event=on_event, use_cache=use_cache, hints_by_cve=hints_by_cve or None)
 
     for it in items:

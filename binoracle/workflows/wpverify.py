@@ -3249,7 +3249,43 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
                                 )
                                 _cur_img_act = _get_active_wp_image()
                                 _is_php8_act = "php8" in _cur_img_act.lower()
-                                if _has_php_fatal_act and _is_php8_act:
+                                _is_php74_act = "php7.4" in _cur_img_act.lower()
+                                # PHP 7.4 → PHP 8.2 upgrade path: some plugins use PHP 8-only
+                                # syntax (match, enums, named args, str_contains, etc.) and
+                                # crash on PHP 7.4. When we started on 7.4 and get a fatal,
+                                # try PHP 8.2 as a forward upgrade before giving up.
+                                if _has_php_fatal_act and _is_php74_act:
+                                    _wp82 = "wordpress:php8.2-apache"
+                                    step(f"PHP 7.4 fatal en '{slug}' (plugin requiere PHP 8+) — reiniciando con {_wp82}...")
+                                    _php82_ok = False
+                                    try:
+                                        lab.sh("stop", lab.wp, timeout=10)
+                                        lab.sh("rm", "-f", lab.wp, timeout=10)
+                                        lab._created = [
+                                            (k, v) for (k, v) in getattr(lab, "_created", [])
+                                            if not (k == "container" and v == lab.wp)
+                                        ]
+                                        _prev_img_act_82 = _cur_img_act
+                                        _wp_image_ctx.image = _wp82
+                                        _port82 = lab.start_wordpress(db_pw)
+                                        if _port82 and lab.http_ready(_port82):
+                                            if _port82 != port:
+                                                base_url = f"http://{_lab_host()}:{_port82}"
+                                                ctx["base_url"] = base_url
+                                            step(f"WordPress {_wp82} listo; reintentando activacion de '{slug}'...")
+                                            _r82 = lab.wp_cli("plugin", "activate", slug, timeout=90)
+                                            if _r82.returncode == 0:
+                                                _activate_ok = True
+                                                _php82_ok = True
+                                                step(f"plugin '{slug}' activado con {_wp82}")
+                                        else:
+                                            _wp_image_ctx.image = _prev_img_act_82
+                                    except Exception as _e82:
+                                        step(f"error al reintentar con {_wp82}: {_e82}")
+                                    if not _php82_ok:
+                                        _activate_ok = False
+                                        step(f"plugin '{slug}' desactivado; lab inoperable (PHP 7.4 y 8.2 fallan)")
+                                elif _has_php_fatal_act and _is_php8_act:
                                     _wp74 = "wordpress:php7.4-apache"
                                     step(f"PHP 8 fatal en '{slug}' — reiniciando con {_wp74}...")
                                     _php74_ok = False
