@@ -19017,7 +19017,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             params, url_param_hint=url_p or "", on_step=step, budget_s=budget_s,
                             custom_headers=_ssrf_custom_hdrs,
                             dockerfile_body=_ssrf_dockerfile, extra_files=_ssrf_extra_files,
-                            setup_commands=_ssrf_setup_cmds, auth_required=_ssrf_auth_req)
+                            setup_commands=_ssrf_setup_cmds, auth_required=_ssrf_auth_req,
+                            ssrf_header=notes.get("ssrf_header") or "")
                         wr = wr_fb
                         if wr_fb.verified:
                             break
@@ -19031,7 +19032,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         url_param_hint=pr or "", on_step=step, budget_s=budget_s,
                         custom_headers=_ssrf_custom_hdrs,
                         dockerfile_body=_ssrf_dockerfile, extra_files=_ssrf_extra_files,
-                        setup_commands=_ssrf_setup_cmds)
+                        setup_commands=_ssrf_setup_cmds,
+                        ssrf_header=notes.get("ssrf_header") or "")
                 wr = _run_evidence_retry_loop(
                     llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_CUERPO_EVIDENCE_KEYS,
                     _attempt_ssrf_generic, wr, _ssrf_ep, url_p,

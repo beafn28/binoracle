@@ -1656,7 +1656,8 @@ class _GenericLab:
             return None
 
     def discover_http(self, tries: int = 60, delay: float = 3.0,
-                      cms: Optional[str] = None) -> Optional[tuple]:
+                      cms: Optional[str] = None,
+                      docker_image: str = "") -> Optional[tuple]:
         """Prueba TODOS los puertos publicados de TODOS los contenedores levantados hasta que uno
         responda HTTP (status < 500) -- sin asumir cual de los contenedores del compose es el
         servidor web ni en que puerto escucha. Devuelve (container, port) o None.
@@ -1684,10 +1685,23 @@ class _GenericLab:
                      # Slow-boot apps that take 90-120s before HTTP is ready
                      "pgadmin", "mattermost", "nextcloud", "paperless", "audiobookshelf",
                      # Zitadel: initialises SQLite/Postgres on start-from-init; needs 60s+
-                     "zitadel"}
+                     "zitadel",
+                     # ColdFusion/Java-based CMSs with long JVM startup
+                     "masacms", "coldfusion", "lucee", "openbd",
+                     # Spring Boot, Quarkus — JVM warmup
+                     "spring", "quarkus",
+                     # .NET Core: compilation + EF migrations at startup
+                     "aspnet", "dotnet"}
         # Strapi 5.x compiles TypeScript + migrates SQLite before serving; needs up to 6min
         # Zitadel initialises its DB (SQLite/CockroachDB) + runs schema migrations before serving
         very_heavy_cms = {"strapi", "zitadel"}
+        # Also promote to heavy if the docker_image name suggests a slow-booting stack
+        _heavy_image_tokens = ("masacms", "coldfusion", "lucee", "jboss", "wildfly",
+                               "tomcat", "spring", "quarkus", "openbd", "jhipster")
+        _di_lower = (docker_image or "").lower()
+        if not cms and _di_lower and any(t in _di_lower for t in _heavy_image_tokens):
+            if tries < 90:
+                tries = 90
         if cms and cms.lower() in very_heavy_cms and tries < 120:
             tries = 120
         elif cms and cms.lower() in heavy_cms and tries < 90:
@@ -2367,6 +2381,7 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
                 "payload": "payload", "ghost/ghost": "ghost",
                 "paperless-ngx": "paperless", "audiobookshelf": "audiobookshelf",
                 "nextcloud": "nextcloud", "pgadmin": "pgadmin", "mattermost": "mattermost",
+                "masacms": "masacms", "zitadel": "zitadel",
             }
             for _img_key, _cms_val in _known_cms_images.items():
                 if _img_key in docker_image.lower():
@@ -2374,7 +2389,7 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
                     break
             _target_extra = {"cms": _cms_from_image} if _cms_from_image else {}
             target = {"kind": "dockerfile", "path": df_path, "context": ctx_dir,
-                      "_analyst_ctx": ctx_dir, **_target_extra}
+                      "_analyst_ctx": ctx_dir, "docker_image": docker_image, **_target_extra}
             step("usando Dockerfile del analista (prioridad sobre repo)")
     else:
         target = _find_build_target(source_dir, pkg_version=pkg_version)
@@ -2467,8 +2482,9 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
     _lab_ok = False
     try:
         _cms_hint = target.get("cms")
+        _di_hint = target.get("docker_image") or ""
         step(f"esperando a que el objetivo responda HTTP{' (CMS: ' + _cms_hint + ')' if _cms_hint else ''}...")
-        found_http = lab.discover_http(cms=_cms_hint)
+        found_http = lab.discover_http(cms=_cms_hint, docker_image=_di_hint)
         if found_http is None:
             res.detail = "el objetivo arranco pero ningun puerto publicado respondio HTTP a tiempo"
             for c in lab.running_containers():
