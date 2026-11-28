@@ -85,8 +85,15 @@ def try_credential_bypass(binary: str, credential: str, timeout: int = 8) -> Byp
     docker = shutil.which("docker")
     if not docker:
         return BypassAttempt(credential=credential, note="docker no disponible")
-    if subprocess.run([docker, "image", "inspect", _IMG], capture_output=True).returncode != 0:
-        return BypassAttempt(credential=credential, note=f"imagen {_IMG} no construida")
+    # Sin timeout, un daemon docker colgado (host sobrecargado, socket no responde) bloquea
+    # esta llamada indefinidamente y congela todo el scan -- mismo riesgo que _http_request()
+    # sin timeout (ver wpverify.py). Mismo patron que _docker_image_ok() en _sandbox.py.
+    try:
+        if subprocess.run([docker, "image", "inspect", _IMG],
+                          capture_output=True, timeout=15).returncode != 0:
+            return BypassAttempt(credential=credential, note=f"imagen {_IMG} no construida")
+    except subprocess.TimeoutExpired:
+        return BypassAttempt(credential=credential, note="docker image inspect colgado (timeout)")
     cand_code, cand_out = _run_once(binary, credential.encode("utf-8", errors="replace") + b"\n", timeout)
     ctrl_code, ctrl_out = _run_once(binary, _CONTROL_VALUE, timeout)
     if cand_code is None or ctrl_code is None:

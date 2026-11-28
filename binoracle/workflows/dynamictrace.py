@@ -146,8 +146,15 @@ def dynamic_trace(binary: str, stdin: bytes = b"", timeout: int = 8) -> DynTrace
     docker = shutil.which("docker")
     if not docker:
         return DynTrace(note="docker no disponible")
-    if subprocess.run([docker, "image", "inspect", _IMG], capture_output=True).returncode != 0:
-        return DynTrace(note=f"imagen {_IMG} no construida")
+    # Sin timeout, un daemon docker colgado (host sobrecargado, socket no responde) bloquea esta
+    # llamada indefinidamente y congela todo el scan -- mismo riesgo que _http_request() sin
+    # timeout (ver wpverify.py). Mismo patron que _docker_image_ok() en _sandbox.py.
+    try:
+        if subprocess.run([docker, "image", "inspect", _IMG],
+                          capture_output=True, timeout=15).returncode != 0:
+            return DynTrace(note=f"imagen {_IMG} no construida")
+    except subprocess.TimeoutExpired:
+        return DynTrace(note="docker image inspect colgado (timeout)")
     work = tempfile.mkdtemp(prefix="bo_dyn_")
     try:
         import shutil as _sh
