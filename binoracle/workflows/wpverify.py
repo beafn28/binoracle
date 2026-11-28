@@ -2460,9 +2460,10 @@ def configure_burp_mcp(sse_url: str, timeout: float = 20.0):
     _burp_client.connect()
 
 
-def _http_request(method: str, url: str, **kwargs):
-    # Punto unico de entrada HTTP para TODOS los verificadores (generico + CMS-especificos,
-    # ~20 modulos importan esta misma funcion -- ver grep de "from .wpverify import ... _http_request").
+def _http_request_once(method: str, url: str, **kwargs):
+    # Un unico intento HTTP, sin reintentos -- usado internamente por _http_request (abajo),
+    # que SI reintenta en errores transitorios de conexion. No llamar directamente desde un
+    # verificador: usar siempre _http_request, que es el punto unico de entrada real.
     # requests.request() SIN timeout explicito bloquea indefinidamente si el host no responde
     # (TCP connect colgado, servidor que acepta la conexion pero nunca escribe nada) -- un
     # laboratorio Docker que se queda colgado a medio arrancar puede entonces congelar TODO el
@@ -2477,32 +2478,47 @@ def _http_request(method: str, url: str, **kwargs):
     return requests.request(method, url, **kwargs)
 
 
-def _http_request_retrying(method: str, url: str, *,
-                            _retries: int = 3, _delay: float = 3.0, **kwargs):
-    """Like _http_request but retries on transient TCP-layer connection errors.
+_HTTP_TRANSIENT_ERRORS = ("connection reset", "max retries", "new connection",
+                          "connectionrefused", "connection refused", "connection aborted",
+                          "remotedisconnected", "broken pipe", "econnreset", "econnrefused")
 
-    WP lab containers occasionally crash or restart mid-verification, producing
-    ConnectionResetError, MaxRetryError or ConnectionRefused on what would otherwise
-    be a successful probe.  Retrying with a short pause recovers the lab without
-    requiring analyst intervention.
-    """
+
+def _http_request(method: str, url: str, *,
+                   _retries: int = 3, _delay: float = 3.0, **kwargs):
+    # Punto unico de entrada HTTP para TODOS los verificadores (generico + CMS-especificos,
+    # ~20 modulos importan esta misma funcion -- ver grep de "from .wpverify import ... _http_request").
+    # Reintenta automaticamente en errores TRANSITORIOS de capa TCP (ConnectionResetError,
+    # MaxRetryError, ConnectionRefused...): los contenedores de laboratorio (WP y genericos
+    # por igual) a veces se reinician o quedan momentaneamente no listos a mitad de una
+    # verificacion, y lo que seria una peticion exitosa falla por esa razon transitoria. Esto
+    # aplica el MISMO reintento a TODOS los call sites de TODOS los verificadores sin que
+    # ninguno tenga que cambiar -- antes solo un call site (wpverify.py) usaba la variante
+    # _http_request_retrying explicitamente; el resto (genericverify.py y los ~15 verificadores
+    # CMS-especificos que lo importan) llamaban a esta funcion sin reintento alguno.
+    # Errores NO transitorios (timeout, DNS, HTTPError de 4xx/5xx que requests no lanza como
+    # excepcion, etc.) se propagan de inmediato -- el reintento solo cubre el caso concreto
+    # de "el contenedor se cayo/reinicio a mitad de la peticion", no un fallo real del objetivo.
     import time as _time_retry
-    _TRANSIENT = ("connection reset", "max retries", "new connection",
-                  "connectionrefused", "connection refused", "connection aborted",
-                  "remotedisconnected", "broken pipe", "econnreset", "econnrefused")
     last_exc: Exception = RuntimeError("no attempts made")
     for _attempt in range(_retries):
         try:
-            return _http_request(method, url, **kwargs)
+            return _http_request_once(method, url, **kwargs)
         except Exception as _exc:
             _es = str(_exc).lower()
-            if any(_s in _es for _s in _TRANSIENT):
+            if any(_s in _es for _s in _HTTP_TRANSIENT_ERRORS):
                 last_exc = _exc
                 if _attempt < _retries - 1:
                     _time_retry.sleep(_delay)
                 continue
             raise
     raise last_exc
+
+
+def _http_request_retrying(method: str, url: str, *,
+                            _retries: int = 3, _delay: float = 3.0, **kwargs):
+    """Compat: _http_request ya reintenta por defecto (ver arriba). Se mantiene esta funcion
+    para no romper el call site existente que la invoca explicitamente."""
+    return _http_request(method, url, _retries=_retries, _delay=_delay, **kwargs)
 
 
 def _http_request_raw_path(method: str, url: str, timeout: float = 15):
