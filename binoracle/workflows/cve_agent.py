@@ -20513,6 +20513,11 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   inv.vuln_class in ("graphql-bypass", "graphql-injection", "graphql-auth",
                                      "graphql-authorization", "graphql")):
                 from .genericverify import verify_generic_graphql_bypass
+                # BUGFIX: 'params' is read below (scaffold-cache write on success) but this
+                # branch never assigned it -- same NameError-on-success-path bug already fixed
+                # for the missing-authorization branch above. Default it like every other
+                # branch in this chain does.
+                params = notes.get("parameters") or []
                 gql_ep = notes.get("endpoint") or "/graphql"
                 forbidden_q = notes.get("graphql_query") or notes.get("query") or (
                     "{ __schema { types { name } } }")
@@ -20595,6 +20600,11 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   inv.vuln_class in ("prototype-pollution", "property-injection") and
                   notes.get("endpoint")):
                 from .genericverify import verify_generic_prototype_pollution
+                # BUGFIX: 'params' is read below (scaffold-cache write on success) but this
+                # branch never assigned it -- same NameError-on-success-path bug already fixed
+                # for the missing-authorization branch above. Default it like every other
+                # branch in this chain does.
+                params = notes.get("parameters") or []
                 _inject_custom_docker_lab(str(fr.local_path), notes, step)
                 step(("intentando verificacion DINAMICA GENERICA -- prototype pollution "
                      "(Object.prototype contaminado via __proto__)..." if es else
@@ -20771,6 +20781,11 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                      "cors-reflection") and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image"))):
                 from .genericverify import verify_generic_cors_misconfig
+                # BUGFIX: 'params' is read below (scaffold-cache write on success) but this
+                # branch never assigned it -- same NameError-on-success-path bug already fixed
+                # for the missing-authorization branch above. Default it like every other
+                # branch in this chain does.
+                params = notes.get("parameters") or []
                 cors_ep = notes.get("endpoint") or "/api/"
                 cors_method = notes.get("http_method") or "GET"
                 cors_hdrs = notes.get("custom_headers") or None
