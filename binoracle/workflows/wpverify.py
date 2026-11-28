@@ -2461,6 +2461,15 @@ def configure_burp_mcp(sse_url: str, timeout: float = 20.0):
 
 
 def _http_request(method: str, url: str, **kwargs):
+    # Punto unico de entrada HTTP para TODOS los verificadores (generico + CMS-especificos,
+    # ~20 modulos importan esta misma funcion -- ver grep de "from .wpverify import ... _http_request").
+    # requests.request() SIN timeout explicito bloquea indefinidamente si el host no responde
+    # (TCP connect colgado, servidor que acepta la conexion pero nunca escribe nada) -- un
+    # laboratorio Docker que se queda colgado a medio arrancar puede entonces congelar TODO el
+    # scan sin que ningun watchdog lo detecte. Cada call site actual ya pasa su propio timeout,
+    # pero esto es una red de seguridad para cualquier llamada (presente o futura, en cualquiera
+    # de los ~20 modulos) que lo omita por descuido -- setdefault no pisa un timeout explicito.
+    kwargs.setdefault("timeout", 30)
     if _burp_client is not None:
         from .burpmcp import BurpHttpTransport
         return BurpHttpTransport(_burp_client).request(method, url, **kwargs)
