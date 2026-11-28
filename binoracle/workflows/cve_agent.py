@@ -486,6 +486,9 @@ _RESEARCH_SYS = (
     "de un file-upload — esa ruta no tiene ningun handler de subida de ficheros. "
     "Para CVEs de SSRF: ssrf_param (nombre del parametro que acepta la URL, p.ej. 'url', 'remote', "
     "'source', 'fetch', 'link'; si no lo sabes deja vacio). "
+    "ssrf_header (si el vector SSRF va en una CABECERA HTTP en vez de un parametro, pon el nombre "
+    "de la cabecera aqui, p.ej. 'x-zitadel-forward-host', 'X-Forwarded-Host', 'Host'; si el SSRF "
+    "va en un parametro normal, deja ssrf_header vacio). "
     "Para CVEs de PATH-TRAVERSAL: path_param (nombre del parametro con la ruta, p.ej. 'file', "
     "'path', 'filename', 'dir'; si no lo sabes deja vacio). "
     "Para CVEs de HEADER BYPASS (missing-authorization via cabecera): bypass_header (nombre de la "
@@ -17676,7 +17679,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             dockerfile_body=_gen_df, extra_files=_gen_ef,
                             setup_commands=_gen_sc,
                             auth_required=_gen_auth,
-                            docker_image=_gen_di)
+                            docker_image=_gen_di,
+                            ssrf_header=notes.get("ssrf_header") or "")
                         _apply_wpverify_result(inv, wr, es, llm)
                     elif inv.vuln_class in ("command-injection", "os-command-injection") and not notes.get("confirm_string"):
                         from .genericverify import verify_generic_command_injection
@@ -18119,7 +18123,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             dockerfile_body=_go_gen_df, extra_files=_go_gen_ef,
                             setup_commands=_go_gen_sc,
                             auth_required=_go_gen_auth,
-                            docker_image=_go_gen_di)
+                            docker_image=_go_gen_di,
+                            ssrf_header=notes.get("ssrf_header") or "")
                         _apply_wpverify_result(inv, wr, es, llm)
                     elif (notes.get("confirm_string") and
                           inv.vuln_class not in ("cors", "cors-misconfiguration",
@@ -18983,7 +18988,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     dockerfile_body=_ssrf_dockerfile, extra_files=_ssrf_extra_files,
                     setup_commands=_ssrf_setup_cmds, auth_required=_ssrf_auth_req,
                     docker_image=_ssrf_docker_image,
-                    setup_wait_extra_s=_ssrf_extra_wait)
+                    setup_wait_extra_s=_ssrf_extra_wait,
+                    ssrf_header=notes.get("ssrf_header") or "")
                 if _scf_ssrf and not wr.verified:
                     _lab_cfg_ssrf = {
                         "dockerfile_body": _ssrf_dockerfile,

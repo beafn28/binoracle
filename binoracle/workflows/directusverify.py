@@ -380,9 +380,9 @@ def verify_directus_web_cve(
                 res.ok = True
                 _ssrf_st = res.evidence.get('ssrf_status', '?')
                 if _ssrf_st == 503:
-                    res.detail = (f"SSRF no confirmado: no callback en 20s (HTTP 503) — "
-                                  f"el servicio Directus no estaba listo; "
-                                  f"el SSRF no pudo intentarse, no es evidencia de filtrado")
+                    res.detail = ("SSRF no confirmado: no callback en 20s (HTTP 503) — "
+                                  "el servicio Directus no estaba listo; "
+                                  "el SSRF no pudo intentarse, no es evidencia de filtrado")
                 else:
                     res.detail = (f"SSRF no confirmado: no callback en 20s "
                                   f"(HTTP {_ssrf_st})")

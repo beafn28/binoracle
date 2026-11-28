@@ -4337,6 +4337,7 @@ def verify_generic_ssrf(
     auth_required: bool = False,
     docker_image: str = "",
     setup_wait_extra_s: float = 0.0,
+    ssrf_header: str = "",
 ) -> WpVerifyResult:
     """Analogo generico de verify_wordpress_ssrf: levanta un contenedor 'callback' en la MISMA
     red del laboratorio generico (sea `dockerfile` o `compose` -- ver _GenericLab.resolve_network)
@@ -4365,11 +4366,15 @@ def verify_generic_ssrf(
         if not parameters:
             parameters = {"redirect_uri": "", "iss": "", "post_logout_redirect_uri": ""}
         step("[ssrf] OIDC provider — using redirect_uri/iss as SSRF vector")
-    if not url_param:
+    if not url_param and not ssrf_header:
         res.detail = "no se identifico el parametro que lleva la URL/recurso remoto"
         res.limitations.append("la verificacion de SSRF necesita saber que parametro lleva la "
-                               "URL remota; afina 'parameters' o pasalo a mano (url_param_hint)")
+                               "URL remota; afina 'parameters' o pasalo a mano (url_param_hint) "
+                               "o ssrf_header si el vector SSRF va en una cabecera HTTP")
         return res
+    if not url_param and ssrf_header:
+        # Header-based SSRF: no body/query param needed — use sentinel value
+        url_param = "__ssrf_header__"
 
     boot = _bootstrap_generic_lab(source_dir, step, res, budget_s,
                                    dockerfile_body=dockerfile_body, extra_files=extra_files,
@@ -4451,14 +4456,25 @@ def verify_generic_ssrf(
         for attempt_url in build_urls(_token()):
             token = attempt_url.rsplit("binoracle-ssrf-", 1)[-1]
             payload = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
-            payload[url_param] = attempt_url
-            entry = {"url": attempt_url, "token": token}
+            # Header-based SSRF: when ssrf_header is set (e.g. "x-zitadel-forward-host"),
+            # inject the callback URL as a header value instead of (or in addition to) a param.
+            _req_headers = dict(custom_headers) if custom_headers else {}
+            if ssrf_header:
+                # For header-based SSRF the "URL" is typically host[:port], not a full URL
+                _header_val = attempt_url.replace("http://", "").replace("https://", "").split("/")[0]
+                _req_headers[ssrf_header] = _header_val
+                entry = {"url": attempt_url, "token": token, "ssrf_header": ssrf_header, "header_value": _header_val}
+                # Remove the sentinel key so the payload dict is clean
+                payload.pop("__ssrf_header__", None)
+            else:
+                payload[url_param] = attempt_url
+                entry = {"url": attempt_url, "token": token}
             _resp_status = None
             try:
                 resp = _http_request(m, base_url + endpoint, timeout=15,
                                         data=payload if m != "GET" else None,
                                         params=payload if m == "GET" else None,
-                                        headers=custom_headers or None)
+                                        headers=_req_headers or None)
                 _resp_status = resp.status_code
                 entry["status"] = _resp_status
                 if not first_resp_captured:
