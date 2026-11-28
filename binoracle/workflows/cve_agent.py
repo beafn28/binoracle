@@ -21924,11 +21924,16 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
     if poc:
         inv.developed_script = poc
         inv.poc_kind = "html" if inv.vuln_class == "csrf" else "http"
-    else:
+    elif not inv.verified:
+        # Only a "limitation" when there's no real dynamic proof yet. If a Docker
+        # lab already verified this class (dynamic_verify.verified=True set by
+        # genericverify.py), the absence of a documentation-only PoC template in
+        # webexploit.py's _BUILDERS is cosmetic, not a real blocker — reporting it
+        # as one would misleadingly suggest the verified finding is unconfirmed.
         inv.blockers.append(("sin plantilla de PoC para esta clase todavia" if es else
                              "no PoC template for this class yet"))
 
-    if not notes.get("endpoint"):
+    if not notes.get("endpoint") and not inv.verified:
         inv.blockers.append(("falta el endpoint/ruta exacto (ajusta ENDPOINT en el PoC)" if es else
                              "missing the exact endpoint/route (set ENDPOINT in the PoC)"))
     if not inv.verified:
