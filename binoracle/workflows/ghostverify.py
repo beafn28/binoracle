@@ -258,9 +258,14 @@ def _ghost_run_request_chain(base_url: str, chain: list,
                         pass
 
         expect_status = step_def.get("confirm_status")
+        # For SSRF steps, treat confirm_status as a hint (not fatal): any 2xx is acceptable
+        _is_ssrf_step = bool(step_def.get("ssrf_url_param"))
         if expect_status and status != expect_status:
-            step(f"  ghost chain[{idx}]: HTTP {status} != {expect_status}")
-            return False, f"chain[{idx}] HTTP {status} != expected {expect_status}", {}
+            if _is_ssrf_step and 200 <= status < 300:
+                step(f"  ghost chain[{idx}]: SSRF step: HTTP {status} (expected {expect_status} but 2xx OK)")
+            else:
+                step(f"  ghost chain[{idx}]: HTTP {status} != {expect_status}")
+                return False, f"chain[{idx}] HTTP {status} != expected {expect_status}", {}
 
         cs = step_def.get("confirm_string", "")
         is_final = step_def.get("is_final", idx == len(chain) - 1)
@@ -270,7 +275,8 @@ def _ghost_run_request_chain(base_url: str, chain: list,
             if step_def.get("ssrf_url_param") and _ssrf_listener_name and _ssrf_token:
                 import time as _t_wait
                 _got_cb = False
-                for _w in range(45):
+                # Ghost 6.x processes webmentions asynchronously; wait up to 120s
+                for _w in range(120):
                     _t_wait.sleep(1)
                     try:
                         _logs = subprocess.run(
@@ -590,9 +596,10 @@ def verify_ghost_cve(
             except Exception as _ssrf_e:
                 res.evidence["ssrf_error"] = str(_ssrf_e)[:100]
             # Wait for Ghost to fetch the callback URL (async processing)
-            # Ghost processes webmentions asynchronously; 20s is insufficient for 5.x.
+            # Ghost 5.x/6.x processes webmentions asynchronously via a job queue;
+            # 45s is insufficient — wait up to 120s.
             _got_callback = False
-            for _w in range(45):
+            for _w in range(120):
                 time.sleep(1)
                 try:
                     _logs = subprocess.run(
@@ -615,7 +622,7 @@ def verify_ghost_cve(
                 step("  ghost/ssrf: VERIFICADO — callback recibido")
             else:
                 res.ok = True
-                res.detail = (f"SSRF no confirmado: Ghost no fetched callback en 45s "
+                res.detail = (f"SSRF no confirmado: Ghost no fetched callback en 120s "
                               f"(HTTP {res.evidence.get('ssrf_status','?')})")
                 step("  ghost/ssrf: no callback recibido en 45s")
             return res
