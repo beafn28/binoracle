@@ -17002,11 +17002,11 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # Multi-step request chain: when the LLM provides a 'request_chain' list
             # (or the CVE is stored-XSS / CSRF / privilege-escalation that needs
             # create→view or login→elevate→verify patterns), use run_request_chain().
-            # ANALYST-LOCK: skip request_chain when analyst locked the endpoint — the
-            # LLM-generated chain may reference a completely wrong endpoint, overriding
-            # the analyst's precise endpoint+params which the per-class verifier handles.
+            # ANALYST-LOCK: skip LLM-generated request_chain when analyst locked the endpoint.
+            # Exception: if analyst explicitly provided a request_chain (analyst_request_chain=True),
+            # always run it — the chain was set by the analyst and specifies the exact steps.
             elif (not plugin_dir and
-                  not notes.get("analyst_endpoint_lock") and
+                  (not notes.get("analyst_endpoint_lock") or notes.get("analyst_request_chain")) and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   notes.get("request_chain") and
                   isinstance(notes.get("request_chain"), list) and

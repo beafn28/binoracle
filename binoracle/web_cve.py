@@ -423,7 +423,7 @@ def _start_bin_job(file_id: str, cmd_args: list[str], label: str) -> "_BinJob":
 
 class _Job:
     __slots__ = ("id", "cve_id", "status", "logs", "result", "inv",
-                 "_q", "created", "t0")
+                 "_q", "created", "t0", "_sem_acquired")
 
     def __init__(self, cve_id: str):
         self.id: str = uuid.uuid4().hex[:8]
@@ -435,6 +435,7 @@ class _Job:
         self._q: queue.Queue = queue.Queue()
         self.created: float = time.time()
         self.t0: float = time.time()
+        self._sem_acquired: threading.Event = threading.Event()
 
 
 _jobs: dict[str, _Job] = {}
@@ -461,6 +462,7 @@ def _start_job(cve_id: str, config) -> _Job:
         try:
             on_step("[queue] esperando slot de lab (máx 2 simultáneos)...")
             with _lab_semaphore:
+                job._sem_acquired.set()
                 on_step("[queue] slot adquirido — arrancando lab")
                 inv = investigate_cve(
                     job.cve_id,
@@ -581,6 +583,22 @@ def _start_job(cve_id: str, config) -> _Job:
     t.start()
 
     def _watchdog():
+        # Wait up to 4h for semaphore acquisition (queue time for 34 CVEs @ 2 slots)
+        _QUEUE_WAIT_S = 4 * 3600
+        acquired = job._sem_acquired.wait(timeout=_QUEUE_WAIT_S)
+        if not acquired:
+            if job.status != "done":
+                job.status = "done"
+                job.result = {
+                    "verified": False,
+                    "cve_id": job.cve_id,
+                    "error": "timeout: job waited >4h in queue without acquiring a lab slot",
+                    "logs": job.logs,
+                }
+                _save_history(job)
+                job._q.put(("done", job.result))
+            return
+        # Semaphore was acquired: now give the investigation its full budget
         t.join(timeout=_INVESTIGATION_TIMEOUT_S)
         if t.is_alive() and job.status != "done":
             job.status = "done"

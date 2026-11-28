@@ -2266,6 +2266,21 @@ def _run_investigate_batch_and_report(cve_ids, config, parallel: int, budget_s: 
         _orig_hints = hints_by_cve.get(it.cve_id) or {}
         if _orig_hints and isinstance(_inv_dict.get("llm_notes"), dict):
             _inv_dict["llm_notes"].update(_orig_hints)
+        # Protect verified CVEs: if the existing report already has dynamic_verify.verified=True
+        # and the new run did not re-verify (verified=False), preserve the prior verification
+        # so a flaky re-run does not reset a confirmed finding to unverified.
+        _bp_existing = out_dir / f"{it.cve_id}.json"
+        if _bp_existing.exists():
+            try:
+                _existing = _j.loads(_bp_existing.read_text(encoding="utf-8"))
+                _existing_dv = _existing.get("dynamic_verify") or {}
+                _new_dv = _inv_dict.get("dynamic_verify") or {}
+                if _existing_dv.get("verified") and not _new_dv.get("verified"):
+                    _inv_dict["dynamic_verify"] = _existing_dv
+                    colorlog.warn(f"[{it.cve_id}] preservando verificacion previa "
+                                  f"(nueva corrida no reproduced el finding)")
+            except Exception:
+                pass
         (out_dir / f"{it.cve_id}.json").write_text(
             json.dumps(_inv_dict, indent=2, ensure_ascii=False))
         if html_dir:
