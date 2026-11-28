@@ -368,7 +368,7 @@ def verify_directus_web_cve(
                 res.evidence["ssrf_body"] = (_r_ssrf.text or "")[:200]
             except Exception as _e:
                 res.evidence["ssrf_error"] = str(_e)[:100]
-            _t.join(timeout=20)
+            _t.join(timeout=55)
             if _ssrf_received:
                 res.verified = True
                 res.ok = True
@@ -378,8 +378,14 @@ def verify_directus_web_cve(
                 step("  directus/ssrf: VERIFICADO — callback recibido")
             else:
                 res.ok = True
-                res.detail = (f"SSRF no confirmado: no callback en 20s "
-                              f"(HTTP {res.evidence.get('ssrf_status', '?')})")
+                _ssrf_st = res.evidence.get('ssrf_status', '?')
+                if _ssrf_st == 503:
+                    res.detail = (f"SSRF no confirmado: no callback en 20s (HTTP 503) — "
+                                  f"el servicio Directus no estaba listo; "
+                                  f"el SSRF no pudo intentarse, no es evidencia de filtrado")
+                else:
+                    res.detail = (f"SSRF no confirmado: no callback en 20s "
+                                  f"(HTTP {_ssrf_st})")
                 step("  directus/ssrf: no callback recibido en 20s")
             return res
 

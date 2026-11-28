@@ -12619,10 +12619,31 @@ def verify_generic_werkzeug_debug_rce(
 
     _canary = _sec.token_hex(10)
 
+    # Inject Flask debug env vars when no Dockerfile is provided — the auto-generated
+    # Dockerfile doesn't enable debug mode, which makes /__debugger__ return 404.
+    _wz_dockerfile = dockerfile_body or ""
+    if not _wz_dockerfile:
+        import os as _os
+        _auto = _detect_and_write_auto_dockerfile(source_dir)
+        if _auto and _auto.get("path") and _os.path.isfile(_auto["path"]):
+            with open(_auto["path"]) as _f:
+                _raw_df = _f.read()
+            # Inject debug env vars just before the last CMD / ENTRYPOINT line
+            _lines = _raw_df.splitlines()
+            _env_line = "ENV FLASK_DEBUG=1 WERKZEUG_DEBUG_PIN=off FLASK_ENV=development"
+            _last_cmd_idx = next(
+                (i for i in reversed(range(len(_lines)))
+                 if _lines[i].lstrip().startswith(("CMD ", "ENTRYPOINT "))),
+                -1,
+            )
+            if _last_cmd_idx >= 0 and _env_line not in _lines:
+                _lines.insert(_last_cmd_idx, _env_line)
+                _wz_dockerfile = "\n".join(_lines)
+                step("[werkzeug-debug] ENV FLASK_DEBUG=1 WERKZEUG_DEBUG_PIN=off inyectado en Dockerfile auto")
+
     lab = None
     try:
-        pass  # _DockerLab is defined in this file
-        lab = _DockerLab(source_dir, dockerfile_body or None,
+        lab = _DockerLab(source_dir, _wz_dockerfile or None,
                          extra_files=extra_files or {},
                          setup_commands=setup_commands or [], on_step=step)
         with lab.running() as boot:

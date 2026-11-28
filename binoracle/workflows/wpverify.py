@@ -1712,6 +1712,18 @@ class _Lab:
             "__invoke", "__toString", "__serialize", "__unserialize",
             "__debugInfo", "__set_state",
         })
+        # WP base classes whose interface methods must NEVER be made static — PHP 8 fatal:
+        # "Cannot make non static method WP_Widget::widget() static in class Foo"
+        _WP_INTERFACE_CLASSES = frozenset({
+            "WP_Widget", "Walker", "Walker_Category", "Walker_Comment",
+            "Walker_Nav_Menu", "Walker_Page", "WP_Customize_Control",
+            "WP_Customize_Setting", "WP_Customize_Section", "WP_Customize_Panel",
+            "WP_REST_Controller", "WP_REST_Posts_Controller",
+            "WP_REST_Terms_Controller", "WP_REST_Users_Controller",
+        })
+        _CLASS_EXTENDS_RE = re.compile(
+            r'\bclass\s+\w+\s+extends\s+\\?(\w+)', re.MULTILINE
+        )
 
         # PHP 8.0 hard-removed create_function().  Replace with an anonymous function.
         # Only handles the common single-quoted / double-quoted literal form; dynamic
@@ -1758,11 +1770,32 @@ class _Lab:
             #     private constructors (singletons) where caller-side `new Foo()` would fail.
             #     Magic methods are excluded — making __construct static crashes new Foo().
             def _make_method_static(text: str) -> str:
+                # Build a mapping of character offset → bool (is inside a class that
+                # extends a WP interface class and must NOT have its methods made static).
+                _protected_spans: list = []
+                for _cm in _CLASS_EXTENDS_RE.finditer(text):
+                    if _cm.group(1) in _WP_INTERFACE_CLASSES:
+                        # Find the opening brace of this class and walk to its closing brace
+                        _cb_start = text.find('{', _cm.end())
+                        if _cb_start < 0:
+                            continue
+                        _d, _ci = 1, _cb_start + 1
+                        while _ci < len(text) and _d > 0:
+                            if text[_ci] == '{':
+                                _d += 1
+                            elif text[_ci] == '}':
+                                _d -= 1
+                            _ci += 1
+                        _protected_spans.append((_cb_start, _ci))
                 result = []
                 pos = 0
                 for m in _PUB_FUNC_RE.finditer(text):
                     method_name = m.group(2)
                     if method_name in _PHP_MAGIC_METHODS:
+                        continue
+                    # Skip if inside a WP interface class body (PHP 8 forbids making
+                    # an overriding method static when parent declared it non-static)
+                    if any(s <= m.start() < e for s, e in _protected_spans):
                         continue
                     brace_pos = m.end() - 1   # the '{' is at m.end()-1
                     depth = 1
@@ -3156,7 +3189,11 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
             if not _activate_ok:
                 step(f"ERROR: activacion sigue fallando tras instalar dependencias: "
                      f"{activation_output[:200]}")
-                res.detail = f"activacion del plugin fallo: {activation_output[:300]}"
+                _act_msg2 = activation_output[:300].strip()
+                if not _act_msg2:
+                    _act_msg2 = (f"sin salida (rc={r.returncode}) — posible crash de PHP/WP "
+                                 f"durante el hook de activacion")
+                res.detail = f"activacion del plugin fallo: {_act_msg2}"
                 res.evidence["screenshots"] = shots
                 return None
             else:
@@ -3381,7 +3418,11 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
                 if _activate_ok:
                     step(f"plugin '{slug}' activado tras espera por MySQL DNS")
             if not _activate_ok:
-                res.detail = f"activacion del plugin fallo: {activation_output[:300]}"
+                _act_msg = activation_output[:300].strip()
+                if not _act_msg:
+                    _act_msg = (f"sin salida (rc={r.returncode}) — posible crash de PHP/WP "
+                                f"durante el hook de activacion, o timeout de wp-cli")
+                res.detail = f"activacion del plugin fallo: {_act_msg}"
                 res.limitations.append("si el slug/version descargados no coinciden con el afectado, "
                                        "la activacion puede fallar por requisitos del propio plugin")
                 res.evidence["screenshots"] = shots
@@ -10688,11 +10729,23 @@ def verify_wordpress_ssrf(
                 pass
         else:
             res.ok = True
-            res.detail = (f"se probaron {len(tried)} variantes de URL/codificacion (hostname, IP "
-                          f"literal, decimal, hex, octal, truco de userinfo, gopher://, dict://, "
-                          f"IPv6) y ninguna hizo que el token llegara al listener interno -- el "
-                          f"SSRF no se confirmo (puede que el endpoint/parametro no sean los "
-                          f"reales, o que el servidor filtre de verdad las URLs internas)")
+            # Diagnóstico 503: si casi todos los intentos devolvieron 503, el plugin/endpoint
+            # no estaba listo — el SSRF no pudo intentarse, no es evidencia de filtrado.
+            _ssrf_statuses = [e.get("status") for e in tried if "status" in e]
+            _ssrf_majority_503 = (bool(_ssrf_statuses) and
+                                  sum(1 for s in _ssrf_statuses if s == 503) / len(_ssrf_statuses) >= 0.8)
+            if _ssrf_majority_503:
+                res.detail = (f"el plugin/endpoint devolvio HTTP 503 en la mayoria de intentos "
+                              f"({sum(1 for s in _ssrf_statuses if s == 503)}/{len(_ssrf_statuses)}) "
+                              f"-- el servicio no estaba listo (el SSRF no pudo intentarse, "
+                              f"no es evidencia de que filtre URLs internas; "
+                              f"revisa setup_cmds o el shortcode de activacion del plugin)")
+            else:
+                res.detail = (f"se probaron {len(tried)} variantes de URL/codificacion (hostname, IP "
+                              f"literal, decimal, hex, octal, truco de userinfo, gopher://, dict://, "
+                              f"IPv6) y ninguna hizo que el token llegara al listener interno -- el "
+                              f"SSRF no se confirmo (puede que el endpoint/parametro no sean los "
+                              f"reales, o que el servidor filtre de verdad las URLs internas)")
         res.evidence["screenshots"] = boot.shots
         res.evidence["http_captures"] = boot.http_captures
         return res
