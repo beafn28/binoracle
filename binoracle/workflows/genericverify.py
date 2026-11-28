@@ -951,7 +951,22 @@ def _detect_and_write_auto_dockerfile(source_dir: str,
                 continue
         if signal_file == "package.json" and not _package_json_has_runnable_entry(signal_path):
             continue
-        lines = [f"FROM {base_image}"] + _proxy_dockerfile_lines(source_dir) + run_lines + [f"EXPOSE {port}"]
+        # TypeScript apps (tsconfig.json present) need a build step before npm start.
+        # Insert `npm run build || npx tsc || true` after npm install so compiled output
+        # (usually dist/) is ready when the CMD runs. Skip if `npm run build` is already
+        # in a CMS-specific run_lines (e.g. Strapi/h3 handled above).
+        _effective_run_lines = list(run_lines)
+        if (signal_file == "package.json" and
+                os.path.isfile(os.path.join(source_dir, "tsconfig.json")) and
+                not any("npm run build" in l for l in run_lines)):
+            _idx_install = next(
+                (i for i, l in enumerate(_effective_run_lines) if "npm install" in l), -1)
+            if _idx_install >= 0:
+                _effective_run_lines.insert(
+                    _idx_install + 1,
+                    "RUN npm run build 2>/dev/null || npx tsc --noEmitOnError false 2>/dev/null || true",
+                )
+        lines = [f"FROM {base_image}"] + _proxy_dockerfile_lines(source_dir) + _effective_run_lines + [f"EXPOSE {port}"]
         path = os.path.join(source_dir, _AUTO_DOCKERFILE_NAME)
         with open(path, "w") as f:
             f.write("\n".join(lines) + "\n")
@@ -7062,6 +7077,17 @@ def verify_generic_header_bypass(
             status_normal = r_normal.status_code
             body_normal = getattr(r_normal, "text", "") or ""
             _loc_normal = r_normal.headers.get("Location", "")
+            # 405 Method Not Allowed: rotate method and retry once
+            if status_normal == 405:
+                _alt_m = "POST" if m == "GET" else "GET"
+                step(f"control devolvio 405 con {m} — reintentando con {_alt_m}...")
+                _r_alt = _http_request(_alt_m, url, timeout=15, allow_redirects=False)
+                if _r_alt.status_code != 405:
+                    m = _alt_m
+                    r_normal = _r_alt
+                    status_normal = _r_alt.status_code
+                    body_normal = _r_alt.text or ""
+                    _loc_normal = _r_alt.headers.get("Location", "")
         except Exception as e:
             status_normal = -1
             _loc_normal = ""
@@ -7216,6 +7242,11 @@ def verify_generic_header_bypass(
                 )
             elif status_normal == -1:
                 _diag.append(f"error de red al probar sin bypass -- el servidor no responde en {endpoint}")
+            elif status_normal == 405:
+                _diag.append(
+                    f"el endpoint devolvio 405 (Method Not Allowed) con ambos metodos — "
+                    f"comprueba el metodo HTTP correcto para '{endpoint}' o si el endpoint existe"
+                )
             else:
                 # Middleware SI bloquea (correcto). Analiza por que el bypass no funciono.
                 if status_bypass == status_normal:
