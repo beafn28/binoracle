@@ -1901,6 +1901,9 @@ def _scan_web_routes(source_dir: str) -> list:
             # @app.route("/path") or @bp.route("/path", methods=["POST"])
             m_route = re.match(
                 r'@\w+\.route\(["\']([^"\']+)["\'](?:[^)]*methods\s*=\s*\[([^\]]+)\])?', s)
+            # FastAPI / Litestar: @app.get('/path'), @app.post('/path'), etc.
+            m_fastapi = re.match(
+                r'@\w+\.(get|post|put|patch|delete)\(["\']([^"\']+)["\']', s)
             if m_route:
                 if cur_ep is not None:
                     routes.append((cur_ep, dict(cur_params), cur_meth))
@@ -1910,6 +1913,12 @@ def _scan_web_routes(source_dir: str) -> list:
                          for x in methstr.split(",") if x.strip().strip('"\'')]
                 cur_meth = meths[0] if meths else "GET"
                 cur_params = {}
+            elif m_fastapi:
+                if cur_ep is not None:
+                    routes.append((cur_ep, dict(cur_params), cur_meth))
+                cur_ep = m_fastapi.group(2)
+                cur_meth = m_fastapi.group(1).upper()
+                cur_params = {}
             elif cur_ep is not None:
                 for pm in re.finditer(
                         r'request\.(?:args|values)\.get\(["\']([^"\']+)["\']', s):
@@ -1918,11 +1927,28 @@ def _scan_web_routes(source_dir: str) -> list:
                         r'request\.form\.get\(["\']([^"\']+)["\']', s):
                     cur_params[pm.group(1)] = ""
                     cur_meth = "POST"
+                # FastAPI / Starlette: query param detection from function signature
+                for pm in re.finditer(r'(\w+):\s*(?:str|int|Optional\[str\])', s):
+                    if pm.group(1) not in ("self", "request", "db", "session", "response"):
+                        cur_params[pm.group(1)] = ""
                 # Detect render_template / render_template_string calls: marks render endpoints
                 if re.search(r'render_template\s*\(', s):
                     cur_params["__RENDERS_TEMPLATE__"] = "1"
         if cur_ep is not None:
             routes.append((cur_ep, dict(cur_params), cur_meth))
+
+    # --- Django (Python): scan urls.py for path() / re_path() patterns ---
+    for py_file in _glob.glob(os.path.join(source_dir, "**", "urls.py"), recursive=True):
+        try:
+            content = open(py_file).read()
+        except Exception:
+            continue
+        # path('endpoint/', view_func, name='name') and re_path(r'^endpoint/', ...)
+        for m_dj in re.finditer(
+                r'(?:path|re_path)\s*\(\s*[r]?["\']([^"\']*)["\']', content):
+            ep = m_dj.group(1).lstrip("^").rstrip("$").rstrip("/")
+            if ep and not ep.startswith("(?P"):
+                routes.append(("/" + ep.lstrip("/"), {}, "GET"))
 
     # --- aiohttp (Python): add_static('/prefix', root, follow_symlinks=...) ---
     # Confirmado en vivo con CVE-2024-23334: el LLM propone endpoint '/static/<path:path>'
@@ -2031,6 +2057,26 @@ def _scan_web_routes(source_dir: str) -> list:
                 r'(?:app|hono)\.(get|post|put|patch|delete)\s*\(\s*["\']([^"\']+)["\']',
                 content):
             routes.append((m_hon.group(2), {}, m_hon.group(1).upper()))
+
+    # --- Go (net/http, chi, gorilla/mux, Gin, Echo): scan *.go files ---
+    for go_file in _glob.glob(os.path.join(source_dir, "**", "*.go"), recursive=True):
+        try:
+            content = open(go_file).read()
+        except Exception:
+            continue
+        # Gin: router.GET("/path", ...) / r.POST("/path", ...)
+        # Echo: e.GET("/path", ...) / e.POST("/path", ...)
+        # chi/mux: r.Get("/path", ...) / r.Post("/path", ...)
+        # net/http: http.HandleFunc("/path", ...)
+        for m_go in re.finditer(
+                r'(?:router|r|e|mux|app)\s*\.\s*(?:GET|POST|PUT|PATCH|DELETE|Get|Post|Put|Patch|Delete|Handle|HandleFunc)\s*\(\s*["\']([^"\']+)["\']',
+                content):
+            ep = m_go.group(1)
+            if "{" in ep:  # Parameterized routes: /api/{id} → /api/
+                ep = re.sub(r'\{[^}]+\}', '', ep).rstrip("/") or ep
+            routes.append((ep, {}, "GET"))
+        for m_http in re.finditer(r'http\.HandleFunc\s*\(\s*["\']([^"\']+)["\']', content):
+            routes.append((m_http.group(1), {}, "GET"))
 
     # --- PHP Laravel / Slim / Craft CMS: scan routes/*.php and index.php ---
     _php_route_files = (
@@ -2470,7 +2516,16 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
                     except Exception as _e_npm:
                         step(f"recuperacion npm: {_e_npm}")
         if not _recovered:
-            res.detail = f"fallo al construir/arrancar el objetivo: {_build_err[:2000]}"
+            # Enrich the error message for common Docker pull failures
+            _be_low = (_build_err or "").lower()
+            if "pull access denied" in _be_low or "repository does not exist" in _be_low:
+                _img_in_err = re.search(r'for\s+([\w./-]+:\S+)', _build_err) or re.search(r'for\s+([\w./-]+)', _build_err)
+                _img_name = _img_in_err.group(1) if _img_in_err else docker_image or "la imagen base"
+                res.detail = (f"fallo al construir el objetivo: imagen Docker '{_img_name}' no accesible "
+                              f"(pull access denied) — la imagen puede no existir en Docker Hub con esa tag, "
+                              f"o ser privada; verifica el nombre/tag exacto de la imagen en Docker Hub o ghcr.io")
+            else:
+                res.detail = f"fallo al construir/arrancar el objetivo: {_build_err[:2000]}"
             if lab is not None:
                 lab.teardown()
             return None
@@ -7980,10 +8035,21 @@ def run_request_chain(
             except Exception:
                 return _http_request(method, url, **kwargs)
 
-        # SSRF callback listener — start if any step uses ssrf_url_param
+        # SSRF callback listener — start if any step uses ssrf_url_param or references
+        # {{ssrf_callback_url}} in headers/body (header-based SSRF, e.g. x-zitadel-forward-host)
         _chain_ssrf_listener = None
         _chain_ssrf_token: str = ""
-        if any(s.get("ssrf_url_param") for s in steps):
+        def _step_needs_ssrf(s: dict) -> bool:
+            if s.get("ssrf_url_param"):
+                return True
+            # Header-based SSRF: check if any header value references the callback placeholder
+            hdrs_v = s.get("headers") or {}
+            if any("ssrf_callback" in str(v) for v in hdrs_v.values()):
+                return True
+            if "ssrf_callback" in str(s.get("body") or ""):
+                return True
+            return False
+        if any(_step_needs_ssrf(s) for s in steps):
             import secrets as _chain_sec
             _chain_ssrf_token = _chain_sec.token_hex(10)
             _chain_ssrf_listener = lab.start_listener()
@@ -8184,9 +8250,10 @@ def run_request_chain(
                     break
                 continue
 
-            # SSRF callback check: when this step has ssrf_url_param and listener is running
+            # SSRF callback check: when this step has ssrf_url_param (or uses ssrf_callback
+            # placeholder in headers for header-based SSRF) and listener is running
             _ssrf_step_verified = False
-            if step_def.get("ssrf_url_param") and _chain_ssrf_listener and _chain_ssrf_token:
+            if _step_needs_ssrf(step_def) and _chain_ssrf_listener and _chain_ssrf_token:
                 import time as _time_chain
                 _time_chain.sleep(2)
                 _ssrf_log = lab.listener_log()
@@ -8203,8 +8270,8 @@ def run_request_chain(
 
             # Final step determines verified
             if i == final_step_idx:
-                # SSRF step verified overrides normal confirm logic when ssrf_url_param set
-                if step_def.get("ssrf_url_param") and _chain_ssrf_listener:
+                # SSRF step verified overrides normal confirm logic when ssrf_url_param/header set
+                if _step_needs_ssrf(step_def) and _chain_ssrf_listener:
                     res.verified = _ssrf_step_verified
                     res.ok = True
                     if res.verified:
