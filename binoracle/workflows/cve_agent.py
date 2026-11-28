@@ -17061,6 +17061,15 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                       "X-Host: localhost"])
                 from .genericverify import (verify_generic_header_bypass,
                                              verify_generic_header_bypass_candidates)
+                # BUGFIX: 'params' is read below (scaffold-cache write) but this branch
+                # never assigned it -- unlike every sibling elif branch in this same
+                # if/elif chain, which each set their own local 'params' before use.
+                # Since this chain is mutually exclusive (one branch per call), hitting
+                # THIS branch left 'params' completely unbound -> NameError crashing the
+                # whole investigation right after a successful scaffold+verify (the most
+                # common path for missing-authorization/auth-bypass CVEs needing an
+                # LLM-scaffolded lab). Default it like every other branch does.
+                params = notes.get("parameters") or []
                 _auth_local_path_str = str(fr.local_path) if fr.local_path else ""
                 if fr.local_path:
                     _inject_custom_docker_lab(_auth_local_path_str, notes, step)
