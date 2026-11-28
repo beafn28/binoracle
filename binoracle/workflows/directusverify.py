@@ -333,8 +333,13 @@ def verify_directus_web_cve(
             _listener = _ThreadHTTP(_ssrf_port, _ssrf_token, _ssrf_received)
             _t = _ssrf_thr.Thread(target=_listener.start, daemon=True)
             _t.start()
-            # Docker bridge gateway — reachable from inside the container
-            _gw = "172.17.0.1"
+            # Docker bridge gateway — try host.docker.internal (macOS/Windows Docker Desktop)
+            # then fall back to 172.17.0.1 (Linux Docker bridge)
+            import socket as _sock
+            try:
+                _gw = _sock.gethostbyname("host.docker.internal")
+            except Exception:
+                _gw = "172.17.0.1"
             callback_url = f"http://{_gw}:{_ssrf_port}/?token={_ssrf_token}"
             # Build SSRF params: replace url/ssrf_param with callback
             from .wpverify import _URL_HINTS as _DIR_URL_HINTS
