@@ -66,6 +66,9 @@ jobs:
             echo "apt attempt $attempt failed, retrying in 15s..."
             sleep 15
           done
+          # Last-resort partial install: if transient mirror failures block all 3 retries,
+          # allow apt to skip unfetchable packages rather than failing the whole CI run.
+          dpkg -l radare2 &>/dev/null || sudo apt-get install -y --fix-missing radare2 build-essential gdb wine gcc-mingw-w64-x86-64 || true
       - name: Install binoracle (+ optional oracles, dev tools)
         # pwntools (the 'pwn' extra) was missing here -- real gap, not local noise: confirmed
         # live by reproducing this exact install command and test run outside CI. Several

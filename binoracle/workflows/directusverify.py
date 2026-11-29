@@ -21,8 +21,8 @@ from .wpverify import WpVerifyResult, _docker_daemon_ok, _http_request, _run, _l
 from .genericverify import _build_json_params
 
 _DIRECTUS_PORT = 8055
-_DIRECTUS_ADMIN_EMAIL = "admin@binoracle.dev"
-_DIRECTUS_ADMIN_PASSWORD = "Admin1234!Binoracle"
+_DIRECTUS_ADMIN_EMAIL = "admin@example.com"
+_DIRECTUS_ADMIN_PASSWORD = "BinOracle123!"
 _DIRECTUS_KEY = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 _DIRECTUS_SECRET = "binoracle-directus-secret-32chars!"
 

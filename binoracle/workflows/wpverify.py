@@ -1484,11 +1484,17 @@ class _Lab:
         # PRIMERA ejecucion puede tardar varios minutos -- confirmado en vivo: 40 intentos x 2s
         # (80s) no bastaban y 'MySQL no respondio a tiempo' salia con el contenedor aun
         # inicializando, no realmente colgado.
-        for _ in range(tries):
+        for i in range(tries):
             r = self.sh("exec", self.mysql, "mysqladmin", "ping", "-uwordpress",
                        f"-p{db_pw}", "-h", "127.0.0.1", timeout=10)
             if r.returncode == 0:
                 return True
+            # Every 10 iterations check if the container has exited (crashed vs slow init)
+            if i > 0 and i % 10 == 0:
+                _st = self.sh("inspect", "--format", "{{.State.Status}}", self.mysql, timeout=5)
+                _status = (_st.stdout or "").strip().lower()
+                if _status in ("exited", "dead", "removing"):
+                    return False  # container crashed; no point waiting further
             time.sleep(delay)
         return False
 
@@ -3233,10 +3239,12 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
                 and "critical error on this website" in activation_output.lower()
             )
             _php_fatal_on_activate = (
-                r.returncode == 255
+                r.returncode in (1, 255)  # PHP crash can be rc=1 (WP-CLI caught) or rc=255 (PHP died)
                 and any(pat in activation_output.lower() for pat in (
                     "fatal error", "cannot make non static", "undefined function",
                     "class not found", "cannot redeclare", "parse error",
+                    "must be compatible with", "must be of type",
+                    "type constraint violation",
                 ))
             )
             if (r.returncode == 255 and not activation_output.strip()) or _wp_critical_error or _php_fatal_on_activate:
@@ -3920,7 +3928,10 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
         # Retry with --skip-plugins when the active plugin crashes WP-CLI during
         # user creation (PHP 8 fatal from plugin code loaded at bootstrap).
         _user_has_fatal = any(s in _user_err.lower() for s in
-                               ("fatal error", "typeerror", "session_start", "php fatal"))
+                               ("fatal error", "typeerror", "session_start", "php fatal",
+                                "critical error", "there has been a critical error",
+                                "uncaught", "parse error", "must be of type",
+                                "must be compatible with"))
         if _user_has_fatal:
             step("plugin causa fatal en wp user create — reintentando con --skip-plugins...")
             r2 = lab.wp_cli("user", "create", sub_user, "subscriber@binoracle-lab.invalid",
