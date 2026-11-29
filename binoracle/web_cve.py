@@ -3590,6 +3590,10 @@ main {
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
             CLI Reference
           </button>
+          <button class="docs-toc-item" data-doc="roadmap">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            Roadmap
+          </button>
           <button class="docs-toc-item" data-doc="links">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
             Links
@@ -3780,6 +3784,19 @@ binoracle run CVE-2024-1071</code>
           </div>
 
           <!-- LINKS -->
+          <div class="docs-article" id="docs-roadmap">
+            <div class="docs-h1">Roadmap</div>
+            <div class="docs-p">Planned capabilities for future binoracle versions.</div>
+            <div class="docs-h2">Exploit Chains</div>
+            <div class="docs-p">Kernel exploit chains — ret2usr, UAF in drivers; multi-CVE chains linking web RCE to local privilege escalation.</div>
+            <div class="docs-h2">Binary &amp; Firmware</div>
+            <div class="docs-p">Firmware analysis (UEFI, embedded Linux); LibFuzzer corpus seeded from CVE PoCs; JEB decompiler integration for Android native binaries.</div>
+            <div class="docs-h2">Tooling Integration</div>
+            <div class="docs-p">Burp Suite MCP bridge for live proxy-assisted verification; CVSS v4 scoring.</div>
+            <div class="docs-h2">Model Improvements</div>
+            <div class="docs-p">Fine-tuned model for exploit hypothesis generation, trained on verified PoC corpus.</div>
+          </div>
+
           <div class="docs-article" id="docs-links">
             <div class="docs-h1">Links</div>
             <div class="docs-p">External resources for binoracle.</div>
