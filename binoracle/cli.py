@@ -2201,6 +2201,7 @@ def _run_investigate_batch_and_report(cve_ids, config, parallel: int, budget_s: 
         "companion_plugins", "sqli_param", "url_param", "ssrf_param", "path_param",
         "url_suffix", "custom_headers", "setup_cmds", "budget_s",
         "bypass_header", "bypass_value", "bypass_url", "poc_cmd",
+        "source_url",  # preserve known source URL to avoid re-discovery from scratch
     }
     hints_by_cve: dict = {}
     # CVEs whose batch report carries _skip_reason are excluded from investigation
