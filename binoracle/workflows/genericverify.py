@@ -567,6 +567,55 @@ _STACK_SIGNALS = _build_stack_signals()
 # tal cual, sin necesitar entender el proyecto.
 _PHP_BARE_DOCKERFILE = ["WORKDIR /app", "COPY . .",
                        'CMD ["php", "-S", "0.0.0.0:8000", "-t", "."]']
+# Directorios pesados/irrelevantes a excluir al buscar manifiestos en subcarpetas -- aplica a
+# TODOS los stacks de _STACK_SIGNALS por igual (sin hardcodear ningun proyecto concreto). Mismo
+# criterio que _LAB_STACK_PRUNE_DIRS en cve_agent.py (ese solo clasifica el stack para el LLM;
+# este es el que realmente escribe el Dockerfile del lab).
+_NESTED_STACK_PRUNE_DIRS = frozenset((
+    ".git", "node_modules", "vendor", "dist", "build", "target", "venv",
+    ".venv", "__pycache__", ".tox", "tmp", "cache",
+))
+
+
+def _find_nested_stack_signal(source_dir: str, max_depth: int = 3):
+    """Busca los manifiestos de _STACK_SIGNALS (package.json/go.mod/Cargo.toml/...) en
+    subcarpetas cuando ninguno esta en la raiz de source_dir -- caso tipico de monorepos, o de
+    un CVE cuyo local_path apunta al checkout completo mientras el componente vulnerable vive en
+    una subcarpeta. Sin este fallback, _detect_and_write_auto_dockerfile caia directo al
+    fallback PHP/Flask (o a None) aunque el stack real SI fuese detectable, generando un lab que
+    nunca arranca el objetivo real. Recorrido acotado (max_depth, podando directorios pesados),
+    respetando la MISMA prioridad de stacks que la deteccion en raiz -- se detiene en el primer
+    match, sin fijar ningun proyecto concreto.
+
+    Devuelve (signal_tuple, rel_dir) del primer match, o None si no hay ninguno.
+    """
+    import glob as _sgl2
+    for dirpath, dirnames, filenames in os.walk(source_dir):
+        if dirpath == source_dir:
+            # La raiz ya se comprueba por separado antes de llamar a esta funcion.
+            dirnames[:] = [d for d in dirnames if d not in _NESTED_STACK_PRUNE_DIRS
+                           and not d.startswith(".")]
+            continue
+        rel = os.path.relpath(dirpath, source_dir)
+        depth = rel.count(os.sep) + 1
+        if depth > max_depth:
+            dirnames[:] = []
+            continue
+        dirnames[:] = [d for d in dirnames if d not in _NESTED_STACK_PRUNE_DIRS
+                       and not d.startswith(".")]
+        _fset = set(filenames)
+        for sig in _STACK_SIGNALS:
+            signal_file = sig[0]
+            if "*" in signal_file:
+                if _sgl2.glob(os.path.join(dirpath, signal_file)):
+                    return sig, rel
+            elif signal_file in _fset:
+                if (signal_file == "package.json" and
+                        not _package_json_has_runnable_entry(
+                            os.path.join(dirpath, signal_file))):
+                    continue
+                return sig, rel
+    return None
 
 
 def _detect_bare_flask_entry(source_dir: str) -> Optional[str]:
@@ -1245,6 +1294,43 @@ def _detect_and_write_auto_dockerfile(source_dir: str,
             f.write("\n".join(lines) + "\n")
         return {"kind": "dockerfile", "path": path, "context": source_dir,
                "auto_generado": True, "stack_detectado": signal_file}
+    _nested = _find_nested_stack_signal(source_dir)
+    if _nested:
+        (signal_file, base_image, port, run_lines), _rel_dir = _nested
+        _nested_dir_abs = os.path.join(source_dir, _rel_dir)
+        _effective_run_lines = list(run_lines)
+        if (signal_file == "package.json" and
+                os.path.isfile(os.path.join(_nested_dir_abs, "tsconfig.json")) and
+                not any("npm run build" in l for l in run_lines)):
+            _idx_install = next(
+                (i for i, l in enumerate(_effective_run_lines) if "npm install" in l), -1)
+            if _idx_install >= 0:
+                _effective_run_lines.insert(
+                    _idx_install + 1,
+                    "RUN npm run build 2>/dev/null || npx tsc --noEmitOnError false 2>/dev/null || true",
+                )
+        # El manifiesto vive en una subcarpeta -- el build context sigue siendo la raiz
+        # (source_dir, via COPY . .) para no perder ficheros hermanos que el subproyecto de un
+        # monorepo pueda necesitar, pero install/build/run deben ejecutarse DENTRO de esa
+        # subcarpeta: se inserta un WORKDIR justo despues del "COPY . ." de cada plantilla
+        # (presente en TODAS las entradas de _STACK_SIGNALS), nunca antes -- si fuera antes el
+        # COPY copiaria solo dentro de esa subcarpeta en vez de la raiz completa.
+        _rel_posix = _rel_dir.replace(os.sep, "/")
+        _inserted_workdir = False
+        _final_run_lines: list = []
+        for _l in _effective_run_lines:
+            _final_run_lines.append(_l)
+            if _l == "COPY . ." and not _inserted_workdir:
+                _final_run_lines.append(f"WORKDIR /app/{_rel_posix}")
+                _inserted_workdir = True
+        lines = ([f"FROM {base_image}"] + _proxy_dockerfile_lines(source_dir) +
+                 _final_run_lines + [f"EXPOSE {port}"])
+        path = os.path.join(source_dir, _AUTO_DOCKERFILE_NAME)
+        with open(path, "w") as f:
+            f.write("\n".join(lines) + "\n")
+        return {"kind": "dockerfile", "path": path, "context": source_dir,
+               "auto_generado": True,
+               "stack_detectado": f"{signal_file} (subcarpeta: {_rel_dir})"}
     flask_module = _detect_bare_flask_entry(source_dir)
     if flask_module:
         _py_img = _best_python_image()
