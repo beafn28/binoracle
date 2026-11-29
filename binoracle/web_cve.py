@@ -2374,13 +2374,6 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
   transition: color .15s, border-color .15s;
 }
 .dash-link-btn:hover { color: #60a5fa; border-color: #60a5fa; }
-.dash-sys-pill {
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 4px 10px; border-radius: 5px; border: 1px solid var(--border);
-  color: var(--dim); font-size: 11px;
-}
-.dash-sys-pill.ok { color: #34d399; border-color: rgba(52,211,153,.3); }
-.dash-sys-pill.err { color: #f87171; border-color: rgba(248,113,113,.3); }
 .dash-stat-val { font-size: 24px; font-weight: 700; color: #60a5fa; line-height: 1; }
 .dash-stat-lbl { font-size: 10px; color: var(--dim); margin-top: 4px; }
 .dash-section { padding: 14px 14px 0; }
@@ -2396,7 +2389,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 .dash-top-cve { font-family: monospace; font-weight: 600; flex: 1; color: var(--text); }
 .dash-top-score { color: #f87171; font-weight: 700; flex-shrink: 0; }
 .dash-top-vc { color: var(--dim); font-size: 10px; }
-.dash-sysbar { display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap; }
+.dash-sysbar { display:flex;align-items:center;gap:0;padding:8px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap; }
 .dash-syspill { display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:12px;font-size:10px;font-weight:500;border:1px solid var(--border);color:var(--dim); }
 .dash-syspill.ok { color:#34d399;border-color:rgba(52,211,153,.3); }
 .dash-syspill.err { color:#f87171;border-color:rgba(248,113,113,.3); }
@@ -2444,14 +2437,33 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 .srch-box:focus { outline: none; border-color: #60a5fa; }
 .srch-hint { font-size: 10px; color: var(--dim); margin-top: 5px; }
 .srch-results { flex: 1; overflow-y: auto; }
-/* ── wiki link ── */
-.wiki-link {
-  font-family: var(--mono); font-size: 10px; color: var(--dim);
-  text-decoration: none; padding: 3px 8px; border-radius: 4px;
-  border: 1px solid var(--border); transition: all .15s; letter-spacing: .04em;
-  white-space: nowrap;
-}
-.wiki-link:hover { color: var(--cyan); border-color: var(--cyan); }
+/* ── docs section ── */
+.docs-toc { padding: 12px 16px 8px; display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; border-bottom: 1px solid var(--border); }
+.docs-toc-item { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 5px; color: var(--dim); font-size: 11px; cursor: pointer; transition: color .12s, background .12s; border: none; background: none; width: 100%; text-align: left; font-family: var(--sans); }
+.docs-toc-item:hover { color: var(--text); background: rgba(255,255,255,.04); }
+.docs-toc-item.active { color: #60a5fa; background: rgba(96,165,250,.08); }
+.docs-toc-item svg { flex-shrink: 0; }
+.docs-body { flex: 1; overflow-y: auto; padding: 0 16px 24px; }
+.docs-article { display: none; }
+.docs-article.active { display: block; }
+.docs-h1 { font-size: 14px; font-weight: 700; color: var(--text); margin: 18px 0 6px; letter-spacing: .01em; }
+.docs-h2 { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: #60a5fa; margin: 16px 0 6px; }
+.docs-p { font-size: 11px; color: var(--dim); line-height: 1.6; margin-bottom: 8px; }
+.docs-code { font-family: var(--mono); font-size: 10px; background: var(--bg3); border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px; margin: 6px 0 10px; white-space: pre-wrap; word-break: break-all; color: var(--text); display: block; }
+.docs-kv { display: flex; gap: 8px; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,.04); font-size: 11px; }
+.docs-kv-key { font-family: var(--mono); color: var(--cyan); min-width: 140px; flex-shrink: 0; }
+.docs-kv-val { color: var(--dim); }
+.docs-pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 10px; font-size: 10px; border: 1px solid var(--border); color: var(--dim); margin-right: 4px; margin-bottom: 4px; }
+.docs-pill.ok { color: #34d399; border-color: rgba(52,211,153,.3); }
+.docs-pill.warn { color: #fbbf24; border-color: rgba(251,191,36,.3); }
+.docs-links { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.docs-link { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border); color: var(--dim); font-size: 11px; text-decoration: none; transition: color .12s, border-color .12s; }
+.docs-link:hover { color: #60a5fa; border-color: #60a5fa; }
+.docs-phase { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; border-bottom: 1px solid rgba(255,255,255,.04); }
+.docs-phase-num { font-family: var(--mono); font-size: 10px; font-weight: 700; color: #60a5fa; min-width: 20px; flex-shrink: 0; }
+.docs-phase-body { flex: 1; }
+.docs-phase-name { font-size: 11px; font-weight: 600; color: var(--text); }
+.docs-phase-desc { font-size: 10px; color: var(--dim); margin-top: 2px; }
 
 main {
   flex: 1; overflow: hidden; display: flex; flex-direction: column;
@@ -3363,6 +3375,10 @@ main {
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <span class="sb-label">Search</span>
     </button>
+    <button class="sb-btn" data-sb="docs" id="sb-docs-btn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      <span class="sb-label">Docs</span>
+    </button>
     <div class="sb-bottom">
       <span id="status-badge"></span>
     </div>
@@ -3387,17 +3403,17 @@ main {
           <div class="bt-summary">
             <div class="bt-rate" id="bt-rate">—</div>
             <div class="bt-counts">
-              <div><span class="bt-count-ok" id="bt-n-ok">0</span> verificados</div>
-              <div><span class="bt-count-fail" id="bt-n-fail">0</span> fallidos</div>
-              <div><span class="bt-count-pend" id="bt-n-pend">0</span> pendientes</div>
+              <div><span class="bt-count-ok" id="bt-n-ok">0</span> verified</div>
+              <div><span class="bt-count-fail" id="bt-n-fail">0</span> failed</div>
+              <div><span class="bt-count-pend" id="bt-n-pend">0</span> pending</div>
             </div>
             <span class="bt-refresh-ind" id="bt-refresh-ind"></span>
           </div>
           <div class="bt-filter-bar">
-            <button class="bt-filter active" data-f="all">Todos</button>
-            <button class="bt-filter" data-f="fail">Fallos</button>
+            <button class="bt-filter active" data-f="all">All</button>
+            <button class="bt-filter" data-f="fail">Failed</button>
             <button class="bt-filter" data-f="ok">Verified</button>
-            <button class="bt-filter" data-f="pend">Pendientes</button>
+            <button class="bt-filter" data-f="pend">Pending</button>
           </div>
           <div class="bt-list" id="bt-list"><div style="padding:16px;color:var(--dim);font-size:12px">Loading…</div></div>
         </div>
@@ -3452,7 +3468,7 @@ main {
             <label class="dk-setting-row">
               <span class="dk-setting-label">Auto-refresh</span>
               <select id="dk-interval" class="dk-select">
-                <option value="0">Desactivado</option>
+                <option value="0">Off</option>
                 <option value="5000">5 s</option>
                 <option value="10000" selected>10 s</option>
                 <option value="30000">30 s</option>
@@ -3545,6 +3561,249 @@ main {
           <div class="srch-hint">Live results · min 2 chars</div>
         </div>
         <div class="srch-results" id="srch-results"></div>
+      </div>
+
+      <!-- Docs section -->
+      <div id="sp-docs" class="sp-section">
+        <div class="docs-toc" id="docs-toc">
+          <button class="docs-toc-item active" data-doc="quickstart">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            Quick Start
+          </button>
+          <button class="docs-toc-item" data-doc="investigation">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            CVE Investigation
+          </button>
+          <button class="docs-toc-item" data-doc="engine">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 4.93a10 10 0 0 0 0 14.14"/></svg>
+            Engine Architecture
+          </button>
+          <button class="docs-toc-item" data-doc="targets">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            Supported Targets
+          </button>
+          <button class="docs-toc-item" data-doc="config">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            Configuration
+          </button>
+          <button class="docs-toc-item" data-doc="cli">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            CLI Reference
+          </button>
+          <button class="docs-toc-item" data-doc="links">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            Links
+          </button>
+        </div>
+        <div class="docs-body">
+
+          <!-- QUICK START -->
+          <div class="docs-article active" id="docs-quickstart">
+            <div class="docs-h1">Quick Start</div>
+            <div class="docs-h2">Prerequisites</div>
+            <div class="docs-p">binoracle requires Ollama running locally with a Qwen model. No paid APIs are used.</div>
+            <code class="docs-code"># Install Ollama and pull a model
+ollama pull qwen2.5-coder:7b
+
+# Install binoracle
+pip install -e .</code>
+            <div class="docs-h2">First run</div>
+            <code class="docs-code"># Start the web UI (this page)
+binoracle web
+
+# Or run a single CVE from the CLI
+binoracle run CVE-2024-1071</code>
+            <div class="docs-h2">Web UI workflow</div>
+            <div class="docs-phase">
+              <div class="docs-phase-num">1</div>
+              <div class="docs-phase-body">
+                <div class="docs-phase-name">Enter a CVE ID</div>
+                <div class="docs-phase-desc">Type a CVE identifier such as CVE-2024-1071 in the input field and press Run.</div>
+              </div>
+            </div>
+            <div class="docs-phase">
+              <div class="docs-phase-num">2</div>
+              <div class="docs-phase-body">
+                <div class="docs-phase-name">Watch the investigation</div>
+                <div class="docs-phase-desc">The terminal streams live progress: intelligence gathering, hypothesis generation, verification attempt.</div>
+              </div>
+            </div>
+            <div class="docs-phase">
+              <div class="docs-phase-num">3</div>
+              <div class="docs-phase-body">
+                <div class="docs-phase-name">Review the verdict</div>
+                <div class="docs-phase-desc">VERIFIED means a working PoC was confirmed. NOT_VERIFIED means the investigation concluded without proof.</div>
+              </div>
+            </div>
+            <div class="docs-phase">
+              <div class="docs-phase-num">4</div>
+              <div class="docs-phase-body">
+                <div class="docs-phase-name">Export the report</div>
+                <div class="docs-phase-desc">Use Download HTML or Export PDF to save a full investigation report with screenshots and evidence.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- CVE INVESTIGATION -->
+          <div class="docs-article" id="docs-investigation">
+            <div class="docs-h1">CVE Investigation</div>
+            <div class="docs-h2">Investigation phases</div>
+            <div class="docs-phase">
+              <div class="docs-phase-num">1</div>
+              <div class="docs-phase-body">
+                <div class="docs-phase-name">Intelligence</div>
+                <div class="docs-phase-desc">Fetches NVD data, EPSS score, patch commits, affected version ranges, and PoC references from OSV.dev and GitHub.</div>
+              </div>
+            </div>
+            <div class="docs-phase">
+              <div class="docs-phase-num">2</div>
+              <div class="docs-phase-body">
+                <div class="docs-phase-name">Hypothesis</div>
+                <div class="docs-phase-desc">Qwen LLM analyzes the intel and generates an exploit hypothesis: vuln class, endpoint, payload strategy.</div>
+              </div>
+            </div>
+            <div class="docs-phase">
+              <div class="docs-phase-num">3</div>
+              <div class="docs-phase-body">
+                <div class="docs-phase-name">Classify</div>
+                <div class="docs-phase-desc">Routes to the appropriate handler based on vuln class (SQLi, SSRF, path traversal, RCE, XSS, SSTI, etc.).</div>
+              </div>
+            </div>
+            <div class="docs-phase">
+              <div class="docs-phase-num">4</div>
+              <div class="docs-phase-body">
+                <div class="docs-phase-name">Web Investigation</div>
+                <div class="docs-phase-desc">Spins up a Docker container with the target CMS, generates and executes HTTP probes, captures screenshots.</div>
+              </div>
+            </div>
+            <div class="docs-phase">
+              <div class="docs-phase-num">5</div>
+              <div class="docs-phase-body">
+                <div class="docs-phase-name">Re-hypothesis (if needed)</div>
+                <div class="docs-phase-desc">If initial probes fail, the LLM re-analyzes evidence and generates an alternative approach.</div>
+              </div>
+            </div>
+            <div class="docs-phase">
+              <div class="docs-phase-num">6</div>
+              <div class="docs-phase-body">
+                <div class="docs-phase-name">Report</div>
+                <div class="docs-phase-desc">Writes structured JSON report with verdict, evidence, PoC, and all investigation artifacts.</div>
+              </div>
+            </div>
+            <div class="docs-h2">Verdicts</div>
+            <div class="docs-kv"><span class="docs-kv-key">VERIFIED</span><span class="docs-kv-val">A working PoC was confirmed against the target. HTTP evidence was captured.</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">NOT_VERIFIED</span><span class="docs-kv-val">The investigation concluded without proof. The vuln may still be real but was not reproduced.</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">PENDING</span><span class="docs-kv-val">Investigation is still running or was interrupted.</span></div>
+            <div class="docs-h2">Budget</div>
+            <div class="docs-p">Each investigation has a time budget (default 300 s). Increasing it allows more re-hypothesis attempts. Set via <code style="font-family:var(--mono);font-size:10px">--budget</code> CLI flag or the Batch Launch form.</div>
+          </div>
+
+          <!-- ENGINE ARCHITECTURE -->
+          <div class="docs-article" id="docs-engine">
+            <div class="docs-h1">Engine Architecture</div>
+            <div class="docs-p">The Universal Autonomous Error Analysis Engine (<code style="font-family:var(--mono);font-size:10px">engine.py</code>) orchestrates the full CVE pipeline using a chain of steps.</div>
+            <div class="docs-h2">Key modules</div>
+            <div class="docs-kv"><span class="docs-kv-key">engine.py</span><span class="docs-kv-val">Main orchestrator. Runs ChainStep phases and manages budget.</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">cvelookup.py</span><span class="docs-kv-val">NVD + OSV.dev + EPSS queries. Embeds patch intel in refs.</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">cve_intel.py</span><span class="docs-kv-val">GitHub PoC search, Nuclei templates, patch diffs.</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">docker_profiles.py</span><span class="docs-kv-val">Auto-generates Docker environments from image name. No hardcoded profiles.</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">web_cve.py</span><span class="docs-kv-val">This web UI. Flask-compatible HTTP server on port 7788.</span></div>
+            <div class="docs-h2">Analyst lock</div>
+            <div class="docs-p">If a CVE has a confirmed endpoint from prior analysis, the engine uses <code style="font-family:var(--mono);font-size:10px">analyst_lock</code> to skip redundant LLM calls and go straight to verification.</div>
+            <div class="docs-h2">Repair loop</div>
+            <div class="docs-p">When a generated PoC script fails, the auto-repair agent re-runs the LLM with the error trace to fix and retry within budget.</div>
+          </div>
+
+          <!-- SUPPORTED TARGETS -->
+          <div class="docs-article" id="docs-targets">
+            <div class="docs-h1">Supported Targets</div>
+            <div class="docs-p">binoracle can investigate CVEs across a broad range of platforms. Docker containers are provisioned automatically from the CVE's affected package metadata.</div>
+            <div class="docs-h2">CMS / Frameworks</div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px">
+              <span class="docs-pill ok">WordPress</span>
+              <span class="docs-pill ok">Ghost</span>
+              <span class="docs-pill ok">Drupal</span>
+              <span class="docs-pill ok">Strapi</span>
+              <span class="docs-pill ok">Directus</span>
+              <span class="docs-pill ok">Nuxt</span>
+              <span class="docs-pill ok">h3</span>
+              <span class="docs-pill ok">Audiobookshelf</span>
+              <span class="docs-pill warn">Django</span>
+              <span class="docs-pill warn">Next.js</span>
+              <span class="docs-pill warn">Laravel</span>
+            </div>
+            <div class="docs-h2">Vuln classes handled</div>
+            <div class="docs-kv"><span class="docs-kv-key">sqli</span><span class="docs-kv-val">SQL injection via crafted parameters</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">path-traversal</span><span class="docs-kv-val">Directory traversal to read arbitrary files</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">ssrf</span><span class="docs-kv-val">Server-side request forgery via URL parameters</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">missing-authorization</span><span class="docs-kv-val">Unauthenticated access to privileged endpoints</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">rce</span><span class="docs-kv-val">Remote code execution via injection or deserialization</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">ssti</span><span class="docs-kv-val">Server-side template injection</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">xss</span><span class="docs-kv-val">Cross-site scripting (reflected/stored)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">other</span><span class="docs-kv-val">Generic handler for unlisted classes</span></div>
+          </div>
+
+          <!-- CONFIGURATION -->
+          <div class="docs-article" id="docs-config">
+            <div class="docs-h1">Configuration</div>
+            <div class="docs-h2">Environment variables</div>
+            <div class="docs-kv"><span class="docs-kv-key">OLLAMA_HOST</span><span class="docs-kv-val">Ollama server URL (default: http://localhost:11434)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">OLLAMA_MODEL</span><span class="docs-kv-val">Model to use (default: first available Qwen model)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">BINORACLE_PORT</span><span class="docs-kv-val">Web UI port (default: 7788)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">BINORACLE_BUDGET</span><span class="docs-kv-val">Default investigation budget in seconds (default: 300)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">BINORACLE_PARALLEL</span><span class="docs-kv-val">Default batch parallelism (default: 3)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">DOCKER_HOST</span><span class="docs-kv-val">Docker daemon socket (default: unix:///var/run/docker.sock)</span></div>
+            <div class="docs-h2">History</div>
+            <div class="docs-p">Investigation results are persisted to <code style="font-family:var(--mono);font-size:10px">~/.binoracle/history/</code> as JSON files. Batch reports are stored in <code style="font-family:var(--mono);font-size:10px">binoracle_batch_reports/</code> in the project root.</div>
+            <div class="docs-h2">Model selection</div>
+            <div class="docs-p">binoracle is 100% local — only Qwen models via Ollama are used. Recommended: <code style="font-family:var(--mono);font-size:10px">qwen2.5-coder:7b</code> or larger. No paid API keys are required or accepted.</div>
+          </div>
+
+          <!-- CLI REFERENCE -->
+          <div class="docs-article" id="docs-cli">
+            <div class="docs-h1">CLI Reference</div>
+            <div class="docs-h2">Main commands</div>
+            <div class="docs-kv"><span class="docs-kv-key">binoracle run &lt;CVE&gt;</span><span class="docs-kv-val">Investigate a single CVE</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">binoracle web</span><span class="docs-kv-val">Start this web UI on port 7788</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">binoracle batch &lt;file&gt;</span><span class="docs-kv-val">Run a batch from a file (one CVE per line)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">binoracle report &lt;CVE&gt;</span><span class="docs-kv-val">Generate a PDF/HTML report for an existing result</span></div>
+            <div class="docs-h2">run flags</div>
+            <div class="docs-kv"><span class="docs-kv-key">--budget &lt;s&gt;</span><span class="docs-kv-val">Time budget in seconds (default: 300)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--no-cache</span><span class="docs-kv-val">Skip cached results and re-run from scratch</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--model &lt;name&gt;</span><span class="docs-kv-val">Override Ollama model for this run</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--vuln-class &lt;cls&gt;</span><span class="docs-kv-val">Force a specific vulnerability class</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--endpoint &lt;path&gt;</span><span class="docs-kv-val">Lock the investigation to a specific endpoint</span></div>
+            <div class="docs-h2">batch flags</div>
+            <div class="docs-kv"><span class="docs-kv-key">--parallel &lt;n&gt;</span><span class="docs-kv-val">Number of concurrent workers (default: 3, max: 5)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--budget &lt;s&gt;</span><span class="docs-kv-val">Budget per CVE in seconds</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--no-cache</span><span class="docs-kv-val">Re-run all CVEs ignoring cached results</span></div>
+          </div>
+
+          <!-- LINKS -->
+          <div class="docs-article" id="docs-links">
+            <div class="docs-h1">Links</div>
+            <div class="docs-p">External resources for binoracle.</div>
+            <div class="docs-links">
+              <a class="docs-link" href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg>
+                GitHub — source code, issues, PRs
+              </a>
+              <a class="docs-link" href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                Wiki — full documentation site
+              </a>
+              <a class="docs-link" href="https://beafn28.github.io/binoracle/architecture" target="_blank" rel="noopener">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                Architecture docs
+              </a>
+              <a class="docs-link" href="https://github.com/beafn28/binoracle/issues/new" target="_blank" rel="noopener">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                Report an issue
+              </a>
+            </div>
+          </div>
+
+        </div>
       </div>
 
     </div>
@@ -3681,8 +3940,8 @@ main {
             </div>
             <!-- Sub-nav -->
             <div class="binlab-subnav">
-              <button class="binlab-subbtn active" data-panel="exploit">EXPLOIT DEV AUTÓNOMO</button>
-              <button class="binlab-subbtn" data-panel="analysis">ANÁLISIS DE BINARIOS</button>
+              <button class="binlab-subbtn active" data-panel="exploit">EXPLOIT DEVELOPMENT</button>
+              <button class="binlab-subbtn" data-panel="analysis">BINARY ANALYSIS</button>
             </div>
             <!-- Panel 1: Exploit Dev -->
             <div class="binlab-panel active" id="binlab-panel-exploit" style="padding:14px 20px 0">
@@ -4947,7 +5206,7 @@ main {
     _activeSb = name;
     document.querySelectorAll('.sb-btn').forEach(b => b.classList.toggle('active', b.dataset.sb === name));
     document.querySelectorAll('.sp-section').forEach(s => s.classList.remove('active'));
-    const titles = {batch:'Batch',docker:'Docker',history:'History',repairs:'Repairs',reports:'Reports',dash:'Dashboard',search:'Search'};
+    const titles = {batch:'Batch',docker:'Docker',history:'History',repairs:'Repairs',reports:'Reports',dash:'Dashboard',search:'Search',docs:'Documentation'};
     const t = $('sp-title'); if (t) t.textContent = titles[name] || name;
     const sec = $('sp-' + name);
     if (sec) sec.classList.add('active');
@@ -5613,31 +5872,32 @@ main {
       const maxCvss=Math.max(cBkt.total||0,hBkt.total||0,mBkt.total||0,lBkt.total||0,1);
 
       content.innerHTML = `
-        <!-- Top bar: links + system status + actions -->
+        <!-- Top bar: links + system status + refresh -->
         <div class="dash-sysbar">
-          <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener" class="dash-link-btn">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg>
-            GitHub
-          </a>
-          <a href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener" class="dash-link-btn">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-            Wiki
-          </a>
-          <div class="dash-syspill ${sys.ollama_ok?'ok':'err'}" style="margin-left:8px">
-            <svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="currentColor"/></svg>
-            ollama${sys.ollama_ok&&sys.ollama_model?' · '+escHtml(sys.ollama_model.split(':')[0]):''}
+          <div style="display:flex;align-items:center;gap:6px">
+            <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener" class="dash-link-btn" title="GitHub repository">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg>
+              GitHub
+            </a>
+            <a href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener" class="dash-link-btn" title="Documentation wiki">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              Wiki
+            </a>
           </div>
-          <div class="dash-syspill ${sys.docker_ok?'ok':'err'}">
-            <svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="currentColor"/></svg>
-            docker${sys.docker_ok?' · '+sys.docker_running+'/'+sys.docker_total+' up':''}
+          <div style="display:flex;align-items:center;gap:6px;margin-left:12px">
+            <div class="dash-syspill ${sys.ollama_ok?'ok':'err'}">
+              <svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="currentColor"/></svg>
+              ollama${sys.ollama_ok&&sys.ollama_model?' · '+escHtml(sys.ollama_model.split(':')[0]):''}
+            </div>
+            <div class="dash-syspill ${sys.docker_ok?'ok':'err'}">
+              <svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="currentColor"/></svg>
+              docker${sys.docker_ok?' · '+sys.docker_running+'/'+sys.docker_total+' up':''}
+            </div>
           </div>
-          <div style="margin-left:auto;display:flex;gap:6px">
-            <button class="dash-link-btn" id="dash-go-scanner" style="cursor:pointer">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              CVE Scanner
-            </button>
-            <button class="dash-link-btn" id="dash-refresh-pill" style="cursor:pointer">↻</button>
-          </div>
+          <button class="dash-link-btn" id="dash-refresh-pill" style="cursor:pointer;margin-left:auto" title="Refresh dashboard">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            Refresh
+          </button>
         </div>
 
         <!-- KPI tiles -->
@@ -5863,7 +6123,7 @@ main {
         setTimeout(()=>{
           const tab=document.querySelector('[data-bttab="launch"]');
           if(tab) tab.click();
-          const ta=$('bt-cve-input');
+          const ta=$('bt-cves-input');
           if(ta) ta.value=failedCves.join('\n');
         },80);
       });
@@ -5926,6 +6186,17 @@ main {
   });
   // build search vc chips once
   _buildVcChips('srch-vc-chips', _srchVcFilter, () => { clearTimeout(_srchTimer); _srchTimer = setTimeout(_doSearch, 100); });
+
+  // ── Docs section ──────────────────────────────────────────────────────────
+  document.querySelectorAll('#docs-toc .docs-toc-item').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#docs-toc .docs-toc-item').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('#sp-docs .docs-article').forEach(a => a.classList.remove('active'));
+      btn.classList.add('active');
+      const article = document.getElementById('docs-' + btn.dataset.doc);
+      if (article) article.classList.add('active');
+    });
+  });
 
   // ── utils ─────────────────────────────────────────────────────────────────
   function escHtml(s) {
