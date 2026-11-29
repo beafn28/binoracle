@@ -19753,7 +19753,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     fr.local_path, _xss_ep, notes.get("http_method") or "GET",
                     params, xss_param_hint=xss_p or "", on_step=step, budget_s=budget_s,
                     dockerfile_body=_xss_dockerfile, extra_files=_xss_extra_files,
-                    setup_commands=_xss_setup_cmds)
+                    setup_commands=_xss_setup_cmds,
+                    stored_xss_view_path=str(notes.get("stored_xss_view_path") or "").strip())
                 if _scf_xss and not wr.verified:
                     _lab_cfg_xss = {
                         "dockerfile_body": _xss_dockerfile, "extra_files": _xss_extra_files,
@@ -19777,7 +19778,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             fr.local_path, _xss_ep, notes.get("http_method") or "GET",
                             params, xss_param_hint=xss_p or "", on_step=step, budget_s=budget_s,
                             dockerfile_body=_xss_dockerfile, extra_files=_xss_extra_files,
-                            setup_commands=_xss_setup_cmds)
+                            setup_commands=_xss_setup_cmds,
+                            stored_xss_view_path=str(notes.get("stored_xss_view_path") or "").strip())
                         wr = wr_fb
                         if wr_fb.verified:
                             break
@@ -19790,7 +19792,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         fr.local_path, ep, notes.get("http_method") or "GET", params,
                         xss_param_hint=pr or "", on_step=step, budget_s=budget_s,
                         dockerfile_body=_xss_dockerfile, extra_files=_xss_extra_files,
-                        setup_commands=_xss_setup_cmds)
+                        setup_commands=_xss_setup_cmds,
+                        stored_xss_view_path=str(notes.get("stored_xss_view_path") or "").strip())
                 wr = _run_evidence_retry_loop(
                     llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_CUERPO_EVIDENCE_KEYS,
                     _attempt_xss_generic, wr, _xss_ep, xss_p,

@@ -6854,13 +6854,21 @@ def verify_generic_xss(
     budget_s: float = 900.0,
     dockerfile_body: str = "", extra_files: Optional[dict] = None,
     setup_commands: Optional[List[str]] = None,
+    stored_xss_view_path: str = "",
 ) -> WpVerifyResult:
     """Analogo generico de verify_wordpress_xss: carga la respuesta en un Chromium headless REAL
     (ver _xss_render) y prueba la misma bateria de variantes elegidas a mano (rotura de HTML/
     atributo/contexto JS-string/URI) MAS las ~500 variantes generalizables de
     xss_alert_identifiable.txt en PayloadsAllTheThings -- solo se marca verificado si
     document.title cambia EXACTO al marcador, prueba de ejecucion real de JS, no de que el
-    payload simplemente aparezca en el HTML crudo de la respuesta."""
+    payload simplemente aparezca en el HTML crudo de la respuesta.
+
+    `stored_xss_view_path`: analogo generico del modo 2 de verify_wordpress_xss. Cuando se da,
+    el payload (stored-XSS) se inyecta via HTTP contra `endpoint` y la ejecucion se comprueba
+    cargando en Chromium una pagina DISTINTA (`stored_xss_view_path`) -- el patron tipico de un
+    XSS almacenado: el endpoint de inyeccion no refleja el payload en su propia respuesta, solo
+    se ve al visitar otra vista (listado, panel, perfil publico, etc.) donde el valor guardado se
+    renderiza sin escapar."""
     step = on_step or (lambda _m: None)
     res = WpVerifyResult()
     if not _docker_daemon_ok():
@@ -6925,88 +6933,170 @@ def verify_generic_xss(
         # launching the heavyweight Playwright session. If a parameter reflects the probe
         # token verbatim in the HTML body it becomes the confirmed xss_param (overrides hint).
         # This is a fast HTTP-only pre-check — confirmation still requires JS execution below.
-        _reflect_token = f"binoracle-reflect-{token}"
-        _all_param_keys = list((parameters if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")).keys())
-        _reflected_params: list[str] = []
-        for _rp in _all_param_keys:
-            try:
-                _rparams = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(_all_param_keys, "")
-                _rparams[_rp] = _reflect_token
-                _rr = _http_request(m, base_url + endpoint,
-                                    data=_rparams if m != "GET" else None,
-                                    params=_rparams if m == "GET" else None, timeout=10)
-                if _reflect_token in (getattr(_rr, "text", "") or ""):
-                    _reflected_params.append(_rp)
-                    step(f"[reflect-scan] param '{_rp}' refleja input en la respuesta")
-            except Exception:
-                pass
-        if _reflected_params:
-            res.evidence["reflected_params"] = _reflected_params
-            if xss_param not in _reflected_params:
-                xss_param = _reflected_params[0]
-                step(f"[reflect-scan] usando param reflejado '{xss_param}' (el hint no reflejaba input)")
-        elif _all_param_keys:
-            step(f"[reflect-scan] ninguno de {len(_all_param_keys)} params reflejo el token (puede ser JSON o contexto DOM)")
+        # Se omite en modo stored (stored_xss_view_path): el endpoint de inyeccion de un
+        # stored-XSS tipicamente NO refleja el payload en su propia respuesta (solo se ve en la
+        # vista separada), asi que esta heuristica de reflejo-mismo-endpoint no aplica.
+        if not stored_xss_view_path:
+            _reflect_token = f"binoracle-reflect-{token}"
+            _all_param_keys = list((parameters if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")).keys())
+            _reflected_params: list[str] = []
+            for _rp in _all_param_keys:
+                try:
+                    _rparams = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(_all_param_keys, "")
+                    _rparams[_rp] = _reflect_token
+                    _rr = _http_request(m, base_url + endpoint,
+                                        data=_rparams if m != "GET" else None,
+                                        params=_rparams if m == "GET" else None, timeout=10)
+                    if _reflect_token in (getattr(_rr, "text", "") or ""):
+                        _reflected_params.append(_rp)
+                        step(f"[reflect-scan] param '{_rp}' refleja input en la respuesta")
+                except Exception:
+                    pass
+            if _reflected_params:
+                res.evidence["reflected_params"] = _reflected_params
+                if xss_param not in _reflected_params:
+                    xss_param = _reflected_params[0]
+                    step(f"[reflect-scan] usando param reflejado '{xss_param}' (el hint no reflejaba input)")
+            elif _all_param_keys:
+                step(f"[reflect-scan] ninguno de {len(_all_param_keys)} params reflejo el token (puede ser JSON o contexto DOM)")
 
-        # UN SOLO navegador para los ~500+ intentos (ver _XssBrowserSession): arrancar un
-        # Chromium por payload, confirmado en vivo, tarda minutos -- el coste real es el
-        # arranque del propio navegador, no la navegacion entre paginas.
-        step(f"arrancando Chromium headless (se reutiliza para los {len(attempts)} intentos)...")
-        with _XssBrowserSession() as xb:
-            for payload_value in attempts:
-                params = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
-                params[xss_param] = payload_value
-                title, _ = xb.render(base_url, endpoint, m, params, [])
-                tried.append({"payload": payload_value, "title_resultante": title})
-                if title == marker:
-                    found = True
-                    res.evidence["payload_ganador"] = payload_value
-                    step(f"VERIFICADO: el navegador EJECUTO el script inyectado -- document.title "
-                         f"cambio exactamente a '{marker}'.")
-                    from urllib.parse import urlencode
-                    _xss_url = base_url + endpoint + ("&" if "?" in endpoint else "?") + urlencode(params)
-                    _, _xss_png = xb.render(base_url, endpoint, m, params, [], capture=True)
-                    if _xss_png:
-                        res.evidence.setdefault("screenshots", []).append({
-                            "png_b64": _xss_png, "url": _xss_url,
-                            "caption_es": (f"XSS confirmado: el navegador Chromium headless "
-                                           f"ejecuto el script inyectado en '{xss_param}' -- "
-                                           f"document.title cambio a '{marker}' (prueba de "
-                                           f"ejecucion JS real, no solo reflexion de texto)."),
-                            "caption_en": (f"XSS confirmed: headless Chromium executed the "
-                                           f"injected script in '{xss_param}' -- document.title "
-                                           f"changed to '{marker}' (proof of real JS execution, "
-                                           f"not just text reflection)."),
-                        })
-                    _xss_body = (f"XSS EJECUTADO — document.title = '{marker}'\n\n"
-                                 f"Parametro: {xss_param}\n"
-                                 f"Payload: {payload_value}\n"
-                                 f"URL completa:\n{_xss_url}")
-                    _add_exploit_evidence(
-                        res=res, method=m, url=_xss_url,
-                        resp_or_body=_xss_body, highlight=marker,
-                        caption_es=(f"XSS CONFIRMADO: script ejecutado en '{xss_param}' — "
-                                    f"document.title cambio a '{marker}' en Chromium headless."),
-                        caption_en=(f"XSS CONFIRMED: script executed in '{xss_param}' — "
-                                    f"document.title changed to '{marker}' in headless Chromium."),
-                    )
-                    break
+        # ── MODO 2: Stored XSS con vista separada ───────────────────────────────────────────
+        # Analogo generico de verify_wordpress_xss MODO 2: se inyectan TODOS los payloads via
+        # HTTP (marcador unico por payload, sin Chromium) y luego UN SOLO render de
+        # stored_xss_view_path identifica cual gano por el prefijo del document.title.
+        if stored_xss_view_path:
+            import re as _re_xss_g
+
+            step(f"modo stored-XSS generico (dos pasos): inyectando via '{endpoint}' -> "
+                 f"vista '{stored_xss_view_path}'...")
+            _indexed_g = []
+            for _i, _pv in enumerate(attempts):
+                _unique_js = f"document.title='binoracle-xss-{token}-{_i}'"
+                _indexed_g.append((_pv, _pv.replace(js, _unique_js)))
+
+            for _orig_pv, _idx_pv in _indexed_g:
+                _pi = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
+                _pi[xss_param] = _idx_pv
+                try:
+                    _http_request(m, base_url + endpoint,
+                                  data=_pi if m != "GET" else None,
+                                  params=_pi if m == "GET" else None, timeout=20)
+                except Exception as _e:
+                    tried.append({"payload": _orig_pv, "paso1_error": str(_e)})
+
+            step(f"arrancando Chromium headless (modo stored-XSS, {len(_indexed_g)} payloads, "
+                 f"1 render de '{stored_xss_view_path}')...")
+            with _XssBrowserSession() as xb:
+                _title_g, _ = xb.render(base_url, stored_xss_view_path, "GET", {}, [],
+                                        wait_for_xss_title=f"binoracle-xss-{token}-")
+                _mg = _re_xss_g.match(
+                    rf"binoracle-xss-{_re_xss_g.escape(token)}-(\d+)$", _title_g or "")
+                if _mg:
+                    _winner_idx_g = int(_mg.group(1))
+                    _winner_g = attempts[_winner_idx_g] if _winner_idx_g < len(attempts) else ""
+                    if _winner_g:
+                        found = True
+                        res.evidence["payload_ganador"] = _winner_g
+                        res.evidence["stored_xss_view_path"] = stored_xss_view_path
+                        tried.append({"payload": _winner_g, "title_tras_vista": _title_g,
+                                      "payload_index": _winner_idx_g})
+                        step(f"VERIFICADO (stored XSS generico): la vista '{stored_xss_view_path}' "
+                             f"ejecuto el script inyectado (payload #{_winner_idx_g}) -- "
+                             f"document.title = '{_title_g}'. Payload: {_winner_g[:100]}")
+                        _, _png_g = xb.render(base_url, stored_xss_view_path, "GET", {}, [],
+                                              capture=True)
+                        if _png_g:
+                            res.evidence.setdefault("screenshots", []).append({
+                                "png_b64": _png_g, "url": base_url + stored_xss_view_path,
+                                "caption_es": (
+                                    f"Stored XSS confirmado: la vista '{stored_xss_view_path}' "
+                                    f"renderizo sin escapar el payload inyectado en "
+                                    f"'{xss_param}' via '{endpoint}'."),
+                                "caption_en": (
+                                    f"Stored XSS confirmed: view '{stored_xss_view_path}' "
+                                    f"rendered the payload injected via '{xss_param}' in "
+                                    f"'{endpoint}' unescaped."),
+                            })
+
+        # ── MODO 1: Reflected / same-response ───────────────────────────────────────────────
+        # Solo se intenta si el modo stored (arriba) no aplica o no encontro nada -- igual que
+        # verify_wordpress_xss: con stored_xss_view_path el payload no se refleja en la propia
+        # respuesta de `endpoint`, así que reintentarlo ahí es trabajo perdido.
+        if not found and not stored_xss_view_path:
+            # UN SOLO navegador para los ~500+ intentos (ver _XssBrowserSession): arrancar un
+            # Chromium por payload, confirmado en vivo, tarda minutos -- el coste real es el
+            # arranque del propio navegador, no la navegacion entre paginas.
+            step(f"arrancando Chromium headless (se reutiliza para los {len(attempts)} intentos)...")
+            with _XssBrowserSession() as xb:
+                for payload_value in attempts:
+                    params = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
+                    params[xss_param] = payload_value
+                    title, _ = xb.render(base_url, endpoint, m, params, [])
+                    tried.append({"payload": payload_value, "title_resultante": title})
+                    if title == marker:
+                        found = True
+                        res.evidence["payload_ganador"] = payload_value
+                        step(f"VERIFICADO: el navegador EJECUTO el script inyectado -- document.title "
+                             f"cambio exactamente a '{marker}'.")
+                        from urllib.parse import urlencode
+                        _xss_url = base_url + endpoint + ("&" if "?" in endpoint else "?") + urlencode(params)
+                        _, _xss_png = xb.render(base_url, endpoint, m, params, [], capture=True)
+                        if _xss_png:
+                            res.evidence.setdefault("screenshots", []).append({
+                                "png_b64": _xss_png, "url": _xss_url,
+                                "caption_es": (f"XSS confirmado: el navegador Chromium headless "
+                                               f"ejecuto el script inyectado en '{xss_param}' -- "
+                                               f"document.title cambio a '{marker}' (prueba de "
+                                               f"ejecucion JS real, no solo reflexion de texto)."),
+                                "caption_en": (f"XSS confirmed: headless Chromium executed the "
+                                               f"injected script in '{xss_param}' -- document.title "
+                                               f"changed to '{marker}' (proof of real JS execution, "
+                                               f"not just text reflection)."),
+                            })
+                        _xss_body = (f"XSS EJECUTADO — document.title = '{marker}'\n\n"
+                                     f"Parametro: {xss_param}\n"
+                                     f"Payload: {payload_value}\n"
+                                     f"URL completa:\n{_xss_url}")
+                        _add_exploit_evidence(
+                            res=res, method=m, url=_xss_url,
+                            resp_or_body=_xss_body, highlight=marker,
+                            caption_es=(f"XSS CONFIRMADO: script ejecutado en '{xss_param}' — "
+                                        f"document.title cambio a '{marker}' en Chromium headless."),
+                            caption_en=(f"XSS CONFIRMED: script executed in '{xss_param}' — "
+                                        f"document.title changed to '{marker}' in headless Chromium."),
+                        )
+                        break
         res.evidence.update({"base_url": base_url, "contenedor": container, "endpoint": endpoint,
                              "xss_param": xss_param, "token": token, "metodo": m,
-                             "intentos_count": len(tried)})
+                             "intentos_count": len(tried),
+                             "modo_xss": "stored-two-step" if stored_xss_view_path else "reflected"})
         if found:
             res.verified = True
             res.ok = True
-            res.detail = (f"XSS confirmado: el navegador real EJECUTO el script inyectado en "
-                          f"{xss_param} -- document.title cambio exactamente a '{marker}', algo "
-                          f"que solo el motor JS del navegador pudo hacer, no una coincidencia de "
-                          f"texto reflejado")
+            if stored_xss_view_path:
+                res.detail = (f"stored XSS confirmado: se inyecto el script via {xss_param} en "
+                              f"{endpoint} y el navegador real lo EJECUTO al cargar la vista "
+                              f"separada {stored_xss_view_path} -- document.title cambio "
+                              f"exactamente al marcador, algo que solo el motor JS del "
+                              f"navegador pudo hacer, no una coincidencia de texto reflejado")
+            else:
+                res.detail = (f"XSS confirmado: el navegador real EJECUTO el script inyectado en "
+                              f"{xss_param} -- document.title cambio exactamente a '{marker}', algo "
+                              f"que solo el motor JS del navegador pudo hacer, no una coincidencia de "
+                              f"texto reflejado")
         else:
             res.ok = True
-            res.detail = (f"se probaron {len(tried)} variantes de XSS para {xss_param} y en "
-                          f"ninguna el navegador ejecuto el script -- el XSS no se confirmo "
-                          f"(puede que el contexto de reflexion sea distinto, que haya "
-                          f"sanitizacion real, o que el efecto solo se vea en otra pagina)")
+            if stored_xss_view_path:
+                res.detail = (f"se probaron {len(tried)} variantes de XSS para {xss_param} via "
+                              f"{endpoint} y ninguna se ejecuto al cargar la vista separada "
+                              f"{stored_xss_view_path} -- el stored XSS no se confirmo (puede "
+                              f"que haya sanitizacion real, que la vista no sea la correcta, o "
+                              f"que requiera autenticacion que este lab no simula)")
+            else:
+                res.detail = (f"se probaron {len(tried)} variantes de XSS para {xss_param} y en "
+                              f"ninguna el navegador ejecuto el script -- el XSS no se confirmo "
+                              f"(puede que el contexto de reflexion sea distinto, que haya "
+                              f"sanitizacion real, o que el efecto solo se vea en otra pagina)")
             try:
                 sample_params = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
                 sample_params[xss_param] = attempts[0] if attempts else ""
