@@ -1694,7 +1694,8 @@ class _GenericLab:
                      "aspnet", "dotnet"}
         # Strapi 5.x compiles TypeScript + migrates SQLite before serving; needs up to 6min
         # Zitadel initialises its DB (SQLite/CockroachDB) + runs schema migrations before serving
-        very_heavy_cms = {"strapi", "zitadel"}
+        # MasaCMS: Lucee JVM + H2 database cold-start takes 2-3 min on ARM emulation
+        very_heavy_cms = {"strapi", "zitadel", "masacms"}
         # Also promote to heavy if the docker_image name suggests a slow-booting stack
         _heavy_image_tokens = ("masacms", "coldfusion", "lucee", "jboss", "wildfly",
                                "tomcat", "spring", "quarkus", "openbd", "jhipster")
@@ -12815,27 +12816,53 @@ def verify_generic_werkzeug_debug_rce(
 
             # Step 0: Trigger an exception first — the debugger page only appears AFTER
             # an exception is raised. Try common exception endpoints from the app config.
-            # This is a no-op if the debugger is already active.
+            # Also look for a werkzeug debug page on the exception endpoint itself.
             _exc_paths = ["/exception", "/trigger-error", "/error", "/debug-error",
                           "/trigger_exc", "/trigger_exception", "/raise"]
+            _debug_page_found_at: Optional[str] = None
             for _exc_path in _exc_paths:
                 try:
-                    _rq.get(boot.base_url + _exc_path, timeout=5)
+                    _r_exc = _rq.get(boot.base_url + _exc_path, timeout=5)
+                    _exc_text = _r_exc.text.lower() if _r_exc else ""
+                    if ("debugger" in _exc_text or "traceback" in _exc_text
+                            or "__debugger__" in _exc_text):
+                        _debug_page_found_at = _exc_path
+                        break
                 except Exception:
                     pass
 
-            # Step 1: Check debugger is exposed
-            try:
-                r_check = _rq.get(boot.base_url + debugger_endpoint, timeout=10)
-            except Exception as e:
-                res.detail = f"werkzeug-debug: debugger endpoint unreachable: {e}"
-                return res
-
-            if r_check.status_code not in (200, 500) or "debugger" not in r_check.text.lower():
-                res.detail = (f"werkzeug-debug: endpoint {debugger_endpoint} returned "
-                              f"{r_check.status_code} — debugger not exposed or disabled")
-                res.ok = True
-                return res
+            # Step 1: Check debugger is exposed — either via /__debugger__ or the exception page
+            r_check = None
+            _effective_debug_ep = debugger_endpoint
+            if _debug_page_found_at:
+                # Debug page already confirmed from exception endpoint
+                step(f"[werkzeug-debug] debug page seen at {_debug_page_found_at}")
+            else:
+                try:
+                    r_check = _rq.get(boot.base_url + debugger_endpoint, timeout=10)
+                except Exception as e:
+                    res.detail = f"werkzeug-debug: debugger endpoint unreachable: {e}"
+                    return res
+                _rc_text = (r_check.text or "").lower() if r_check else ""
+                if r_check.status_code not in (200, 500) or "debugger" not in _rc_text:
+                    # Last try: also attempt the exception endpoint to see the debug page
+                    _exc_path_last = "/exception"
+                    try:
+                        _r_exc2 = _rq.get(boot.base_url + _exc_path_last, timeout=5)
+                        _exc_text2 = (_r_exc2.text or "").lower()
+                        if ("debugger" in _exc_text2 or "traceback" in _exc_text2
+                                or "__debugger__" in _exc_text2):
+                            _debug_page_found_at = _exc_path_last
+                        else:
+                            res.detail = (f"werkzeug-debug: endpoint {debugger_endpoint} returned "
+                                          f"{r_check.status_code} — debugger not exposed or disabled")
+                            res.ok = True
+                            return res
+                    except Exception:
+                        res.detail = (f"werkzeug-debug: endpoint {debugger_endpoint} returned "
+                                      f"{r_check.status_code} — debugger not exposed or disabled")
+                        res.ok = True
+                        return res
 
             step(f"debugger expuesto en {debugger_endpoint} → intentando ejecutar código Python...")
 

@@ -245,14 +245,30 @@ _DOCKER_IMAGE_PROFILES: dict[str, dict] = {
         "cmd": None,
     },
     # --- Rack/Ruby web apps ---
+    # The base ruby image has no app; build a minimal Rack::Static app to serve /public.
+    # This covers path-traversal CVEs in Rack::Static (CVE-2025-27610 etc.).
     "ruby:": {
         "port": 9292,
+        "startup_wait": 20,
+        "health_path": "/",
+        "dockerfile": (
+            "FROM ruby:{VERSION}\n"
+            "WORKDIR /app\n"
+            "RUN gem install rack:3.0.0 --no-document\n"
+            # config.ru: Rack::Static to serve /public, fallback to 200 OK
+            "RUN echo 'require \"rack\"' > /app/config.ru && "
+            "echo 'use Rack::Static, :urls => [\"/public\"], :root => \"/app\"' >> /app/config.ru && "
+            "echo 'run ->(e) { [200, {\"Content-Type\"=>\"text/plain\"}, [\"OK\"]] }' >> /app/config.ru\n"
+            "RUN mkdir -p /app/public\n"
+            # Create a sentinel file readable via path traversal
+            "RUN echo 'rack_secret_key=BINORACLE_SENTINEL' > /app/.env\n"
+            "EXPOSE 9292\n"
+            'CMD ["ruby", "-e", "require \'rack\'; Rack::Server.new(app: Rack::Builder.parse_file(\'/app/config.ru\')[0], Port: 9292, Host: \'0.0.0.0\').start"]\n'
+        ),
         "envs": {
             "RACK_ENV": "production",
         },
         "cmd": None,
-        "startup_wait": 10,
-        "health_path": "/",
     },
     # --- Node.js apps (Express, Hono, etc.) ---
     "node:": {
@@ -285,12 +301,12 @@ _DOCKER_IMAGE_PROFILES: dict[str, dict] = {
         "cmd": None,
     },
     # --- MasaCMS (Lucee CFML CMS) ---
-    # MasaCMS uses Lucee on port 8080; needs ~90s to initialise H2 database on first boot.
+    # MasaCMS uses Lucee (JVM) + H2 database; needs 120-180s to initialise on first boot.
     "masacms/masacms:": {
         "port": 8080,
         "envs": {},
         "cmd": None,
-        "startup_wait": 90,
+        "startup_wait": 150,
         "health_path": "/",
     },
 }

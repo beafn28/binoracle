@@ -8151,7 +8151,7 @@ def verify_wordpress_sqli(
                         r'nonce["\']?\s*[:=]\s*["\']([a-f0-9]{10})["\']',
                         r'restNonce["\']?\s*[:=]\s*["\']([a-f0-9]{10})["\']',
                     ]:
-                        _mn2 = _re_nonce_sqli.search(_home_body2, _re_nonce_sqli.IGNORECASE)
+                        _mn2 = _re_nonce_sqli.search(_npat2, _home_body2, _re_nonce_sqli.IGNORECASE)
                         if _mn2:
                             _scraped_nonce2 = _mn2.group(1)
                             break
@@ -13838,7 +13838,7 @@ def verify_wordpress_missing_auth_probe(
                         r'restNonce["\']?\s*[:=]\s*["\']([a-f0-9]{10})["\']',
                         r'wp_rest["\'].*?["\']([a-f0-9]{10})["\']',
                     ]:
-                        _mn = _re_nonce.search(_home_body, _re_nonce.IGNORECASE)
+                        _mn = _re_nonce.search(_npat, _home_body, _re_nonce.IGNORECASE)
                         if _mn:
                             _nonce_from_html = _mn.group(1)
                             break
