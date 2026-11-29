@@ -22615,6 +22615,13 @@ def investigate_cve(cve_id: str, binary: str = "", config=None, llm=None, fast_l
             return None
         try:
             _prev_notes = _load_analyst_notes(cve_id)
+            if _prev_notes is not None:
+                # budget_s override is always applied (independent of analyst_endpoint_lock):
+                # a per-CVE budget hint should take effect even on first-run CVEs.
+                _notes_budget = _prev_notes.get("budget_s")
+                if _notes_budget and isinstance(_notes_budget, (int, float)) and float(_notes_budget) > budget_s:
+                    budget_s = float(_notes_budget)
+                    step(f"[hint] budget extendido a {budget_s:.0f}s por hint del analista")
             if _prev_notes is not None and _prev_notes.get("analyst_endpoint_lock"):
                 hints = {k: v for k, v in _prev_notes.items()
                          if k in _ANALYST_HINT_KEYS and v not in (None, "", [], {})}

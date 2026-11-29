@@ -1488,7 +1488,7 @@ class _Lab:
 
     def start_mysql(self, root_pw: str, db_pw: str):
         self.sh("run", "-d", "--name", self.mysql, "--network", self.net,
-               "--cpus", "1.5", "--memory", "512m", "--pids-limit", "200",
+               "--cpus", "1.5", "--memory", "320m", "--pids-limit", "200",
                "-e", f"MYSQL_ROOT_PASSWORD={root_pw}", "-e", "MYSQL_DATABASE=wordpress",
                "-e", "MYSQL_USER=wordpress", "-e", f"MYSQL_PASSWORD={db_pw}", _MYSQL_IMAGE,
                timeout=90)
@@ -1530,7 +1530,7 @@ class _Lab:
                         "-e", "WORDPRESS_DB_USER=wordpress", "-e", f"WORDPRESS_DB_PASSWORD={db_pw}"]
         self.sh("run", "-d", "--name", self.wp, "--network", self.net, "--platform", "linux/amd64",
                "-v", f"{self.vol}:/var/www/html", *self._db_env,
-               "--cpus", "2.0", "--memory", "768m", "--pids-limit", "400",
+               "--cpus", "2.0", "--memory", "512m", "--pids-limit", "400",
                "-p", "0.0.0.0::80", _get_active_wp_image(), timeout=90)
         self._created.append(("container", self.wp))
         r = self.sh("port", self.wp, "80", timeout=15)
@@ -1956,12 +1956,16 @@ class _Lab:
                             patched = patched[:_nl4 + 1] + _shim + patched[_nl4 + 1:]
             return patched.encode("utf-8", errors="replace") if patched != text else src_bytes
 
+        # SVN checkout fallback: when the cache has trunk/ (SVN structure), use trunk/ directly
+        # so plugin files land at wp-content/plugins/<slug>/*.php, not in a trunk/ subdirectory.
+        _trunk_path = os.path.join(plugin_path, "trunk")
+        _effective_path = _trunk_path if os.path.isdir(_trunk_path) else plugin_path
         with tarfile.open(fileobj=buf, mode="w") as tf:
-            for root, dirs, files in os.walk(plugin_path):
+            for root, dirs, files in os.walk(_effective_path):
                 dirs.sort()
                 for fname in sorted(files):
                     fpath = os.path.join(root, fname)
-                    arcname = os.path.join(slug, os.path.relpath(fpath, plugin_path))
+                    arcname = os.path.join(slug, os.path.relpath(fpath, _effective_path))
                     if fname.endswith(".php"):
                         try:
                             raw = open(fpath, "rb").read()
@@ -4085,8 +4089,24 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
         step("HTTP login fallido — intentando fallback via WP-CLI cookie generation...")
         sess = _wp_cli_cookie_login(lab, base_url, sub_user, on_step=step)
     if sess is None:
-        res.detail = ("no se pudo iniciar sesion como el usuario de bajo privilegio "
-                      "(ver el motivo concreto en los pasos de arriba)")
+        # Capture container status for OOM diagnosis
+        _mysql_st_r = lab.sh("inspect", "--format", "{{.State.Status}}", lab.mysql, timeout=5)
+        _mysql_st = (_mysql_st_r.stdout or "").strip()
+        _wp_st_r = lab.sh("inspect", "--format", "{{.State.Status}}", lab.wp, timeout=5)
+        _wp_st = (_wp_st_r.stdout or "").strip()
+        if _mysql_st and _mysql_st != "running":
+            res.logs.append(f"MySQL container status={_mysql_st!r} (crashed?):\n"
+                            + lab.logs_tail(lab.mysql))
+            res.detail = (f"MySQL container crashed ({_mysql_st}) antes del login — "
+                          "posible OOM (reduce --parallel o aumenta memoria de Docker)")
+        elif _wp_st and _wp_st != "running":
+            res.logs.append(f"WP container status={_wp_st!r} (crashed?):\n"
+                            + lab.logs_tail(lab.wp))
+            res.detail = (f"WordPress container crashed ({_wp_st}) antes del login — "
+                          "posible OOM")
+        else:
+            res.detail = ("no se pudo iniciar sesion como el usuario de bajo privilegio "
+                          "(ver el motivo concreto en los pasos de arriba)")
         res.evidence["screenshots"] = shots
         return None
     res.logs.append(f"login subscriber: OK ({sub_user})")
