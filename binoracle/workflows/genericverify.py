@@ -12787,6 +12787,17 @@ def verify_generic_werkzeug_debug_rce(
         with lab.running() as boot:
             import requests as _rq
 
+            # Step 0: Trigger an exception first — the debugger page only appears AFTER
+            # an exception is raised. Try common exception endpoints from the app config.
+            # This is a no-op if the debugger is already active.
+            _exc_paths = ["/exception", "/trigger-error", "/error", "/debug-error",
+                          "/trigger_exc", "/trigger_exception", "/raise"]
+            for _exc_path in _exc_paths:
+                try:
+                    _rq.get(boot.base_url + _exc_path, timeout=5)
+                except Exception:
+                    pass
+
             # Step 1: Check debugger is exposed
             try:
                 r_check = _rq.get(boot.base_url + debugger_endpoint, timeout=10)

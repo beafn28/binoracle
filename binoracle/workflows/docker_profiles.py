@@ -284,6 +284,15 @@ _DOCKER_IMAGE_PROFILES: dict[str, dict] = {
         "envs": {},
         "cmd": None,
     },
+    # --- MasaCMS (Lucee CFML CMS) ---
+    # MasaCMS uses Lucee on port 8080; needs ~90s to initialise H2 database on first boot.
+    "masacms/masacms:": {
+        "port": 8080,
+        "envs": {},
+        "cmd": None,
+        "startup_wait": 90,
+        "health_path": "/",
+    },
 }
 
 

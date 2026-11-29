@@ -14987,9 +14987,9 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 _d_low2 = (inv.description or "").lower()
                 if (_vc_desc in ("auth-bypass", "authentication-bypass") and
                         any(kw in _d_low2 for kw in (
-                            "path traversal", "%2f", "url path", "path segment",
-                            "path encoding", "encoded slash", "req.path", "url decoding",
-                            "urldecode", "path normali",
+                            "path traversal", "%2f..%2f", "url path traversal",
+                            "path encoding bypass", "encoded slash bypass",
+                            "url decoding bypass", "path normali",
                         ))):
                     inv.vuln_class = "path-traversal"
                     step(("auto-corrección vuln_class: auth-bypass→path-traversal "
