@@ -548,6 +548,9 @@ def verify_ghost_cve(
             listener_port = 9988
             # Listener responds with HTML that contains a link to Ghost's base URL so
             # Ghost's webmention validator accepts the source page as a valid webmention.
+            # serve_forever keeps the container alive across Ghost's multi-step async processing:
+            # 1) Ghost validates source URL (HEAD/GET), 2) background job queue fetches it again.
+            # handle_request() would die after step 1, missing step 2.
             _listener_cmd = (
                 f"python3 -c \""
                 f"import http.server,socketserver;"
@@ -560,10 +563,15 @@ def verify_ghost_cve(
                 f"    self.end_headers();"
                 f"    self.wfile.write(body);"
                 f"    print('CALLBACK:'+self.path,flush=True);"
+                f"  def do_HEAD(self):"
+                f"    self.send_response(200);"
+                f"    self.send_header('Content-Type','text/html');"
+                f"    self.end_headers();"
+                f"    print('HEAD:'+self.path,flush=True);"
                 f"  def log_message(self,*a):pass;"
-                f"socketserver.TCPServer(('0.0.0.0',{listener_port}),H).handle_request()\""
+                f"socketserver.TCPServer(('0.0.0.0',{listener_port}),H).serve_forever()\""
             )
-            _run(["docker", "run", "-d", "--rm", "--name", listener_name,
+            _run(["docker", "run", "-d", "--name", listener_name,
                   "--network", network,
                   "python:3.11-slim", "sh", "-c", _listener_cmd], timeout=20)
             time.sleep(1)
