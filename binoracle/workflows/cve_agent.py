@@ -15137,10 +15137,23 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
 
             # Auto-detect ssrf_header when SSRF CVE description names the specific header.
             # Covers cases like CVE-2025-67494 (x-zitadel-forward-host) where the LLM
-            # populates ssrf_header="" instead of the actual header name.
-            if (not inv.llm_notes.get("analyst_endpoint_lock") and
-                    not notes.get("ssrf_header") and
+            # populates ssrf_param with a header name instead of ssrf_header.
+            # Also promote ssrf_param → ssrf_header when the param looks like a header name.
+            if (not notes.get("ssrf_header") and
                     (inv.vuln_class or "").lower() == "ssrf"):
+                # If ssrf_param is an HTTP header name (x-*), move it to ssrf_header
+                _sp = (notes.get("ssrf_param") or "").strip()
+                if (_sp and (_sp.lower().startswith("x-") or
+                             _sp.lower() in ("host", "forwarded", "referer", "origin"))):
+                    _ssrf_hdr_norm = "-".join(w.capitalize() for w in _sp.split("-"))
+                    notes["ssrf_header"] = _ssrf_hdr_norm
+                    notes["ssrf_param"] = ""
+                    inv.llm_notes["ssrf_header"] = _ssrf_hdr_norm
+                    inv.llm_notes["ssrf_param"] = ""
+                    step(("auto-detect: ssrf_param '" + _sp + "' parece cabecera — "
+                          "movido a ssrf_header=" + _ssrf_hdr_norm if es else
+                          "auto-detect: ssrf_param '" + _sp + "' looks like a header — "
+                          "moved to ssrf_header=" + _ssrf_hdr_norm))
                 import re as _re_ssrf
                 _desc_ssrf = inv.description or ""
                 # Look for patterns like "x-forwarded-host", "x-zitadel-forward-host", etc.
