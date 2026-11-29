@@ -5374,7 +5374,7 @@ main {
         r.has_json ? `<button class="rp-btn edit" data-cve="${cveE}" data-act="edit">Edit</button>` : '',
         `<button class="rp-btn regen" data-cve="${cveE}" data-act="regen">↻ Regen</button>`,
         r.has_html ? `<button class="rp-btn del-html" data-cve="${cveE}" data-act="del-html">Del HTML</button>` : '',
-        r.has_json ? `<button class="rp-btn del-json" data-cve="${cveE}" data-act="del-json">Del JSON</button>`,
+        r.has_json ? `<button class="rp-btn del-json" data-cve="${cveE}" data-act="del-json">Del JSON</button>` : '',
       ].filter(Boolean).join('');
       return `<div class="rp-card" data-cve="${cveE}">
         <div class="rp-card-top">
