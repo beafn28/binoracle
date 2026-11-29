@@ -19101,7 +19101,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     url_param_hint=url_p or "", on_step=step, budget_s=budget_s,
                     companion_plugins=companion_plugins, shortcode_name=shortcode_name_generic,
                     keep_lab_on_failure=keep_lab_on_failure,
-                    url_bypass_fragment=_ssrf_bypass_fragment)
+                    url_bypass_fragment=_ssrf_bypass_fragment,
+                    ssrf_header=notes.get("ssrf_header") or "")
                 ssrf_wp_extra_nonce_pages: List[str] = []
                 ssrf_wp_extra_setup_trigger_paths: List[str] = []
                 def _on_ssrf_wp_suggestion(sug):
@@ -19114,7 +19115,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         companion_plugins=companion_plugins, shortcode_name=shortcode_name_generic,
                         keep_lab_on_failure=keep_lab_on_failure,
                         extra_nonce_pages=list(ssrf_wp_extra_nonce_pages),
-                        extra_setup_trigger_paths=list(ssrf_wp_extra_setup_trigger_paths))
+                        extra_setup_trigger_paths=list(ssrf_wp_extra_setup_trigger_paths),
+                        ssrf_header=notes.get("ssrf_header") or "")
                 wr = _retry_or_keep_lab_alive(
                     keep_lab_on_failure, step, es, wr, lambda: _run_evidence_retry_loop(
                         llm, step, es, _WP_GENERIC_RETRY_SYS, _WP_GENERIC_RETRY_EVIDENCE_KEYS,
