@@ -2662,10 +2662,13 @@ def _check_prereqs(plugin_source_dir: str, slug: str) -> Optional[WpVerifyResult
                                    "(/var/run/docker.sock:/var/run/docker.sock) y confirma que "
                                    "Docker Desktop/dockerd esta arrancado en tu maquina")
         return res
-    if not os.path.isdir(os.path.join(plugin_source_dir, slug)):
-        res.detail = f"no se encuentra {slug}/ dentro de {plugin_source_dir}"
-        res.limitations.append("el codigo del plugin no tiene la forma esperada (<slug>/...)")
-        return res
+    # When slug is empty/None (docker-image-only WP CVEs with no plugin source), skip
+    # the slug/source-dir check — the lab will use the docker_image directly.
+    if slug:
+        if not os.path.isdir(os.path.join(plugin_source_dir, slug)):
+            res.detail = f"no se encuentra {slug}/ dentro de {plugin_source_dir}"
+            res.limitations.append("el codigo del plugin no tiene la forma esperada (<slug>/...)")
+            return res
     return None
 
 
@@ -2960,22 +2963,36 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
                     f"el plugin objetivo puede no registrar ningun hook y el ataque fallar "
                     f"siempre independientemente del payload")
 
-    step(f"copiando el plugin ({slug}) al volumen e instalandolo...")
-    _install_ok = False
-    try:
-        _install_ok = lab.install_plugin(plugin_source_dir, slug)
-    except Exception as _inst_exc:
-        step(f"ERROR: install_plugin lanzó excepción para '{slug}': {type(_inst_exc).__name__}: {_inst_exc}")
-        res.detail = f"install_plugin excepción: {_inst_exc}"
-        res.evidence["screenshots"] = shots
-        return None
-    if not _install_ok:
-        step(f"ERROR: install_plugin devolvio False para '{slug}' -- copia/timeout fallida")
-        res.detail = "no se pudo copiar el plugin al laboratorio"
-        res.evidence["screenshots"] = shots
-        return None
-    step(f"plugin copiado al volumen; activando '{slug}' via wp-cli...")
-    r = lab.wp_cli("plugin", "activate", slug, timeout=90)
+    # When slug is empty, skip plugin install — this supports WP CVEs with docker_image
+    # only (e.g. bundled plugins, themes, core CVEs) where no plugin source is available.
+    if slug:
+        step(f"copiando el plugin ({slug}) al volumen e instalandolo...")
+        _install_ok = False
+        try:
+            _install_ok = lab.install_plugin(plugin_source_dir, slug)
+        except Exception as _inst_exc:
+            step(f"ERROR: install_plugin lanzó excepción para '{slug}': {type(_inst_exc).__name__}: {_inst_exc}")
+            res.detail = f"install_plugin excepción: {_inst_exc}"
+            res.evidence["screenshots"] = shots
+            return None
+        if not _install_ok:
+            step(f"ERROR: install_plugin devolvio False para '{slug}' -- copia/timeout fallida")
+            res.detail = "no se pudo copiar el plugin al laboratorio"
+            res.evidence["screenshots"] = shots
+            return None
+        step(f"plugin copiado al volumen; activando '{slug}' via wp-cli...")
+    if not slug:
+        # Empty slug — no main plugin to activate (e.g. companion_plugins has the target).
+        # Fabricate a successful activation result so the rest of the activation section
+        # is a no-op: all if r.returncode != 0 checks are False.
+        step("sin slug de plugin — lab WP puro; companion_plugins instaló el objetivo")
+        r = type("_FakeActivation", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        _activate_ok = True
+        activation_output = ""
+        wpcli_registration_error = False
+        _auto_companions: list = []
+    else:
+        r = lab.wp_cli("plugin", "activate", slug, timeout=90)
     # DNS race: on slow hosts the DB container may not be resolvable yet when WordPress
     # tries to connect for the first time. Retry once after a brief wait.
     _activate_combined = (r.stderr or "") + (r.stdout or "")

@@ -5719,11 +5719,30 @@ def _inject_custom_docker_lab(source_dir: str, notes: dict, step=None) -> None:
     df_content = _fix_multiline_echo_in_dockerfile(df_content)
     with open(df_path, "w") as fh:
         fh.write(df_content)
+    import json as _json_ef
     for fname, fcontent in (notes.get("extra_files") or {}).items():
         fpath = os.path.join(source_dir, fname)
-        # Siempre sobreescribir: extra_files del analista son autoritativos sobre
-        # cualquier residuo de una ejecucion anterior en el mismo source_dir.
         os.makedirs(os.path.dirname(fpath), exist_ok=True)
+        # For package.json: when the scaffold already created one, merge rather than
+        # overwrite — keep the scaffold's dependencies/scripts but allow devDependencies
+        # from extra_files so type stubs are added without breaking pinned versions.
+        if os.path.basename(fname) == "package.json" and os.path.exists(fpath):
+            try:
+                existing = _json_ef.loads(open(fpath).read())
+                incoming = _json_ef.loads(fcontent)
+                # Scaffold's dependencies/scripts are authoritative; only devDeps are merged
+                incoming["dependencies"] = existing.get("dependencies", incoming.get("dependencies", {}))
+                incoming["scripts"] = existing.get("scripts", incoming.get("scripts", {}))
+                incoming.setdefault("name", existing.get("name", "binoracle-lab"))
+                incoming.setdefault("version", existing.get("version", "1.0.0"))
+                # Remove problematic typescript pins that don't exist on npm (5.0.0 → 5.x)
+                _dev_deps = incoming.get("devDependencies") or {}
+                if _dev_deps.get("typescript") in ("5.0.0", "^5.0.0", "5.0.1"):
+                    _dev_deps["typescript"] = "^5.0.2"
+                    incoming["devDependencies"] = _dev_deps
+                fcontent = _json_ef.dumps(incoming, indent=2)
+            except Exception:
+                pass  # fall through to plain write
         with open(fpath, "w") as fh2:
             fh2.write(fcontent)
     label = "docker_image" if docker_image else "dockerfile_body"
@@ -16627,7 +16646,13 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     "sensitive-info-exposure", "data-exposure", "unauthorized-read",
                     "account-takeover", "privilege-escalation",
                     "stored-xss",
-                ) and notes.get("endpoint") and plugin_dir:
+                ) and notes.get("endpoint") and (plugin_dir or (
+                    # Also match WP CVEs that use docker_image=wordpress:* without plugin_dir
+                    # (e.g. bundled plugins, themes, or core CVEs with WP endpoints)
+                    (notes.get("docker_image") or "").lower().startswith("wordpress:") and
+                    any(notes["endpoint"].startswith(p) for p in (
+                        "/wp-admin/", "/wp-json/", "/wp-login.php", "/?", "/wp-"))
+                )):
                     from .wpverify import verify_wordpress_missing_auth_probe
                     _probe_params = notes.get("parameters") or []
                     step(("intentando sonda no-auth (information-disclosure): verificando que "
@@ -16647,8 +16672,14 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                          "contributor" if "contributor" in _desc_low_p else
                          "subscriber")
                     )
+                    # For WP CVEs with docker_image but no plugin_dir, use a temp dir
+                    # and empty slug — _check_prereqs now accepts slug=None/""
+                    import tempfile as _tmpf
+                    _probe_src = (str(fr.local_path) if fr.local_path
+                                  else _tmpf.mkdtemp(prefix="binoracle-wpprobe-"))
+                    _probe_slug = plugin_dir or ""
                     wr = verify_wordpress_missing_auth_probe(
-                        fr.local_path, plugin_dir, notes.get("endpoint"),
+                        _probe_src, _probe_slug, notes.get("endpoint"),
                         notes.get("http_method") or "POST", _probe_params,
                         on_step=step, budget_s=budget_s, companion_plugins=companion_plugins,
                         keep_lab_on_failure=keep_lab_on_failure,
@@ -17310,6 +17341,46 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     setup_commands=notes.get("setup_cmds") or None,
                     docker_image=notes.get("docker_image") or "",
                 )
+                _apply_wpverify_result(inv, wr, es, llm)
+            # WP docker_image without plugin_dir: CVE targets a WP plugin installed via
+            # companion_plugins from wordpress.org. Use WP missing-auth probe with empty slug.
+            elif (not plugin_dir and
+                  (notes.get("docker_image") or "").lower().startswith("wordpress:") and
+                  inv.vuln_class in ("missing-authorization", "idor", "information-disclosure",
+                                     "sensitive-info-exposure", "data-exposure",
+                                     "unauthorized-read", "account-takeover",
+                                     "privilege-escalation") and
+                  notes.get("endpoint") and
+                  any((notes.get("endpoint") or "").startswith(p) for p in (
+                      "/wp-admin/", "/wp-json/", "/wp-login.php", "/?", "/wp-"))):
+                from .wpverify import verify_wordpress_missing_auth_probe
+                import tempfile as _tmpf_wp
+                _wp_probe_src = (_tmpf_wp.mkdtemp(prefix="binoracle-wpprobe-"))
+                _wp_probe_params = notes.get("parameters") or []
+                _desc_low_wp = (inv.description or "").lower()
+                _wp_probe_role = (
+                    notes.get("required_role") or
+                    ("administrator" if any(w in _desc_low_wp for w in
+                        ("administrator", "admin user", "admin role", "admin-only")) else
+                     "editor" if "editor" in _desc_low_wp else
+                     "author" if "author" in _desc_low_wp else
+                     "contributor" if "contributor" in _desc_low_wp else
+                     "subscriber")
+                )
+                step(("intentando sonda WP no-auth (docker_image sin plugin_dir)..." if es else
+                      "attempting WP no-auth probe (docker_image without plugin_dir)..."))
+                wr = verify_wordpress_missing_auth_probe(
+                    _wp_probe_src, "",  # empty slug — companion_plugins installs the plugin
+                    notes.get("endpoint"),
+                    notes.get("http_method") or "POST", _wp_probe_params,
+                    on_step=step, budget_s=budget_s, companion_plugins=companion_plugins,
+                    keep_lab_on_failure=keep_lab_on_failure,
+                    confirm_string=notes.get("confirm_string") or None,
+                    json_body=bool(notes.get("json_body")),
+                    setup_wp_options=notes.get("setup_wp_options") or None,
+                    setup_wp_commands=notes.get("setup_wp_commands") or None,
+                    required_role=_wp_probe_role)
+                params = _wp_probe_params
                 _apply_wpverify_result(inv, wr, es, llm)
             # "cualquier entorno": bypass de autorizacion via CABECERA HTTP (p.ej.
             # CVE-2025-29927, Next.js x-middleware-subrequest). El analista pasa la cabecera

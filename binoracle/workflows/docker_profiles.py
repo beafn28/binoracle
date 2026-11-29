@@ -50,7 +50,7 @@ _DOCKER_IMAGE_PROFILES: dict[str, dict] = {
             "IMPORT_IP_DENY_LIST": "",
         },
         "cmd": None,
-        "startup_wait": 60,
+        "startup_wait": 90,
         "health_path": "/server/health",
     },
     "advplyr/audiobookshelf:": {
@@ -358,9 +358,12 @@ def setup_cmds_from_profile(docker_image: str) -> list[str] | None:
     wait = profile.get("startup_wait", 10)
     port = profile.get("port", 80)
     health = profile.get("health_path", "/")
+    # Poll health endpoint in a loop instead of a flat sleep: wakes as soon as the
+    # app is ready, and falls back to sleeping the full startup_wait if curl is absent.
     return [
-        f"sleep {wait}",
-        f"curl -sf http://localhost:{port}{health} || true",
+        (f"i=0; while [ $i -lt {wait} ]; do "
+         f"curl -sf http://localhost:{port}{health} >/dev/null 2>&1 && break; "
+         f"sleep 1; i=$((i+1)); done; sleep 2"),
     ]
 
 
