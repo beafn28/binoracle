@@ -13366,7 +13366,13 @@ def verify_generic_race_condition(
                 _blast_lock = _thr.Lock()
 
                 def _fire():
-                    # Pre-open connection (warm up TCP before the barrier)
+                    # Pre-open connection (warm up TCP before the barrier). This setup
+                    # must NEVER prevent the thread from reaching barrier.wait(): a
+                    # Barrier requires exactly `n` parties, so if even one thread fails
+                    # here and skips the wait, every other thread in the burst times
+                    # out with BrokenBarrierError and the whole burst is silently lost
+                    # (false negative on the race-condition check). Fall back to a
+                    # fresh Session on setup failure but always reach the barrier.
                     try:
                         _sess = _rq.Session()
                         _sess.headers.update({"Connection": "keep-alive"})
@@ -13375,15 +13381,19 @@ def verify_generic_race_condition(
                             _sess.head(_url, timeout=5)
                         except Exception:
                             pass
+                    except Exception:
+                        _sess = _rq.Session()
+                    try:
                         barrier.wait(timeout=10)  # synchronize burst
+                    except _thr.BrokenBarrierError:
+                        return
+                    try:
                         r = _sess.request(_meth, _url,
                                           data=_params if not _use_json else None,
                                           json=_params if _use_json else None,
                                           timeout=15)
                         with _blast_lock:
                             _burst_results.append({"status": r.status_code, "body": (r.text or "")[:400]})
-                    except _thr.BrokenBarrierError:
-                        pass
                     except Exception as exc:
                         with _blast_lock:
                             _burst_results.append({"status": -1, "error": str(exc)})
