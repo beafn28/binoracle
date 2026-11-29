@@ -1107,6 +1107,14 @@ def _diagnose_failure(wr: Any, technique_label: str = "", vuln_class: str = "") 
         causa = "auth_gate"
         detalle = "El endpoint requiere autenticación — la petición llega autenticada."
 
+    # 4a — WordPress admin-ajax "0" response = nonce/auth fail
+    # admin-ajax.php returns the literal string "0" when wp_ajax_nopriv_ is not registered
+    # (requires auth) or when wp_verify_nonce()/check_ajax_referer() fails.
+    elif ctrl_body.strip() == "0" and "admin-ajax" in (ev.get("endpoint") or "").lower():
+        causa = "nonce_invalido"
+        detalle = ("admin-ajax.php devolvió '0' — el nonce es inválido o la acción requiere "
+                   "autenticación. El motor intentará regenerar el nonce para el usuario subscriber.")
+
     # 4 — respuesta vacía / JSON vacío {} — incluye wrappers con lista vacía como
     # {"data":[],"total":0}, {"items":[],"count":0}, {"results":[]}, {"rows":[]}, etc.
     elif (ctrl_body.strip() in ("{}", "[]", "", "null") or not ctrl_body.strip()

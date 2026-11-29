@@ -7910,6 +7910,37 @@ def verify_wordpress_sqli(
                     except Exception:
                         pass
 
+        # Nonce generation for AUTHENTICATED subscriber admin-ajax attacks.
+        # The anonymous nonce block above (_anon_attack=True) already handles nopriv endpoints.
+        # Subscriber-required admin-ajax endpoints also need a nonce, generated for the
+        # subscriber user (wp_set_current_user(sub_id)), not for user_id=0.
+        # The nonce action is (priority order):
+        #   1. explicit nonce_action from CVE notes
+        #   2. AJAX action name from base_params/endpoint (most plugins use the action name)
+        if not _anon_attack and lab is not None and "admin-ajax" in (endpoint or "").lower():
+            _auth_nonce_keys = [nk for nk in base_params
+                                if any(h in nk.lower() for h in ("nonce", "security", "token"))]
+            if _auth_nonce_keys:
+                _auth_nonce_action = nonce_action or _action_name or ""
+                if _auth_nonce_action:
+                    _sub_id_raw = lab.exec_mysql(
+                        f"SELECT ID FROM wp_users WHERE user_login='{boot.sub_user}' LIMIT 1;",
+                        boot.db_pw) or ""
+                    _sub_id = _sub_id_raw.strip().split("\n")[-1].strip()
+                    if _sub_id.isdigit():
+                        _r_auth_n = lab.wp_cli("eval",
+                            f"wp_set_current_user({_sub_id});"
+                            f"echo wp_create_nonce('{_auth_nonce_action}');",
+                            timeout=10)
+                        _auth_n_val = (_r_auth_n.stdout or "").strip().split("\n")[-1].strip()
+                        if _auth_n_val and len(_auth_n_val) >= 10:
+                            for _ank in _auth_nonce_keys:
+                                base_params[_ank] = _auth_n_val
+                            step(f"nonce subscriber generado (user_id={_sub_id}, "
+                                 f"action='{_auth_nonce_action}'): {_auth_n_val[:8]}...")
+                            res.evidence["nonce_subscriber_via_eval"] = {
+                                "action": _auth_nonce_action, "value": _auth_n_val}
+
         # Detectar inyeccion en PATH: si el valor del param aparece en el endpoint mismo
         # (ej. /wp-json/plugin/v1/member/test@example.com, sqli_param='email'),
         # la inyeccion va en el segmento del path, no en query string/body.
