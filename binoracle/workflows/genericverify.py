@@ -2786,21 +2786,25 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
                         for _dep_key in ("dependencies", "devDependencies", "peerDependencies"):
                             if _dep_key in _pkg and _bad_name in _pkg[_dep_key]:
                                 _curr = str(_pkg[_dep_key][_bad_name])
-                                # Solo corregir si está pinado exactamente (sin ^, ~, >=, etc.)
-                                if _curr == _bad_ver or _curr == f"={_bad_ver}":
-                                    _pkg[_dep_key][_bad_name] = f"^{_bad_ver}"
+                                # Corregir tanto versiones exactas ("5.0.0", "=5.0.0") como
+                                # rangos que apuntan a una versión inexistente ("^5.0.0").
+                                # El major version siempre existe; usar "^MAJOR" es suficiente.
+                                _maj = _bad_ver.split(".")[0]
+                                if (_curr == _bad_ver or _curr == f"={_bad_ver}"
+                                        or _curr == f"^{_bad_ver}" or _curr == f"~{_bad_ver}"):
+                                    _pkg[_dep_key][_bad_name] = f"^{_maj}"
                                     _patched = True
                         if _patched:
                             with open(_pkg_path, "w") as _f:
                                 _json_npm.dump(_pkg, _f, indent=2)
-                            step(f"recuperacion npm: {_bad_name}@{_bad_ver} → ^{_bad_ver}, reintentando build...")
+                            step(f"recuperacion npm: {_bad_name}@{_bad_ver} → ^{_maj}, reintentando build...")
                             _lab2 = _GenericLab(_token())
                             _r2 = _lab2.build_and_run(target, timeout_build=_build_timeout)
                             if _r2.returncode == 0:
                                 lab = _lab2
                                 r = _r2
                                 _recovered = True
-                                res.evidence["npm_version_recovered"] = f"{_bad_name}: {_bad_ver} → ^{_bad_ver}"
+                                res.evidence["npm_version_recovered"] = f"{_bad_name}: {_bad_ver} → ^{_maj}"
                             else:
                                 _lab2.teardown()
                                 _build_err = (_r2.stderr or _r2.stdout or _build_err)
@@ -4933,6 +4937,35 @@ def verify_generic_ssrf(
                 res.evidence["token_ganador"] = token
                 res.evidence["listener_log_recorte"] = log[:1000]
                 break
+
+        # Extended async wait: if any attempt returned 202/201 (job queue / webhook / webmention)
+        # but the token hasn't arrived yet, wait up to 90 more seconds polling every 5s.
+        # Ghost webmentions and similar job queues can take 30-90s to process.
+        if not found:
+            _had_202 = any(e.get("status") in (201, 202) for e in tried)
+            if _had_202:
+                step(f"[ssrf-async] endpoint acepto con 202 — esperando hasta 90s mas para "
+                     f"callback asincrono (webmention/webhook/job-queue)...")
+                for _async_tick in range(18):  # 18 × 5s = 90s
+                    time.sleep(5)
+                    log = lab.listener_log()
+                    # Check all tokens tried so far, not just the last one
+                    _found_tok = next((e["token"] for e in tried
+                                       if e.get("token") and e["token"] in log), None)
+                    if _found_tok:
+                        found = True
+                        # Reconstruct the winning URL from the token
+                        _win_url = next((e["url"] for e in tried
+                                         if e.get("token") == _found_tok), "")
+                        res.evidence["callback_url_ganadora"] = _win_url
+                        res.evidence["token_ganador"] = _found_tok
+                        res.evidence["listener_log_recorte"] = log[:1000]
+                        step(f"[ssrf-async] VERIFICADO tras {(_async_tick+1)*5}s de espera extendida: "
+                             f"token '{_found_tok[:8]}...' encontrado en listener")
+                        break
+                if not found:
+                    step(f"[ssrf-async] 90s adicionales sin callback — endpoint acepto la "
+                         f"solicitud con 202 pero el SSRF no se confirmo")
 
         # Secondary OIDC probe: when standard url_param loop failed for identity providers,
         # try each OIDC redirect parameter with the callback URL injected as a JSON body.

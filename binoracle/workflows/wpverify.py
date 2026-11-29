@@ -2959,6 +2959,10 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
 
     if companion_plugins:
         for comp_slug in companion_plugins:
+            # Skip if companion IS the main plugin (redundant double-install would overwrite)
+            if comp_slug == slug:
+                step(f"companion_plugin '{comp_slug}' es el mismo que el slug principal -- se omite (se instala despues via source)")
+                continue
             step(f"instalando y activando '{comp_slug}' (WordPress.org) -- el plugin objetivo "
                  f"lo necesita activo para registrar siquiera su propia funcionalidad...")
             r_comp = lab.wp_cli("plugin", "install", comp_slug, "--activate", timeout=120)
@@ -3000,13 +3004,16 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
     else:
         r = lab.wp_cli("plugin", "activate", slug, timeout=90)
     # DNS race: on slow hosts the DB container may not be resolvable yet when WordPress
-    # tries to connect for the first time. Retry once after a brief wait.
+    # tries to connect for the first time. Retry up to 3 times with backoff.
     _activate_combined = (r.stderr or "") + (r.stdout or "")
     if r.returncode != 0 and "getaddrinfo" in _activate_combined:
         import time as _t
-        _t.sleep(5)
-        r = lab.wp_cli("plugin", "activate", slug, timeout=90)
-        _activate_combined = (r.stderr or "") + (r.stdout or "")
+        for _dns_wait in (5, 10, 20):
+            _t.sleep(_dns_wait)
+            r = lab.wp_cli("plugin", "activate", slug, timeout=90)
+            _activate_combined = (r.stderr or "") + (r.stdout or "")
+            if r.returncode == 0 or "getaddrinfo" not in _activate_combined:
+                break
     # wp-cli "not a WordPress installation" — WP not yet ready at /var/www/html/ (slow container
     # init, e.g. volume not yet populated by Docker entrypoint on emulated amd64).
     # Retry up to 3 times with exponential back-off (8s, 16s, 24s).
@@ -5541,7 +5548,9 @@ def verify_wordpress_path_traversal(
         res.confidence = "not_reproducible"
         return res
     except Exception as e:
+        import traceback as _tb_pt
         res.detail = f"error inesperado: {e}"
+        res.evidence["traceback"] = _tb_pt.format_exc()[-800:]
         res.confidence = "not_reproducible"
         return res
     finally:
