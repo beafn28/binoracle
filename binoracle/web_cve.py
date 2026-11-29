@@ -699,6 +699,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._docker_status_api()
         elif path == "/api/batch/status":
             self._batch_status_api()
+        elif path == "/api/batch/live":
+            self._batch_live_api()
         elif path == "/api/dashboard":
             self._dashboard_api()
         elif path == "/api/cve/detail":
@@ -1259,6 +1261,34 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _batch_live_api(self):
+        import glob as _glob, subprocess as _sp2, time as _t2
+        running = False
+        pids: list = []
+        try:
+            ps = _sp2.run(["pgrep", "-f", "investigate-batch"],
+                          capture_output=True, text=True, timeout=3)
+            if ps.returncode == 0 and ps.stdout.strip():
+                pids = [int(p) for p in ps.stdout.strip().splitlines() if p.strip().isdigit()]
+                running = bool(pids)
+        except Exception:
+            pass
+        reports_dir = os.path.join(os.getcwd(), "binoracle_batch_reports")
+        cutoff = _t2.time() - 600  # 10 min window
+        files = _glob.glob(os.path.join(reports_dir, "*.json"))
+        recent_updated = sum(1 for f in files if os.path.getmtime(f) > cutoff)
+        total_verified = sum(
+            1 for f in files
+            if (lambda d: d.get("verified"))(json.load(open(f))) is True
+        ) if files else 0
+        self._send_json(200, {
+            "running": running,
+            "pids": pids,
+            "recent_10min": recent_updated,
+            "total_verified": total_verified,
+            "total_cves": len(files),
+        })
 
     def _cve_detail_api(self):
         from urllib.parse import urlparse as _up, parse_qs as _pqs
@@ -2467,6 +2497,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 .dash-syspill { display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:12px;font-size:10px;font-weight:500;border:1px solid var(--border);color:var(--dim); }
 .dash-syspill.ok { color:#34d399;border-color:rgba(52,211,153,.3); }
 .dash-syspill.err { color:#f87171;border-color:rgba(248,113,113,.3); }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
 .dash-kpi-row { display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--border); }
 .dash-kpi { padding:14px 10px;text-align:center;border-right:1px solid var(--border); }
 .dash-kpi:last-child { border-right:none; }
@@ -6206,6 +6237,9 @@ binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
           </div>
         </div>
 
+        <!-- Live batch status pill (polled separately) -->
+        <div id="dash-batch-live" style="padding:6px 14px 0;min-height:24px"></div>
+
         <!-- Quick actions -->
         <div class="dash-section" style="display:flex;gap:8px;flex-wrap:wrap;padding-bottom:6px">
           <button class="dash-action-btn primary" id="dash-reinvestigar">↺ Re-investigate failed (${failedCves.length})</button>
@@ -6416,6 +6450,23 @@ binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
     }).catch(err=>{
       if(content) content.innerHTML=`<div style="padding:16px;color:#f87171;font-size:12px">Error loading dashboard: ${escHtml(String(err))}</div>`;
     });
+    // Poll live batch status every 8s while dashboard is open
+    (function _pollBatchLive() {
+      const el = $('dash-batch-live');
+      if (!el || !document.contains(el)) return;
+      fetch('/api/batch/live').then(r=>r.json()).then(d=>{
+        if (!el || !document.contains(el)) return;
+        if (d.running) {
+          el.innerHTML = `<div style="display:flex;align-items:center;gap:6px;font-size:11px;color:#fbbf24">
+            <span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#fbbf24;animation:blink 1s step-start infinite"></span>
+            Batch running &nbsp;·&nbsp; ${d.total_verified}/${d.total_cves} verified &nbsp;·&nbsp; ${d.recent_10min} updated in last 10 min
+          </div>`;
+        } else {
+          el.innerHTML = `<div style="font-size:11px;color:var(--dim)">Batch idle &nbsp;·&nbsp; ${d.total_verified}/${d.total_cves} verified</div>`;
+        }
+        setTimeout(_pollBatchLive, 8000);
+      }).catch(()=>{ setTimeout(_pollBatchLive, 15000); });
+    })();
   }
 
   // ── Search section ────────────────────────────────────────────────────────

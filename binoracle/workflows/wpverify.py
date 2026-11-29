@@ -12068,6 +12068,47 @@ def verify_wordpress_xss(
                         step("XSS REFLEJA en respuesta HTTP (fallback): payload sin escapar en body")
                 except Exception as _xss_fb_e:
                     step(f"fallback reflexion error: {_xss_fb_e}")
+
+                # Stored-XSS probe: if the POST didn't reflect the payload, the XSS may be
+                # stored and visible via a GET to a list/view endpoint. Try the base endpoint
+                # (endpoint without the last path segment) and common WP REST list paths.
+                if not found:
+                    _xss_stored_probe_paths = []
+                    _ep_parts = endpoint.rsplit("/", 1)
+                    if len(_ep_parts) == 2 and _ep_parts[0] and _ep_parts[0] != endpoint:
+                        _xss_stored_probe_paths.append(_ep_parts[0])
+                    _xss_stored_probe_paths += [
+                        "/wp-json/wp/v2/posts",
+                        "/wp-json/wp/v2/comments",
+                        "/wp-json/jet-cct/v2/ccts",
+                        "/wp-json/wp/v2/users",
+                    ]
+                    # Build a plain-text marker from base_params (strip HTML tags)
+                    import re as _xss_re
+                    _xss_param_val = str(base_params.get(xss_param, ""))
+                    _xss_plain = _xss_re.sub(r"<[^>]+>", "", _xss_param_val).strip()
+                    if not _xss_plain or len(_xss_plain) < 4:
+                        _xss_plain = _xss_re.sub(r"<[^>]+>", "", _fallback_payload).strip()[:30]
+                    if _xss_plain and len(_xss_plain) >= 4:
+                        step(f"[XSS stored probe] buscando '{_xss_plain}' en {len(_xss_stored_probe_paths)} GET endpoints...")
+                        for _xss_sp in _xss_stored_probe_paths:
+                            try:
+                                _xss_spr = boot.sub_sess.get(
+                                    boot.base_url + _xss_sp, timeout=15, allow_redirects=True)
+                                _xss_spb = (_xss_spr.text or "")
+                                if _xss_plain in _xss_spb:
+                                    _idx = _xss_spb.find(_xss_plain)
+                                    _ctx = _xss_spb[max(0, _idx - 30):_idx + len(_xss_plain) + 30]
+                                    if "&lt;" not in _ctx and "&gt;" not in _ctx:
+                                        found = True
+                                        res.evidence["payload_ganador"] = _fallback_payload
+                                        res.evidence["reflection_fallback"] = True
+                                        res.evidence["stored_xss_probe_path"] = _xss_sp
+                                        res.evidence["stored_xss_ctx"] = _ctx
+                                        step(f"XSS ALMACENADO (probe): '{_xss_plain}' sin escapar en GET {_xss_sp}")
+                                        break
+                            except Exception:
+                                pass
             else:
                 # UN SOLO navegador para los ~500+ intentos (ver _XssBrowserSession): arrancar un
                 # Chromium por payload, confirmado en vivo, tarda minutos -- el coste real es el
