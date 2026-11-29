@@ -22590,23 +22590,28 @@ def investigate_cve(cve_id: str, binary: str = "", config=None, llm=None, fast_l
             "docker_port", "startup_wait",
         }
         def _load_analyst_notes(cve_id_key: str) -> Optional[dict]:
-            """Load analyst-set notes from cache or batch reports, return None if not found."""
-            # 1. Try investigation cache first
+            """Load analyst-set notes from batch reports or cache, return None if not found.
+
+            Batch report takes priority over cache: the analyst writes fixes to the batch
+            report JSON, and the cache may hold stale LLM-generated values from a prior run
+            that would override the analyst's intentional changes (e.g. dockerfile_body).
+            """
+            import pathlib as _pl
+            _cve_safe = cve_id_key.upper().replace("/", "-")
+            _rp = _pl.Path(os.path.dirname(os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__))))) / "binoracle_batch_reports" / f"{_cve_safe}.json"
+            if _rp.exists():
+                try:
+                    import json as _j
+                    _batch_notes = _j.loads(_rp.read_text(encoding="utf-8")).get("llm_notes") or {}
+                    if _batch_notes:
+                        return _batch_notes
+                except Exception:
+                    pass
+            # Fall back to investigation cache when no batch report exists
             _prev = load_investigation_from_cache(cve_id_key)
             if _prev is not None:
                 return _prev.llm_notes or {}
-            # 2. Fall back to batch reports (exists even when cache was never created)
-            import pathlib as _pl
-            _cve_safe = cve_id_key.upper().replace("/", "-")
-            for _rdir in ("binoracle_batch_reports", "../binoracle_batch_reports"):
-                _rp = _pl.Path(os.path.dirname(os.path.dirname(os.path.dirname(
-                    os.path.abspath(__file__))))) / "binoracle_batch_reports" / f"{_cve_safe}.json"
-                if _rp.exists():
-                    try:
-                        import json as _j
-                        return _j.loads(_rp.read_text(encoding="utf-8")).get("llm_notes") or {}
-                    except Exception:
-                        pass
             return None
         try:
             _prev_notes = _load_analyst_notes(cve_id)
