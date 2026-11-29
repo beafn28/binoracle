@@ -705,6 +705,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._cve_detail_api()
         elif path == "/api/reports/list":
             self._reports_list_api()
+        elif path.startswith("/api/reports/raw"):
+            self._reports_raw_api()
         elif path == "/api/search":
             self._search_api()
         elif path == "/api/export/verified":
@@ -758,6 +760,10 @@ class _Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", 0))
             body = json.loads(self.rfile.read(length) or b"{}")
             self._reports_delete_api(body)
+        elif p.path == "/api/reports/regenerate":
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            self._reports_regenerate_api(body)
         else:
             self._404()
 
@@ -1370,6 +1376,38 @@ class _Handler(BaseHTTPRequestHandler):
                 try: os.remove(f); deleted.append(os.path.basename(f))
                 except Exception: pass
         self._send_json(200, {"ok": True, "deleted": deleted})
+
+    def _reports_raw_api(self):
+        from urllib.parse import urlparse as _up, parse_qs as _pqs
+        qs = _pqs(_up(self.path).query)
+        cve_id = (qs.get("id", [""])[0] or "").strip()
+        if not cve_id or ".." in cve_id or "/" in cve_id:
+            self._send_json(400, {"error": "invalid id"}); return
+        fpath = os.path.join(os.getcwd(), "binoracle_batch_reports", f"{cve_id}.json")
+        if not os.path.exists(fpath):
+            self._send_json(404, {"error": "not found"}); return
+        with open(fpath, encoding="utf-8") as fh:
+            data = fh.read()
+        body = data.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _reports_regenerate_api(self, body: dict):
+        import subprocess as _sp, re as _re
+        cve_id = body.get("cve_id", "").strip()
+        if not cve_id or not _re.match(r'^(CVE-\d{4}-\d+|GHSA-[A-Z0-9-]+)$', cve_id, _re.IGNORECASE):
+            self._send_json(400, {"ok": False, "error": "invalid cve_id"}); return
+        html_path = os.path.join(os.getcwd(), "reports", f"{cve_id}.html")
+        cmd = ["python3", "-m", "binoracle", "investigate", cve_id,
+               "--html", html_path, "--no-cache"]
+        try:
+            proc = _sp.Popen(cmd, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+            self._send_json(200, {"ok": True, "pid": proc.pid, "cve_id": cve_id})
+        except Exception as e:
+            self._send_json(500, {"ok": False, "error": str(e)})
 
     def _search_api(self):
         from urllib.parse import urlparse as _up, parse_qs as _pqs
@@ -2275,9 +2313,15 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 .rp-btn { background: none; border: 1px solid var(--border); border-radius: 3px; color: var(--dim); font-size: 10px; padding: 3px 9px; cursor: pointer; transition: all .12s; }
 .rp-btn:hover { color: var(--text); border-color: var(--text); }
 .rp-btn.del:hover { color: #f87171; border-color: #f87171; }
+.rp-sort-select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; color: var(--dim); font-size: 10px; padding: 4px 6px; cursor: pointer; }
 .rp-confirm { font-size: 10px; color: #f87171; display: flex; align-items: center; gap: 6px; }
 .rp-confirm-btn { background: none; border: 1px solid #f87171; border-radius: 3px; color: #f87171; font-size: 10px; padding: 2px 8px; cursor: pointer; }
 .rp-confirm-btn.cancel { border-color: var(--border); color: var(--dim); }
+.rp-btn.edit:hover { color: #60a5fa; border-color: #60a5fa; }
+.rp-btn.regen:hover { color: #a78bfa; border-color: #a78bfa; }
+.rp-btn.del-html:hover { color: #fb923c; border-color: #fb923c; }
+.rp-btn.del-json:hover { color: #f87171; border-color: #f87171; }
+.rp-regen-pid { font-size: 9px; color: #a78bfa; margin-left: 4px; }
 /* ── dashboard ── */
 .dash-stat-row { display: flex; gap: 10px; padding: 14px 14px 0; }
 .dash-stat { flex: 1; background: rgba(96,165,250,.07); border: 1px solid rgba(96,165,250,.2); border-radius: 8px; padding: 12px; text-align: center; }
@@ -2337,6 +2381,21 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 .dash-vc-tag { font-size:10px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .dash-score { font-weight:700;font-size:12px; }
 .dash-bar-row.clickable:hover { background:rgba(255,255,255,.03);border-radius:3px; }
+.dash-cve-grid { display:flex;flex-wrap:wrap;gap:4px;padding:8px 0; }
+.dash-cve-cell { display:flex;align-items:center;gap:4px;padding:4px 8px;border-radius:5px;border:1px solid var(--border);cursor:pointer;font-size:10px;font-family:monospace;transition:border-color .12s,background .12s; }
+.dash-cve-cell:hover { background:rgba(255,255,255,.05); }
+.dash-cve-cell.v { border-color:rgba(52,211,153,.25); }
+.dash-cve-cell.v:hover { border-color:#34d399; }
+.dash-cve-cell.nv { border-color:rgba(248,113,113,.2); }
+.dash-cve-cell.nv:hover { border-color:#f87171; }
+.dash-cve-cell.pend { opacity:.5; }
+.dcc-icon { font-size:9px;font-weight:700; }
+.dash-cve-cell.v .dcc-icon { color:#34d399; }
+.dash-cve-cell.nv .dcc-icon { color:#f87171; }
+.dcc-id { color:var(--text);font-size:10px;white-space:nowrap; }
+.dcc-score { font-size:9px;font-weight:600; }
+.dash-filter-btn { background:none;border:1px solid var(--border);border-radius:4px;color:var(--dim);font-size:10px;padding:2px 7px;cursor:pointer; }
+.dash-filter-btn.active { color:#60a5fa;border-color:#60a5fa; }
 /* ── search section ── */
 .srch-box-wrap { padding: 14px 14px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .srch-box { width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 13px; padding: 8px 12px; }
@@ -3414,11 +3473,17 @@ main {
       <div id="sp-reports" class="sp-section">
         <div class="rp-toolbar">
           <input class="rp-search" id="rp-search" type="text" placeholder="Search CVE…">
+          <select class="rp-sort-select" id="rp-sort">
+            <option value="date_desc">Newest</option>
+            <option value="date_asc">Oldest</option>
+            <option value="cvss_desc">CVSS ↓</option>
+            <option value="cve_asc">CVE ID</option>
+          </select>
           <div class="rp-filter-btns">
-            <button class="rp-fbtn active" data-verdict="all">Todos</button>
-            <button class="rp-fbtn" data-verdict="VERIFIED">✓</button>
-            <button class="rp-fbtn" data-verdict="NOT_VERIFIED">✗</button>
-            <button class="rp-fbtn" data-verdict="null">?</button>
+            <button class="rp-fbtn active" data-verdict="all">All</button>
+            <button class="rp-fbtn" data-verdict="VERIFIED">✓ Verified</button>
+            <button class="rp-fbtn" data-verdict="NOT_VERIFIED">✗ Failed</button>
+            <button class="rp-fbtn" data-verdict="null">? Pending</button>
           </div>
         </div>
         <div class="vc-chips" id="rp-vc-chips"></div>
@@ -3427,19 +3492,6 @@ main {
 
       <!-- Dashboard section -->
       <div id="sp-dash" class="sp-section" style="overflow-y:auto">
-        <!-- project links bar -->
-        <div style="display:flex;gap:8px;padding:12px 14px 0;flex-wrap:wrap">
-          <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener" class="dash-link-btn">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg>
-            GitHub
-          </a>
-          <a href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener" class="dash-link-btn">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-            Wiki / Docs
-          </a>
-          <span id="dash-sys-ollama" class="dash-sys-pill">ollama …</span>
-          <span id="dash-sys-docker" class="dash-sys-pill">docker …</span>
-        </div>
         <div id="dash-content"><div style="padding:16px;color:var(--dim);font-size:12px">Loading…</div></div>
       </div>
 
@@ -5270,6 +5322,7 @@ main {
   let _rpVerdictFilter = 'all';
   let _rpVcFilter = new Set();
   let _rpSearchQ = '';
+  let _rpSort = 'date_desc';
 
   function _buildVcChips(containerId, activeSet, onToggle) {
     const wrap = $(containerId);
@@ -5289,13 +5342,21 @@ main {
 
   function _rpApplyFilters() {
     if (!_rpData) return;
-    let items = _rpData.reports;
+    let items = [..._rpData.reports];
     if (_rpVerdictFilter !== 'all') {
       if (_rpVerdictFilter === 'null') items = items.filter(r => !r.verdict);
       else items = items.filter(r => r.verdict === _rpVerdictFilter);
     }
     if (_rpVcFilter.size > 0) items = items.filter(r => _rpVcFilter.has(r.vuln_class));
-    if (_rpSearchQ) items = items.filter(r => r.cve_id.toLowerCase().includes(_rpSearchQ));
+    if (_rpSearchQ) items = items.filter(r =>
+      r.cve_id.toLowerCase().includes(_rpSearchQ) ||
+      (r.vuln_class||'').toLowerCase().includes(_rpSearchQ) ||
+      (r.cms||'').toLowerCase().includes(_rpSearchQ)
+    );
+    if (_rpSort === 'date_asc') items.sort((a,b) => (a.date||'').localeCompare(b.date||''));
+    else if (_rpSort === 'cvss_desc') items.sort((a,b) => (b.cvss_score||0) - (a.cvss_score||0));
+    else if (_rpSort === 'cve_asc') items.sort((a,b) => a.cve_id.localeCompare(b.cve_id));
+    // date_desc is default from API (already sorted)
     _renderRpList(items);
   }
 
@@ -5304,48 +5365,82 @@ main {
     if (!items.length) { list.innerHTML = '<div style="padding:16px;color:var(--dim);font-size:12px">No results</div>'; return; }
     list.innerHTML = items.map(r => {
       const vc = r.verdict === 'VERIFIED' ? 'v' : r.verdict === 'NOT_VERIFIED' ? 'nv' : 'pend';
-      const vt = r.verdict === 'VERIFIED' ? '✓ VERIFIED' : r.verdict === 'NOT_VERIFIED' ? '✗ NOT_VERIFIED' : '? pendiente';
-      const meta = [r.vuln_class, r.cms, r.date].filter(Boolean).join(' · ');
-      const assets = [
-        r.has_html ? `<button class="rp-btn" data-cve="${escHtml(r.cve_id)}" data-act="html">HTML</button>` : '',
-        r.has_json ? `<button class="rp-btn" data-cve="${escHtml(r.cve_id)}" data-act="json">JSON</button>` : '',
-        `<button class="rp-btn del" data-cve="${escHtml(r.cve_id)}" data-act="del">Delete</button>`,
-      ].join('');
-      return `<div class="rp-card" data-cve="${escHtml(r.cve_id)}">
+      const vt = r.verdict === 'VERIFIED' ? '✓ VERIFIED' : r.verdict === 'NOT_VERIFIED' ? '✗ FAILED' : '? PENDING';
+      const meta = [r.vuln_class, r.cms, r.cvss_score ? `CVSS ${r.cvss_score.toFixed(1)}` : '', r.date].filter(Boolean).join(' · ');
+      const cveE = escHtml(r.cve_id);
+      const btns = [
+        r.has_html ? `<button class="rp-btn" data-cve="${cveE}" data-act="html">View HTML</button>` : '',
+        r.has_json ? `<button class="rp-btn" data-cve="${cveE}" data-act="json">View JSON</button>` : '',
+        r.has_json ? `<button class="rp-btn edit" data-cve="${cveE}" data-act="edit">Edit</button>` : '',
+        `<button class="rp-btn regen" data-cve="${cveE}" data-act="regen">↻ Regen</button>`,
+        r.has_html ? `<button class="rp-btn del-html" data-cve="${cveE}" data-act="del-html">Del HTML</button>` : '',
+        r.has_json ? `<button class="rp-btn del-json" data-cve="${cveE}" data-act="del-json">Del JSON</button>`,
+      ].filter(Boolean).join('');
+      return `<div class="rp-card" data-cve="${cveE}">
         <div class="rp-card-top">
-          <span class="rp-cve">${escHtml(r.cve_id)}</span>
+          <span class="rp-cve">${cveE}</span>
           <span class="rp-verdict ${vc}">${vt}</span>
-          ${r.cvss_score ? `<span class="rp-cvss">CVSS ${r.cvss_score.toFixed(1)}</span>` : ''}
         </div>
         ${meta ? `<div class="rp-meta">${escHtml(meta)}</div>` : ''}
-        <div class="rp-actions">${assets}<span class="rp-inline-confirm" id="rpc-${escHtml(r.cve_id)}" style="display:none"></span></div>
+        <div class="rp-actions">${btns}<span class="rp-inline-confirm" id="rpc-${cveE}" style="display:none"></span></div>
       </div>`;
     }).join('');
     list.querySelectorAll('button[data-act]').forEach(btn => {
       btn.addEventListener('click', () => {
         const cve = btn.dataset.cve, act = btn.dataset.act;
         if (act === 'html') window.open(`/reports/${encodeURIComponent(cve)}.html`, '_blank');
-        else if (act === 'json') openCveModal(cve);
-        else if (act === 'del') _rpShowConfirm(cve, btn.closest('.rp-card'));
+        else if (act === 'json') {
+          fetch(`/api/reports/raw?id=${encodeURIComponent(cve)}`)
+            .then(r=>r.json()).then(d=>{
+              const pre = document.createElement('pre');
+              pre.style.cssText='background:var(--bg2);padding:16px;border-radius:6px;overflow:auto;max-height:70vh;font-size:11px;color:var(--text);white-space:pre-wrap;word-break:break-all';
+              pre.textContent = JSON.stringify(d, null, 2);
+              const modal = $('cve-modal');
+              $('modal-cve-id').textContent = cve + ' — raw JSON';
+              $('modal-info').innerHTML = '';
+              $('modal-error').textContent = '';
+              $('modal-scroll').innerHTML = '';
+              $('modal-scroll').appendChild(pre);
+              modal.style.display = 'flex';
+            }).catch(e => alert('Error loading JSON: ' + e));
+        }
+        else if (act === 'edit') openCveModal(cve);
+        else if (act === 'regen') _rpRegenerate(cve, btn.closest('.rp-card'));
+        else if (act === 'del-html') _rpShowConfirm(cve, btn.closest('.rp-card'), 'html');
+        else if (act === 'del-json') _rpShowConfirm(cve, btn.closest('.rp-card'), 'json');
       });
     });
   }
 
-  function _rpShowConfirm(cve, card) {
+  function _rpShowConfirm(cve, card, delType) {
     const slot = card.querySelector('.rp-inline-confirm');
     if (!slot) return;
+    const label = delType === 'html' ? 'Del HTML?' : delType === 'json' ? 'Del JSON?' : 'Delete all?';
     slot.style.display = 'inline-flex';
     slot.style.alignItems = 'center';
     slot.style.gap = '6px';
-    slot.innerHTML = `<span style="font-size:10px;color:#f87171">Delete?</span>
-      <button class="rp-confirm-btn" data-yn="y">Sí</button>
+    slot.innerHTML = `<span style="font-size:10px;color:#f87171">${label}</span>
+      <button class="rp-confirm-btn" data-yn="y">Yes</button>
       <button class="rp-confirm-btn cancel" data-yn="n">No</button>`;
     slot.querySelector('[data-yn="n"]').addEventListener('click', () => { slot.style.display='none'; slot.innerHTML=''; });
     slot.querySelector('[data-yn="y"]').addEventListener('click', () => {
       fetch('/api/reports/delete', {method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({cve_id: cve, type: 'both'})})
+        body: JSON.stringify({cve_id: cve, type: delType || 'both'})})
         .then(r=>r.json()).then(()=>loadReports()).catch(()=>{});
     });
+  }
+
+  function _rpRegenerate(cve, card) {
+    const slot = card.querySelector('.rp-inline-confirm');
+    fetch('/api/reports/regenerate', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({cve_id: cve})})
+      .then(r=>r.json()).then(d=>{
+        if (d.ok && slot) {
+          slot.style.display = 'inline-flex';
+          slot.innerHTML = `<span class="rp-regen-pid">↻ pid ${d.pid}</span>`;
+          setTimeout(()=>{ slot.style.display='none'; slot.innerHTML=''; }, 5000);
+        }
+      }).catch(()=>{});
   }
 
   function loadReports() {
@@ -5369,6 +5464,10 @@ main {
   });
   $('rp-search')?.addEventListener('input', e => {
     _rpSearchQ = e.target.value.trim().toLowerCase();
+    _rpApplyFilters();
+  });
+  $('rp-sort')?.addEventListener('change', e => {
+    _rpSort = e.target.value;
     _rpApplyFilters();
   });
 
@@ -5457,9 +5556,17 @@ main {
       const maxCvss=Math.max(cBkt.total||0,hBkt.total||0,mBkt.total||0,lBkt.total||0,1);
 
       content.innerHTML = `
-        <!-- System status bar -->
+        <!-- Top bar: links + system status + actions -->
         <div class="dash-sysbar">
-          <div class="dash-syspill ${sys.ollama_ok?'ok':'err'}">
+          <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener" class="dash-link-btn">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg>
+            GitHub
+          </a>
+          <a href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener" class="dash-link-btn">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            Wiki
+          </a>
+          <div class="dash-syspill ${sys.ollama_ok?'ok':'err'}" style="margin-left:8px">
             <svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="currentColor"/></svg>
             ollama${sys.ollama_ok&&sys.ollama_model?' · '+escHtml(sys.ollama_model.split(':')[0]):''}
           </div>
@@ -5468,9 +5575,11 @@ main {
             docker${sys.docker_ok?' · '+sys.docker_running+'/'+sys.docker_total+' up':''}
           </div>
           <div style="margin-left:auto;display:flex;gap:6px">
-            <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener" class="dash-link-btn">GitHub</a>
-            <a href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener" class="dash-link-btn">Docs</a>
-            <button class="dash-syspill" id="dash-refresh-pill" style="cursor:pointer;border:1px solid var(--border);background:none">↻ refresh</button>
+            <button class="dash-link-btn" id="dash-go-scanner" style="cursor:pointer">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              CVE Scanner
+            </button>
+            <button class="dash-link-btn" id="dash-refresh-pill" style="cursor:pointer">↻</button>
           </div>
         </div>
 
@@ -5601,9 +5710,51 @@ main {
             }).join('')}
           </div>
         </div>
+
+        <!-- Full CVE tracking grid -->
+        <div class="dash-section" style="border-top:1px solid var(--border);padding-bottom:14px">
+          <div class="dash-sh" style="display:flex;align-items:center;gap:8px">
+            All CVEs — dense tracking
+            <span style="font-size:10px;font-weight:400;color:var(--dim)">${d.verified}✓ ${d.failed}✗ ${d.pending||0}?</span>
+            <div style="margin-left:auto;display:flex;gap:4px">
+              <button class="dash-filter-btn active" data-tf="all">All</button>
+              <button class="dash-filter-btn" data-tf="v">✓</button>
+              <button class="dash-filter-btn" data-tf="nv">✗</button>
+            </div>
+          </div>
+          <div class="dash-cve-grid" id="dash-cve-grid">
+            ${[...cves].sort((a,b)=>{
+              const o={'VERIFIED':0,'NOT_VERIFIED':1,'PENDING':2};
+              return (o[a.verdict]??2)-(o[b.verdict]??2)||(b.cvss_score||0)-(a.cvss_score||0);
+            }).map(c=>{
+              const st=c.verdict==='VERIFIED'?'v':c.verdict==='NOT_VERIFIED'?'nv':'pend';
+              const icon=c.verdict==='VERIFIED'?'✓':c.verdict==='NOT_VERIFIED'?'✗':'·';
+              const scoreColor=c.cvss_score>=9?'#ef4444':c.cvss_score>=7?'#f97316':c.cvss_score>=4?'#eab308':'#6b7280';
+              return `<div class="dash-cve-cell ${st} clickable" data-cve="${escHtml(c.cve_id)}" data-tf="${st}" title="${escHtml(c.vuln_class||'')} · CVSS ${(c.cvss_score||0).toFixed(1)}${c.has_html?' · has report':''}">
+                <span class="dcc-icon">${icon}</span>
+                <span class="dcc-id">${escHtml(c.cve_id.replace('CVE-',''))}</span>
+                ${c.cvss_score?`<span class="dcc-score" style="color:${scoreColor}">${(c.cvss_score).toFixed(1)}</span>`:''}
+              </div>`;
+            }).join('')}
+          </div>
+        </div>
         <div style="height:24px"></div>`;
 
       // wire interactions
+      // dense grid filter
+      content.querySelectorAll('.dash-filter-btn').forEach(btn=>{
+        btn.addEventListener('click',()=>{
+          content.querySelectorAll('.dash-filter-btn').forEach(b=>b.classList.remove('active'));
+          btn.classList.add('active');
+          const f=btn.dataset.tf;
+          content.querySelectorAll('.dash-cve-cell').forEach(cell=>{
+            cell.style.display=(f==='all'||cell.dataset.tf===f)?'':'none';
+          });
+        });
+      });
+      content.querySelectorAll('.dash-cve-cell.clickable').forEach(cell=>{
+        cell.addEventListener('click',()=>openCveModal(cell.dataset.cve));
+      });
       content.querySelectorAll('.dash-bar-row.clickable[data-vc]').forEach(row=>{
         row.addEventListener('click',()=>{
           _rpVcFilter=new Set([row.dataset.vc]);
@@ -5615,6 +5766,7 @@ main {
         row.addEventListener('click',()=>openCveModal(row.dataset.cve));
       });
       $('dash-refresh-pill')?.addEventListener('click',loadDash);
+      $('dash-go-scanner')?.addEventListener('click', sbClose);
       $('dash-export-csv')?.addEventListener('click',()=>{ window.location.href='/api/export/verified'; });
       $('dash-reinvestigar')?.addEventListener('click',()=>{
         if(!failedCves.length) return;
