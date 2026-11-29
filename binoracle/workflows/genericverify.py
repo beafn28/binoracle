@@ -4539,6 +4539,27 @@ def verify_generic_ssrf(
             ]
             return urls
 
+        # For header-based SSRF: probe the given endpoint and fall back to alternatives
+        # when it returns 404 (the header may work on any route served by that component).
+        _ssrf_ep = endpoint
+        if ssrf_header and _ssrf_ep:
+            try:
+                _probe = _http_request("GET", base_url + _ssrf_ep, timeout=10)
+                if _probe.status_code == 404:
+                    _ep_fallbacks = ["/", "/api/health", "/health", "/debug/healthz",
+                                     "/ui/v2/", "/ui/login", "/api/v1/", "/api/"]
+                    for _fb_ep in _ep_fallbacks:
+                        try:
+                            _fb_r = _http_request("GET", base_url + _fb_ep, timeout=8)
+                            if _fb_r.status_code != 404:
+                                _ssrf_ep = _fb_ep
+                                step(f"[ssrf-header] endpoint original 404 → usando {_ssrf_ep}")
+                                break
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
         first_resp_captured = False
         for attempt_url in build_urls(_token()):
             token = attempt_url.rsplit("binoracle-ssrf-", 1)[-1]
@@ -4558,7 +4579,7 @@ def verify_generic_ssrf(
                 entry = {"url": attempt_url, "token": token}
             _resp_status = None
             try:
-                resp = _http_request(m, base_url + endpoint, timeout=15,
+                resp = _http_request(m, base_url + _ssrf_ep, timeout=15,
                                         data=payload if m != "GET" else None,
                                         params=payload if m == "GET" else None,
                                         headers=_req_headers or None)

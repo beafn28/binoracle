@@ -624,7 +624,7 @@ def verify_ghost_cve(
                 res.ok = True
                 res.detail = (f"SSRF no confirmado: Ghost no fetched callback en 120s "
                               f"(HTTP {res.evidence.get('ssrf_status','?')})")
-                step("  ghost/ssrf: no callback recibido en 45s")
+                step("  ghost/ssrf: no callback recibido en 120s")
             return res
 
         # Single-request PoC

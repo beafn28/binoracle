@@ -14960,6 +14960,49 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                   "(include/file_get_contents in handler without SQL)"))
                 except Exception:
                     pass
+            # Infer vuln_class from description when the LLM left it empty.
+            # Prevents the routing chain from silently skipping the CVE.
+            if not inv.vuln_class:
+                _d_low_vc = (inv.description or "").lower()
+                if any(kw in _d_low_vc for kw in (
+                        "sql injection", "sqli", "execute arbitrary sql", "union select",
+                        "boolean-based", "time-based blind")):
+                    inv.vuln_class = "sqli"
+                elif any(kw in _d_low_vc for kw in (
+                        "path traversal", "directory traversal", "filename_disk",
+                        "arbitrary file read", "file path", "user-controlled path")):
+                    inv.vuln_class = "path-traversal"
+                elif any(kw in _d_low_vc for kw in (
+                        "remote code execution", "code injection", "arbitrary code",
+                        "rce", "command injection", "execute commands")):
+                    inv.vuln_class = "rce"
+                elif any(kw in _d_low_vc for kw in (
+                        "server-side request forgery", "ssrf", "make http request",
+                        "fetch arbitrary url", "internal network")):
+                    inv.vuln_class = "ssrf"
+                elif any(kw in _d_low_vc for kw in (
+                        "cross-site scripting", " xss ", "xss)", "script injection",
+                        "reflected xss", "stored xss", "dom xss")):
+                    inv.vuln_class = "xss"
+                elif any(kw in _d_low_vc for kw in (
+                        "deserialization", "object injection", "unserialize", "unsafe deserialization")):
+                    inv.vuln_class = "deserialization"
+                elif any(kw in _d_low_vc for kw in (
+                        "missing authorization", "unauthorized access", "broken access control",
+                        "unauthenticated", "privilege escalation", "improper access control")):
+                    inv.vuln_class = "missing-authorization"
+                elif any(kw in _d_low_vc for kw in (
+                        "file upload", "arbitrary file upload", "upload arbitrary", "upload malicious")):
+                    inv.vuln_class = "file-upload"
+                elif any(kw in _d_low_vc for kw in (
+                        "local file inclusion", " lfi ", "include arbitrary", "file inclusion")):
+                    inv.vuln_class = "lfi"
+                if inv.vuln_class:
+                    step(("auto-detect vuln_class vacío → " + inv.vuln_class +
+                          " (inferido de descripción)" if es else
+                          "auto-detect empty vuln_class → " + inv.vuln_class +
+                          " (inferred from description)"))
+
             # Auto-detect admin-only vulnerability from description keywords.
             # When description says "administrators" / "admin role" and auth_required is unset,
             # mark it True early so the verifier starts with admin session instead of anon.
@@ -15021,13 +15064,14 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 import re as _re_ssrf
                 _desc_ssrf = inv.description or ""
                 # Look for patterns like "x-forwarded-host", "x-zitadel-forward-host", etc.
-                # Only match lowercase-or-mixed HTTP header patterns (x-*, X-*)
+                # Match both capitalised (X-*) and lowercase (x-*) HTTP header patterns.
                 _hdr_m = _re_ssrf.search(
-                    r'\b(X-[A-Za-z0-9][-A-Za-z0-9]{3,50})\b',
+                    r'\b([xX]-[A-Za-z0-9][-A-Za-z0-9]{3,50})\b',
                     _desc_ssrf,
                 )
                 if _hdr_m:
-                    _detected_hdr = _hdr_m.group(1)
+                    # Normalize to canonical HTTP header capitalization (e.g. x-foo → X-Foo)
+                    _detected_hdr = "-".join(w.capitalize() for w in _hdr_m.group(1).split("-"))
                     # Only set when the matched header is near SSRF-related context
                     _hdr_ctx = _desc_ssrf[max(0, _hdr_m.start() - 60): _hdr_m.end() + 60].lower()
                     if any(kw in _hdr_ctx for kw in
