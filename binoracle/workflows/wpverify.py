@@ -3976,7 +3976,7 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
                                 f"{_user_err[:300]}")
             if allow_partial_on_subscriber_fail:
                 res.limitations.append(_sub_fail_detail + " — continuando con sonda anonima")
-                step(f"[PARTIAL] subscriber creation failed — continuing with anon probe only")
+                step("[PARTIAL] subscriber creation failed — continuing with anon probe only")
                 return _LabSession(lab=lab, base_url=base_url, admin_id=admin_id,
                                    admin_user=admin_user, admin_pass=admin_pass,
                                    sub_user="", sub_pass="", sub_sess=None,
@@ -11967,7 +11967,7 @@ def verify_wordpress_xss(
                         res.evidence["payload_ganador"] = _fallback_payload
                         res.evidence["reflection_fallback"] = True
                         res.evidence["reflexion_cuerpo"] = _fb[:500]
-                        step(f"XSS REFLEJA en respuesta HTTP (fallback): payload sin escapar en body")
+                        step("XSS REFLEJA en respuesta HTTP (fallback): payload sin escapar en body")
                 except Exception as _xss_fb_e:
                     step(f"fallback reflexion error: {_xss_fb_e}")
             else:

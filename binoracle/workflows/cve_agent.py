@@ -8812,7 +8812,7 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                         notes.setdefault("ajax_action", _action_hint)
                         if not notes.get("endpoint"):
                             notes.setdefault("endpoint",
-                                             f"/wp-admin/admin-ajax.php")
+                                             "/wp-admin/admin-ajax.php")
                         step((f"[HUECO] AJAX action extraida de desc NVD: '{_action_hint}'")
                              if es else
                              (f"[HUECO] AJAX action extracted from NVD desc: '{_action_hint}'"))

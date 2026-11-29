@@ -4944,8 +4944,8 @@ def verify_generic_ssrf(
         if not found:
             _had_202 = any(e.get("status") in (201, 202) for e in tried)
             if _had_202:
-                step(f"[ssrf-async] endpoint acepto con 202 — esperando hasta 90s mas para "
-                     f"callback asincrono (webmention/webhook/job-queue)...")
+                step("[ssrf-async] endpoint acepto con 202 — esperando hasta 90s mas para "
+                     "callback asincrono (webmention/webhook/job-queue)...")
                 for _async_tick in range(18):  # 18 × 5s = 90s
                     time.sleep(5)
                     log = lab.listener_log()
@@ -4964,8 +4964,8 @@ def verify_generic_ssrf(
                              f"token '{_found_tok[:8]}...' encontrado en listener")
                         break
                 if not found:
-                    step(f"[ssrf-async] 90s adicionales sin callback — endpoint acepto la "
-                         f"solicitud con 202 pero el SSRF no se confirmo")
+                    step("[ssrf-async] 90s adicionales sin callback — endpoint acepto la "
+                         "solicitud con 202 pero el SSRF no se confirmo")
 
         # Secondary OIDC probe: when standard url_param loop failed for identity providers,
         # try each OIDC redirect parameter with the callback URL injected as a JSON body.
@@ -7039,7 +7039,7 @@ def verify_generic_xss(
                         res.evidence["payload_ganador"] = _orig_payload
                         res.evidence["reflection_fallback"] = True
                         res.evidence["reflexion_cuerpo"] = _fb[:500]
-                        step(f"XSS REFLEJA en respuesta HTTP (fallback): payload sin escapar en body")
+                        step("XSS REFLEJA en respuesta HTTP (fallback): payload sin escapar en body")
                 except Exception as _xss_fb_e:
                     step(f"fallback reflexion error: {_xss_fb_e}")
             else:
