@@ -4087,6 +4087,7 @@ CWE_TO_VULN_CLASS: dict = {
     "CWE-16":  "cors-misconfiguration",
     "CWE-942": "cors-misconfiguration",
     "CWE-614": "insecure-cookie",
+    "CWE-1004":"insecure-cookie",  # Sensitive Cookie Without 'HttpOnly' Flag
     "CWE-1021":"clickjacking",
     # A07 Authentication Failures
     "CWE-287": "auth-bypass",
@@ -4229,6 +4230,10 @@ _DESCRIPTION_KEYWORDS: List[tuple] = [
      "2fa-bypass", 0.80),
     (("stored xss", "persistent xss", "stored cross-site"),
      "stored-xss", 0.80),
+    (("missing httponly", "missing secure attribute", "missing secure flag",
+      "cookie without the secure", "cookie without the httponly",
+      "sensitive cookie", "cookie is not marked"),
+     "insecure-cookie", 0.80),
     # RCE / code execution without a more specific class
     (("remote code execution", "arbitrary code execution", "code execution",
       "execute arbitrary", "execute code", "run arbitrary code"),
@@ -21477,6 +21482,38 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     dockerfile_body=_ck_df, extra_files=_ck_ext,
                     docker_image=notes.get("docker_image") or "",
                     setup_commands=_ck_sc)
+                _apply_wpverify_result(inv, wr, es, llm)
+            # --- Insecure cookie flags (CWE-614/CWE-1004): confirmado leyendo document.cookie
+            # en un Chromium headless real contra las cookies que el propio navegador almaceno
+            # (BrowserContext.cookies(), httpOnly/secure ya parseados por el motor), no solo
+            # inferido de la ausencia textual de 'HttpOnly'/'Secure' en una cabecera cruda (ver
+            # verify_generic_insecure_cookie). Mismo patron que clickjacking/CORS.
+            elif (not plugin_dir and
+                  inv.vuln_class in ("insecure-cookie", "missing-secure-cookie-flag",
+                                     "missing-httponly-flag", "cookie-missing-httponly",
+                                     "cookie-missing-secure", "sensitive-cookie-without-secure",
+                                     "sensitive-cookie-without-httponly") and
+                  (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image"))):
+                from .genericverify import verify_generic_insecure_cookie
+                _ic_ep  = notes.get("endpoint") or "/"
+                _ic_df  = _notes_dockerfile(notes)
+                _ic_ext = notes.get("extra_files") or None
+                _ic_sc  = notes.get("setup_cmds") or notes.get("setup_commands") or None
+                _ic_login_ep = notes.get("login_endpoint") or ""
+                _ic_login_payload = notes.get("login_payload") or None
+                _inject_custom_docker_lab(str(fr.local_path) if fr.local_path else "", notes, step)
+                step(("intentando verificacion DINAMICA GENERICA -- cookie insegura "
+                     "(document.cookie en navegador real)..." if es else
+                     "attempting GENERIC DYNAMIC verification -- insecure cookie "
+                     "(document.cookie in a real browser)..."))
+                wr = verify_generic_insecure_cookie(
+                    str(fr.local_path) if fr.local_path else "",
+                    _ic_ep,
+                    on_step=step, budget_s=budget_s,
+                    login_endpoint=_ic_login_ep, login_payload=_ic_login_payload,
+                    dockerfile_body=_ic_df, extra_files=_ic_ext,
+                    docker_image=notes.get("docker_image") or "",
+                    setup_commands=_ic_sc)
                 _apply_wpverify_result(inv, wr, es, llm)
             # JWT bypass: alg:none + weak secret
             # Mismo patron que CORS: fr.local_path puede ser None si el repo no se descargo,

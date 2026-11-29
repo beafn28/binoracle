@@ -15387,3 +15387,227 @@ def verify_generic_clickjacking(
             lab.teardown()
 
 
+
+# Patrones de nombre (minusculas) que sugieren una cookie "sensible" -- sesion/auth/token.
+# Heuristica generica aplicada a CUALQUIER cookie que el lab establezca, nunca atada a un
+# nombre de app/CVE concreto (misma idea que las listas de keywords de 2fa-bypass/account-
+# takeover mas arriba en este mismo modulo).
+_SENSITIVE_COOKIE_NAME_HINTS = (
+    "session", "sess", "auth", "token", "jwt", "sid", "login", "remember",
+    "csrf", "xsrf", "secret", "credential", "api_key", "apikey",
+)
+
+# Endpoints de login candidatos para intentar que el lab establezca una cookie de sesion/auth
+# real -- mismo conjunto que usa _try_auto_auth() para JSON login, para no duplicar heuristicas
+# divergentes dentro del mismo modulo.
+_COOKIE_LOGIN_ENDPOINTS = ("/login", "/auth/login", "/api/login", "/api/auth/login",
+                           "/api/v1/login", "/signin", "/api/signin")
+
+
+def _is_sensitive_cookie_name(name: str) -> bool:
+    n = (name or "").lower()
+    return any(h in n for h in _SENSITIVE_COOKIE_NAME_HINTS)
+
+
+def verify_generic_insecure_cookie(
+    source_dir: str, endpoint: str = "/",
+    on_step: Optional[Callable[[str], None]] = None,
+    budget_s: float = 900.0,
+    login_endpoint: str = "", login_payload: Optional[dict] = None,
+    dockerfile_body: str = "", extra_files: Optional[dict] = None,
+    setup_commands: Optional[List[str]] = None,
+    docker_image: str = "",
+) -> WpVerifyResult:
+    """Verifica cookies sensibles sin atributo 'HttpOnly'/'Secure' (CWE-1004/CWE-614) EN el lab
+    Docker real -- no por inferencia estatica de texto.
+
+    Mecanismo:
+    1) Levanta el lab efimero.
+    2) Con un contexto de Chromium real (su propio cookie jar), visita 'endpoint' y, si no se
+       establece ninguna cookie con pinta de sesion/auth, intenta loguearse con credenciales de
+       prueba contra los endpoints de login mas comunes (mismo conjunto que _try_auto_auth) o
+       contra 'login_endpoint'/'login_payload' si el analista los indico.
+    3) Lee las cookies REALES que el navegador almaceno (BrowserContext.cookies(), que ya trae
+       httpOnly/secure/sameSite parseados por el propio motor del navegador -- no un parseo
+       manual de la cabecera cruda).
+    4) Para cada cookie con nombre "sensible" (sesion/auth/token/...) y httpOnly=False, navega
+       al endpoint en ese MISMO contexto y ejecuta document.cookie dentro de la pagina real --
+       si el valor de la cookie aparece ahi, es la prueba dinamica de que cualquier XSS/script
+       inyectado en esa app podria robarla (session hijacking), no solo que falte una cabecera.
+    CONFIRMADO (verified=True) solo si ese document.cookie real expuso la cookie sensible.
+    Degrada a 'plausible' (sin Chromium, o sin ninguna cookie sensible observada) sin fijar
+    verified=True, siguiendo la regla de que solo un lab Docker real fija el veredicto."""
+    step = on_step or (lambda _m: None)
+    res = WpVerifyResult()
+    if not _docker_daemon_ok():
+        res.available = False
+        res.detail = "sin daemon Docker alcanzable"
+        res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
+        return res
+
+    boot = _bootstrap_generic_lab(source_dir, step, res, budget_s,
+                                   dockerfile_body=dockerfile_body, extra_files=extra_files,
+                                   docker_image=docker_image, setup_commands=setup_commands)
+    if boot is None:
+        return res
+    lab, base_url, container = boot
+    try:
+        ep = endpoint if endpoint.startswith("/") else "/" + endpoint
+        target_url = base_url.rstrip("/") + ep
+        res.evidence.update({"endpoint": ep, "base_url": base_url, "contenedor": container})
+
+        try:
+            from playwright.sync_api import sync_playwright  # noqa: F401
+            from .. import chromium_launch_kwargs
+        except Exception:
+            # Sin navegador real: solo podemos leer la cabecera Set-Cookie cruda de una peticion
+            # HTTP normal -- suficiente para reportar la ausencia de flags, pero NUNCA para
+            # confirmar que son explotables (eso exige document.cookie en un navegador real).
+            step("Playwright no disponible -- fallback a inspeccion de cabecera cruda...")
+            try:
+                r = _http_request("GET", target_url, timeout=15)
+            except Exception as e:
+                res.detail = f"peticion HTTP fallida: {e}"
+                return res
+            raw_set_cookie = r.headers.get("set-cookie", "") or ""
+            if not raw_set_cookie:
+                res.ok = True
+                res.confidence = "inconclusive"
+                res.detail = f"{ep} no establecio ninguna cookie Set-Cookie sin login -- nada que evaluar"
+                return res
+            missing_httponly = "httponly" not in raw_set_cookie.lower()
+            missing_secure = ";secure" not in raw_set_cookie.lower().replace(" ", ";")
+            res.evidence["set_cookie_raw"] = raw_set_cookie[:300]
+            res.ok = True
+            res.confidence = "plausible"
+            res.limitations.append("Playwright no instalado -- no se pudo confirmar en un "
+                                   "navegador real que la cookie sea legible via document.cookie")
+            res.detail = (f"{ep} establece una cookie sin flags completos "
+                          f"(HttpOnly ausente={missing_httponly}, Secure ausente={missing_secure}) "
+                          f"-- PROBABLEMENTE explotable, pero sin Playwright no se confirmo con "
+                          f"document.cookie en un navegador real")
+            return res
+
+        step("arrancando Chromium headless para inspeccionar cookies reales del lab...")
+        import concurrent.futures as _cf
+
+        _login_candidates = ([login_endpoint] if login_endpoint else list(_COOKIE_LOGIN_ENDPOINTS))
+        _login_body = login_payload or {"username": "binoracle_test",
+                                        "password": "Binoracle123!",
+                                        "email": "test@binoracle.dev"}
+
+        def _do_cookie_check() -> dict:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(**chromium_launch_kwargs())
+                try:
+                    context = browser.new_context()
+                    page = context.new_page()
+                    page.goto(target_url, wait_until="domcontentloaded", timeout=15000)
+                    cookies = context.cookies()
+                    sensitive = [c for c in cookies if _is_sensitive_cookie_name(c.get("name", ""))]
+                    if not sensitive:
+                        # Nada con pinta de sesion/auth todavia -- intentar login real en el
+                        # mismo contexto (comparte cookie jar con la pagina) para que, si el
+                        # lab usa auth, la cookie de sesion SI se establezca antes de medir.
+                        for _lep in _login_candidates:
+                            try:
+                                _lresp = context.request.post(
+                                    base_url.rstrip("/") + _lep,
+                                    data=json.dumps(_login_body),
+                                    headers={"Content-Type": "application/json"},
+                                    timeout=5000)
+                                if _lresp.ok:
+                                    cookies = context.cookies()
+                                    sensitive = [c for c in cookies
+                                                if _is_sensitive_cookie_name(c.get("name", ""))]
+                                    if sensitive:
+                                        break
+                            except Exception:
+                                continue
+                    if not sensitive:
+                        return {"cookies": cookies, "sensitive": [], "doc_cookie": "",
+                               "readable": []}
+                    page.goto(target_url, wait_until="domcontentloaded", timeout=15000)
+                    try:
+                        doc_cookie = page.evaluate("() => document.cookie") or ""
+                    except Exception:
+                        doc_cookie = ""
+                    readable = [c["name"] for c in sensitive if c["name"] + "=" in doc_cookie]
+                    return {"cookies": cookies, "sensitive": sensitive, "doc_cookie": doc_cookie,
+                           "readable": readable}
+                finally:
+                    browser.close()
+
+        try:
+            with _cf.ThreadPoolExecutor(max_workers=1) as executor:
+                result = executor.submit(_do_cookie_check).result(timeout=40)
+        except Exception as e:
+            res.detail = f"error inspeccionando cookies en Chromium: {e}"
+            return res
+
+        sensitive = result.get("sensitive") or []
+        if not sensitive:
+            res.ok = True
+            res.confidence = "inconclusive"
+            res.detail = (f"ni {ep} ni los endpoints de login comunes establecieron ninguna "
+                          f"cookie con nombre de sesion/auth/token reconocible -- verificacion "
+                          f"inconclusa (puede necesitar credenciales reales o login_endpoint "
+                          f"explicito)")
+            res.evidence["cookies_observadas"] = [c.get("name") for c in (result.get("cookies") or [])]
+            return res
+
+        res.evidence["cookies_sensibles"] = [
+            {"name": c.get("name"), "httpOnly": c.get("httpOnly"), "secure": c.get("secure"),
+             "sameSite": c.get("sameSite")} for c in sensitive
+        ]
+        unprotected = [c for c in sensitive if not c.get("httpOnly")]
+        missing_secure = [c for c in sensitive if not c.get("secure")]
+        readable = result.get("readable") or []
+        res.ok = True
+
+        if readable:
+            res.verified = True
+            res.confidence = "confirmed"
+            _names = ", ".join(readable)
+            res.detail = (f"COOKIE INSEGURA CONFIRMADA: la(s) cookie(s) sensible(s) {_names!r} "
+                          f"carecen del flag HttpOnly y un Chromium headless real logro leer su "
+                          f"valor via document.cookie en {ep} -- cualquier XSS/script inyectado "
+                          f"en esta app podria robar esa cookie y secuestrar la sesion. "
+                          f"{len(missing_secure)} de {len(sensitive)} cookie(s) sensible(s) "
+                          f"tambien carecen del flag Secure.")
+            step(f"VERIFICADO (insecure-cookie): document.cookie expuso {_names!r} en un "
+                 f"navegador real (sin HttpOnly)")
+            _add_exploit_evidence(
+                res=res, method="GET", url=target_url,
+                resp_or_body=result.get("doc_cookie", ""),
+                highlight=readable[0],
+                caption_es=(f"COOKIE INSEGURA CONFIRMADA: document.cookie expuso "
+                            f"{_names!r} en un navegador real -- robable via XSS."),
+                caption_en=(f"INSECURE COOKIE CONFIRMED: document.cookie exposed "
+                            f"{_names!r} in a real browser -- stealable via XSS."),
+            )
+        elif unprotected:
+            res.confidence = "plausible"
+            _names = ", ".join(c.get("name", "") for c in unprotected)
+            res.detail = (f"{_names!r} aparece sin HttpOnly en el cookie jar del navegador, "
+                          f"pero document.cookie NO la expuso en esta prueba (quizas se "
+                          f"estableció tras una redireccion que el navegador no siguio, o el "
+                          f"login no persistio la sesion) -- no confirmado con la misma "
+                          f"fuerza que el caso document.cookie")
+        else:
+            res.detail = (f"la(s) cookie(s) sensible(s) observada(s) "
+                          f"({', '.join(c.get('name', '') for c in sensitive)}) SI tienen "
+                          f"HttpOnly -- no vulnerable a robo via document.cookie. "
+                          f"{len(missing_secure)} de {len(sensitive)} carecen de Secure "
+                          f"(solo relevante si el trafico real circula tambien por HTTP).")
+        return res
+    except subprocess.TimeoutExpired as e:
+        res.detail = _diagnose_infra_error(e, source_dir)
+        return res
+    except Exception as e:
+        res.detail = f"error inesperado en verify_generic_insecure_cookie: {e}"
+        return res
+    finally:
+        step("desmontando el laboratorio generico...")
+        if lab is not None:
+            lab.teardown()
