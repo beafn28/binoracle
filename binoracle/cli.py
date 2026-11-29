@@ -2199,9 +2199,10 @@ def _run_investigate_batch_and_report(cve_ids, config, parallel: int, budget_s: 
         "dockerfile_body", "extra_files", "docker_image", "setup_commands",
         "affected_version", "patched_version", "pkg_version",
         "companion_plugins", "sqli_param", "url_param", "ssrf_param", "path_param",
-        "url_suffix", "custom_headers", "setup_cmds", "budget_s",
+        "url_suffix", "custom_headers", "setup_cmds", "setup_wp_commands", "budget_s",
         "bypass_header", "bypass_value", "bypass_url", "poc_cmd",
         "source_url",  # preserve known source URL to avoid re-discovery from scratch
+        "ssrf_header",  # header-based SSRF vector (e.g. x-zitadel-forwarded)
     }
     hints_by_cve: dict = {}
     # CVEs whose batch report carries _skip_reason are excluded from investigation
