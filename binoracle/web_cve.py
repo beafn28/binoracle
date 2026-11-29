@@ -701,6 +701,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._batch_status_api()
         elif path == "/api/cve/detail":
             self._cve_detail_api()
+        elif path == "/api/reports/list":
+            self._reports_list_api()
+        elif path == "/api/search":
+            self._search_api()
+        elif path == "/api/export/verified":
+            self._export_verified_api()
+        elif path.startswith("/reports/"):
+            self._serve_report_file(path[len("/reports/"):])
         else:
             self._404()
 
@@ -742,6 +750,10 @@ class _Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", 0))
             body = json.loads(self.rfile.read(length) or b"{}")
             self._batch_launch_api(body)
+        elif p.path == "/api/reports/delete":
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            self._reports_delete_api(body)
         else:
             self._404()
 
@@ -1132,8 +1144,12 @@ class _Handler(BaseHTTPRequestHandler):
                 cms = lln.get("cms") or rec.get("cms") or ""
                 error = rec.get("error_message") or lln.get("error") or ""
                 ts = os.path.getmtime(fpath)
+                cvss = lln.get("cvss_score") or rec.get("cvss_score")
+                try: cvss = float(cvss) if cvss else None
+                except Exception: cvss = None
                 cves.append({"cve_id": cve_id, "verdict": verdict,
                              "vuln_class": vuln_class, "cms": cms,
+                             "cvss_score": cvss,
                              "error": error[:200], "ts": ts})
             except Exception:
                 pass
@@ -1142,8 +1158,17 @@ class _Handler(BaseHTTPRequestHandler):
         not_verified = sum(1 for c in cves if c["verdict"] == "NOT_VERIFIED")
         pending = sum(1 for c in cves if not c["verdict"])
         rate = round(verified / total * 100, 1) if total else 0.0
+        # vuln_class breakdown
+        vc_map = {}
+        for c in cves:
+            vc = c["vuln_class"] or "unknown"
+            if vc not in vc_map: vc_map[vc] = {"total":0,"verified":0,"failed":0}
+            vc_map[vc]["total"] += 1
+            if c["verdict"] == "VERIFIED": vc_map[vc]["verified"] += 1
+            elif c["verdict"] == "NOT_VERIFIED": vc_map[vc]["failed"] += 1
         result = {"total": total, "verified": verified, "not_verified": not_verified,
-                  "pending": pending, "rate": rate, "cves": cves}
+                  "pending": pending, "rate": rate, "cves": cves, "vuln_classes": {k:v["total"] for k,v in vc_map.items()},
+                  "vc_breakdown": vc_map}
         body = json.dumps(result).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -1257,6 +1282,193 @@ class _Handler(BaseHTTPRequestHandler):
                                   "cves": len(cves)})
         except Exception as e:
             self._send_json(500, {"ok": False, "error": str(e)})
+
+    def _reports_list_api(self):
+        import glob as _glob
+        cwd = os.getcwd()
+        reports_dir = os.path.join(cwd, "reports")
+        batch_dir = os.path.join(cwd, "binoracle_batch_reports")
+        # collect all CVE IDs from both dirs
+        html_files = {}
+        for f in _glob.glob(os.path.join(reports_dir, "*.html")):
+            fname = os.path.basename(f)
+            # strip _evidence suffix
+            cve_id = fname.replace(".html", "").replace("_evidence", "")
+            if cve_id not in html_files or os.path.getmtime(f) > os.path.getmtime(html_files[cve_id]):
+                html_files[cve_id] = f
+        json_files = {}
+        for f in _glob.glob(os.path.join(batch_dir, "*.json")):
+            cve_id = os.path.basename(f).replace(".json", "")
+            json_files[cve_id] = f
+        all_cves = set(html_files) | set(json_files)
+        reports = []
+        for cve_id in all_cves:
+            has_html = cve_id in html_files
+            has_json = cve_id in json_files
+            verdict = None
+            vuln_class = None
+            cvss_score = None
+            cms = None
+            mtime = 0
+            if has_json:
+                try:
+                    with open(json_files[cve_id], encoding="utf-8") as fh:
+                        d = json.load(fh)
+                    if d.get("verified") is True:
+                        verdict = "VERIFIED"
+                    elif d.get("verified") is False:
+                        verdict = "NOT_VERIFIED"
+                    elif isinstance(d.get("verdict"), str):
+                        verdict = d["verdict"]
+                    ln = d.get("llm_notes") or {}
+                    vuln_class = ln.get("vuln_class") or d.get("vuln_class")
+                    cvss_score = ln.get("cvss_score") or d.get("cvss_score")
+                    cms = ln.get("cms") or d.get("cms")
+                    mtime = os.path.getmtime(json_files[cve_id])
+                except Exception:
+                    pass
+            if has_html:
+                mtime = max(mtime, os.path.getmtime(html_files[cve_id]))
+            import datetime as _dt
+            date_str = _dt.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d") if mtime else ""
+            html_size = os.path.getsize(html_files[cve_id]) if has_html else 0
+            reports.append({"cve_id": cve_id, "has_html": has_html, "has_json": has_json,
+                             "verdict": verdict, "vuln_class": vuln_class,
+                             "cvss_score": float(cvss_score) if cvss_score else None,
+                             "cms": cms, "date": date_str, "html_size": html_size,
+                             "_mtime": mtime})
+        reports.sort(key=lambda x: x["_mtime"], reverse=True)
+        for r in reports:
+            del r["_mtime"]
+        result = {"reports": reports, "total_html": len(html_files), "total_json": len(json_files)}
+        body = json.dumps(result).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _reports_delete_api(self, body: dict):
+        cve_id = body.get("cve_id", "").strip()
+        del_type = body.get("type", "both")
+        if not cve_id or ".." in cve_id or "/" in cve_id:
+            self._send_json(400, {"ok": False, "error": "invalid cve_id"}); return
+        cwd = os.getcwd()
+        deleted = []
+        if del_type in ("html", "both"):
+            import glob as _glob
+            for f in _glob.glob(os.path.join(cwd, "reports", f"{cve_id}*.html")):
+                try: os.remove(f); deleted.append(os.path.basename(f))
+                except Exception: pass
+        if del_type in ("json", "both"):
+            f = os.path.join(cwd, "binoracle_batch_reports", f"{cve_id}.json")
+            if os.path.exists(f):
+                try: os.remove(f); deleted.append(os.path.basename(f))
+                except Exception: pass
+        self._send_json(200, {"ok": True, "deleted": deleted})
+
+    def _search_api(self):
+        from urllib.parse import urlparse as _up, parse_qs as _pqs
+        import glob as _glob
+        qs = _pqs(_up(self.path).query)
+        q = (qs.get("q", [""])[0] or "").strip().lower()
+        vc_filter = set(v.strip() for v in (qs.get("vuln_class", [""])[0] or "").split(",") if v.strip())
+        if len(q) < 2 and not vc_filter:
+            body = json.dumps([]).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        batch_dir = os.path.join(os.getcwd(), "binoracle_batch_reports")
+        reports_dir = os.path.join(os.getcwd(), "reports")
+        html_set = {os.path.basename(f).replace(".html","").replace("_evidence","")
+                    for f in _glob.glob(os.path.join(reports_dir, "*.html"))}
+        results = []
+        for f in _glob.glob(os.path.join(batch_dir, "*.json")):
+            cve_id = os.path.basename(f).replace(".json", "")
+            try:
+                with open(f, encoding="utf-8") as fh:
+                    d = json.load(fh)
+                ln = d.get("llm_notes") or {}
+                actual_vc = ln.get("vuln_class") or d.get("vuln_class") or ""
+                if vc_filter and actual_vc not in vc_filter:
+                    continue
+                haystack = " ".join(filter(None, [
+                    cve_id, d.get("description",""), d.get("vuln_class",""),
+                    d.get("cms",""), ln.get("vuln_class",""), ln.get("cms",""),
+                    ln.get("affected_component",""), d.get("cvss_severity","")
+                ])).lower()
+                if q and q not in haystack:
+                    continue
+                verdict = None
+                if d.get("verified") is True: verdict = "VERIFIED"
+                elif d.get("verified") is False: verdict = "NOT_VERIFIED"
+                results.append({"cve_id": cve_id, "has_html": cve_id in html_set,
+                                "has_json": True, "verdict": verdict,
+                                "vuln_class": actual_vc,
+                                "cvss_score": float(ln.get("cvss_score") or d.get("cvss_score") or 0) or None,
+                                "cms": ln.get("cms") or d.get("cms"),
+                                "description": (d.get("description") or "")[:120]})
+            except Exception:
+                pass
+            if len(results) >= 50:
+                break
+        body = json.dumps(results).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _export_verified_api(self):
+        import glob as _glob, csv as _csv, io as _io
+        batch_dir = os.path.join(os.getcwd(), "binoracle_batch_reports")
+        rows = []
+        for f in sorted(_glob.glob(os.path.join(batch_dir, "*.json"))):
+            try:
+                with open(f, encoding="utf-8") as fh:
+                    d = json.load(fh)
+                if d.get("verified") is not True:
+                    continue
+                ln = d.get("llm_notes") or {}
+                rows.append({
+                    "cve_id": d.get("cve_id",""),
+                    "cvss_score": ln.get("cvss_score") or d.get("cvss_score",""),
+                    "cvss_severity": d.get("cvss_severity",""),
+                    "vuln_class": ln.get("vuln_class") or d.get("vuln_class",""),
+                    "cms": ln.get("cms") or d.get("cms",""),
+                    "endpoint": ln.get("endpoint") or d.get("endpoint",""),
+                    "published": d.get("published",""),
+                })
+            except Exception:
+                pass
+        buf = _io.StringIO()
+        w = _csv.DictWriter(buf, fieldnames=["cve_id","cvss_score","cvss_severity","vuln_class","cms","endpoint","published"])
+        w.writeheader(); w.writerows(rows)
+        data = buf.getvalue().encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", "attachment; filename=verified_cves.csv")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _serve_report_file(self, filename: str):
+        import mimetypes as _mt
+        safe = os.path.basename(filename)
+        fpath = os.path.join(os.getcwd(), "reports", safe)
+        if not os.path.exists(fpath):
+            self._404(); return
+        ctype, _ = _mt.guess_type(fpath)
+        with open(fpath, "rb") as fh:
+            data = fh.read()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype or "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def _delete_failed_history(self):
         deleted = []
@@ -1919,7 +2131,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
   display: flex; flex-direction: column;
   transition: width .2s ease;
 }
-#sidebar-panel.open { width: 390px; }
+#sidebar-panel.open { flex: 1; min-width: 0; }
 .sp-head {
   display: flex; align-items: center; justify-content: space-between;
   padding: 12px 16px 10px; border-bottom: 1px solid var(--border);
@@ -1943,6 +2155,60 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 .sp-section { flex-direction: column; height: 100%; overflow: hidden; display: none; }
 .sp-section.active { display: flex; }
 
+/* ── vuln_class chips ── */
+.vc-chips { display: flex; gap: 6px; padding: 8px 14px; overflow-x: auto; flex-wrap: wrap; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.vc-chip { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 12px;
+  font-size: 10px; font-weight: 600; border: 1px solid var(--border); color: var(--dim);
+  background: none; cursor: pointer; white-space: nowrap; transition: all .15s; }
+.vc-chip:hover { border-color: var(--text); color: var(--text); }
+.vc-chip.active { background: rgba(96,165,250,.15); border-color: #60a5fa; color: #60a5fa; }
+/* ── report cards ── */
+.rp-toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); flex-shrink: 0; flex-wrap: wrap; }
+.rp-search { flex: 1; min-width: 120px; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; color: var(--text); font-size: 12px; padding: 5px 9px; }
+.rp-filter-btns { display: flex; gap: 4px; }
+.rp-fbtn { background: none; border: 1px solid var(--border); border-radius: 4px; color: var(--dim); font-size: 10px; padding: 3px 8px; cursor: pointer; white-space: nowrap; transition: all .15s; }
+.rp-fbtn.active { border-color: #60a5fa; color: #60a5fa; background: rgba(96,165,250,.1); }
+.rp-list { flex: 1; overflow-y: auto; }
+.rp-card { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.rp-card-top { display: flex; align-items: center; gap: 8px; }
+.rp-cve { font-family: monospace; font-size: 12px; font-weight: 700; color: var(--text); flex: 1; }
+.rp-verdict { font-size: 10px; padding: 2px 7px; border-radius: 3px; white-space: nowrap; flex-shrink: 0; }
+.rp-verdict.v { background: rgba(52,211,153,.15); color: #34d399; }
+.rp-verdict.nv { background: rgba(248,113,113,.15); color: #f87171; }
+.rp-verdict.pend { background: rgba(107,114,128,.15); color: #6b7280; }
+.rp-cvss { font-size: 10px; color: var(--dim); flex-shrink: 0; }
+.rp-meta { font-size: 10px; color: var(--dim); margin-top: 3px; }
+.rp-actions { display: flex; gap: 6px; margin-top: 7px; align-items: center; }
+.rp-btn { background: none; border: 1px solid var(--border); border-radius: 3px; color: var(--dim); font-size: 10px; padding: 3px 9px; cursor: pointer; transition: all .12s; }
+.rp-btn:hover { color: var(--text); border-color: var(--text); }
+.rp-btn.del:hover { color: #f87171; border-color: #f87171; }
+.rp-confirm { font-size: 10px; color: #f87171; display: flex; align-items: center; gap: 6px; }
+.rp-confirm-btn { background: none; border: 1px solid #f87171; border-radius: 3px; color: #f87171; font-size: 10px; padding: 2px 8px; cursor: pointer; }
+.rp-confirm-btn.cancel { border-color: var(--border); color: var(--dim); }
+/* ── dashboard ── */
+.dash-stat-row { display: flex; gap: 10px; padding: 14px 14px 0; }
+.dash-stat { flex: 1; background: rgba(96,165,250,.07); border: 1px solid rgba(96,165,250,.2); border-radius: 8px; padding: 12px; text-align: center; }
+.dash-stat-val { font-size: 24px; font-weight: 700; color: #60a5fa; line-height: 1; }
+.dash-stat-lbl { font-size: 10px; color: var(--dim); margin-top: 4px; }
+.dash-section { padding: 14px 14px 0; }
+.dash-sh { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--dim); margin-bottom: 8px; }
+.dash-bar-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; cursor: pointer; }
+.dash-bar-row:hover .dash-bar-fill { filter: brightness(1.3); }
+.dash-bar-label { font-size: 10px; color: var(--dim); width: 130px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dash-bar-track { flex: 1; height: 8px; background: rgba(255,255,255,.06); border-radius: 4px; overflow: hidden; }
+.dash-bar-fill { height: 100%; background: #60a5fa; border-radius: 4px; transition: width .3s ease; }
+.dash-bar-count { font-size: 10px; color: var(--dim); width: 28px; text-align: right; flex-shrink: 0; }
+.dash-top-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,.04); font-size: 11px; cursor: pointer; }
+.dash-top-row:hover .dash-top-cve { color: #60a5fa; }
+.dash-top-cve { font-family: monospace; font-weight: 600; flex: 1; color: var(--text); }
+.dash-top-score { color: #f87171; font-weight: 700; flex-shrink: 0; }
+.dash-top-vc { color: var(--dim); font-size: 10px; }
+/* ── search section ── */
+.srch-box-wrap { padding: 14px 14px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.srch-box { width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 13px; padding: 8px 12px; }
+.srch-box:focus { outline: none; border-color: #60a5fa; }
+.srch-hint { font-size: 10px; color: var(--dim); margin-top: 5px; }
+.srch-results { flex: 1; overflow-y: auto; }
 /* ── wiki link ── */
 .wiki-link {
   font-family: var(--mono); font-size: 10px; color: var(--dim);
@@ -2833,6 +3099,11 @@ main {
       <span class="sb-label">Batch</span>
       <span class="sb-badge" id="bt-count">—</span>
     </button>
+    <button class="sb-btn" data-sb="reports" id="sb-reports-btn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+      <span class="sb-label">Reports</span>
+      <span class="sb-badge" id="rp-count"></span>
+    </button>
     <button class="sb-btn" data-sb="docker" id="sb-docker-btn">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
       <span class="sb-label">Docker</span>
@@ -2849,26 +3120,24 @@ main {
       <span class="sb-badge" id="rep-count"></span>
     </button>
     <div class="sb-spacer"></div>
+    <button class="sb-btn" data-sb="dash" id="sb-dash-btn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+      <span class="sb-label">Dashboard</span>
+    </button>
+    <button class="sb-btn" data-sb="search" id="sb-search-btn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <span class="sb-label">Search</span>
+    </button>
     <div class="sb-bottom">
       <span id="status-badge"></span>
-      <a class="wiki-link sb-label" href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener">Docs</a>
     </div>
   </nav>
 
   <!-- Sidebar panel (content area) -->
   <div id="sidebar-panel">
     <div class="sp-head">
-      <div class="sp-logo-area">
-        <img src="/static/logo.png" width="28" height="28" alt="">
-        <div>
-          <div class="h-title">bin<span class="o">0</span>racle</div>
-          <div class="h-sub">AUTONOMOUS EXPLOIT DEV</div>
-        </div>
-      </div>
-      <div class="sp-head-right">
-        <a class="wiki-link" href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener">Docs</a>
-        <button id="sp-close">×</button>
-      </div>
+      <span id="sp-title" style="font-size:12px;font-weight:600;letter-spacing:.08em;color:#60a5fa;text-transform:uppercase"></span>
+      <button id="sp-close" style="background:none;border:none;color:var(--dim);cursor:pointer;font-size:20px;line-height:1;padding:2px 6px">×</button>
     </div>
     <div class="sp-body">
 
@@ -3005,6 +3274,36 @@ main {
         <div class="rep-section-hd">Recent repairs</div>
         <div id="rep-recent"></div>
         <div style="height:20px"></div>
+      </div>
+
+      <!-- Reports section -->
+      <div id="sp-reports" class="sp-section">
+        <div class="rp-toolbar">
+          <input class="rp-search" id="rp-search" type="text" placeholder="Buscar CVE…">
+          <div class="rp-filter-btns">
+            <button class="rp-fbtn active" data-verdict="all">Todos</button>
+            <button class="rp-fbtn" data-verdict="VERIFIED">✓</button>
+            <button class="rp-fbtn" data-verdict="NOT_VERIFIED">✗</button>
+            <button class="rp-fbtn" data-verdict="null">?</button>
+          </div>
+        </div>
+        <div class="vc-chips" id="rp-vc-chips"></div>
+        <div class="rp-list" id="rp-list"><div style="padding:16px;color:var(--dim);font-size:12px">Cargando…</div></div>
+      </div>
+
+      <!-- Dashboard section -->
+      <div id="sp-dash" class="sp-section" style="overflow-y:auto">
+        <div id="dash-content"><div style="padding:16px;color:var(--dim);font-size:12px">Cargando…</div></div>
+      </div>
+
+      <!-- Search section -->
+      <div id="sp-search" class="sp-section">
+        <div class="srch-box-wrap">
+          <input class="srch-box" id="srch-input" type="text" placeholder="CVE-ID, vuln class, CMS…">
+          <div class="vc-chips" id="srch-vc-chips"></div>
+          <div class="srch-hint">Resultados en tiempo real · min 2 caracteres</div>
+        </div>
+        <div class="srch-results" id="srch-results"></div>
       </div>
 
     </div>
@@ -4403,13 +4702,20 @@ main {
     _activeSb = name;
     document.querySelectorAll('.sb-btn').forEach(b => b.classList.toggle('active', b.dataset.sb === name));
     document.querySelectorAll('.sp-section').forEach(s => s.classList.remove('active'));
+    const titles = {batch:'Batch',docker:'Docker',history:'History',repairs:'Repairs',reports:'Reports',dash:'Dashboard',search:'Search'};
+    const t = $('sp-title'); if (t) t.textContent = titles[name] || name;
     const sec = $('sp-' + name);
     if (sec) sec.classList.add('active');
     $('sidebar-panel').classList.add('open');
+    const mainEl = document.querySelector('main');
+    if (mainEl) mainEl.style.display = 'none';
     if (name === 'history') loadHistory();
     else if (name === 'docker') { _dkRefreshInterval(); loadDocker(); _dkUpdateSystem(); }
     else if (name === 'batch') { loadBatch(); if (!_btTimer) _btTimer = setInterval(loadBatch, 15000); }
     else if (name === 'repairs') openRepairsContent();
+    else if (name === 'reports') loadReports();
+    else if (name === 'dash') loadDash();
+    else if (name === 'search') { $('srch-input')?.focus(); }
   }
 
   function sbClose() {
@@ -4417,6 +4723,8 @@ main {
     document.querySelectorAll('.sb-btn').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.sp-section').forEach(s => s.classList.remove('active'));
     $('sidebar-panel').classList.remove('open');
+    const mainEl = document.querySelector('main');
+    if (mainEl) mainEl.style.display = '';
     clearInterval(_dkTimer); _dkTimer = null;
     clearInterval(_btTimer); _btTimer = null;
   }
@@ -4801,6 +5109,312 @@ main {
     $('rep-count').textContent = c || '';
     if (c) $('rep-count').classList.add('show');
   }).catch(()=>{});
+  // prime reports badge
+  fetch('/api/reports/list').then(r=>r.json()).then(d=>{
+    const c = (d.total_html||0) + (d.total_json||0);
+    $('rp-count').textContent = d.reports?.length || '';
+    if (d.reports?.length) $('rp-count').classList.add('show');
+  }).catch(()=>{});
+
+  // ── Reports section ───────────────────────────────────────────────────────
+  const VC_CLASSES = ['sqli','path-traversal','missing-authorization','ssrf',
+    'arbitrary-file-upload','auth-bypass','file-upload','lfi','rce','xss','ssti'];
+  let _rpData = null;
+  let _rpVerdictFilter = 'all';
+  let _rpVcFilter = new Set();
+  let _rpSearchQ = '';
+
+  function _buildVcChips(containerId, activeSet, onToggle) {
+    const wrap = $(containerId);
+    if (!wrap) return;
+    wrap.innerHTML = VC_CLASSES.map(vc =>
+      `<button class="vc-chip${activeSet.has(vc)?' active':''}" data-vc="${escHtml(vc)}">${escHtml(vc)}</button>`
+    ).join('');
+    wrap.querySelectorAll('.vc-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        const vc = chip.dataset.vc;
+        if (activeSet.has(vc)) activeSet.delete(vc); else activeSet.add(vc);
+        chip.classList.toggle('active', activeSet.has(vc));
+        onToggle();
+      });
+    });
+  }
+
+  function _rpApplyFilters() {
+    if (!_rpData) return;
+    let items = _rpData.reports;
+    if (_rpVerdictFilter !== 'all') {
+      if (_rpVerdictFilter === 'null') items = items.filter(r => !r.verdict);
+      else items = items.filter(r => r.verdict === _rpVerdictFilter);
+    }
+    if (_rpVcFilter.size > 0) items = items.filter(r => _rpVcFilter.has(r.vuln_class));
+    if (_rpSearchQ) items = items.filter(r => r.cve_id.toLowerCase().includes(_rpSearchQ));
+    _renderRpList(items);
+  }
+
+  function _renderRpList(items) {
+    const list = $('rp-list');
+    if (!items.length) { list.innerHTML = '<div style="padding:16px;color:var(--dim);font-size:12px">Sin resultados</div>'; return; }
+    list.innerHTML = items.map(r => {
+      const vc = r.verdict === 'VERIFIED' ? 'v' : r.verdict === 'NOT_VERIFIED' ? 'nv' : 'pend';
+      const vt = r.verdict === 'VERIFIED' ? '✓ VERIFIED' : r.verdict === 'NOT_VERIFIED' ? '✗ NOT_VERIFIED' : '? pendiente';
+      const meta = [r.vuln_class, r.cms, r.date].filter(Boolean).join(' · ');
+      const assets = [
+        r.has_html ? `<button class="rp-btn" data-cve="${escHtml(r.cve_id)}" data-act="html">HTML</button>` : '',
+        r.has_json ? `<button class="rp-btn" data-cve="${escHtml(r.cve_id)}" data-act="json">JSON</button>` : '',
+        `<button class="rp-btn del" data-cve="${escHtml(r.cve_id)}" data-act="del">Eliminar</button>`,
+      ].join('');
+      return `<div class="rp-card" data-cve="${escHtml(r.cve_id)}">
+        <div class="rp-card-top">
+          <span class="rp-cve">${escHtml(r.cve_id)}</span>
+          <span class="rp-verdict ${vc}">${vt}</span>
+          ${r.cvss_score ? `<span class="rp-cvss">CVSS ${r.cvss_score.toFixed(1)}</span>` : ''}
+        </div>
+        ${meta ? `<div class="rp-meta">${escHtml(meta)}</div>` : ''}
+        <div class="rp-actions">${assets}<span class="rp-inline-confirm" id="rpc-${escHtml(r.cve_id)}" style="display:none"></span></div>
+      </div>`;
+    }).join('');
+    list.querySelectorAll('button[data-act]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cve = btn.dataset.cve, act = btn.dataset.act;
+        if (act === 'html') window.open(`/reports/${encodeURIComponent(cve)}.html`, '_blank');
+        else if (act === 'json') openCveModal(cve);
+        else if (act === 'del') _rpShowConfirm(cve, btn.closest('.rp-card'));
+      });
+    });
+  }
+
+  function _rpShowConfirm(cve, card) {
+    const slot = card.querySelector('.rp-inline-confirm');
+    if (!slot) return;
+    slot.style.display = 'inline-flex';
+    slot.style.alignItems = 'center';
+    slot.style.gap = '6px';
+    slot.innerHTML = `<span style="font-size:10px;color:#f87171">¿Eliminar?</span>
+      <button class="rp-confirm-btn" data-yn="y">Sí</button>
+      <button class="rp-confirm-btn cancel" data-yn="n">No</button>`;
+    slot.querySelector('[data-yn="n"]').addEventListener('click', () => { slot.style.display='none'; slot.innerHTML=''; });
+    slot.querySelector('[data-yn="y"]').addEventListener('click', () => {
+      fetch('/api/reports/delete', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({cve_id: cve, type: 'both'})})
+        .then(r=>r.json()).then(()=>loadReports()).catch(()=>{});
+    });
+  }
+
+  function loadReports() {
+    fetch('/api/reports/list').then(r=>r.json()).then(d=>{
+      _rpData = d;
+      $('rp-count').textContent = d.reports.length || '';
+      if (d.reports.length) $('rp-count').classList.add('show');
+      _buildVcChips('rp-vc-chips', _rpVcFilter, _rpApplyFilters);
+      _rpApplyFilters();
+    }).catch(()=>{ $('rp-list').innerHTML = '<div style="padding:16px;color:#f87171;font-size:12px">Error cargando reportes</div>'; });
+  }
+
+  // verdict filter buttons
+  document.querySelectorAll('#sp-reports .rp-fbtn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#sp-reports .rp-fbtn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      _rpVerdictFilter = btn.dataset.verdict;
+      _rpApplyFilters();
+    });
+  });
+  $('rp-search')?.addEventListener('input', e => {
+    _rpSearchQ = e.target.value.trim().toLowerCase();
+    _rpApplyFilters();
+  });
+
+  // ── Dashboard section ─────────────────────────────────────────────────────
+  function loadDash() {
+    const content = $('dash-content');
+    content.innerHTML = '<div style="padding:16px;color:var(--dim);font-size:12px">Cargando…</div>';
+    fetch('/api/batch/status').then(r=>r.json()).then(d=>{
+      const pct = d.rate || 0;
+      const cves = d.cves || [];
+      const vcBreakdown = d.vc_breakdown || {};
+      const vcSorted = Object.entries(vcBreakdown).sort((a,b)=>b[1].total-a[1].total);
+      const maxVc = vcSorted[0]?.[1]?.total || 1;
+      // cvss buckets
+      let crit=0,critV=0, high=0,highV=0, med=0,medV=0, low=0,lowV=0;
+      cves.forEach(c => {
+        const s = c.cvss_score || 0, v = c.verdict==='VERIFIED';
+        if (s >= 9) { crit++; if(v) critV++; }
+        else if (s >= 7) { high++; if(v) highV++; }
+        else if (s >= 4) { med++; if(v) medV++; }
+        else if (s > 0) { low++; if(v) lowV++; }
+      });
+      const maxSev = Math.max(crit,high,med,low,1);
+      // recent 10
+      const recent = [...cves].sort((a,b)=>b.ts-a.ts).slice(0,10);
+      // top 8 by cvss
+      const top8 = [...cves].filter(c=>c.cvss_score).sort((a,b)=>b.cvss_score-a.cvss_score).slice(0,8);
+      // failed cves for quick relaunch
+      const failedCves = cves.filter(c=>c.verdict==='NOT_VERIFIED').map(c=>c.cve_id);
+
+      function bibar(v, f, tot) {
+        if (!tot) return '<div class="dash-bar-track"></div>';
+        const vw = Math.round(v*100/tot), fw = Math.round(f*100/tot);
+        return `<div class="dash-bar-track" style="display:flex;overflow:hidden">
+          <div style="width:${vw}%;background:#34d399;height:100%"></div>
+          <div style="width:${fw}%;background:#f87171;height:100%"></div>
+        </div>`;
+      }
+
+      content.innerHTML = `
+        <!-- KPIs -->
+        <div class="dash-stat-row" style="padding:14px 14px 10px">
+          <div class="dash-stat"><div class="dash-stat-val" style="color:#34d399">${d.verified}</div><div class="dash-stat-lbl">Verificados</div></div>
+          <div class="dash-stat"><div class="dash-stat-val" style="color:#f87171">${d.not_verified}</div><div class="dash-stat-lbl">Fallidos</div></div>
+          <div class="dash-stat"><div class="dash-stat-val">${d.total}</div><div class="dash-stat-lbl">Total</div></div>
+          <div class="dash-stat"><div class="dash-stat-val" style="color:${pct>=60?'#34d399':pct>=40?'#fbbf24':'#f87171'}">${pct}%</div><div class="dash-stat-lbl">Tasa</div></div>
+        </div>
+        <!-- Quick actions -->
+        <div class="dash-section" style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="dk-tbtn" id="dash-reinvestigar" title="Relanza los CVEs NOT_VERIFIED">Reinvestigar fallidos (${failedCves.length})</button>
+          <button class="dk-tbtn" id="dash-export-csv">Exportar verificados CSV</button>
+          <button class="dk-tbtn danger" id="dash-clean-failed">Limpiar fallidos sin HTML</button>
+          <button class="dk-tbtn" id="dash-refresh" title="Recargar">↻</button>
+        </div>
+        <div id="dash-action-msg" style="padding:0 14px;font-size:11px;color:var(--dim);min-height:18px"></div>
+        <!-- Vuln class breakdown -->
+        <div class="dash-section">
+          <div class="dash-sh">Por vuln class <span style="font-size:9px;color:var(--dim);font-weight:400">(verde=✓ rojo=✗ — click→Reports)</span></div>
+          ${vcSorted.slice(0,12).map(([vc,{total,verified:vv,failed}])=>`
+            <div class="dash-bar-row" data-vc="${escHtml(vc)}">
+              <span class="dash-bar-label" title="${escHtml(vc)}">${escHtml(vc)}</span>
+              ${bibar(vv,failed,total)}
+              <span class="dash-bar-count" style="width:40px">${vv}/${total}</span>
+            </div>`).join('')}
+        </div>
+        <!-- CVSS -->
+        <div class="dash-section">
+          <div class="dash-sh">Distribución CVSS</div>
+          ${[['Critical ≥9',crit,critV,'#f87171'],['High 7-9',high,highV,'#fbbf24'],['Medium 4-7',med,medV,'#60a5fa'],['Low <4',low,lowV,'#9ca3af']].map(([lbl,cnt,vv,col])=>`
+            <div class="dash-bar-row">
+              <span class="dash-bar-label">${lbl}</span>
+              <div class="dash-bar-track"><div class="dash-bar-fill" style="width:${Math.round(cnt*100/maxSev)}%;background:${col}"></div></div>
+              <span class="dash-bar-count" style="width:50px;color:var(--dim);font-size:10px">${cnt} (${vv}✓)</span>
+            </div>`).join('')}
+        </div>
+        <!-- Recent activity -->
+        <div class="dash-section">
+          <div class="dash-sh">Actividad reciente</div>
+          ${recent.map(c=>{
+            const vc2 = c.verdict==='VERIFIED'?'v':c.verdict==='NOT_VERIFIED'?'nv':'pend';
+            const vt = c.verdict==='VERIFIED'?'✓':c.verdict==='NOT_VERIFIED'?'✗':'?';
+            const dt = c.ts ? new Date(c.ts*1000).toLocaleDateString('es',{day:'2-digit',month:'short'}) : '';
+            return `<div class="dash-top-row" data-cve="${escHtml(c.cve_id)}">
+              <span class="dash-top-cve">${escHtml(c.cve_id)}</span>
+              <span class="dash-top-vc">${escHtml(c.vuln_class||'')}</span>
+              <span style="font-size:10px;color:var(--dim)">${dt}</span>
+              <span class="rp-verdict ${vc2}" style="font-size:9px;padding:1px 5px">${vt}</span>
+            </div>`;
+          }).join('')}
+        </div>
+        <!-- Top CVSS -->
+        ${top8.length ? `<div class="dash-section">
+          <div class="dash-sh">Top CVSS</div>
+          ${top8.map(c=>{
+            const vc2=c.verdict==='VERIFIED'?'v':c.verdict==='NOT_VERIFIED'?'nv':'pend';
+            return `<div class="dash-top-row" data-cve="${escHtml(c.cve_id)}">
+              <span class="dash-top-cve">${escHtml(c.cve_id)}</span>
+              <span class="dash-top-vc">${escHtml(c.vuln_class||'')}</span>
+              <span style="font-size:10px;color:var(--dim)">${escHtml(c.cms||'')}</span>
+              <span class="dash-top-score">${(c.cvss_score||0).toFixed(1)}</span>
+              <span class="rp-verdict ${vc2}" style="font-size:9px;padding:1px 5px">${c.verdict==='VERIFIED'?'✓':c.verdict==='NOT_VERIFIED'?'✗':'?'}</span>
+            </div>`;
+          }).join('')}
+        </div>` : ''}
+        <div style="height:20px"></div>`;
+
+      // wire up interactions
+      content.querySelectorAll('.dash-bar-row[data-vc]').forEach(row => {
+        row.addEventListener('click', () => {
+          const vc = row.dataset.vc;
+          _rpVcFilter = new Set([vc]);
+          sbOpen('reports');
+          setTimeout(()=>{ _buildVcChips('rp-vc-chips', _rpVcFilter, _rpApplyFilters); _rpApplyFilters(); }, 50);
+        });
+      });
+      content.querySelectorAll('.dash-top-row[data-cve]').forEach(row => {
+        row.addEventListener('click', () => openCveModal(row.dataset.cve));
+      });
+      $('dash-refresh')?.addEventListener('click', loadDash);
+      $('dash-export-csv')?.addEventListener('click', () => { window.location.href='/api/export/verified'; });
+      $('dash-reinvestigar')?.addEventListener('click', () => {
+        if (!failedCves.length) return;
+        // pre-fill batch launcher and open it
+        sbOpen('batch');
+        setTimeout(()=>{
+          const ta = $('bt-cve-input');
+          if (ta) { ta.value = failedCves.join('\n'); }
+          // switch to launch tab
+          const launchTab = document.querySelector('#sp-batch .dk-tab[data-tab="launch"]');
+          if (launchTab) launchTab.click();
+        }, 100);
+      });
+      $('dash-clean-failed')?.addEventListener('click', () => {
+        const msg = $('dash-action-msg');
+        if (msg.dataset.confirm !== '1') {
+          msg.textContent = `¿Eliminar JSON de ${failedCves.length} CVEs fallidos sin HTML? Haz click de nuevo para confirmar.`;
+          msg.style.color = '#fbbf24'; msg.dataset.confirm = '1';
+          setTimeout(()=>{ msg.dataset.confirm=''; msg.textContent=''; msg.style.color='var(--dim)'; }, 5000);
+          return;
+        }
+        msg.dataset.confirm=''; msg.textContent='Limpiando…';
+        fetch('/api/reports/list').then(r=>r.json()).then(repData=>{
+          const htmlSet = new Set(repData.reports.filter(r=>r.has_html).map(r=>r.cve_id));
+          const toDelete = failedCves.filter(cve=>!htmlSet.has(cve));
+          return Promise.all(toDelete.map(cve=>
+            fetch('/api/reports/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cve_id:cve,type:'json'})})
+          )).then(()=>{ msg.textContent=`Eliminados ${toDelete.length} JSON de CVEs fallidos sin HTML`; msg.style.color='#34d399'; loadDash(); });
+        });
+      });
+    }).catch(()=>{ content.innerHTML='<div style="padding:16px;color:#f87171;font-size:12px">Error cargando stats</div>'; });
+  }
+
+  // ── Search section ────────────────────────────────────────────────────────
+  let _srchTimer = null;
+  let _srchVcFilter = new Set();
+
+  function _srchRender(items) {
+    const list = $('srch-results');
+    if (!items.length) { list.innerHTML = '<div style="padding:16px;color:var(--dim);font-size:12px">Sin resultados</div>'; return; }
+    list.innerHTML = items.map(r => {
+      const vc = r.verdict === 'VERIFIED' ? 'v' : r.verdict === 'NOT_VERIFIED' ? 'nv' : 'pend';
+      const vt = r.verdict === 'VERIFIED' ? '✓' : r.verdict === 'NOT_VERIFIED' ? '✗' : '?';
+      const meta = [r.vuln_class, r.cms].filter(Boolean).join(' · ');
+      return `<div class="rp-card" style="cursor:pointer" data-cve="${escHtml(r.cve_id)}">
+        <div class="rp-card-top">
+          <span class="rp-cve">${escHtml(r.cve_id)}</span>
+          <span class="rp-verdict ${vc}" style="font-size:9px;padding:1px 5px">${vt}</span>
+          ${r.cvss_score ? `<span class="rp-cvss">CVSS ${r.cvss_score.toFixed(1)}</span>` : ''}
+        </div>
+        ${meta ? `<div class="rp-meta">${escHtml(meta)}</div>` : ''}
+        ${r.description ? `<div class="rp-meta" style="color:var(--dim);margin-top:2px;font-size:10px">${escHtml(r.description)}</div>` : ''}
+      </div>`;
+    }).join('');
+    list.querySelectorAll('.rp-card[data-cve]').forEach(card => {
+      card.addEventListener('click', () => openCveModal(card.dataset.cve));
+    });
+  }
+
+  function _doSearch() {
+    const q = $('srch-input')?.value?.trim() || '';
+    const vcParam = _srchVcFilter.size ? '&vuln_class=' + encodeURIComponent([..._srchVcFilter].join(',')) : '';
+    if (q.length < 2 && _srchVcFilter.size === 0) { $('srch-results').innerHTML = ''; return; }
+    fetch(`/api/search?q=${encodeURIComponent(q)}${vcParam}`)
+      .then(r=>r.json()).then(items => _srchRender(items))
+      .catch(()=>{ $('srch-results').innerHTML = '<div style="padding:16px;color:#f87171;font-size:12px">Error</div>'; });
+  }
+
+  $('srch-input')?.addEventListener('input', () => {
+    clearTimeout(_srchTimer);
+    _srchTimer = setTimeout(_doSearch, 300);
+  });
+  // build search vc chips once
+  _buildVcChips('srch-vc-chips', _srchVcFilter, () => { clearTimeout(_srchTimer); _srchTimer = setTimeout(_doSearch, 100); });
 
   // ── utils ─────────────────────────────────────────────────────────────────
   function escHtml(s) {
