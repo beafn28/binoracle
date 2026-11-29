@@ -12673,23 +12673,75 @@ def _affected_version_is_exclusive(raw: str) -> bool:
     return bool(raw) and bool(_EXCLUSIVE_BOUND_RE.search(raw))
 
 
+_LAB_STACK_MARKERS = (
+    ("nodejs", ("package.json",)),
+    ("python", ("requirements.txt", "setup.py", "pyproject.toml")),
+    ("go",     ("go.mod",)),
+    ("rust",   ("Cargo.toml",)),
+    ("ruby",   ("Gemfile",)),
+    ("java",   ("pom.xml", "build.gradle", "build.gradle.kts")),
+)
+# Directorios pesados/irrelevantes a excluir al buscar manifiestos en subdirectorios --
+# aplica a TODOS los stacks por igual (sin hardcodear ningun proyecto concreto).
+_LAB_STACK_PRUNE_DIRS = frozenset((
+    ".git", "node_modules", "vendor", "dist", "build", "target", "venv",
+    ".venv", "__pycache__", ".tox", "tmp", "cache",
+))
+
+
+def _find_nested_stack_marker(root, max_depth: int = 3) -> str:
+    """Busca manifiestos de dependencias (package.json, go.mod, Cargo.toml, ...) en
+    subdirectorios cuando no estan en la raiz -- caso tipico de monorepos o CVEs cuyo
+    local_path apunta al repo completo mientras el componente vulnerable vive en una
+    subcarpeta. Recorrido acotado (max_depth, podando directorios pesados) para no
+    penalizar el tiempo de cada investigacion; se detiene en el primer match, respetando
+    la MISMA prioridad de stacks que la deteccion en raiz, sin fijar ningun proyecto.
+    """
+    import os as _os_walk
+    for dirpath, dirnames, filenames in _os_walk.walk(str(root)):
+        depth = dirpath[len(str(root)):].count(_os_walk.sep)
+        if depth >= max_depth:
+            dirnames[:] = []
+            continue
+        dirnames[:] = [d for d in dirnames if d not in _LAB_STACK_PRUNE_DIRS
+                       and not d.startswith(".")]
+        _fset = set(filenames)
+        for _stack, _markers in _LAB_STACK_MARKERS:
+            if any(m in _fset for m in _markers):
+                return _stack
+    return ""
+
+
+_LAB_STACK_DIR_CACHE: dict = {}
+
+
 def _detect_lab_tech_stack(source_dir: str, llm_notes: Optional[dict] = None) -> str:
     """Detecta el stack del proyecto para seleccionar el runtime del lab."""
     import pathlib as _pathlib
+    # Esta funcion se llama decenas de veces por investigacion (cache de scaffolds,
+    # reintentos, etc.) sobre el MISMO source_dir -- el resultado para un directorio
+    # real no depende de llm_notes, asi que se cachea por ruta para no repetir el
+    # recorrido de subcarpetas (_find_nested_stack_marker) en cada llamada.
+    if source_dir and source_dir in _LAB_STACK_DIR_CACHE:
+        return _LAB_STACK_DIR_CACHE[source_dir]
     p = _pathlib.Path(str(source_dir)) if source_dir else None
+
+    def _cached(_v: str) -> str:
+        if source_dir:
+            _LAB_STACK_DIR_CACHE[source_dir] = _v
+        return _v
+
     if p and p.is_dir():
-        if (p / "package.json").exists():
-            return "nodejs"
-        if any((p / f).exists() for f in ("requirements.txt", "setup.py", "pyproject.toml")):
-            return "python"
-        if (p / "go.mod").exists():
-            return "go"
-        if (p / "Cargo.toml").exists():
-            return "rust"
-        if (p / "Gemfile").exists():
-            return "ruby"
-        if any((p / f).exists() for f in ("pom.xml", "build.gradle")):
-            return "java"
+        for _stack, _markers in _LAB_STACK_MARKERS:
+            if any((p / m).exists() for m in _markers):
+                return _cached(_stack)
+        # Fallback: los manifiestos de arriba no estan en la raiz -- puede ser un
+        # monorepo/checkout cuyo componente vulnerable vive en una subcarpeta. Busqueda
+        # acotada antes de caer en la deteccion PHP/wordpress (ya recursiva) o en el
+        # default generico, para no perder la deteccion correcta del stack en ese caso.
+        _nested_stack = _find_nested_stack_marker(p)
+        if _nested_stack:
+            return _cached(_nested_stack)
         # PHP/WordPress detection: any .php file at root or composer.json
         _php_files = list(p.glob("*.php")) + list(p.glob("**/*.php"))
         if (p / "composer.json").exists() or _php_files:
@@ -12706,7 +12758,7 @@ def _detect_lab_tech_stack(source_dir: str, llm_notes: Optional[dict] = None) ->
                             break
                     except OSError:
                         pass
-            return "wordpress" if _is_wp else "php"
+            return _cached("wordpress" if _is_wp else "php")
     # No source dir or no recognizable files — infer from llm_notes (dockerfile_body/docker_image)
     if llm_notes:
         _df = (llm_notes.get("dockerfile_body") or "").lower()
