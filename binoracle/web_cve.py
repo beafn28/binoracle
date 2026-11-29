@@ -1859,22 +1859,102 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 
 /* ── layout ── */
-#app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+#app { display: flex; flex-direction: row; height: 100vh; overflow: hidden; }
 
-header {
-  display: flex; align-items: center; gap: 14px;
-  padding: 12px max(16px,env(safe-area-inset-left,0px));
-  background: var(--bg2); border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
+/* ── sidebar ── */
+#sidebar {
+  width: 52px; flex-shrink: 0;
+  background: var(--bg2); border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  transition: width .2s ease; overflow: hidden; z-index: 10;
 }
-header img { width: 44px; height: 44px; object-fit: contain; }
-.h-title { font-family: var(--mono); font-size: 18px; font-weight: 600; letter-spacing: .04em; }
+#sidebar.expanded { width: 164px; }
+.sb-logo {
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 12px 6px; flex-shrink: 0; min-width: 164px;
+}
+.sb-logo img { width: 28px; height: 28px; flex-shrink: 0; }
+.sb-logo-text { font-family: var(--mono); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.sb-logo-text .o { color: var(--orange); }
+#sb-toggle {
+  background: none; border: none; color: var(--dim); cursor: pointer;
+  padding: 6px 15px 8px; width: 52px; transition: color .15s; flex-shrink: 0;
+  font-size: 16px; line-height: 1; display: flex; align-items: center;
+}
+#sb-toggle:hover { color: var(--text); }
+.sb-sep { height: 1px; background: var(--border); margin: 2px 0; flex-shrink: 0; }
+.sb-btn {
+  display: flex; align-items: center; gap: 10px;
+  padding: 11px 14px; background: none; border: none;
+  color: var(--dim); cursor: pointer; font-size: 12px; font-family: var(--sans);
+  font-weight: 500; white-space: nowrap; width: 100%; min-width: 164px;
+  transition: color .15s, background .15s; text-align: left; flex-shrink: 0;
+}
+.sb-btn:hover { color: var(--text); background: rgba(255,255,255,.04); }
+.sb-btn.active { color: #60a5fa; background: rgba(96,165,250,.08); }
+.sb-btn svg { flex-shrink: 0; width: 18px; height: 18px; }
+.sb-label { transition: opacity .15s; flex: 1; opacity: 0; pointer-events: none; }
+#sidebar.expanded .sb-label { opacity: 1; }
+.sb-badge {
+  font-size: 9px; font-weight: 700; border-radius: 10px;
+  padding: 1px 6px; display: none; flex-shrink: 0;
+  background: rgba(96,165,250,.18); color: #60a5fa;
+}
+#sidebar.expanded .sb-badge { display: inline; }
+.sb-badge.show { display: inline !important; }
+.sb-spacer { flex: 1; }
+.sb-bottom {
+  padding: 10px 10px 12px; border-top: 1px solid var(--border); flex-shrink: 0;
+  display: flex; flex-direction: column; gap: 6px; min-width: 164px;
+}
+#status-badge {
+  font-family: var(--mono); font-size: 10px; padding: 3px 8px;
+  border-radius: 4px; display: none; white-space: nowrap;
+}
+
+/* ── sidebar panel ── */
+#sidebar-panel {
+  width: 0; flex-shrink: 0; overflow: hidden;
+  background: var(--bg2); border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  transition: width .2s ease;
+}
+#sidebar-panel.open { width: 390px; }
+.sp-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px 10px; border-bottom: 1px solid var(--border);
+  flex-shrink: 0; gap: 10px;
+}
+.sp-logo-area { display: flex; align-items: center; gap: 8px; }
+.sp-logo-area img { width: 28px; height: 28px; }
+.h-title { font-family: var(--mono); font-size: 15px; font-weight: 700; letter-spacing: .04em; }
 .h-title .o { color: var(--orange); }
-.h-sub  { font-size: 11px; color: var(--dim); margin-top: 2px; letter-spacing: .05em; }
+.h-sub { font-size: 9px; color: var(--dim); margin-top: 1px; letter-spacing: .06em; }
+.sp-head-right { display: flex; align-items: center; gap: 6px; }
+#sp-close { background: none; border: none; color: var(--dim); cursor: pointer;
+  font-size: 18px; line-height: 1; padding: 2px 6px; }
+#sp-close:hover { color: var(--text); }
+.sp-section-label {
+  padding: 6px 16px 5px; font-size: 10px; font-weight: 700; letter-spacing: .08em;
+  text-transform: uppercase; color: #60a5fa; border-bottom: 1px solid var(--border);
+  flex-shrink: 0; background: rgba(96,165,250,.05);
+}
+.sp-body { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
+.sp-section { flex-direction: column; height: 100%; overflow: hidden; display: none; }
+.sp-section.active { display: flex; }
+
+/* ── wiki link ── */
+.wiki-link {
+  font-family: var(--mono); font-size: 10px; color: var(--dim);
+  text-decoration: none; padding: 3px 8px; border-radius: 4px;
+  border: 1px solid var(--border); transition: all .15s; letter-spacing: .04em;
+  white-space: nowrap;
+}
+.wiki-link:hover { color: var(--cyan); border-color: var(--cyan); }
 
 main {
   flex: 1; overflow: hidden; display: flex; flex-direction: column;
-  padding: 16px max(16px,env(safe-area-inset-left,0px));
+  padding: 16px;
   gap: 12px;
 }
 
@@ -2125,70 +2205,7 @@ main {
 #pdf-btn:disabled { opacity: .35; cursor: not-allowed; }
 
 /* ── history panel ── */
-#history-btn {
-  background: none; border: 1px solid var(--border); border-radius: 6px;
-  color: var(--dim); font-family: var(--sans); font-size: 12px; font-weight: 500;
-  padding: 6px 12px; cursor: pointer; display: flex; align-items: center; gap: 6px;
-  transition: color .15s, border-color .15s; white-space: nowrap;
-}
-#history-btn:hover { color: var(--cyan); border-color: var(--cyan); }
-#history-btn .hist-count {
-  background: rgba(0,212,255,.15); color: var(--cyan); border-radius: 10px;
-  padding: 1px 7px; font-size: 10px; font-weight: 700;
-}
-/* ── repair stats panel ── */
-#repairs-btn {
-  background: none; border: 1px solid var(--border); border-radius: 6px;
-  color: var(--dim); font-family: var(--sans); font-size: 12px; font-weight: 500;
-  padding: 6px 12px; cursor: pointer; display: flex; align-items: center; gap: 6px;
-  transition: color .15s, border-color .15s; white-space: nowrap;
-}
-#repairs-btn:hover { color: #a78bfa; border-color: #a78bfa; }
-#repairs-btn .rep-count {
-  background: rgba(167,139,250,.18); color: #a78bfa; border-radius: 10px;
-  padding: 1px 7px; font-size: 10px; font-weight: 700;
-}
-#docker-btn {
-  background: none; border: 1px solid var(--border); border-radius: 6px;
-  color: var(--dim); font-family: var(--sans); font-size: 12px; font-weight: 500;
-  padding: 6px 12px; cursor: pointer; display: flex; align-items: center; gap: 6px;
-  transition: color .15s, border-color .15s; white-space: nowrap;
-}
-#docker-btn:hover { color: #60a5fa; border-color: #60a5fa; }
-#docker-btn .dk-count {
-  background: rgba(96,165,250,.15); color: #60a5fa; border-radius: 10px;
-  padding: 1px 7px; font-size: 10px; font-weight: 700; display: none;
-}
-#docker-btn .dk-count.has-containers { display: inline; }
-/* ── batch monitor panel ── */
-#batch-btn {
-  background: none; border: 1px solid var(--border); border-radius: 6px;
-  color: var(--dim); font-family: var(--sans); font-size: 12px; font-weight: 500;
-  padding: 6px 12px; cursor: pointer; display: flex; align-items: center; gap: 6px;
-  transition: color .15s, border-color .15s; white-space: nowrap;
-}
-#batch-btn:hover { color: #34d399; border-color: #34d399; }
-#batch-btn .bt-count {
-  background: rgba(52,211,153,.15); color: #34d399; border-radius: 10px;
-  padding: 1px 7px; font-size: 10px; font-weight: 700; display: none;
-}
-#batch-btn .bt-count.active { display: inline; }
-.bt-panel {
-  position: fixed; top: 0; right: 0; bottom: 0; width: 440px;
-  background: var(--bg2); border-left: 1px solid var(--border);
-  display: flex; flex-direction: column; z-index: 101;
-  transform: translateX(100%); transition: transform .22s ease;
-  box-shadow: -4px 0 24px rgba(0,0,0,.45); overflow: hidden;
-}
-.bt-panel.open { transform: translateX(0); }
-.bt-panel-head {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 14px 16px 10px; border-bottom: 1px solid var(--border);
-  font-size: 13px; font-weight: 600; color: #34d399; flex-shrink: 0;
-}
-.bt-x { background: none; border: none; color: var(--dim); cursor: pointer;
-  font-size: 20px; line-height: 1; padding: 2px 6px; }
-.bt-x:hover { color: var(--text); }
+/* batch monitor inner styles */
 .bt-tabs { display: flex; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .bt-tab { flex: 1; background: none; border: none; border-bottom: 2px solid transparent;
   color: var(--dim); font-size: 12px; font-weight: 500; padding: 8px 4px;
@@ -2295,23 +2312,7 @@ main {
   background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
   padding: 8px; white-space: pre-wrap; word-break: break-all;
   max-height: 140px; overflow-y: auto; }
-.dk-panel {
-  position: fixed; top: 0; right: 0; bottom: 0; width: 400px;
-  background: var(--bg2); border-left: 1px solid var(--border);
-  display: flex; flex-direction: column; z-index: 101;
-  transform: translateX(100%); transition: transform .22s ease;
-  box-shadow: -4px 0 24px rgba(0,0,0,.45); overflow: hidden;
-}
-.dk-panel.open { transform: translateX(0); }
-.dk-panel-head {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 14px 16px 10px; border-bottom: 1px solid var(--border);
-  font-size: 13px; font-weight: 600; letter-spacing: .05em; color: #60a5fa;
-  flex-shrink: 0;
-}
-.dk-x { background: none; border: none; color: var(--dim); cursor: pointer;
-  font-size: 20px; line-height: 1; padding: 2px 6px; }
-.dk-x:hover { color: var(--text); }
+/* docker inner panel styles */
 .dk-tabs { display: flex; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .dk-tab { flex: 1; background: none; border: none; border-bottom: 2px solid transparent;
   color: var(--dim); font-size: 12px; font-weight: 500; padding: 8px 4px;
@@ -2359,22 +2360,7 @@ main {
   color: var(--text); font-size: 12px; padding: 4px 8px; cursor: pointer; }
 .dk-input { background: var(--bg); border: 1px solid var(--border); border-radius: 4px;
   color: var(--text); font-size: 12px; padding: 4px 8px; width: 140px; }
-.rep-panel {
-  position: fixed; top: 0; right: 0; bottom: 0; width: 340px;
-  background: var(--bg2); border-left: 1px solid var(--border);
-  display: flex; flex-direction: column; z-index: 101;
-  transform: translateX(100%); transition: transform .22s ease;
-  box-shadow: -4px 0 20px rgba(0,0,0,.4); overflow-y: auto;
-}
-.rep-panel.open { transform: translateX(0); }
-.rep-panel-head {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 14px 16px; border-bottom: 1px solid var(--border);
-  font-size: 13px; font-weight: 600; letter-spacing: .05em; color: #a78bfa;
-  position: sticky; top: 0; background: var(--bg2); z-index: 1;
-}
-.rep-panel-head button { background: none; border: none; color: var(--dim); cursor: pointer; font-size: 18px; line-height: 1; padding: 2px 6px; }
-.rep-panel-head button:hover { color: var(--text); }
+/* repairs inner panel styles */
 .rep-stat-grid {
   display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 14px 16px 0;
 }
@@ -2397,24 +2383,7 @@ main {
   padding: 12px 16px 4px; font-size: 10px; font-weight: 700;
   letter-spacing: .07em; color: var(--dim); text-transform: uppercase;
 }
-.hist-panel {
-  position: fixed; top: 0; right: 0; bottom: 0; width: 320px;
-  background: var(--bg2); border-left: 1px solid var(--border);
-  display: flex; flex-direction: column; z-index: 100;
-  transform: translateX(100%); transition: transform .22s ease;
-  box-shadow: -4px 0 20px rgba(0,0,0,.4);
-}
-.hist-panel.open { transform: translateX(0); }
-.hist-panel-head {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 14px 16px; border-bottom: 1px solid var(--border);
-  font-size: 13px; font-weight: 600; letter-spacing: .05em; color: var(--cyan);
-}
-.hist-panel-head button {
-  background: none; border: none; color: var(--dim); cursor: pointer;
-  font-size: 18px; line-height: 1; padding: 2px 6px;
-}
-.hist-panel-head button:hover { color: var(--text); }
+/* history inner panel styles */
 .hist-list { flex: 1; overflow-y: auto; padding: 8px 0; }
 .hist-item {
   display: flex; align-items: center; gap: 10px;
@@ -2440,11 +2409,7 @@ main {
 .hist-item:hover .hist-del { opacity: 1; }
 .hist-del:hover { background: rgba(248,81,73,.15); color: #f85149 !important; }
 .hist-del svg { pointer-events: none; }
-.hist-overlay {
-  position: fixed; inset: 0; z-index: 99; background: rgba(0,0,0,.35);
-  display: none;
-}
-.hist-overlay.open { display: block; }
+/* hist-overlay removed — sidebar replaces it */
 .hist-pagination {
   display: flex; align-items: center; justify-content: space-between;
   padding: 10px 16px; border-top: 1px solid var(--border);
@@ -2466,14 +2431,6 @@ main {
   color: var(--dim); font-size: 13px; padding: 20px 0;
   display: flex; align-items: center; justify-content: center; flex: 1;
 }
-
-/* ── wiki link ── */
-.wiki-link {
-  font-family: var(--mono); font-size: 11px; color: var(--dim);
-  text-decoration: none; padding: 4px 10px; border-radius: 4px;
-  border: 1px solid var(--border); transition: all .15s; letter-spacing: .04em;
-}
-.wiki-link:hover { color: var(--cyan); border-color: var(--cyan); }
 
 /* ── binary lab ── */
 #binlab-content { padding: 16px 20px; }
@@ -2673,7 +2630,7 @@ main {
 /* ── print styles ── */
 @media print {
   #app { height: auto; overflow: visible; }
-  header, .run-panel, .tab-bar, #status-badge, #verdict { display: none !important; }
+  #sidebar, #sidebar-panel, .run-panel, .tab-bar, #status-badge, #verdict { display: none !important; }
   /* hide every tab except the report */
   .tab-pane { display: none !important; }
   #tab-report { display: flex !important; padding: 0 !important; }
@@ -2861,136 +2818,195 @@ main {
 </head>
 <body>
 <div id="app">
-  <header>
-    <img src="/static/logo.png" alt="bin0racle logo" id="logo-img">
-    <div>
-      <div class="h-title">bin<span class="o">0</span>racle</div>
-      <div class="h-sub">AUTONOMOUS EXPLOIT DEV · @beafn28</div>
+  <!-- Sidebar navigation -->
+  <nav id="sidebar">
+    <div class="sb-logo">
+      <img src="/static/logo.png" alt="binoracle" id="logo-img">
+      <span class="sb-logo-text">bin<span class="o">0</span>racle</span>
     </div>
-    <div style="margin-left:auto;display:flex;align-items:center;gap:10px">
+    <button id="sb-toggle" title="Toggle sidebar">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    </button>
+    <div class="sb-sep"></div>
+    <button class="sb-btn" data-sb="batch" id="sb-batch-btn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+      <span class="sb-label">Batch</span>
+      <span class="sb-badge" id="bt-count">—</span>
+    </button>
+    <button class="sb-btn" data-sb="docker" id="sb-docker-btn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+      <span class="sb-label">Docker</span>
+      <span class="sb-badge" id="dk-count"></span>
+    </button>
+    <button class="sb-btn" data-sb="history" id="sb-history-btn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      <span class="sb-label">History</span>
+      <span class="sb-badge" id="hist-count">0</span>
+    </button>
+    <button class="sb-btn" data-sb="repairs" id="sb-repairs-btn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+      <span class="sb-label">Repairs</span>
+      <span class="sb-badge" id="rep-count"></span>
+    </button>
+    <div class="sb-spacer"></div>
+    <div class="sb-bottom">
       <span id="status-badge"></span>
-      <a class="wiki-link" href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener">Docs</a>
-      <button id="docker-btn" title="Docker containers">
-        Docker <span class="dk-count" id="dk-count"></span>
-      </button>
-      <button id="batch-btn" title="Batch monitor">
-        Batch <span class="bt-count" id="bt-count"></span>
-      </button>
-      <button id="history-btn" title="Session history">
-        History <span class="hist-count" id="hist-count">0</span>
-      </button>
+      <a class="wiki-link sb-label" href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener">Docs</a>
     </div>
-  </header>
+  </nav>
 
-  <!-- Docker panel -->
-  <div class="dk-panel" id="dk-panel">
-    <div class="dk-panel-head">
-      <span>Docker</span>
-      <button id="dk-close" class="dk-x">×</button>
-    </div>
-    <!-- tabs -->
-    <div class="dk-tabs">
-      <button class="dk-tab active" data-tab="containers">Containers</button>
-      <button class="dk-tab" data-tab="system">Sistema</button>
-      <button class="dk-tab" data-tab="settings">Ajustes</button>
-    </div>
-    <!-- containers tab -->
-    <div class="dk-tabpane active" id="dk-tab-containers">
-      <div class="dk-toolbar">
-        <button class="dk-tbtn danger" id="dk-stop-all">Stop all</button>
-        <span id="dk-refresh-indicator" style="font-size:10px;color:var(--dim);margin-left:auto"></span>
+  <!-- Sidebar panel (content area) -->
+  <div id="sidebar-panel">
+    <div class="sp-head">
+      <div class="sp-logo-area">
+        <img src="/static/logo.png" width="28" height="28" alt="">
+        <div>
+          <div class="h-title">bin<span class="o">0</span>racle</div>
+          <div class="h-sub">AUTONOMOUS EXPLOIT DEV</div>
+        </div>
       </div>
-      <div id="dk-containers-list"><div class="dk-empty">Cargando…</div></div>
-    </div>
-    <!-- system tab -->
-    <div class="dk-tabpane" id="dk-tab-system">
-      <div class="dk-toolbar">
-        <button class="dk-tbtn" id="dk-prune">Prune sistema</button>
-        <button class="dk-tbtn" id="dk-prune-imgs">Prune imágenes</button>
-      </div>
-      <div id="dk-disk-info" style="padding:12px 16px;font-size:12px;font-family:monospace;color:var(--dim);white-space:pre-wrap">—</div>
-    </div>
-    <!-- settings tab -->
-    <div class="dk-tabpane" id="dk-tab-settings">
-      <div style="padding:16px;display:flex;flex-direction:column;gap:14px">
-        <label class="dk-setting-row">
-          <span class="dk-setting-label">Auto-refresco</span>
-          <select id="dk-interval" class="dk-select">
-            <option value="0">Desactivado</option>
-            <option value="5000">5 s</option>
-            <option value="10000" selected>10 s</option>
-            <option value="30000">30 s</option>
-            <option value="60000">1 min</option>
-          </select>
-        </label>
-        <label class="dk-setting-row">
-          <span class="dk-setting-label">Filtro nombre</span>
-          <input id="dk-filter" class="dk-input" type="text" placeholder="binoracle" value="binoracle">
-        </label>
-        <label class="dk-setting-row">
-          <span class="dk-setting-label">Líneas de log</span>
-          <select id="dk-log-lines" class="dk-select">
-            <option value="50">50</option>
-            <option value="100" selected>100</option>
-            <option value="300">300</option>
-            <option value="500">500</option>
-          </select>
-        </label>
+      <div class="sp-head-right">
+        <a class="wiki-link" href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener">Docs</a>
+        <button id="sp-close">×</button>
       </div>
     </div>
-  </div>
+    <div class="sp-body">
 
-  <!-- Batch monitor panel -->
-  <div class="bt-panel" id="bt-panel">
-    <div class="bt-panel-head">
-      <span>Batch Monitor</span>
-      <button id="bt-close" class="bt-x">×</button>
-    </div>
-    <div class="bt-tabs">
-      <button class="bt-tab active" data-btab="monitor">Monitor</button>
-      <button class="bt-tab" data-btab="launch">Lanzar</button>
-    </div>
-    <!-- monitor tab -->
-    <div class="bt-tabpane active" id="bt-tab-monitor">
-      <div class="bt-summary">
-        <div class="bt-rate" id="bt-rate">—</div>
-        <div class="bt-counts">
-          <div><span class="bt-count-ok" id="bt-n-ok">0</span> verificados</div>
-          <div><span class="bt-count-fail" id="bt-n-fail">0</span> fallidos</div>
-          <div><span class="bt-count-pend" id="bt-n-pend">0</span> pendientes</div>
+      <!-- BATCH section -->
+      <div id="sp-batch" class="sp-section">
+        <div class="sp-section-label">Batch Monitor</div>
+        <div class="bt-tabs">
+          <button class="bt-tab active" data-btab="monitor">Monitor</button>
+          <button class="bt-tab" data-btab="launch">Lanzar</button>
         </div>
-        <span class="bt-refresh-ind" id="bt-refresh-ind"></span>
+        <div class="bt-tabpane active" id="bt-tab-monitor">
+          <div class="bt-summary">
+            <div class="bt-rate" id="bt-rate">—</div>
+            <div class="bt-counts">
+              <div><span class="bt-count-ok" id="bt-n-ok">0</span> verificados</div>
+              <div><span class="bt-count-fail" id="bt-n-fail">0</span> fallidos</div>
+              <div><span class="bt-count-pend" id="bt-n-pend">0</span> pendientes</div>
+            </div>
+            <span class="bt-refresh-ind" id="bt-refresh-ind"></span>
+          </div>
+          <div class="bt-filter-bar">
+            <button class="bt-filter active" data-f="all">Todos</button>
+            <button class="bt-filter" data-f="fail">Fallos</button>
+            <button class="bt-filter" data-f="ok">Verificados</button>
+            <button class="bt-filter" data-f="pend">Pendientes</button>
+          </div>
+          <div class="bt-list" id="bt-list"><div style="padding:16px;color:var(--dim);font-size:12px">Cargando…</div></div>
+        </div>
+        <div class="bt-tabpane" id="bt-tab-launch">
+          <div class="bt-launch-form">
+            <div class="bt-field">
+              <label class="bt-label">CVE IDs (uno por línea o separados por espacio/coma)</label>
+              <textarea id="bt-cves-input" class="bt-textarea" placeholder="CVE-2024-1071&#10;CVE-2025-1234"></textarea>
+            </div>
+            <div class="bt-field">
+              <label class="bt-label">Paralelo (1-5)</label>
+              <input id="bt-parallel" class="bt-num" type="number" min="1" max="5" value="3">
+            </div>
+            <div class="bt-field">
+              <label class="bt-label">Budget (segundos)</label>
+              <input id="bt-budget" class="bt-num" type="number" min="100" max="2000" value="500">
+            </div>
+            <div class="bt-row-inline">
+              <input id="bt-nocache" type="checkbox" checked>
+              <label class="bt-check-label" style="font-size:12px;color:var(--text)">--no-cache</label>
+            </div>
+            <button id="bt-launch-btn" class="bt-launch-btn">Lanzar batch</button>
+            <div id="bt-launch-result" class="bt-launch-result"></div>
+          </div>
+        </div>
       </div>
-      <div class="bt-filter-bar">
-        <button class="bt-filter active" data-f="all">Todos</button>
-        <button class="bt-filter" data-f="fail">Fallos</button>
-        <button class="bt-filter" data-f="ok">Verificados</button>
-        <button class="bt-filter" data-f="pend">Pendientes</button>
+
+      <!-- DOCKER section -->
+      <div id="sp-docker" class="sp-section">
+        <div class="sp-section-label">Docker</div>
+        <div class="dk-tabs">
+          <button class="dk-tab active" data-tab="containers">Containers</button>
+          <button class="dk-tab" data-tab="system">Sistema</button>
+          <button class="dk-tab" data-tab="settings">Ajustes</button>
+        </div>
+        <div class="dk-tabpane active" id="dk-tab-containers">
+          <div class="dk-toolbar">
+            <button class="dk-tbtn danger" id="dk-stop-all">Stop all</button>
+            <span id="dk-refresh-indicator" style="font-size:10px;color:var(--dim);margin-left:auto"></span>
+          </div>
+          <div id="dk-containers-list"><div class="dk-empty">Cargando…</div></div>
+        </div>
+        <div class="dk-tabpane" id="dk-tab-system">
+          <div class="dk-toolbar">
+            <button class="dk-tbtn" id="dk-prune">Prune sistema</button>
+            <button class="dk-tbtn" id="dk-prune-imgs">Prune imágenes</button>
+          </div>
+          <div id="dk-disk-info" style="padding:12px 16px;font-size:12px;font-family:monospace;color:var(--dim);white-space:pre-wrap">—</div>
+        </div>
+        <div class="dk-tabpane" id="dk-tab-settings">
+          <div style="padding:16px;display:flex;flex-direction:column;gap:14px">
+            <label class="dk-setting-row">
+              <span class="dk-setting-label">Auto-refresco</span>
+              <select id="dk-interval" class="dk-select">
+                <option value="0">Desactivado</option>
+                <option value="5000">5 s</option>
+                <option value="10000" selected>10 s</option>
+                <option value="30000">30 s</option>
+                <option value="60000">1 min</option>
+              </select>
+            </label>
+            <label class="dk-setting-row">
+              <span class="dk-setting-label">Filtro nombre</span>
+              <input id="dk-filter" class="dk-input" type="text" placeholder="binoracle" value="binoracle">
+            </label>
+            <label class="dk-setting-row">
+              <span class="dk-setting-label">Líneas de log</span>
+              <select id="dk-log-lines" class="dk-select">
+                <option value="50">50</option>
+                <option value="100" selected>100</option>
+                <option value="300">300</option>
+                <option value="500">500</option>
+              </select>
+            </label>
+          </div>
+        </div>
       </div>
-      <div class="bt-list" id="bt-list"><div style="padding:16px;color:var(--dim);font-size:12px">Cargando…</div></div>
-    </div>
-    <!-- launch tab -->
-    <div class="bt-tabpane" id="bt-tab-launch">
-      <div class="bt-launch-form">
-        <div class="bt-field">
-          <label class="bt-label">CVE IDs (uno por línea o separados por espacio/coma)</label>
-          <textarea id="bt-cves-input" class="bt-textarea" placeholder="CVE-2024-1071&#10;CVE-2025-1234"></textarea>
+
+      <!-- HISTORY section -->
+      <div id="sp-history" class="sp-section">
+        <div class="sp-section-label" style="display:flex;align-items:center;justify-content:space-between">
+          <span>Investigation History <span id="hist-total-badge" style="font-size:10px;font-weight:400;color:var(--dim)"></span></span>
+          <div style="display:flex;align-items:center;gap:6px">
+            <button id="hist-filter-btn" title="Show only verified" style="background:none;border:1px solid var(--border);border-radius:4px;color:var(--dim);font-size:10px;padding:2px 7px;cursor:pointer;font-family:var(--sans);font-weight:600;transition:color .12s,border-color .12s">ALL</button>
+            <button id="hist-purge-btn" title="Delete all failed investigations" style="background:none;border:1px solid rgba(255,80,80,.35);border-radius:4px;color:rgba(255,100,100,.7);font-size:10px;padding:2px 7px;cursor:pointer;font-family:var(--sans);font-weight:600;transition:color .12s,border-color .12s">DEL FAIL</button>
+          </div>
         </div>
-        <div class="bt-field">
-          <label class="bt-label">Paralelo (1-5)</label>
-          <input id="bt-parallel" class="bt-num" type="number" min="1" max="5" value="3">
+        <div class="hist-list" id="hist-list">
+          <div class="hist-empty">No previous investigations</div>
         </div>
-        <div class="bt-field">
-          <label class="bt-label">Budget (segundos)</label>
-          <input id="bt-budget" class="bt-num" type="number" min="100" max="2000" value="500">
+        <div class="hist-pagination" id="hist-pagination" style="display:none">
+          <button id="hist-prev" disabled>← Prev</button>
+          <span class="hist-page-info">Page <span id="hist-page-cur">1</span> / <span id="hist-page-total">1</span></span>
+          <button id="hist-next" disabled>Next →</button>
         </div>
-        <div class="bt-row-inline">
-          <input id="bt-nocache" type="checkbox" checked>
-          <label class="bt-check-label" style="font-size:12px;color:var(--text)">--no-cache</label>
-        </div>
-        <button id="bt-launch-btn" class="bt-launch-btn">Lanzar batch</button>
-        <div id="bt-launch-result" class="bt-launch-result"></div>
       </div>
+
+      <!-- REPAIRS section -->
+      <div id="sp-repairs" class="sp-section">
+        <div class="sp-section-label">Auto Repair Stats</div>
+        <div class="rep-stat-grid" id="rep-stat-grid">
+          <div class="rep-stat-tile"><div class="rst-val" id="rs-total">—</div><div class="rst-lbl">Total repairs</div></div>
+          <div class="rep-stat-tile"><div class="rst-val" id="rs-succ">—</div><div class="rst-lbl">Succeeded</div></div>
+          <div class="rep-stat-tile"><div class="rst-val" id="rs-rate">—</div><div class="rst-lbl">Success rate</div></div>
+          <div class="rep-stat-tile"><div class="rst-val" id="rs-cats">—</div><div class="rst-lbl">Error classes</div></div>
+        </div>
+        <div class="rep-section-hd">By category</div>
+        <div id="rep-by-cat"></div>
+        <div class="rep-section-hd">Recent repairs</div>
+        <div id="rep-recent"></div>
+        <div style="height:20px"></div>
+      </div>
+
     </div>
   </div>
 
@@ -3057,46 +3073,6 @@ main {
         <button class="modal-cancel" id="modal-cancel">Cancelar</button>
         <button class="modal-save" id="modal-save">Guardar</button>
       </div>
-    </div>
-  </div>
-
-  <!-- Repair stats panel -->
-  <div class="rep-panel" id="rep-panel">
-    <div class="rep-panel-head">
-      <span>Auto Repair Stats</span>
-      <button onclick="closeRepairs()" title="Close">×</button>
-    </div>
-    <div class="rep-stat-grid" id="rep-stat-grid">
-      <div class="rep-stat-tile"><div class="rst-val" id="rs-total">—</div><div class="rst-lbl">Total repairs</div></div>
-      <div class="rep-stat-tile"><div class="rst-val" id="rs-succ">—</div><div class="rst-lbl">Succeeded</div></div>
-      <div class="rep-stat-tile"><div class="rst-val" id="rs-rate">—</div><div class="rst-lbl">Success rate</div></div>
-      <div class="rep-stat-tile"><div class="rst-val" id="rs-cats">—</div><div class="rst-lbl">Error classes</div></div>
-    </div>
-    <div class="rep-section-hd">By category</div>
-    <div id="rep-by-cat"></div>
-    <div class="rep-section-hd">Recent repairs</div>
-    <div id="rep-recent"></div>
-    <div style="height:20px"></div>
-  </div>
-
-  <!-- History panel -->
-  <div class="hist-overlay" id="hist-overlay"></div>
-  <div class="hist-panel" id="hist-panel">
-    <div class="hist-panel-head">
-      <span>Investigation History <span id="hist-total-badge" style="font-size:10px;font-weight:400;color:var(--dim)"></span></span>
-      <div style="display:flex;align-items:center;gap:6px">
-        <button id="hist-filter-btn" title="Show only verified" style="background:none;border:1px solid var(--border);border-radius:4px;color:var(--dim);font-size:10px;padding:2px 7px;cursor:pointer;font-family:var(--sans);font-weight:600;transition:color .12s,border-color .12s">ALL</button>
-        <button id="hist-purge-btn" title="Delete all failed investigations" style="background:none;border:1px solid rgba(255,80,80,.35);border-radius:4px;color:rgba(255,100,100,.7);font-size:10px;padding:2px 7px;cursor:pointer;font-family:var(--sans);font-weight:600;transition:color .12s,border-color .12s">DEL FAIL</button>
-        <button id="hist-close" title="Close">×</button>
-      </div>
-    </div>
-    <div class="hist-list" id="hist-list">
-      <div class="hist-empty">No previous investigations</div>
-    </div>
-    <div class="hist-pagination" id="hist-pagination" style="display:none">
-      <button id="hist-prev" disabled>← Prev</button>
-      <span class="hist-page-info">Page <span id="hist-page-cur">1</span> / <span id="hist-page-total">1</span></span>
-      <button id="hist-next" disabled>Next →</button>
     </div>
   </div>
 
@@ -4274,7 +4250,7 @@ main {
       renderHistoryList();
       // Badge reflects ALL verified CVEs (batch + history), not just history entries
       fetch('/api/verified-count').then(r=>r.json()).then(d=>{
-        if (d.count) $('hist-count').textContent = d.count;
+        if (d.count) { $('hist-count').textContent = d.count; $('hist-count').classList.add('show'); }
       }).catch(()=>{});
     } catch(e) { console.error('loadHistory error', e); }
   }
@@ -4349,7 +4325,7 @@ main {
             if (_histPage > _histPages) _histPage = _histPages;
             renderHistoryList();
             fetch('/api/verified-count').then(r=>r.json()).then(d=>{
-              if (d.count) $('hist-count').textContent = d.count;
+              if (d.count) { $('hist-count').textContent = d.count; $('hist-count').classList.add('show'); }
             }).catch(()=>{});
           }
         } catch(err) { console.error('Delete error', err); }
@@ -4419,23 +4395,44 @@ main {
     renderHistoryList();  // refresh active highlight
   }
 
-  function openHistPanel() {
-    $('hist-panel').classList.add('open');
-    $('hist-overlay').classList.add('open');
-    loadHistory();
-  }
-  function closeHistPanel() {
-    $('hist-panel').classList.remove('open');
-    $('hist-overlay').classList.remove('open');
+  // ── Sidebar nav ────────────────────────────────────────────────────────────
+  let _activeSb = null;
+
+  function sbOpen(name) {
+    if (_activeSb === name) { sbClose(); return; }
+    _activeSb = name;
+    document.querySelectorAll('.sb-btn').forEach(b => b.classList.toggle('active', b.dataset.sb === name));
+    document.querySelectorAll('.sp-section').forEach(s => s.classList.remove('active'));
+    const sec = $('sp-' + name);
+    if (sec) sec.classList.add('active');
+    $('sidebar-panel').classList.add('open');
+    if (name === 'history') loadHistory();
+    else if (name === 'docker') { _dkRefreshInterval(); loadDocker(); _dkUpdateSystem(); }
+    else if (name === 'batch') { loadBatch(); if (!_btTimer) _btTimer = setInterval(loadBatch, 15000); }
+    else if (name === 'repairs') openRepairsContent();
   }
 
-  $('history-btn').addEventListener('click', openHistPanel);
-  $('hist-close').addEventListener('click', closeHistPanel);
-  $('hist-overlay').addEventListener('click', closeHistPanel);
+  function sbClose() {
+    _activeSb = null;
+    document.querySelectorAll('.sb-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.sp-section').forEach(s => s.classList.remove('active'));
+    $('sidebar-panel').classList.remove('open');
+    clearInterval(_dkTimer); _dkTimer = null;
+    clearInterval(_btTimer); _btTimer = null;
+  }
+
+  $('sb-toggle').addEventListener('click', () => $('sidebar').classList.toggle('expanded'));
+  $('sp-close').addEventListener('click', sbClose);
+  document.querySelectorAll('.sb-btn').forEach(btn => {
+    btn.addEventListener('click', () => sbOpen(btn.dataset.sb));
+  });
+
+  function openHistPanel() { sbOpen('history'); }
+  function closeHistPanel() { sbClose(); }
 
   // ── Repair stats panel ────────────────────────────────────────────────────
-  async function openRepairs() {
-    $('rep-panel').classList.add('open');
+  async function openRepairsContent() {
+    // load content (was openRepairs, now fills sp-repairs section)
     try {
       const r = await fetch('/api/repair-stats');
       if (!r.ok) { console.warn('repair-stats', r.status); return; }
@@ -4483,32 +4480,17 @@ main {
           }).join('');
     } catch(e) { console.error('repair-stats', e); }
   }
-  function closeRepairs() {
-    $('rep-panel').classList.remove('open');
-  }
+  function closeRepairs() { sbClose(); }
 
   // ── Docker panel ────────────────────────────────────────────────────────────
   let _dkTimer = null;
   let _dkOpenCards = new Set();
 
-  function toggleDocker() {
-    const panel = $('dk-panel');
-    const open = panel.classList.toggle('open');
-    if (open) {
-      _dkRefreshInterval();
-      loadDocker();
-      _dkUpdateSystem();
-    } else {
-      clearInterval(_dkTimer); _dkTimer = null;
-    }
-  }
-
   function _dkRefreshInterval() {
     clearInterval(_dkTimer); _dkTimer = null;
     const ms = parseInt($('dk-interval')?.value || '10000', 10);
     if (ms > 0) _dkTimer = setInterval(() => {
-      const panel = $('dk-panel');
-      if (panel?.classList.contains('open')) { loadDocker(); _dkUpdateSystem(); }
+      if (_activeSb === 'docker') { loadDocker(); _dkUpdateSystem(); }
     }, ms);
   }
 
@@ -4521,8 +4503,8 @@ main {
       const cs = d.containers;
       const running = cs.filter(c=>c.status.startsWith('Up')).length;
       const dkCount = $('dk-count');
-      if (cs.length) { dkCount.textContent = running + '/' + cs.length; dkCount.classList.add('has-containers'); }
-      else { dkCount.textContent=''; dkCount.classList.remove('has-containers'); }
+      if (cs.length) { dkCount.textContent = running + '/' + cs.length; dkCount.classList.add('show'); }
+      else { dkCount.textContent=''; dkCount.classList.remove('show'); }
       const ri = $('dk-refresh-indicator');
       if (ri) ri.textContent = `↻ ${new Date().toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}`;
       if (!cs.length) {
@@ -4609,8 +4591,6 @@ main {
     });
   });
 
-  $('docker-btn').addEventListener('click', toggleDocker);
-  $('dk-close').addEventListener('click', toggleDocker);
   $('dk-stop-all').addEventListener('click', () => _dkAction({action:'stop_all'}));
   $('dk-prune').addEventListener('click', () => _dkAction({action:'prune'}));
   $('dk-prune-imgs').addEventListener('click', () => _dkAction({action:'prune_images'}));
@@ -4620,17 +4600,6 @@ main {
   let _btTimer = null;
   let _btFilter = 'all';
   let _btData = null;
-
-  function toggleBatch() {
-    const panel = $('bt-panel');
-    const open = panel.classList.toggle('open');
-    if (open) {
-      loadBatch();
-      _btTimer = setInterval(loadBatch, 15000);
-    } else {
-      clearInterval(_btTimer); _btTimer = null;
-    }
-  }
 
   function loadBatch() {
     fetch('/api/batch/status').then(r => r.json()).then(d => {
@@ -4642,8 +4611,8 @@ main {
       const ind = $('bt-refresh-ind');
       if (ind) ind.textContent = new Date().toLocaleTimeString('es', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
       const btc = $('bt-count');
-      if (d.total) { btc.textContent = `${d.verified}/${d.total}`; btc.classList.add('active'); }
-      else { btc.textContent = ''; btc.classList.remove('active'); }
+      if (d.total) { btc.textContent = `${d.verified}/${d.total}`; btc.classList.add('show'); }
+      else { btc.textContent = ''; btc.classList.remove('show'); }
       renderBatchList(d.cves);
     }).catch(() => {
       $('bt-list').innerHTML = '<div style="padding:16px;color:#f87171;font-size:12px">Error cargando batch status</div>';
@@ -4694,8 +4663,7 @@ main {
     });
   });
 
-  $('batch-btn').addEventListener('click', toggleBatch);
-  $('bt-close').addEventListener('click', toggleBatch);
+  /* batch-btn and bt-close are now handled by sidebar sbOpen/sbClose */
 
   // batch launch
   $('bt-launch-btn').addEventListener('click', () => {
@@ -4719,7 +4687,7 @@ main {
           // switch to monitor tab
           document.querySelectorAll('.bt-tab').forEach(t => t.classList.remove('active'));
           document.querySelectorAll('.bt-tabpane').forEach(p => p.classList.remove('active'));
-          $('bt-panel').querySelector('[data-btab="monitor"]').classList.add('active');
+          $('sp-batch').querySelector('[data-btab="monitor"]').classList.add('active');
           $('bt-tab-monitor').classList.add('active');
           setTimeout(loadBatch, 2000);
         } else {
@@ -4820,16 +4788,18 @@ main {
     }
   });
 
-  // Load count on page load — also load batch count
+  // Load counts on page load
   loadHistory();
   fetch('/api/batch/status').then(r => r.json()).then(d => {
     if (d.total) {
       $('bt-count').textContent = `${d.verified}/${d.total}`;
-      $('bt-count').classList.add('active');
+      $('bt-count').classList.add('show');
     }
   }).catch(() => {});
   fetch('/api/repair-stats').then(r=>r.json()).then(d=>{
-    $('rep-count').textContent = d.total_cases || 0;
+    const c = d.total_cases || 0;
+    $('rep-count').textContent = c || '';
+    if (c) $('rep-count').classList.add('show');
   }).catch(()=>{});
 
   // ── utils ─────────────────────────────────────────────────────────────────
