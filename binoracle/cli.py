@@ -2265,7 +2265,21 @@ def _run_investigate_batch_and_report(cve_ids, config, parallel: int, budget_s: 
         # Re-apply analyst hints so the write-back never overwrites analyst configurations.
         # The engine may update inv.llm_notes during investigation (e.g. docker_image);
         # analyst-locked fields must survive the round-trip.
+        # Reload hints from disk at write time so that mid-batch manual fixes are preserved.
         _orig_hints = hints_by_cve.get(it.cve_id) or {}
+        _bp_current = out_dir / f"{it.cve_id}.json"
+        if _bp_current.exists():
+            try:
+                _fresh = _j.loads(_bp_current.read_text(encoding="utf-8"))
+                _fresh_notes = _fresh.get("llm_notes") or {}
+                if _fresh_notes.get("analyst_endpoint_lock"):
+                    _fresh_hints = {_k: _v for _k, _v in _fresh_notes.items()
+                                    if _k in _ANALYST_PASSTHROUGH_KEYS and _v is not None
+                                    and not (_k == "parameters" and not isinstance(_v, dict))}
+                    # Merge: fresh-disk hints override batch-start hints for analyst-locked keys
+                    _orig_hints = {**_orig_hints, **_fresh_hints}
+            except Exception:
+                pass
         if _orig_hints and isinstance(_inv_dict.get("llm_notes"), dict):
             _inv_dict["llm_notes"].update(_orig_hints)
         # Protect verified CVEs: if the existing report already has dynamic_verify.verified=True
