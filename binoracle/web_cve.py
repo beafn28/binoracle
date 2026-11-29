@@ -3594,10 +3594,6 @@ main {
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
             Roadmap
           </button>
-          <button class="docs-toc-item" data-doc="links">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-            Links
-          </button>
         </div>
         <div class="docs-body">
 
@@ -3605,45 +3601,42 @@ main {
           <div class="docs-article active" id="docs-quickstart">
             <div class="docs-h1">Quick Start</div>
             <div class="docs-h2">Prerequisites</div>
-            <div class="docs-p">binoracle requires Ollama running locally with a Qwen model. No paid APIs are used.</div>
-            <code class="docs-code"># Install Ollama and pull a model
-ollama pull qwen2.5-coder:7b
-
-# Install binoracle
+            <div class="docs-p">binoracle runs entirely locally using Ollama. No paid APIs, no external model calls.</div>
+            <code class="docs-code">ollama pull qwen2.5-coder:7b
 pip install -e .</code>
-            <div class="docs-h2">First run</div>
-            <code class="docs-code"># Start the web UI (this page)
-binoracle web
-
-# Or run a single CVE from the CLI
-binoracle run CVE-2024-1071</code>
-            <div class="docs-h2">Web UI workflow</div>
+            <div class="docs-h2">Start the web UI</div>
+            <code class="docs-code">binoracle web</code>
+            <div class="docs-p">Opens on <code style="font-family:var(--mono);font-size:10px">http://localhost:7788</code> by default.</div>
+            <div class="docs-h2">Investigate a CVE from the CLI</div>
+            <code class="docs-code">binoracle investigate CVE-2024-1071
+binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
+            <div class="docs-h2">Workflow</div>
             <div class="docs-phase">
               <div class="docs-phase-num">1</div>
               <div class="docs-phase-body">
                 <div class="docs-phase-name">Enter a CVE ID</div>
-                <div class="docs-phase-desc">Type a CVE identifier such as CVE-2024-1071 in the input field and press Run.</div>
+                <div class="docs-phase-desc">Type a CVE identifier in the input field and press Run.</div>
               </div>
             </div>
             <div class="docs-phase">
               <div class="docs-phase-num">2</div>
               <div class="docs-phase-body">
-                <div class="docs-phase-name">Watch the investigation</div>
-                <div class="docs-phase-desc">The terminal streams live progress: intelligence gathering, hypothesis generation, verification attempt.</div>
+                <div class="docs-phase-name">Watch live progress</div>
+                <div class="docs-phase-desc">The terminal streams intelligence gathering, hypothesis generation, and Docker lab verification in real time.</div>
               </div>
             </div>
             <div class="docs-phase">
               <div class="docs-phase-num">3</div>
               <div class="docs-phase-body">
                 <div class="docs-phase-name">Review the verdict</div>
-                <div class="docs-phase-desc">VERIFIED means a working PoC was confirmed. NOT_VERIFIED means the investigation concluded without proof.</div>
+                <div class="docs-phase-desc">VERIFIED — working PoC confirmed with HTTP evidence. NOT_VERIFIED — investigation concluded without proof.</div>
               </div>
             </div>
             <div class="docs-phase">
               <div class="docs-phase-num">4</div>
               <div class="docs-phase-body">
                 <div class="docs-phase-name">Export the report</div>
-                <div class="docs-phase-desc">Use Download HTML or Export PDF to save a full investigation report with screenshots and evidence.</div>
+                <div class="docs-phase-desc">Download HTML or PDF from the report panel. Includes screenshots, evidence, and PoC code.</div>
               </div>
             </div>
           </div>
@@ -3705,17 +3698,18 @@ binoracle run CVE-2024-1071</code>
           <!-- ENGINE ARCHITECTURE -->
           <div class="docs-article" id="docs-engine">
             <div class="docs-h1">Engine Architecture</div>
-            <div class="docs-p">The Universal Autonomous Error Analysis Engine (<code style="font-family:var(--mono);font-size:10px">engine.py</code>) orchestrates the full CVE pipeline using a chain of steps.</div>
-            <div class="docs-h2">Key modules</div>
-            <div class="docs-kv"><span class="docs-kv-key">engine.py</span><span class="docs-kv-val">Main orchestrator. Runs ChainStep phases and manages budget.</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">cvelookup.py</span><span class="docs-kv-val">NVD + OSV.dev + EPSS queries. Embeds patch intel in refs.</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">cve_intel.py</span><span class="docs-kv-val">GitHub PoC search, Nuclei templates, patch diffs.</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">docker_profiles.py</span><span class="docs-kv-val">Auto-generates Docker environments from image name. No hardcoded profiles.</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">web_cve.py</span><span class="docs-kv-val">This web UI. Flask-compatible HTTP server on port 7788.</span></div>
+            <div class="docs-p"><code style="font-family:var(--mono);font-size:10px">workflows/engine.py</code> orchestrates the full CVE pipeline as a chain of budget-managed steps.</div>
+            <div class="docs-h2">Core modules</div>
+            <div class="docs-kv"><span class="docs-kv-key">workflows/engine.py</span><span class="docs-kv-val">Main orchestrator. Runs ChainStep phases, manages time budget, triggers re-hypothesis.</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">workflows/cvelookup.py</span><span class="docs-kv-val">NVD + OSV.dev + EPSS score queries. Embeds patch diff intel.</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">workflows/cve_intel.py</span><span class="docs-kv-val">GitHub PoC search, Nuclei template lookup, automated patch diffs.</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">workflows/genericverify.py</span><span class="docs-kv-val">Universal verifier dispatcher. Routes to class-specific handlers (SQLi, SSRF, RCE, etc.).</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">workflows/docker_profiles.py</span><span class="docs-kv-val">Auto-generates Dockerfiles from the CVE's affected image. No hardcoded profiles.</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">web_cve.py</span><span class="docs-kv-val">This web UI. Serves on port 7788.</span></div>
             <div class="docs-h2">Analyst lock</div>
-            <div class="docs-p">If a CVE has a confirmed endpoint from prior analysis, the engine uses <code style="font-family:var(--mono);font-size:10px">analyst_lock</code> to skip redundant LLM calls and go straight to verification.</div>
+            <div class="docs-p">Set <code style="font-family:var(--mono);font-size:10px">analyst_endpoint_lock: true</code> in a CVE's <code style="font-family:var(--mono);font-size:10px">llm_notes</code> to pin the endpoint and vuln class. The engine skips the LLM hypothesis step and goes straight to verification.</div>
             <div class="docs-h2">Repair loop</div>
-            <div class="docs-p">When a generated PoC script fails, the auto-repair agent re-runs the LLM with the error trace to fix and retry within budget.</div>
+            <div class="docs-p">When a PoC fails, the repair agent re-invokes the LLM with the full error trace and retries within the remaining budget.</div>
           </div>
 
           <!-- SUPPORTED TARGETS -->
@@ -3751,73 +3745,56 @@ binoracle run CVE-2024-1071</code>
           <div class="docs-article" id="docs-config">
             <div class="docs-h1">Configuration</div>
             <div class="docs-h2">Environment variables</div>
-            <div class="docs-kv"><span class="docs-kv-key">OLLAMA_HOST</span><span class="docs-kv-val">Ollama server URL (default: http://localhost:11434)</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">OLLAMA_MODEL</span><span class="docs-kv-val">Model to use (default: first available Qwen model)</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">BINORACLE_PORT</span><span class="docs-kv-val">Web UI port (default: 7788)</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">BINORACLE_BUDGET</span><span class="docs-kv-val">Default investigation budget in seconds (default: 300)</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">BINORACLE_PARALLEL</span><span class="docs-kv-val">Default batch parallelism (default: 3)</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">DOCKER_HOST</span><span class="docs-kv-val">Docker daemon socket (default: unix:///var/run/docker.sock)</span></div>
-            <div class="docs-h2">History</div>
-            <div class="docs-p">Investigation results are persisted to <code style="font-family:var(--mono);font-size:10px">~/.binoracle/history/</code> as JSON files. Batch reports are stored in <code style="font-family:var(--mono);font-size:10px">binoracle_batch_reports/</code> in the project root.</div>
+            <div class="docs-kv"><span class="docs-kv-key">OLLAMA_HOST</span><span class="docs-kv-val">Ollama server base URL (default: http://localhost:11434)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">OLLAMA_MODEL</span><span class="docs-kv-val">Model tag to use (default: first available Qwen model)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">BINORACLE_MODEL</span><span class="docs-kv-val">Override model for binoracle (takes precedence over OLLAMA_MODEL)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">BINORACLE_OLLAMA_URL</span><span class="docs-kv-val">Override Ollama URL for binoracle specifically</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">BINORACLE_CACHE_DIR</span><span class="docs-kv-val">Directory for cached investigation results</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">BINORACLE_TELEGRAM_TOKEN</span><span class="docs-kv-val">Telegram bot token for batch completion notifications (optional)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">BINORACLE_TELEGRAM_CHAT_ID</span><span class="docs-kv-val">Telegram chat ID for notifications (optional)</span></div>
+            <div class="docs-h2">Output paths</div>
+            <div class="docs-p">Batch reports are stored in <code style="font-family:var(--mono);font-size:10px">binoracle_batch_reports/</code> in the project root. Use <code style="font-family:var(--mono);font-size:10px">--out-dir</code> to override per batch run.</div>
             <div class="docs-h2">Model selection</div>
-            <div class="docs-p">binoracle is 100% local — only Qwen models via Ollama are used. Recommended: <code style="font-family:var(--mono);font-size:10px">qwen2.5-coder:7b</code> or larger. No paid API keys are required or accepted.</div>
+            <div class="docs-p">binoracle is 100% local — only Qwen models via Ollama are supported. No paid API keys are required or accepted. Recommended: <code style="font-family:var(--mono);font-size:10px">qwen2.5-coder:7b</code> or larger for best results.</div>
           </div>
 
           <!-- CLI REFERENCE -->
           <div class="docs-article" id="docs-cli">
             <div class="docs-h1">CLI Reference</div>
-            <div class="docs-h2">Main commands</div>
-            <div class="docs-kv"><span class="docs-kv-key">binoracle run &lt;CVE&gt;</span><span class="docs-kv-val">Investigate a single CVE</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">binoracle web</span><span class="docs-kv-val">Start this web UI on port 7788</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">binoracle batch &lt;file&gt;</span><span class="docs-kv-val">Run a batch from a file (one CVE per line)</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">binoracle report &lt;CVE&gt;</span><span class="docs-kv-val">Generate a PDF/HTML report for an existing result</span></div>
-            <div class="docs-h2">run flags</div>
-            <div class="docs-kv"><span class="docs-kv-key">--budget &lt;s&gt;</span><span class="docs-kv-val">Time budget in seconds (default: 300)</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">--no-cache</span><span class="docs-kv-val">Skip cached results and re-run from scratch</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">--model &lt;name&gt;</span><span class="docs-kv-val">Override Ollama model for this run</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">--vuln-class &lt;cls&gt;</span><span class="docs-kv-val">Force a specific vulnerability class</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">--endpoint &lt;path&gt;</span><span class="docs-kv-val">Lock the investigation to a specific endpoint</span></div>
-            <div class="docs-h2">batch flags</div>
-            <div class="docs-kv"><span class="docs-kv-key">--parallel &lt;n&gt;</span><span class="docs-kv-val">Number of concurrent workers (default: 3, max: 5)</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">--budget &lt;s&gt;</span><span class="docs-kv-val">Budget per CVE in seconds</span></div>
+            <div class="docs-h2">Commands</div>
+            <div class="docs-kv"><span class="docs-kv-key">investigate &lt;CVE&gt;</span><span class="docs-kv-val">Investigate a single CVE end-to-end</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">investigate-batch &lt;CVEs…&gt;</span><span class="docs-kv-val">Run multiple CVEs in parallel with shared budget</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">web</span><span class="docs-kv-val">Start this web UI on port 7788</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">report &lt;CVE&gt;</span><span class="docs-kv-val">Generate HTML/PDF report from an existing result</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">doctor</span><span class="docs-kv-val">Check Ollama and Docker availability</span></div>
+            <div class="docs-h2">investigate flags</div>
+            <div class="docs-kv"><span class="docs-kv-key">--budget &lt;s&gt;</span><span class="docs-kv-val">Time budget per CVE in seconds (default: 300)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--no-cache</span><span class="docs-kv-val">Ignore cached results and re-investigate from scratch</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--vuln-class &lt;cls&gt;</span><span class="docs-kv-val">Force a specific vuln class (sqli, ssrf, rce, path-traversal…)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--endpoint &lt;path&gt;</span><span class="docs-kv-val">Lock investigation to a specific endpoint path</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--confirm-string &lt;s&gt;</span><span class="docs-kv-val">String that must appear in the response to count as verified</span></div>
+            <div class="docs-h2">investigate-batch flags</div>
+            <div class="docs-kv"><span class="docs-kv-key">--parallel &lt;n&gt;</span><span class="docs-kv-val">Concurrent workers (default: 2, hard cap: 6)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--budget &lt;s&gt;</span><span class="docs-kv-val">Budget per CVE in seconds (default: 300)</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--no-cache</span><span class="docs-kv-val">Re-run all CVEs ignoring cached results</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--out-dir &lt;path&gt;</span><span class="docs-kv-val">Output directory for JSON reports (default: binoracle_batch_reports/)</span></div>
           </div>
 
           <!-- LINKS -->
           <div class="docs-article" id="docs-roadmap">
             <div class="docs-h1">Roadmap</div>
-            <div class="docs-p">Planned capabilities for future binoracle versions.</div>
             <div class="docs-h2">Exploit Chains</div>
-            <div class="docs-p">Kernel exploit chains — ret2usr, UAF in drivers; multi-CVE chains linking web RCE to local privilege escalation.</div>
+            <div class="docs-kv"><span class="docs-kv-key">Kernel exploit chains</span><span class="docs-kv-val">ret2usr, UAF in kernel drivers</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">Multi-CVE chains</span><span class="docs-kv-val">Web RCE chained to local privilege escalation</span></div>
             <div class="docs-h2">Binary &amp; Firmware</div>
-            <div class="docs-p">Firmware analysis (UEFI, embedded Linux); LibFuzzer corpus seeded from CVE PoCs; JEB decompiler integration for Android native binaries.</div>
-            <div class="docs-h2">Tooling Integration</div>
-            <div class="docs-p">Burp Suite MCP bridge for live proxy-assisted verification; CVSS v4 scoring.</div>
-            <div class="docs-h2">Model Improvements</div>
-            <div class="docs-p">Fine-tuned model for exploit hypothesis generation, trained on verified PoC corpus.</div>
-          </div>
-
-          <div class="docs-article" id="docs-links">
-            <div class="docs-h1">Links</div>
-            <div class="docs-p">External resources for binoracle.</div>
-            <div class="docs-links">
-              <a class="docs-link" href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg>
-                GitHub — source code, issues, PRs
-              </a>
-              <a class="docs-link" href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-                Wiki — full documentation site
-              </a>
-              <a class="docs-link" href="https://beafn28.github.io/binoracle/architecture" target="_blank" rel="noopener">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-                Architecture docs
-              </a>
-              <a class="docs-link" href="https://github.com/beafn28/binoracle/issues/new" target="_blank" rel="noopener">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-                Report an issue
-              </a>
-            </div>
+            <div class="docs-kv"><span class="docs-kv-key">Firmware analysis</span><span class="docs-kv-val">UEFI and embedded Linux images</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">LibFuzzer corpus</span><span class="docs-kv-val">Auto-seeded from verified CVE PoCs</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">JEB decompiler</span><span class="docs-kv-val">Android native binary analysis</span></div>
+            <div class="docs-h2">Tooling</div>
+            <div class="docs-kv"><span class="docs-kv-key">Burp Suite MCP bridge</span><span class="docs-kv-val">Live proxy-assisted verification</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">CVSS v4 scoring</span><span class="docs-kv-val">Updated severity scoring in reports</span></div>
+            <div class="docs-h2">Models</div>
+            <div class="docs-kv"><span class="docs-kv-key">Fine-tuned exploit model</span><span class="docs-kv-val">Trained on binoracle's verified PoC corpus for better hypothesis generation</span></div>
           </div>
 
         </div>
