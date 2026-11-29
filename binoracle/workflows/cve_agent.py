@@ -17504,11 +17504,15 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   isinstance(notes.get("request_chain"), list) and
                   # CMS with dedicated verifiers handle request_chain themselves — skip generic chain
                   # (mattermost has no dedicated verifier — keep it in the generic request_chain path)
-                  not any(cms in (notes.get("docker_image") or "").lower()
-                          for cms in ("directus", "ghost", "strapi", "payload", "wagtail",
-                                      "gitea", "gitlab", "nextcloud")) and
-                  not any(cms in (notes.get("cms") or "").lower()
-                          for cms in ("directus", "ghost", "strapi", "payload", "wagtail"))):
+                  # Exception: analyst_request_chain=True forces the generic chain even for CMS targets
+                  # (e.g. Directus IDOR where the dedicated verifier doesn't handle the chain correctly)
+                  (notes.get("analyst_request_chain") or
+                   not any(cms in (notes.get("docker_image") or "").lower()
+                           for cms in ("directus", "ghost", "strapi", "payload", "wagtail",
+                                       "gitea", "gitlab", "nextcloud"))) and
+                  (notes.get("analyst_request_chain") or
+                   not any(cms in (notes.get("cms") or "").lower()
+                           for cms in ("directus", "ghost", "strapi", "payload", "wagtail")))):
                 from .genericverify import run_request_chain
                 _inject_custom_docker_lab(str(fr.local_path), notes, step)
                 step((f"intentando verificacion DINAMICA: cadena de {len(notes['request_chain'])} "
