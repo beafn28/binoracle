@@ -1969,7 +1969,7 @@ class _GenericLab:
         # Strapi 5.x compiles TypeScript + migrates SQLite before serving; needs up to 6min
         # Zitadel initialises its DB (SQLite/CockroachDB) + runs schema migrations before serving
         # MasaCMS: Lucee JVM + H2 database cold-start takes 2-3 min on ARM emulation
-        very_heavy_cms = {"strapi", "zitadel", "masacms"}
+        very_heavy_cms = {"strapi", "zitadel", "masacms", "paperless"}
         # Also promote to heavy if the docker_image name suggests a slow-booting stack
         _heavy_image_tokens = ("masacms", "coldfusion", "lucee", "jboss", "wildfly",
                                "tomcat", "spring", "quarkus", "openbd", "jhipster")
