@@ -8787,12 +8787,20 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                  "wordpress" in (inv.description or "").lower()
         if _is_wp or not notes.get("ajax_action"):
             _ajax_pats = [
-                re.compile(r"on\s+the\s+([A-Za-z0-9_]+)\s+AJAX\s+action", re.IGNORECASE),
-                re.compile(r"the\s+([A-Za-z0-9_]+)\s+AJAX\s+action", re.IGNORECASE),
-                re.compile(r"AJAX\s+action\s+['\"`]([A-Za-z0-9_]+)['\"`]", re.IGNORECASE),
-                re.compile(r"action\s*=\s*['\"`]?([A-Za-z0-9_]+)['\"`]", re.IGNORECASE),
+                # With "AJAX" keyword (highest confidence)
+                re.compile(r"on\s+the\s+([A-Za-z0-9_-]+)\s+AJAX\s+action", re.IGNORECASE),
+                re.compile(r"the\s+([A-Za-z0-9_-]+)\s+AJAX\s+action", re.IGNORECASE),
+                re.compile(r"AJAX\s+action\s+['\"`]([A-Za-z0-9_-]+)['\"`]", re.IGNORECASE),
+                # "action='X'" in URL/form or "of the 'X' action" (may lack "AJAX" keyword)
+                re.compile(r"['\"`]([A-Za-z0-9_-]+)['\"`]\s+(?:AJAX\s+)?action", re.IGNORECASE),
+                re.compile(r"action\s*=\s*['\"`]?([A-Za-z0-9_-]+)['\"`]", re.IGNORECASE),
                 re.compile(r"wp_ajax_([A-Za-z0-9_]+)", re.IGNORECASE),
                 re.compile(r"add_action\(['\"`]wp_ajax(?:_nopriv)?_([A-Za-z0-9_]+)['\"`]", re.IGNORECASE),
+                # "via the 'storeTheme' function" / "in the 'ajaxify' function" →
+                # WP function names are usually registered as AJAX hooks with the same name.
+                re.compile(r"(?:via|through|in)\s+the\s+['\"`]([A-Za-z0-9_]+)['\"`]\s+function", re.IGNORECASE),
+                # "( install-active-plugin REST API endpoint )" → extract REST route slug
+                re.compile(r"\(([A-Za-z0-9_-]+)\s+REST\s+(?:API\s+)?endpoint\)", re.IGNORECASE),
             ]
             for _ap in _ajax_pats:
                 _am2 = _ap.search(_desc_ep)
