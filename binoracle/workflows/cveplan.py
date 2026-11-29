@@ -276,8 +276,14 @@ def classify_cve(text: str) -> Optional[str]:
     _no_idor = "idor" not in t and "insecure direct object" not in t
     if _no_command and _no_ssti and _no_idor and (
             "path traversal" in t or "directory traversal" in t or
-            ("traversal" in t and ("file" in t or "read" in t or "pathname" in t))) and (
-            "read" in t or "access" in t or "file" in t):
+            ("traversal" in t and ("file" in t or "read" in t or "pathname" in t)) or
+            # URL-encoded path traversal: %2F bypass, double-dot URL, backslash after sanitizer
+            ("%2f" in t and "path" in t) or
+            ("double dot" in t and ("path" in t or "url" in t)) or
+            (".." in t and ("static" in t or "servestatic" in t) and "url" in t) or
+            ("join" in t and "path" in t and ("decoded" in t or "%2f" in t)) or
+            ("backslash" in t and "path" in t and "sanitiz" in t)) and (
+            "read" in t or "access" in t or "file" in t or "stream" in t or "path" in t):
         return "path-traversal"
     # LFI ANTES que _CLASSES: "including arbitrary files in PHP's execution context" llega
     # como "leads to RCE" y seria clasificado como rce si lo dejamos pasar al loop normal.
@@ -352,7 +358,10 @@ def classify_cve(text: str) -> Optional[str]:
         return "integer-overflow"
     if has("type", "confusion"):
         return "type-confusion"
-    if has("command", "injection") or has("os", "command"):
+    # has("os", "command") is a substring check: "those" contains "os", so the
+    # check fires on any description mentioning "curl command" and "those". Use
+    # \bos\b to require a full-word match (OS command injection, not "those").
+    if has("command", "injection") or (re.search(r"\bos\b", t) and "command" in t):
         return "command-injection"
     # --- clases web/app (respaldo por co-ocurrencia; la redaccion varia mucho entre CVEs) ---
     if has("missing", "authorization") or has("broken", "access", "control") or \
@@ -402,7 +411,12 @@ def classify_cve(text: str) -> Optional[str]:
              ("access-control-allow-credentials" in t or "reflect" in t or "arbitrary" in t or
               "without" in t or "allowlist" in t or "whitelist" in t)):
         return "cors-misconfiguration"
-    if has("server-side", "request", "forgery") or re.search(r"\bssrf\b", t):
+    if has("server-side", "request", "forgery") or re.search(r"\bssrf\b", t) or \
+       (("http request" in t or "https request" in t or "make request" in t or
+         "fetch" in t and "url" in t) and
+        ("internal network" in t or "localhost" in t or "127.0.0.1" in t or
+         "internal host" in t or "internal service" in t or
+         "metadata" in t and "cloud" in t or "webmention" in t)):
         return "ssrf"
     # LFI check ANTES que RCE: "including arbitrary files in PHP's execution context" = LFI aunque
     # lleve a RCE. El mecanismo es LFI; el verificador de LFI puede confirmar AMBAS cosas.
