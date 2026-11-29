@@ -3567,9 +3567,13 @@ main {
           <div class="modal-notes-box" id="modal-notes"></div>
         </div>
       </div>
-      <div class="modal-foot">
-        <button class="modal-cancel" id="modal-cancel">Cancelar</button>
-        <button class="modal-save" id="modal-save">Guardar</button>
+      <div id="modal-json-view" style="display:none;overflow:auto;flex:1;padding:14px 18px;"></div>
+      <div class="modal-foot" id="modal-foot-editor">
+        <button class="modal-cancel" id="modal-cancel">Cancel</button>
+        <button class="modal-save" id="modal-save">Save</button>
+      </div>
+      <div class="modal-foot" id="modal-foot-json" style="display:none">
+        <button class="modal-cancel" id="modal-json-close">Close</button>
       </div>
     </div>
   </div>
@@ -5122,7 +5126,7 @@ main {
       else { btc.textContent = ''; btc.classList.remove('show'); }
       renderBatchList(d.cves);
     }).catch(() => {
-      $('bt-list').innerHTML = '<div style="padding:16px;color:#f87171;font-size:12px">Error cargando batch status</div>';
+      $('bt-list').innerHTML = '<div style="padding:16px;color:#f87171;font-size:12px">Error loading batch status</div>';
     });
   }
 
@@ -5244,17 +5248,26 @@ main {
           $('modal-notes-wrap').style.display = 'block';
         }
       }).catch(() => {
-        $('modal-info').innerHTML = '<span style="color:#f87171;font-size:11px">Error cargando detalle</span>';
+        $('modal-info').innerHTML = '<span style="color:#f87171;font-size:11px">Error loading CVE detail</span>';
       });
   }
 
   function closeCveModal() {
     $('cve-modal').classList.remove('open');
     _modalCveId = null;
+    // Reset JSON view back to editor view
+    const jv = $('modal-json-view');
+    if (jv && jv.style.display !== 'none') {
+      jv.style.display = 'none';
+      $('modal-scroll').style.display = '';
+      $('modal-foot-editor').style.display = '';
+      $('modal-foot-json').style.display = 'none';
+    }
   }
 
   $('modal-close').addEventListener('click', closeCveModal);
   $('modal-cancel').addEventListener('click', closeCveModal);
+  $('modal-json-close').addEventListener('click', closeCveModal);
   $('cve-modal').addEventListener('click', e => { if (e.target === $('cve-modal')) closeCveModal(); });
 
   $('modal-save').addEventListener('click', () => {
@@ -5269,20 +5282,20 @@ main {
       budget_s: parseInt($('modal-budget').value) || null,
     };
     const btn = $('modal-save');
-    btn.disabled = true; btn.textContent = 'Guardando…';
+    btn.disabled = true; btn.textContent = 'Saving…';
     fetch('/api/cve/update', {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({cve_id: _modalCveId, fields})})
       .then(r => r.json()).then(d => {
-        btn.disabled = false; btn.textContent = 'Guardar';
+        btn.disabled = false; btn.textContent = 'Save';
         if (d.ok) {
           closeCveModal();
           if (_btData) loadBatch();
         } else {
-          alert('Error: ' + (d.error || 'desconocido'));
+          alert('Error: ' + (d.error || 'unknown'));
         }
       }).catch(() => {
-        btn.disabled = false; btn.textContent = 'Guardar';
-        alert('Error de red');
+        btn.disabled = false; btn.textContent = 'Save';
+        alert('Network error');
       });
   });
 
@@ -5393,15 +5406,17 @@ main {
           fetch(`/api/reports/raw?id=${encodeURIComponent(cve)}`)
             .then(r=>r.json()).then(d=>{
               const pre = document.createElement('pre');
-              pre.style.cssText='background:var(--bg2);padding:16px;border-radius:6px;overflow:auto;max-height:70vh;font-size:11px;color:var(--text);white-space:pre-wrap;word-break:break-all';
+              pre.style.cssText='background:var(--bg2,#0d1117);padding:16px;border-radius:6px;font-size:11px;color:var(--text);white-space:pre-wrap;word-break:break-all;margin:0';
               pre.textContent = JSON.stringify(d, null, 2);
-              const modal = $('cve-modal');
               $('modal-cve-id').textContent = cve + ' — raw JSON';
               $('modal-info').innerHTML = '';
-              $('modal-error').textContent = '';
-              $('modal-scroll').innerHTML = '';
-              $('modal-scroll').appendChild(pre);
-              modal.style.display = 'flex';
+              $('modal-error').style.display = 'none';
+              $('modal-scroll').style.display = 'none';
+              const jv = $('modal-json-view');
+              jv.innerHTML = ''; jv.appendChild(pre); jv.style.display = 'flex';
+              $('modal-foot-editor').style.display = 'none';
+              $('modal-foot-json').style.display = 'flex';
+              $('cve-modal').classList.add('open');
             }).catch(e => alert('Error loading JSON: ' + e));
         }
         else if (act === 'edit') openCveModal(cve);
@@ -5450,7 +5465,7 @@ main {
       if (d.reports.length) $('rp-count').classList.add('show');
       _buildVcChips('rp-vc-chips', _rpVcFilter, _rpApplyFilters);
       _rpApplyFilters();
-    }).catch(()=>{ $('rp-list').innerHTML = '<div style="padding:16px;color:#f87171;font-size:12px">Error cargando reportes</div>'; });
+    }).catch(()=>{ $('rp-list').innerHTML = '<div style="padding:16px;color:#f87171;font-size:12px">Error loading reports</div>'; });
   }
 
   // verdict filter buttons
