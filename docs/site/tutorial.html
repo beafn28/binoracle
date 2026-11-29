@@ -558,14 +558,14 @@ export BINORACLE_LANG=en    # report language: en or es</code></pre>
     <pre><code># Investigate a single CVE
 binoracle cve CVE-2025-27516
 
-# Batch, parallelized
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681
+# Batch, parallelized (3 at a time, 500 s budget)
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500
 
 # Force English report
 binoracle cve CVE-2025-27516 --lang en
 
-# Save to a specific directory
-binoracle cve CVE-2025-27516 --out ./reports/
+# Write HTML report to file
+binoracle cve CVE-2025-27516 --html ./reports/CVE-2025-27516.html
 
 # Open report automatically when finished
 binoracle cve CVE-2025-27516 --open-report</code></pre>
@@ -683,8 +683,8 @@ binoracle pwn samples/bin/tcache_dup</code></pre>
     <pre><code># Open the report immediately after the run
 binoracle cve CVE-2025-27516 --open-report
 
-# Save to a specific output directory
-binoracle cve CVE-2025-27516 --out ./reports/my-research/</code></pre>
+# Write report to a specific HTML file
+binoracle cve CVE-2025-27516 --html ./reports/my-research/CVE-2025-27516.html</code></pre>
 
     <h2 id="corpus">7. Practice Corpus</h2>
     <p>The practice corpus is a set of intentionally vulnerable binaries designed to cover every exploit technique binoracle supports. Compile them with Docker or native gcc:</p>

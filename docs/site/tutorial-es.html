@@ -550,14 +550,14 @@ export BINORACLE_LANG=es    # idioma del informe: es o en</code></pre>
     <pre><code># Investigar un CVE individual
 binoracle cve CVE-2025-27516
 
-# Lote, paralelizado
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681
+# Lote, paralelizado (3 en paralelo, presupuesto 500 s)
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500
 
 # Informe en inglés
 binoracle cve CVE-2025-27516 --lang en
 
-# Guardar en directorio específico
-binoracle cve CVE-2025-27516 --out ./informes/
+# Escribir informe HTML en fichero
+binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html
 
 # Abrir el informe al terminar
 binoracle cve CVE-2025-27516 --open-report</code></pre>

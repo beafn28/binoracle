@@ -1062,14 +1062,14 @@ binoracle cve CVE-2025-27516
 # Single CVE, English report, open in browser
 binoracle cve CVE-2025-27516 --lang en --open-report
 
-# Single CVE, custom output directory
-binoracle cve CVE-2025-27516 --out ./reports/
+# Single CVE, write HTML report to file
+binoracle cve CVE-2025-27516 --html ./reports/CVE-2025-27516.html
 
-# Batch run, parallelized
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681
+# Batch run, parallelized (3 at a time, 500s budget)
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500
 
-# Batch with output directory
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --out ./reports/</code></pre>
+# Batch with HTML output directory
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parallel 2</code></pre>
 
     <h2 id="binary-re">Binary RE Engine — Reversing &amp; Exploitation</h2>
     <p>The binary RE engine takes a binary file and autonomously produces an exploit chain, decompiled output with LLM annotations, and a structured HTML report. It covers 50+ exploit techniques across all major binary formats. All analysis runs locally — the binary is never uploaded anywhere.</p>
@@ -1159,11 +1159,11 @@ binoracle audit ./binary         # all static oracles + LLM synthesis</code></pr
     <pre><code># Open report immediately after run
 binoracle cve CVE-2025-27516 --open-report
 
-# Write to a specific directory
-binoracle cve CVE-2025-27516 --out ./reports/
+# Write to a specific HTML file
+binoracle cve CVE-2025-27516 --html ./reports/CVE-2025-27516.html
 
 # Batch with output directory
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --out ./reports/</code></pre>
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parallel 2</code></pre>
 
     <h2 id="mcp-server">MCP Integration</h2>
     <p>binoracle exposes its full toolkit as an MCP server, making all analysis capabilities available to any MCP-compatible client: Claude Desktop, Cursor, Zed, and others. The server runs locally and does not require network access.</p>
@@ -1510,14 +1510,14 @@ binoracle cve CVE-2025-27516
 # CVE individual, informe en inglés, abrir en navegador
 binoracle cve CVE-2025-27516 --lang en --open-report
 
-# CVE individual, directorio de salida personalizado
-binoracle cve CVE-2025-27516 --out ./informes/
+# CVE individual, escribir informe HTML en fichero
+binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html
 
-# Lote paralelizado
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681
+# Lote paralelizado (3 en paralelo, presupuesto 500 s)
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500
 
 # Lote con directorio de salida
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --out ./informes/</code></pre>
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
 
     <h2 id="motor-re-binario">Motor RE Binario</h2>
     <p>Pipeline de análisis estático y dinámico para ficheros binarios. Cubre 50+ familias de exploit en las categorías stack, heap, format string y bajo nivel. Todo el análisis se ejecuta localmente sin subir el binario.</p>
@@ -1572,11 +1572,11 @@ binoracle hardening ./binario     # auditoría NX, PIE, RELRO, canary, Fortify, 
     <pre><code># Abrir informe inmediatamente tras la ejecución
 binoracle cve CVE-2025-27516 --open-report
 
-# Escribir en un directorio específico
-binoracle cve CVE-2025-27516 --out ./informes/
+# Escribir informe HTML en fichero
+binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html
 
 # Lote con directorio de salida
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --out ./informes/</code></pre>
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
 
     <h2 id="integracion-mcp">Integración MCP</h2>
     <p>binoracle expone su conjunto completo de herramientas como servidor MCP, poniendo todas las capacidades de análisis a disposición de cualquier cliente compatible: Claude Desktop, Cursor, Zed y otros. El servidor se ejecuta localmente y no requiere acceso a red.</p>
@@ -1855,14 +1855,14 @@ export BINORACLE_LANG=en    # report language: en or es</code></pre>
     <pre><code># Investigate a single CVE
 binoracle cve CVE-2025-27516
 
-# Batch, parallelized
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681
+# Batch, parallelized (3 at a time, 500 s budget)
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500
 
 # Force English report
 binoracle cve CVE-2025-27516 --lang en
 
-# Save to a specific directory
-binoracle cve CVE-2025-27516 --out ./reports/
+# Write HTML report to file
+binoracle cve CVE-2025-27516 --html ./reports/CVE-2025-27516.html
 
 # Open report automatically when finished
 binoracle cve CVE-2025-27516 --open-report</code></pre>
@@ -1980,8 +1980,8 @@ binoracle pwn samples/bin/tcache_dup</code></pre>
     <pre><code># Open the report immediately after the run
 binoracle cve CVE-2025-27516 --open-report
 
-# Save to a specific output directory
-binoracle cve CVE-2025-27516 --out ./reports/my-research/</code></pre>
+# Write report to a specific HTML file
+binoracle cve CVE-2025-27516 --html ./reports/my-research/CVE-2025-27516.html</code></pre>
 
     <h2 id="corpus">7. Practice Corpus</h2>
     <p>The practice corpus is a set of intentionally vulnerable binaries designed to cover every exploit technique binoracle supports. Compile them with Docker or native gcc:</p>
@@ -2074,14 +2074,14 @@ export BINORACLE_LANG=es    # idioma del informe: es o en</code></pre>
     <pre><code># Investigar un CVE individual
 binoracle cve CVE-2025-27516
 
-# Lote, paralelizado
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681
+# Lote, paralelizado (3 en paralelo, presupuesto 500 s)
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500
 
 # Informe en inglés
 binoracle cve CVE-2025-27516 --lang en
 
-# Guardar en directorio específico
-binoracle cve CVE-2025-27516 --out ./informes/
+# Escribir informe HTML en fichero
+binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html
 
 # Abrir el informe al terminar
 binoracle cve CVE-2025-27516 --open-report</code></pre>

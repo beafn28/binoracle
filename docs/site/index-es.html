@@ -599,14 +599,14 @@ binoracle cve CVE-2025-27516
 # CVE individual, informe en inglés, abrir en navegador
 binoracle cve CVE-2025-27516 --lang en --open-report
 
-# CVE individual, directorio de salida personalizado
-binoracle cve CVE-2025-27516 --out ./informes/
+# CVE individual, escribir informe HTML en fichero
+binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html
 
-# Lote paralelizado
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681
+# Lote paralelizado (3 en paralelo, presupuesto 500 s)
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500
 
 # Lote con directorio de salida
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --out ./informes/</code></pre>
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
 
     <h2 id="motor-re-binario">Motor RE Binario</h2>
     <p>Pipeline de análisis estático y dinámico para ficheros binarios. Cubre 50+ familias de exploit en las categorías stack, heap, format string y bajo nivel. Todo el análisis se ejecuta localmente sin subir el binario.</p>
@@ -675,11 +675,11 @@ binoracle hardening ./binario     # auditoría NX, PIE, RELRO, canary, Fortify, 
     <pre><code># Abrir informe inmediatamente tras la ejecución
 binoracle cve CVE-2025-27516 --open-report
 
-# Escribir en un directorio específico
-binoracle cve CVE-2025-27516 --out ./informes/
+# Escribir informe HTML en fichero
+binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html
 
 # Lote con directorio de salida
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --out ./informes/</code></pre>
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
 
     <h2 id="integracion-mcp">Integración MCP</h2>
     <p>binoracle expone su conjunto completo de herramientas como servidor MCP, poniendo todas las capacidades de análisis a disposición de cualquier cliente compatible: Claude Desktop, Cursor, Zed y otros. El servidor se ejecuta localmente y no requiere acceso a red.</p>

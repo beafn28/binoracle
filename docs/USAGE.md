@@ -201,7 +201,7 @@ binoracle cve CVE-2021-41773
 binoracle cve CVE-2021-41773 --html informe.html --open-report
 
 # Lote de CVEs con informes paralelos
-binoracle cve-batch CVE-2021-41773 CVE-2024-23334 --html-dir ./informes/ --workers 2
+binoracle cve-batch CVE-2021-41773 CVE-2024-23334 --html-dir ./informes/ --parallel 2
 ```
 
 Configuración mínima (Ollama local recomendado):

@@ -391,7 +391,6 @@ var idx=[
   {title:"Firmware Analysis",href:"firmware.html",kw:["firmware", "embedded", "flash", "squashfs", "binwalk", "iot", "layers"],icon:"package",desc:"IoT firmware extraction & analysis"},
   {title:"Kernel Exploits",href:"kernel-exploits.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "privilege escalation", "lkm"],icon:"lock",desc:"Kernel LPE, ret2usr, SMEP bypass"},
   {title:"LoRA Fine-tuning",href:"finetune.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "training", "model", "fine-tuning"],icon:"cpu",desc:"LoRA fine-tuning on security data"},
-  {title:"CVE Reports",href:"reports/index.html",kw:["cve report", "reports", "confirmed", "probable", "investigation", "exploit", "verified", "evidence"],icon:"shield",desc:"Published CVE investigation reports"},
   {title:"MCP Tools Reference",href:"mcp-tools.html",kw:["mcp", "tools", "claude desktop", "vscode", "server", "api", "tools reference"],icon:"server",desc:"Claude Desktop / VS Code MCP tools"},
 ];
 var inp=document.getElementById('nav-search-input');
@@ -505,7 +504,6 @@ document.addEventListener('click',function(e){
 <a href="firmware.html">Firmware</a>
 <a href="kernel-exploits.html">Kernel Exploits</a>
 <a href="finetune.html">Fine-tuning</a>
-<a href="reports/index.html" style="color:var(--acc);font-weight:600">CVE Reports</a>
 <a href="mcp-tools.html">MCP Tools</a>
 <a href="web-ui.html">Web UI</a>
 <hr class="sidebar-sep">
@@ -658,14 +656,14 @@ binoracle cve CVE-2025-27516
 # Single CVE, English report, open in browser
 binoracle cve CVE-2025-27516 --lang en --open-report
 
-# Single CVE, custom output directory
-binoracle cve CVE-2025-27516 --out ./reports/
+# Single CVE, write HTML report to file
+binoracle cve CVE-2025-27516 --html ./reports/CVE-2025-27516.html
 
-# Batch run, parallelized
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681
+# Batch run, parallelized (3 at a time, 500s budget)
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500
 
-# Batch with output directory
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --out ./reports/</code></pre>
+# Batch with HTML output directory
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parallel 2</code></pre>
 
     <h2 id="binary-re">Binary RE Engine — Reversing &amp; Exploitation</h2>
     <p>The binary RE engine takes a binary file and autonomously produces an exploit chain, decompiled output with LLM annotations, and a structured HTML report. It covers 50+ exploit techniques across all major binary formats. All analysis runs locally — the binary is never uploaded anywhere.</p>
@@ -754,8 +752,7 @@ binoracle ioc-scan ./binary      # IOC scan: YARA, IPs, credentials, API pattern
 binoracle audit ./binary         # all static oracles + LLM synthesis</code></pre>
 
     <h2 id="reports">Reports</h2>
-    <p>Every CVE investigation and binary analysis writes a self-contained HTML report to disk. Reports are single-file HTML with embedded CSS — no external dependencies required to view them.
-    <br><a href="reports/index.html" style="color:var(--acc);font-weight:600">→ View all published CVE reports</a></p>
+    <p>Every CVE investigation and binary analysis writes a self-contained HTML report to disk. Reports are single-file HTML with embedded CSS — no external dependencies required to view them.</p>
     <table>
       <thead><tr><th>Section</th><th>Contents</th></tr></thead>
       <tbody>
@@ -770,11 +767,11 @@ binoracle audit ./binary         # all static oracles + LLM synthesis</code></pr
     <pre><code># Open report immediately after run
 binoracle cve CVE-2025-27516 --open-report
 
-# Write to a specific directory
-binoracle cve CVE-2025-27516 --out ./reports/
+# Write to a specific HTML file
+binoracle cve CVE-2025-27516 --html ./reports/CVE-2025-27516.html
 
 # Batch with output directory
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --out ./reports/</code></pre>
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parallel 2</code></pre>
 
     <h2 id="mcp-server">MCP Integration</h2>
     <p>binoracle exposes its full toolkit as an MCP server, making all analysis capabilities available to any MCP-compatible client: Claude Desktop, Cursor, Zed, and others. The server runs locally and does not require network access.</p>

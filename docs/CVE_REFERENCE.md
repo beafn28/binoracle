@@ -76,8 +76,9 @@ binoracle cve-batch <CVE-ID-1> <CVE-ID-2> ... [opciones]
 | Opción              | Descripción                                                       | Por defecto |
 |---------------------|-------------------------------------------------------------------|-------------|
 | `--html-dir <dir>`  | Directorio donde escribir los informes HTML (uno por CVE)        | (ninguno)   |
-| `--workers N`       | Número de investigaciones en paralelo                            | `1`         |
+| `--parallel N`      | Número de investigaciones en paralelo                            | `1`         |
 | `--no-cache`        | Ignora la caché para todos los CVEs del lote                     | usa caché   |
+| `--budget <segundos>` | Tiempo máximo en segundos para toda la investigación del lote  | `600`       |
 | `--lang es\|en`     | Idioma de todos los informes HTML                                | `es`        |
 
 **Ejemplos:**
@@ -89,10 +90,10 @@ binoracle cve-batch CVE-2021-41773 CVE-2024-23334
 # Lote paralelo con informes HTML
 binoracle cve-batch CVE-2021-41773 CVE-2024-23334 CVE-2025-27516 \
     --html-dir ./informes/ \
-    --workers 3
+    --parallel 3
 
-# Reinvestigar todo el lote desde cero
-binoracle cve-batch CVE-2021-41773 CVE-2024-23334 --no-cache
+# Reinvestigar todo el lote desde cero con presupuesto ampliado
+binoracle cve-batch CVE-2021-41773 CVE-2024-23334 --no-cache --budget 900
 ```
 
 Los informes HTML se nombran `<CVE-ID>.html` dentro del directorio especificado.

@@ -157,8 +157,8 @@ Cada investigación CVE y cada análisis binario genera un informe HTML autocont
 
 ```bash
 binoracle cve CVE-2025-27516 --open-report
-binoracle cve CVE-2025-27516 --out ./informes/
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --out ./informes/
+binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html
+binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
 ```
 
 ---
