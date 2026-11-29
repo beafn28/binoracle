@@ -60,7 +60,12 @@ jobs:
         # while passing locally 18+/18+: a binarily different win_chall.exe, built without
         # anyone noticing. Installing it here flips samples/build.sh's (now host-first) branch
         # to use the SAME toolchain already verified repeatedly, instead of Docker's.
-        run: sudo apt-get update && sudo apt-get install -y radare2 build-essential gdb wine gcc-mingw-w64-x86-64
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y radare2 build-essential gdb wine gcc-mingw-w64-x86-64 && break
+            echo "apt attempt $attempt failed, retrying in 15s..."
+            sleep 15
+          done
       - name: Install binoracle (+ optional oracles, dev tools)
         # pwntools (the 'pwn' extra) was missing here -- real gap, not local noise: confirmed
         # live by reproducing this exact install command and test run outside CI. Several
