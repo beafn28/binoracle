@@ -699,6 +699,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._docker_status_api()
         elif path == "/api/batch/status":
             self._batch_status_api()
+        elif path == "/api/dashboard":
+            self._dashboard_api()
         elif path == "/api/cve/detail":
             self._cve_detail_api()
         elif path == "/api/reports/list":
@@ -707,6 +709,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._search_api()
         elif path == "/api/export/verified":
             self._export_verified_api()
+        elif path == "/api/ollama/status":
+            self._ollama_status_api()
         elif path.startswith("/reports/"):
             self._serve_report_file(path[len("/reports/"):])
         else:
@@ -1422,6 +1426,18 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _ollama_status_api(self):
+        import urllib.request as _ur
+        try:
+            _url = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+            req = _ur.urlopen(f"{_url}/api/tags", timeout=3)
+            data = json.loads(req.read())
+            models = [m["name"] for m in data.get("models", [])]
+            model = os.environ.get("OLLAMA_MODEL", models[0] if models else "")
+            self._send_json(200, {"ok": True, "model": model, "models": models})
+        except Exception as e:
+            self._send_json(200, {"ok": False, "error": str(e)})
+
     def _export_verified_api(self):
         import glob as _glob, csv as _csv, io as _io
         batch_dir = os.path.join(os.getcwd(), "binoracle_batch_reports")
@@ -1469,6 +1485,83 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def _dashboard_api(self):
+        import glob as _glob, subprocess as _sp
+        reports_dir = os.path.join(os.getcwd(), "binoracle_batch_reports")
+        html_dir = os.path.join(os.getcwd(), "reports")
+        html_set = set()
+        for f in _glob.glob(os.path.join(html_dir, "*.html")):
+            base = os.path.basename(f).replace(".html", "").replace("_evidence", "")
+            html_set.add(base)
+        cves = []
+        vc_map = {}; cms_map = {}
+        verified = failed = pending = 0
+        cvss_buckets = {"critical": {"total": 0, "verified": 0}, "high": {"total": 0, "verified": 0},
+                        "medium": {"total": 0, "verified": 0}, "low": {"total": 0, "verified": 0}}
+        for f in sorted(_glob.glob(os.path.join(reports_dir, "*.json")), key=os.path.getmtime, reverse=True):
+            try:
+                d = json.load(open(f))
+            except Exception:
+                continue
+            ln = d.get("llm_notes") or {}
+            cve_id = d.get("cve_id", "")
+            is_verified = d.get("verified")
+            verdict = "VERIFIED" if is_verified is True else ("NOT_VERIFIED" if is_verified is False else "PENDING")
+            if is_verified is True: verified += 1
+            elif is_verified is False: failed += 1
+            else: pending += 1
+            vc = ln.get("vuln_class") or d.get("vuln_class", "unknown") or "unknown"
+            cms = ln.get("cms") or d.get("cms", "") or ""
+            score = 0
+            try: score = float(ln.get("cvss_score") or d.get("cvss_score") or 0)
+            except Exception: pass
+            ts = int(os.path.getmtime(f))
+            has_html = cve_id in html_set
+            if vc not in vc_map: vc_map[vc] = {"total": 0, "verified": 0, "failed": 0}
+            vc_map[vc]["total"] += 1
+            if is_verified is True: vc_map[vc]["verified"] += 1
+            elif is_verified is False: vc_map[vc]["failed"] += 1
+            if cms:
+                if cms not in cms_map: cms_map[cms] = {"total": 0, "verified": 0}
+                cms_map[cms]["total"] += 1
+                if is_verified is True: cms_map[cms]["verified"] += 1
+            if score > 0:
+                bkt = "critical" if score >= 9 else "high" if score >= 7 else "medium" if score >= 4 else "low"
+                cvss_buckets[bkt]["total"] += 1
+                if is_verified is True: cvss_buckets[bkt]["verified"] += 1
+            cves.append({"cve_id": cve_id, "verdict": verdict, "vuln_class": vc, "cms": cms,
+                         "cvss_score": score, "ts": ts, "has_html": has_html})
+        total = verified + failed + pending
+        rate = round(verified * 100 / total, 1) if total else 0
+        docker_ok = False; docker_running = 0; docker_total = 0
+        try:
+            ps = _sp.run(["docker", "ps", "-a", "--filter", "name=binoracle", "--format", "{{.Status}}"],
+                         capture_output=True, text=True, timeout=5)
+            lines = [l for l in ps.stdout.splitlines() if l]
+            docker_ok = ps.returncode == 0
+            docker_total = len(lines)
+            docker_running = sum(1 for l in lines if l.startswith("Up"))
+        except Exception: pass
+        ollama_ok = False; ollama_model = ""
+        try:
+            import urllib.request as _ur
+            _url = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+            req = _ur.urlopen(f"{_url}/api/tags", timeout=3)
+            data = json.loads(req.read())
+            models = [m["name"] for m in data.get("models", [])]
+            ollama_ok = True
+            ollama_model = os.environ.get("OLLAMA_MODEL", models[0] if models else "")
+        except Exception: pass
+        self._send_json(200, {
+            "verified": verified, "failed": failed, "pending": pending,
+            "total": total, "rate": rate,
+            "vc_breakdown": vc_map, "cms_breakdown": cms_map,
+            "cvss_buckets": cvss_buckets, "cves": cves,
+            "system": {"docker_ok": docker_ok, "docker_running": docker_running,
+                       "docker_total": docker_total, "ollama_ok": ollama_ok,
+                       "ollama_model": ollama_model}
+        })
 
     def _delete_failed_history(self):
         deleted = []
@@ -2188,6 +2281,20 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 /* ── dashboard ── */
 .dash-stat-row { display: flex; gap: 10px; padding: 14px 14px 0; }
 .dash-stat { flex: 1; background: rgba(96,165,250,.07); border: 1px solid rgba(96,165,250,.2); border-radius: 8px; padding: 12px; text-align: center; }
+.dash-link-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px; border-radius: 5px; border: 1px solid var(--border);
+  color: var(--dim); font-size: 11px; text-decoration: none;
+  transition: color .15s, border-color .15s;
+}
+.dash-link-btn:hover { color: #60a5fa; border-color: #60a5fa; }
+.dash-sys-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px 10px; border-radius: 5px; border: 1px solid var(--border);
+  color: var(--dim); font-size: 11px;
+}
+.dash-sys-pill.ok { color: #34d399; border-color: rgba(52,211,153,.3); }
+.dash-sys-pill.err { color: #f87171; border-color: rgba(248,113,113,.3); }
 .dash-stat-val { font-size: 24px; font-weight: 700; color: #60a5fa; line-height: 1; }
 .dash-stat-lbl { font-size: 10px; color: var(--dim); margin-top: 4px; }
 .dash-section { padding: 14px 14px 0; }
@@ -2203,6 +2310,33 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 .dash-top-cve { font-family: monospace; font-weight: 600; flex: 1; color: var(--text); }
 .dash-top-score { color: #f87171; font-weight: 700; flex-shrink: 0; }
 .dash-top-vc { color: var(--dim); font-size: 10px; }
+.dash-sysbar { display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap; }
+.dash-syspill { display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:12px;font-size:10px;font-weight:500;border:1px solid var(--border);color:var(--dim); }
+.dash-syspill.ok { color:#34d399;border-color:rgba(52,211,153,.3); }
+.dash-syspill.err { color:#f87171;border-color:rgba(248,113,113,.3); }
+.dash-kpi-row { display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--border); }
+.dash-kpi { padding:14px 10px;text-align:center;border-right:1px solid var(--border); }
+.dash-kpi:last-child { border-right:none; }
+.dash-kpi-val { font-size:28px;font-weight:700;line-height:1.1; }
+.dash-kpi-lbl { font-size:10px;color:var(--dim);font-weight:600;letter-spacing:.06em;text-transform:uppercase;margin-top:2px; }
+.dash-kpi-sub { font-size:10px;color:var(--dim);margin-top:3px; }
+.dash-action-btn { background:none;border:1px solid var(--border);border-radius:5px;color:var(--dim);font-size:11px;padding:5px 11px;cursor:pointer;transition:all .15s; }
+.dash-action-btn:hover { color:var(--text);border-color:var(--text); }
+.dash-action-btn.primary:hover { color:#60a5fa;border-color:#60a5fa; }
+.dash-action-btn.danger:hover { color:#f87171;border-color:#f87171; }
+.dash-cov-pill { font-size:11px;padding:4px 10px;border-radius:5px;border:1px solid var(--border); }
+.dash-cov-pill.ok { color:#34d399;border-color:rgba(52,211,153,.3); }
+.dash-cov-pill.warn { color:#60a5fa;border-color:rgba(96,165,250,.3); }
+.dash-cov-pill.err { color:#f87171;border-color:rgba(248,113,113,.3); }
+.dash-table { font-size:11px;width:100%; }
+.dash-table-head { display:grid;grid-template-columns:1fr 1fr 50px 30px;padding:4px 0;color:var(--dim);font-size:10px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;border-bottom:1px solid var(--border); }
+.dash-table-row { display:grid;grid-template-columns:1fr 1fr 50px 30px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.04);align-items:center; }
+.dash-table-row.clickable { cursor:pointer; }
+.dash-table-row.clickable:hover { background:rgba(255,255,255,.03); }
+.dash-mono { font-family:monospace;font-size:10px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.dash-vc-tag { font-size:10px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.dash-score { font-weight:700;font-size:12px; }
+.dash-bar-row.clickable:hover { background:rgba(255,255,255,.03);border-radius:3px; }
 /* ── search section ── */
 .srch-box-wrap { padding: 14px 14px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .srch-box { width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 13px; padding: 8px 12px; }
@@ -3146,7 +3280,7 @@ main {
         <div class="sp-section-label">Batch Monitor</div>
         <div class="bt-tabs">
           <button class="bt-tab active" data-btab="monitor">Monitor</button>
-          <button class="bt-tab" data-btab="launch">Lanzar</button>
+          <button class="bt-tab" data-btab="launch">Launch</button>
         </div>
         <div class="bt-tabpane active" id="bt-tab-monitor">
           <div class="bt-summary">
@@ -3161,30 +3295,30 @@ main {
           <div class="bt-filter-bar">
             <button class="bt-filter active" data-f="all">Todos</button>
             <button class="bt-filter" data-f="fail">Fallos</button>
-            <button class="bt-filter" data-f="ok">Verificados</button>
+            <button class="bt-filter" data-f="ok">Verified</button>
             <button class="bt-filter" data-f="pend">Pendientes</button>
           </div>
-          <div class="bt-list" id="bt-list"><div style="padding:16px;color:var(--dim);font-size:12px">Cargando…</div></div>
+          <div class="bt-list" id="bt-list"><div style="padding:16px;color:var(--dim);font-size:12px">Loading…</div></div>
         </div>
         <div class="bt-tabpane" id="bt-tab-launch">
           <div class="bt-launch-form">
             <div class="bt-field">
-              <label class="bt-label">CVE IDs (uno por línea o separados por espacio/coma)</label>
+              <label class="bt-label">CVE IDs (one per line or space/comma separated)</label>
               <textarea id="bt-cves-input" class="bt-textarea" placeholder="CVE-2024-1071&#10;CVE-2025-1234"></textarea>
             </div>
             <div class="bt-field">
-              <label class="bt-label">Paralelo (1-5)</label>
+              <label class="bt-label">Parallel (1-5)</label>
               <input id="bt-parallel" class="bt-num" type="number" min="1" max="5" value="3">
             </div>
             <div class="bt-field">
-              <label class="bt-label">Budget (segundos)</label>
+              <label class="bt-label">Budget (seconds)</label>
               <input id="bt-budget" class="bt-num" type="number" min="100" max="2000" value="500">
             </div>
             <div class="bt-row-inline">
               <input id="bt-nocache" type="checkbox" checked>
               <label class="bt-check-label" style="font-size:12px;color:var(--text)">--no-cache</label>
             </div>
-            <button id="bt-launch-btn" class="bt-launch-btn">Lanzar batch</button>
+            <button id="bt-launch-btn" class="bt-launch-btn">Launch batch</button>
             <div id="bt-launch-result" class="bt-launch-result"></div>
           </div>
         </div>
@@ -3195,27 +3329,27 @@ main {
         <div class="sp-section-label">Docker</div>
         <div class="dk-tabs">
           <button class="dk-tab active" data-tab="containers">Containers</button>
-          <button class="dk-tab" data-tab="system">Sistema</button>
-          <button class="dk-tab" data-tab="settings">Ajustes</button>
+          <button class="dk-tab" data-tab="system">System</button>
+          <button class="dk-tab" data-tab="settings">Settings</button>
         </div>
         <div class="dk-tabpane active" id="dk-tab-containers">
           <div class="dk-toolbar">
             <button class="dk-tbtn danger" id="dk-stop-all">Stop all</button>
             <span id="dk-refresh-indicator" style="font-size:10px;color:var(--dim);margin-left:auto"></span>
           </div>
-          <div id="dk-containers-list"><div class="dk-empty">Cargando…</div></div>
+          <div id="dk-containers-list"><div class="dk-empty">Loading…</div></div>
         </div>
         <div class="dk-tabpane" id="dk-tab-system">
           <div class="dk-toolbar">
-            <button class="dk-tbtn" id="dk-prune">Prune sistema</button>
-            <button class="dk-tbtn" id="dk-prune-imgs">Prune imágenes</button>
+            <button class="dk-tbtn" id="dk-prune">System prune</button>
+            <button class="dk-tbtn" id="dk-prune-imgs">Image prune</button>
           </div>
           <div id="dk-disk-info" style="padding:12px 16px;font-size:12px;font-family:monospace;color:var(--dim);white-space:pre-wrap">—</div>
         </div>
         <div class="dk-tabpane" id="dk-tab-settings">
           <div style="padding:16px;display:flex;flex-direction:column;gap:14px">
             <label class="dk-setting-row">
-              <span class="dk-setting-label">Auto-refresco</span>
+              <span class="dk-setting-label">Auto-refresh</span>
               <select id="dk-interval" class="dk-select">
                 <option value="0">Desactivado</option>
                 <option value="5000">5 s</option>
@@ -3225,11 +3359,11 @@ main {
               </select>
             </label>
             <label class="dk-setting-row">
-              <span class="dk-setting-label">Filtro nombre</span>
+              <span class="dk-setting-label">Name filter</span>
               <input id="dk-filter" class="dk-input" type="text" placeholder="binoracle" value="binoracle">
             </label>
             <label class="dk-setting-row">
-              <span class="dk-setting-label">Líneas de log</span>
+              <span class="dk-setting-label">Log lines</span>
               <select id="dk-log-lines" class="dk-select">
                 <option value="50">50</option>
                 <option value="100" selected>100</option>
@@ -3279,7 +3413,7 @@ main {
       <!-- Reports section -->
       <div id="sp-reports" class="sp-section">
         <div class="rp-toolbar">
-          <input class="rp-search" id="rp-search" type="text" placeholder="Buscar CVE…">
+          <input class="rp-search" id="rp-search" type="text" placeholder="Search CVE…">
           <div class="rp-filter-btns">
             <button class="rp-fbtn active" data-verdict="all">Todos</button>
             <button class="rp-fbtn" data-verdict="VERIFIED">✓</button>
@@ -3288,12 +3422,25 @@ main {
           </div>
         </div>
         <div class="vc-chips" id="rp-vc-chips"></div>
-        <div class="rp-list" id="rp-list"><div style="padding:16px;color:var(--dim);font-size:12px">Cargando…</div></div>
+        <div class="rp-list" id="rp-list"><div style="padding:16px;color:var(--dim);font-size:12px">Loading…</div></div>
       </div>
 
       <!-- Dashboard section -->
       <div id="sp-dash" class="sp-section" style="overflow-y:auto">
-        <div id="dash-content"><div style="padding:16px;color:var(--dim);font-size:12px">Cargando…</div></div>
+        <!-- project links bar -->
+        <div style="display:flex;gap:8px;padding:12px 14px 0;flex-wrap:wrap">
+          <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener" class="dash-link-btn">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg>
+            GitHub
+          </a>
+          <a href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener" class="dash-link-btn">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            Wiki / Docs
+          </a>
+          <span id="dash-sys-ollama" class="dash-sys-pill">ollama …</span>
+          <span id="dash-sys-docker" class="dash-sys-pill">docker …</span>
+        </div>
+        <div id="dash-content"><div style="padding:16px;color:var(--dim);font-size:12px">Loading…</div></div>
       </div>
 
       <!-- Search section -->
@@ -3301,7 +3448,7 @@ main {
         <div class="srch-box-wrap">
           <input class="srch-box" id="srch-input" type="text" placeholder="CVE-ID, vuln class, CMS…">
           <div class="vc-chips" id="srch-vc-chips"></div>
-          <div class="srch-hint">Resultados en tiempo real · min 2 caracteres</div>
+          <div class="srch-hint">Live results · min 2 chars</div>
         </div>
         <div class="srch-results" id="srch-results"></div>
       </div>
@@ -4807,7 +4954,7 @@ main {
     const url = filter ? `/api/docker/status?filter=${encodeURIComponent(filter)}` : '/api/docker/status';
     fetch(url).then(r=>r.json()).then(d=>{
       const list = $('dk-containers-list');
-      if (!d.daemon) { list.innerHTML='<div class="dk-empty" style="color:#f87171">Docker daemon no disponible</div>'; return; }
+      if (!d.daemon) { list.innerHTML='<div class="dk-empty" style="color:#f87171">Docker daemon unavailable</div>'; return; }
       const cs = d.containers;
       const running = cs.filter(c=>c.status.startsWith('Up')).length;
       const dkCount = $('dk-count');
@@ -4816,7 +4963,7 @@ main {
       const ri = $('dk-refresh-indicator');
       if (ri) ri.textContent = `↻ ${new Date().toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}`;
       if (!cs.length) {
-        list.innerHTML='<div class="dk-empty">Sin containers activos</div>'; return;
+        list.innerHTML='<div class="dk-empty">No active containers</div>'; return;
       }
       list.innerHTML = cs.map(c=>{
         const up = c.status.startsWith('Up');
@@ -4856,7 +5003,7 @@ main {
       });
     }).catch(()=>{
       const list = $('dk-containers-list');
-      if (list) list.innerHTML='<div class="dk-empty" style="color:#f87171">Error contactando Docker</div>';
+      if (list) list.innerHTML='<div class="dk-empty" style="color:#f87171">Docker unreachable</div>';
     });
   }
 
@@ -4864,16 +5011,16 @@ main {
     const lines = parseInt($('dk-log-lines')?.value || '100', 10);
     const logBox = card.querySelector('.dk-log-box');
     if (!logBox) return;
-    logBox.textContent = 'Cargando…';
+    logBox.textContent = 'Loading…';
     logBox.style.display = 'block';
     card.classList.add('open');
     _dkOpenCards.add(name);
     fetch('/api/docker/action', {method:'POST', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({action:'logs', container: name, lines})})
       .then(r=>r.json()).then(d=>{
-        logBox.textContent = d.output || '(sin salida)';
+        logBox.textContent = d.output || '(empty)';
         logBox.scrollTop = logBox.scrollHeight;
-      }).catch(()=>{ logBox.textContent = 'Error obteniendo logs'; });
+      }).catch(()=>{ logBox.textContent = 'Error fetching logs'; });
   }
 
   function _dkAction(payload) {
@@ -4987,7 +5134,7 @@ main {
     fetch('/api/batch/launch', {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({cves, parallel, budget, no_cache})})
       .then(r => r.json()).then(d => {
-        btn.disabled = false; btn.textContent = 'Lanzar batch';
+        btn.disabled = false; btn.textContent = 'Launch batch';
         res.style.display = 'block';
         if (d.ok) {
           res.style.color = '#34d399';
@@ -5003,7 +5150,7 @@ main {
           res.textContent = 'Error: ' + (d.error || 'desconocido');
         }
       }).catch(e => {
-        btn.disabled = false; btn.textContent = 'Lanzar batch';
+        btn.disabled = false; btn.textContent = 'Launch batch';
         res.style.display = 'block'; res.style.color = '#f87171';
         res.textContent = 'Error de red';
       });
@@ -5015,7 +5162,7 @@ main {
   function openCveModal(cveId) {
     _modalCveId = cveId;
     $('modal-cve-id').textContent = cveId;
-    $('modal-info').innerHTML = '<span style="color:var(--dim);font-size:11px">Cargando…</span>';
+    $('modal-info').innerHTML = '<span style="color:var(--dim);font-size:11px">Loading…</span>';
     $('modal-error').style.display = 'none';
     $('modal-notes-wrap').style.display = 'none';
     $('cve-modal').classList.add('open');
@@ -5154,7 +5301,7 @@ main {
 
   function _renderRpList(items) {
     const list = $('rp-list');
-    if (!items.length) { list.innerHTML = '<div style="padding:16px;color:var(--dim);font-size:12px">Sin resultados</div>'; return; }
+    if (!items.length) { list.innerHTML = '<div style="padding:16px;color:var(--dim);font-size:12px">No results</div>'; return; }
     list.innerHTML = items.map(r => {
       const vc = r.verdict === 'VERIFIED' ? 'v' : r.verdict === 'NOT_VERIFIED' ? 'nv' : 'pend';
       const vt = r.verdict === 'VERIFIED' ? '✓ VERIFIED' : r.verdict === 'NOT_VERIFIED' ? '✗ NOT_VERIFIED' : '? pendiente';
@@ -5162,7 +5309,7 @@ main {
       const assets = [
         r.has_html ? `<button class="rp-btn" data-cve="${escHtml(r.cve_id)}" data-act="html">HTML</button>` : '',
         r.has_json ? `<button class="rp-btn" data-cve="${escHtml(r.cve_id)}" data-act="json">JSON</button>` : '',
-        `<button class="rp-btn del" data-cve="${escHtml(r.cve_id)}" data-act="del">Eliminar</button>`,
+        `<button class="rp-btn del" data-cve="${escHtml(r.cve_id)}" data-act="del">Delete</button>`,
       ].join('');
       return `<div class="rp-card" data-cve="${escHtml(r.cve_id)}">
         <div class="rp-card-top">
@@ -5190,7 +5337,7 @@ main {
     slot.style.display = 'inline-flex';
     slot.style.alignItems = 'center';
     slot.style.gap = '6px';
-    slot.innerHTML = `<span style="font-size:10px;color:#f87171">¿Eliminar?</span>
+    slot.innerHTML = `<span style="font-size:10px;color:#f87171">Delete?</span>
       <button class="rp-confirm-btn" data-yn="y">Sí</button>
       <button class="rp-confirm-btn cancel" data-yn="n">No</button>`;
     slot.querySelector('[data-yn="n"]').addEventListener('click', () => { slot.style.display='none'; slot.innerHTML=''; });
@@ -5228,8 +5375,9 @@ main {
   // ── Dashboard section ─────────────────────────────────────────────────────
   function loadDash() {
     const content = $('dash-content');
-    content.innerHTML = '<div style="padding:16px;color:var(--dim);font-size:12px">Cargando…</div>';
-    fetch('/api/batch/status').then(r=>r.json()).then(d=>{
+    if (!content) return;
+    content.innerHTML = '<div style="padding:20px;color:var(--dim);font-size:12px">Loading…</div>';
+    fetch('/api/dashboard').then(r=>r.json()).then(d=>{
       const pct = d.rate || 0;
       const cves = d.cves || [];
       const vcBreakdown = d.vc_breakdown || {};
@@ -5264,22 +5412,22 @@ main {
       content.innerHTML = `
         <!-- KPIs -->
         <div class="dash-stat-row" style="padding:14px 14px 10px">
-          <div class="dash-stat"><div class="dash-stat-val" style="color:#34d399">${d.verified}</div><div class="dash-stat-lbl">Verificados</div></div>
-          <div class="dash-stat"><div class="dash-stat-val" style="color:#f87171">${d.not_verified}</div><div class="dash-stat-lbl">Fallidos</div></div>
+          <div class="dash-stat"><div class="dash-stat-val" style="color:#34d399">${d.verified}</div><div class="dash-stat-lbl">Verified</div></div>
+          <div class="dash-stat"><div class="dash-stat-val" style="color:#f87171">${d.not_verified}</div><div class="dash-stat-lbl">Failed</div></div>
           <div class="dash-stat"><div class="dash-stat-val">${d.total}</div><div class="dash-stat-lbl">Total</div></div>
-          <div class="dash-stat"><div class="dash-stat-val" style="color:${pct>=60?'#34d399':pct>=40?'#fbbf24':'#f87171'}">${pct}%</div><div class="dash-stat-lbl">Tasa</div></div>
+          <div class="dash-stat"><div class="dash-stat-val" style="color:${pct>=60?'#34d399':pct>=40?'#fbbf24':'#f87171'}">${pct}%</div><div class="dash-stat-lbl">Rate</div></div>
         </div>
         <!-- Quick actions -->
         <div class="dash-section" style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="dk-tbtn" id="dash-reinvestigar" title="Relanza los CVEs NOT_VERIFIED">Reinvestigar fallidos (${failedCves.length})</button>
-          <button class="dk-tbtn" id="dash-export-csv">Exportar verificados CSV</button>
-          <button class="dk-tbtn danger" id="dash-clean-failed">Limpiar fallidos sin HTML</button>
-          <button class="dk-tbtn" id="dash-refresh" title="Recargar">↻</button>
+          <button class="dk-tbtn" id="dash-reinvestigar" title="Re-launch NOT_VERIFIED CVEs">Re-investigate failed (${failedCves.length})</button>
+          <button class="dk-tbtn" id="dash-export-csv">Export verified CSV</button>
+          <button class="dk-tbtn danger" id="dash-clean-failed">Clean failed (no HTML)</button>
+          <button class="dk-tbtn" id="dash-refresh" title="Reload">↻</button>
         </div>
         <div id="dash-action-msg" style="padding:0 14px;font-size:11px;color:var(--dim);min-height:18px"></div>
         <!-- Vuln class breakdown -->
         <div class="dash-section">
-          <div class="dash-sh">Por vuln class <span style="font-size:9px;color:var(--dim);font-weight:400">(verde=✓ rojo=✗ — click→Reports)</span></div>
+          <div class="dash-sh">By vuln class <span style="font-size:9px;color:var(--dim);font-weight:400">(green=✓ red=✗ — click→Reports)</span></div>
           ${vcSorted.slice(0,12).map(([vc,{total,verified:vv,failed}])=>`
             <div class="dash-bar-row" data-vc="${escHtml(vc)}">
               <span class="dash-bar-label" title="${escHtml(vc)}">${escHtml(vc)}</span>
@@ -5289,7 +5437,7 @@ main {
         </div>
         <!-- CVSS -->
         <div class="dash-section">
-          <div class="dash-sh">Distribución CVSS</div>
+          <div class="dash-sh">CVSS distribution</div>
           ${[['Critical ≥9',crit,critV,'#f87171'],['High 7-9',high,highV,'#fbbf24'],['Medium 4-7',med,medV,'#60a5fa'],['Low <4',low,lowV,'#9ca3af']].map(([lbl,cnt,vv,col])=>`
             <div class="dash-bar-row">
               <span class="dash-bar-label">${lbl}</span>
@@ -5299,7 +5447,7 @@ main {
         </div>
         <!-- Recent activity -->
         <div class="dash-section">
-          <div class="dash-sh">Actividad reciente</div>
+          <div class="dash-sh">Recent activity</div>
           ${recent.map(c=>{
             const vc2 = c.verdict==='VERIFIED'?'v':c.verdict==='NOT_VERIFIED'?'nv':'pend';
             const vt = c.verdict==='VERIFIED'?'✓':c.verdict==='NOT_VERIFIED'?'✗':'?';
@@ -5357,21 +5505,37 @@ main {
       $('dash-clean-failed')?.addEventListener('click', () => {
         const msg = $('dash-action-msg');
         if (msg.dataset.confirm !== '1') {
-          msg.textContent = `¿Eliminar JSON de ${failedCves.length} CVEs fallidos sin HTML? Haz click de nuevo para confirmar.`;
+          msg.textContent = `Delete JSON for ${failedCves.length} failed CVEs with no HTML? Click again to confirm.`;
           msg.style.color = '#fbbf24'; msg.dataset.confirm = '1';
           setTimeout(()=>{ msg.dataset.confirm=''; msg.textContent=''; msg.style.color='var(--dim)'; }, 5000);
           return;
         }
-        msg.dataset.confirm=''; msg.textContent='Limpiando…';
+        msg.dataset.confirm=''; msg.textContent='Cleaning…';
         fetch('/api/reports/list').then(r=>r.json()).then(repData=>{
           const htmlSet = new Set(repData.reports.filter(r=>r.has_html).map(r=>r.cve_id));
           const toDelete = failedCves.filter(cve=>!htmlSet.has(cve));
           return Promise.all(toDelete.map(cve=>
             fetch('/api/reports/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cve_id:cve,type:'json'})})
-          )).then(()=>{ msg.textContent=`Eliminados ${toDelete.length} JSON de CVEs fallidos sin HTML`; msg.style.color='#34d399'; loadDash(); });
+          )).then(()=>{ msg.textContent=`Deleted ${toDelete.length} JSON files (failed CVEs, no HTML)`; msg.style.color='#34d399'; loadDash(); });
         });
       });
-    }).catch(()=>{ content.innerHTML='<div style="padding:16px;color:#f87171;font-size:12px">Error cargando stats</div>'; });
+    }).catch(()=>{ content.innerHTML='<div style="padding:16px;color:#f87171;font-size:12px">Error loading stats</div>'; });
+    // System health pills
+    fetch('/api/docker/status').then(r=>r.json()).then(d=>{
+      const pill = $('dash-sys-docker');
+      if (!pill) return;
+      if (d.daemon) {
+        const running = d.containers.filter(c=>c.status.startsWith('Up')).length;
+        pill.textContent = `docker ${running}/${d.containers.length}`;
+        pill.className = 'dash-sys-pill ok';
+      } else { pill.textContent = 'docker offline'; pill.className = 'dash-sys-pill err'; }
+    }).catch(()=>{ const p=$('dash-sys-docker'); if(p){p.textContent='docker ?'; p.className='dash-sys-pill err';} });
+    fetch('/api/ollama/status').then(r=>r.json()).then(d=>{
+      const pill = $('dash-sys-ollama');
+      if (!pill) return;
+      pill.textContent = d.ok ? `ollama ${d.model||'ok'}` : 'ollama offline';
+      pill.className = 'dash-sys-pill ' + (d.ok ? 'ok' : 'err');
+    }).catch(()=>{ const p=$('dash-sys-ollama'); if(p){p.textContent='ollama ?'; p.className='dash-sys-pill err';} });
   }
 
   // ── Search section ────────────────────────────────────────────────────────
@@ -5380,7 +5544,7 @@ main {
 
   function _srchRender(items) {
     const list = $('srch-results');
-    if (!items.length) { list.innerHTML = '<div style="padding:16px;color:var(--dim);font-size:12px">Sin resultados</div>'; return; }
+    if (!items.length) { list.innerHTML = '<div style="padding:16px;color:var(--dim);font-size:12px">No results</div>'; return; }
     list.innerHTML = items.map(r => {
       const vc = r.verdict === 'VERIFIED' ? 'v' : r.verdict === 'NOT_VERIFIED' ? 'nv' : 'pend';
       const vt = r.verdict === 'VERIFIED' ? '✓' : r.verdict === 'NOT_VERIFIED' ? '✗' : '?';
