@@ -8774,6 +8774,68 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                     break
     # ---- end param hint extraction ----------------------------------------------
 
+    # ---- pre-step: extract endpoint/AJAX action from CVE description ------------
+    # Many NVD descriptions embed the vulnerable endpoint or WP AJAX action name
+    # directly: "via the easyapp_update_service_employees AJAX action", "in the
+    # file /box.php?part=mem", etc.  Extracting these before the LLM call lets the
+    # analyst system prompt focus on confirmation rather than discovery.
+    if inv.description and not notes.get("endpoint") and not notes.get("analyst_endpoint_lock"):
+        _desc_ep = inv.description
+        # 1. WP AJAX action from description ("the foo_bar AJAX action" / "action=foo_bar")
+        _wp_stack = (notes.get("cms") or getattr(inv, "cms", "") or "").lower()
+        _is_wp = "wordpress" in _wp_stack or "wp" in _wp_stack or \
+                 "wordpress" in (inv.description or "").lower()
+        if _is_wp or not notes.get("ajax_action"):
+            _ajax_pats = [
+                re.compile(r"on\s+the\s+([A-Za-z0-9_]+)\s+AJAX\s+action", re.IGNORECASE),
+                re.compile(r"the\s+([A-Za-z0-9_]+)\s+AJAX\s+action", re.IGNORECASE),
+                re.compile(r"AJAX\s+action\s+['\"`]([A-Za-z0-9_]+)['\"`]", re.IGNORECASE),
+                re.compile(r"action\s*=\s*['\"`]?([A-Za-z0-9_]+)['\"`]", re.IGNORECASE),
+                re.compile(r"wp_ajax_([A-Za-z0-9_]+)", re.IGNORECASE),
+                re.compile(r"add_action\(['\"`]wp_ajax(?:_nopriv)?_([A-Za-z0-9_]+)['\"`]", re.IGNORECASE),
+            ]
+            for _ap in _ajax_pats:
+                _am2 = _ap.search(_desc_ep)
+                if _am2:
+                    _action_hint = _am2.group(1).strip()
+                    _SKIP_ACTIONS = {"the", "a", "an", "this", "true", "false",
+                                     "init", "wp", "admin"}
+                    if _action_hint.lower() not in _SKIP_ACTIONS and len(_action_hint) > 3:
+                        notes.setdefault("ajax_action", _action_hint)
+                        if not notes.get("endpoint"):
+                            notes.setdefault("endpoint",
+                                             f"/wp-admin/admin-ajax.php")
+                        step((f"[HUECO] AJAX action extraida de desc NVD: '{_action_hint}'")
+                             if es else
+                             (f"[HUECO] AJAX action extracted from NVD desc: '{_action_hint}'"))
+                        break
+
+        # 2. Explicit file/path in description: "file /box.php?part=mem",
+        #    "in the /api/v1/admin", "vulnerability in member.php"
+        if not notes.get("endpoint"):
+            _ep_pats = [
+                # "/path/to/file.php?param=val" after "file" keyword
+                re.compile(r"(?:file|path|endpoint|route|url)\s+['\"`]?(/[A-Za-z0-9_\-\./]+(?:\?[^\s\"'`\)]*)?)", re.IGNORECASE),
+                # "vulnerability in/on/at /api/endpoint" — require ≥2 path segments to
+                # avoid false positives like "on the client side" matching "/client"
+                re.compile(r"(?:in|on|at|via|through)\s+(?:the\s+)?(/[A-Za-z0-9_\-\./]+(?:/[A-Za-z0-9_\-]+)+)", re.IGNORECASE),
+                # "affected ... is/of/in the file member.php" (no leading slash — WP/PHP)
+                re.compile(r"(?:is|of|in)\s+(?:the\s+)?(?:file\s+)?([A-Za-z0-9_\-]+\.php(?:\?[^\s\"'`\)]*)?)", re.IGNORECASE),
+            ]
+            for _ep_pat in _ep_pats:
+                _em = _ep_pat.search(_desc_ep)
+                if _em:
+                    _ep_cand = _em.group(1).strip().rstrip(".,;)")
+                    _SKIP_EPS = {"/", "/the", "/a", "/an", "/this", "/that",
+                                 "/in", "/or", "/and", "/of", "/it"}
+                    if _ep_cand not in _SKIP_EPS and len(_ep_cand) > 2:
+                        notes.setdefault("endpoint", _ep_cand)
+                        step((f"[HUECO] endpoint extraido de desc NVD: '{_ep_cand}'")
+                             if es else
+                             (f"[HUECO] endpoint extracted from NVD desc: '{_ep_cand}'"))
+                        break
+    # ---- end endpoint extraction from description --------------------------------
+
     def _read_snippet(rel_file: str, line_no: int, ctx: int = 50) -> str:
         """Lee ctx lineas alrededor de line_no en rel_file (ruta relativa a lpath).
         Retrocede hasta la definicion de funcion enclosing para dar al LLM contexto completo."""

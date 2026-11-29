@@ -361,7 +361,9 @@ def classify_cve(text: str) -> Optional[str]:
     # has("os", "command") is a substring check: "those" contains "os", so the
     # check fires on any description mentioning "curl command" and "those". Use
     # \bos\b to require a full-word match (OS command injection, not "those").
-    if has("command", "injection") or (re.search(r"\bos\b", t) and "command" in t):
+    if has("command", "injection") or (re.search(r"\bos\b", t) and "command" in t) or \
+       has("argument", "injection") or has("git", "option", "inject") or \
+       has("inject", "git", "option"):
         return "command-injection"
     # --- clases web/app (respaldo por co-ocurrencia; la redaccion varia mucho entre CVEs) ---
     if has("missing", "authorization") or has("broken", "access", "control") or \
