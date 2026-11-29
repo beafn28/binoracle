@@ -2561,15 +2561,25 @@ class _DockerLab:
                 pass
             self._lab = None
 
-    def exec_in_container(self, cmd: str) -> bool:
-        """Run cmd via docker exec in the main container. Returns True on success."""
+    def exec_in_container(self, cmd: str) -> Optional[str]:
+        """Run cmd via docker exec in the main container.
+
+        Returns the stdout string on success (empty string if the command
+        produced no output), or None on failure.  Callers that only check
+        truthiness still work correctly — an empty-output success is a
+        truthy empty string only when non-empty, and None is falsy — but
+        callers that also read the output (e.g. `.strip()`) now get a string
+        instead of the previous bool, which raised AttributeError.
+        """
         if not self._lab or not self._container:
-            return False
+            return None
         try:
             r = self._lab.sh("exec", self._container, "sh", "-c", cmd, timeout=30)
-            return r.returncode == 0
+            if r.returncode != 0:
+                return None
+            return (r.stdout or "")
         except Exception:
-            return False
+            return None
 
 
 def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,

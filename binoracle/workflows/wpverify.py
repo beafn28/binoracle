@@ -2648,6 +2648,64 @@ def _wp_login(base_url: str, user: str, password: str, timeout: float = 30.0,
     return s if logged_in else None
 
 
+def _wp_cli_cookie_login(lab, base_url: str, user: str,
+                         on_step: Optional[Callable[[str], None]] = None):
+    """Fallback: genera una cookie de sesion WP via WP-CLI cuando wp-login.php HTTP falla.
+
+    Util cuando el plugin activo lanza un PHP fatal durante el flujo de autenticacion de WP
+    (carga todos los plugins en wp-login.php) e impide que la cookie se establezca.  WP-CLI
+    carga los plugins con --skip-plugins desactivado, pero wp_generate_auth_cookie() solo
+    necesita el nucleo de WP, por lo que --skip-plugins es seguro aqui.
+    """
+    import hashlib
+    import requests as _req
+
+    _step = on_step or (lambda _m: None)
+    # 1. Get user ID
+    r_id = lab.wp_cli("user", "get", user, "--field=ID", "--skip-plugins", timeout=15)
+    if not r_id or r_id.returncode != 0:
+        _step(f"_wp_cli_cookie_login({user!r}): no se pudo obtener el ID de usuario")
+        return None
+    _id_raw = (r_id.stdout or "").strip().split()[-1]
+    if not _id_raw.isdigit():
+        _step(f"_wp_cli_cookie_login({user!r}): ID inesperado: {_id_raw!r}")
+        return None
+    # 2. Generate auth cookie value via wp eval
+    _php = (
+        f"$expiry=time()+7200; "
+        f"$uid=(int)'{_id_raw}'; "
+        f"echo wp_generate_auth_cookie($uid,$expiry,'logged_in');"
+    )
+    r_ck = lab.wp_cli("eval", _php, "--skip-plugins", timeout=20)
+    if not r_ck or r_ck.returncode != 0:
+        _step(f"_wp_cli_cookie_login({user!r}): wp_generate_auth_cookie fallo")
+        return None
+    _cookie_val = (r_ck.stdout or "").strip()
+    if not _cookie_val or _cookie_val.startswith("Error") or _cookie_val.startswith("Warning"):
+        _step(f"_wp_cli_cookie_login({user!r}): valor de cookie vacio o error: {_cookie_val[:80]!r}")
+        return None
+    # 3. Derive cookie name from site URL (wordpress_logged_in_{md5(siteurl)})
+    r_url = lab.wp_cli("option", "get", "siteurl", "--skip-plugins", timeout=10)
+    _site_url = (r_url.stdout or "").strip() if r_url and r_url.returncode == 0 else base_url
+    _cookie_name = f"wordpress_logged_in_{hashlib.md5(_site_url.encode()).hexdigest()}"
+    # 4. Build session with the generated cookie
+    s = _req.Session()
+    _host = base_url.split("//", 1)[-1].split("/")[0]
+    s.cookies.set(_cookie_name, _cookie_val, domain=_host)
+    # Verify the session works by checking /wp-admin/
+    try:
+        _r = s.get(f"{base_url}/wp-admin/", timeout=15, allow_redirects=True)
+        _logged = any(c.name.startswith("wordpress_logged_in_") for c in s.cookies)
+        if not _logged or "wp-login.php" in (_r.url or ""):
+            _step(f"_wp_cli_cookie_login({user!r}): cookie generada pero /wp-admin/ redirige al login")
+            return None
+    except Exception as _e:
+        _step(f"_wp_cli_cookie_login({user!r}): verificacion /wp-admin/ fallo: {_e}")
+        return None
+    _step(f"_wp_cli_cookie_login({user!r}): sesion via CLI-cookie OK (uid={_id_raw})")
+    return s
+
+
 def _check_prereqs(plugin_source_dir: str, slug: str) -> Optional[WpVerifyResult]:
     """Comprobaciones compartidas por todos los verificadores dinamicos (Docker daemon alcanzable,
     el codigo del plugin tiene la forma esperada). Devuelve un WpVerifyResult YA poblado si algo
@@ -4006,6 +4064,10 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
 
     step(f"iniciando sesion como '{sub_user}' (bajo privilegio)...")
     sess = _wp_login(base_url, sub_user, sub_pass, on_step=step)
+    if sess is None:
+        # Fallback: some plugins crash wp-login.php PHP flow; generate cookie via WP-CLI
+        step("HTTP login fallido — intentando fallback via WP-CLI cookie generation...")
+        sess = _wp_cli_cookie_login(lab, base_url, sub_user, on_step=step)
     if sess is None:
         res.detail = ("no se pudo iniciar sesion como el usuario de bajo privilegio "
                       "(ver el motivo concreto en los pasos de arriba)")
@@ -14081,6 +14143,71 @@ def verify_wordpress_missing_auth_probe(
                         break
                 except Exception:
                     pass
+
+        # WP admin-ajax '0' with subscriber session: action may need a nonce.
+        # Generate the action nonce via WP-CLI and retry before giving up.
+        # Covers missing-auth CVEs where the nonce check is the ONLY gate that was
+        # removed (or not), and anon gets '0' because WP_AJAX_nopriv_ is not registered.
+        _is_ajax_zero = (_is_admin_ep and status == 200
+                         and body.strip() in ("0", "-1")
+                         and _rejected and boot is not None
+                         and (boot.sub_sess or boot.admin_sess))
+        if _is_ajax_zero:
+            _action_name = (params_dict.get("action") or "").strip()
+            _sess_to_try = boot.sub_sess or boot.admin_sess
+            _sess_label = "subscriber" if boot.sub_sess else "admin"
+            # Try multiple nonce action names derived from the AJAX action
+            _nonce_candidates = [
+                _action_name,
+                f"{_action_name}_nonce",
+                f"{_action_name}-nonce",
+                "wp_rest",
+            ]
+            if boot.sub_user:
+                try:
+                    _sub_id_r = lab.wp_cli("user", "get", boot.sub_user,
+                                           "--field=ID", "--skip-plugins", timeout=10)
+                    _sub_id_v = (_sub_id_r.stdout or "").strip().split()[-1] if _sub_id_r else "0"
+                    if _sub_id_v.isdigit():
+                        _nonce_candidates.insert(0, f"update-user_{_sub_id_v}")
+                except Exception:
+                    pass
+            for _nact in _nonce_candidates:
+                if not _nact:
+                    continue
+                try:
+                    _sub_id_r2 = lab.wp_cli("user", "get",
+                                             boot.sub_user or boot.admin_user,
+                                             "--field=ID", "--skip-plugins", timeout=10)
+                    _uid2 = (_sub_id_r2.stdout or "").strip().split()[-1] if _sub_id_r2 else "1"
+                    _rn3 = lab.wp_cli("eval",
+                                       f"$u=wp_set_current_user({_uid2 if _uid2.isdigit() else 1}); "
+                                       f"echo wp_create_nonce('{_nact}');",
+                                       "--skip-plugins", timeout=10)
+                    _nonce3 = (_rn3.stdout or "").strip().split("\n")[-1].strip() if _rn3 else ""
+                    if len(_nonce3) < 8:
+                        continue
+                    _params_with_nonce = dict(params_dict)
+                    _params_with_nonce["_wpnonce"] = _nonce3
+                    _params_with_nonce["nonce"] = _nonce3
+                    _params_with_nonce["security"] = _nonce3
+                    _r3 = _sess_to_try.request(
+                        m, boot.base_url + endpoint,
+                        data=_params_with_nonce if m not in ("GET", "HEAD") else None,
+                        params=_params_with_nonce if m == "GET" else None,
+                        timeout=20, allow_redirects=True)
+                    _b3 = (_r3.text or "").strip()
+                    if _b3 not in ("0", "-1", "", "null") and _r3.status_code < 400:
+                        step(f"[nonce-ajax-retry] nonce_action={_nact!r} → {_sess_label} → "
+                             f"HTTP {_r3.status_code} ({len(_b3)}B) — accion desbloqueada")
+                        status, body, body_low = _r3.status_code, _b3, _b3.lower()
+                        res.evidence["ajax_nonce_retry"] = {
+                            "nonce_action": _nact, "status": _r3.status_code,
+                            "body_snippet": _b3[:200], "session": _sess_label}
+                        _rejected = False
+                        break
+                except Exception:
+                    continue
 
         if _rejected:
             res.ok = True
