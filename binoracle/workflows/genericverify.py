@@ -9514,6 +9514,7 @@ def verify_generic_cors_misconfig(
     dockerfile_body: str = "", extra_files: Optional[dict] = None,
     confirm_string: str = "",
     docker_image: str = "",
+    setup_commands: Optional[List[str]] = None,
 ) -> WpVerifyResult:
     """Verifica CORS misconfiguration: reflexion del Origin en Access-Control-Allow-Origin
     + Access-Control-Allow-Credentials: true (CVE-2025-53092 Strapi y otros).
@@ -9537,7 +9538,7 @@ def verify_generic_cors_misconfig(
 
     boot = _bootstrap_generic_lab(source_dir, step, res, budget_s,
                                    dockerfile_body=dockerfile_body, extra_files=extra_files,
-                                   docker_image=docker_image)
+                                   docker_image=docker_image, setup_commands=setup_commands)
     if boot is None:
         return res
     lab, base_url, container = boot

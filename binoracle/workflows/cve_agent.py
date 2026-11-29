@@ -21308,7 +21308,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     _cors_src, cors_ep, cors_method,
                     on_step=step, budget_s=budget_s, custom_headers=cors_hdrs,
                     dockerfile_body=_cors_dockerfile, extra_files=_cors_extra_files,
-                    docker_image=notes.get("docker_image") or "")
+                    docker_image=notes.get("docker_image") or "",
+                    setup_commands=notes.get("setup_cmds") or notes.get("setup_commands") or None)
                 if _scf_cors and not wr.verified:
                     _lab_cfg_cors = {
                         "dockerfile_body": _cors_dockerfile, "extra_files": _cors_extra_files,
@@ -21330,7 +21331,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             fr.local_path, cors_ep, cors_method,
                             on_step=step, budget_s=budget_s, custom_headers=cors_hdrs,
                             dockerfile_body=_cors_dockerfile, extra_files=_cors_extra_files,
-                            docker_image=notes.get("docker_image") or "")
+                            docker_image=notes.get("docker_image") or "",
+                            setup_commands=notes.get("setup_cmds") or notes.get("setup_commands") or None)
                         wr = wr_fb
                         if wr_fb.verified:
                             break
