@@ -2715,7 +2715,8 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
                    relationship_table: Optional[dict] = None,
                    wp_debug_display: bool = False,
                    extra_setup_trigger_paths: Optional[list] = None,
-                   required_role: str = "subscriber") -> Optional[_LabSession]:
+                   required_role: str = "subscriber",
+                   allow_partial_on_subscriber_fail: bool = False) -> Optional[_LabSession]:
     """Pasos 1-4 compartidos (ver _LabSession). Devuelve None si algo falla, con `res` ya relleno
     (detail/logs/limitations) -- el caller solo tiene que `return res` sin mas logica.
 
@@ -3971,8 +3972,17 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
                 else:
                     _user_err = _user_err2
         if r.returncode != 0 and not _user_ok:
-            res.detail = (f"creacion del usuario de bajo privilegio ({required_role}) fallo: "
-                          f"{_user_err[:300]}")
+            _sub_fail_detail = (f"creacion del usuario de bajo privilegio ({required_role}) fallo: "
+                                f"{_user_err[:300]}")
+            if allow_partial_on_subscriber_fail:
+                res.limitations.append(_sub_fail_detail + " — continuando con sonda anonima")
+                step(f"[PARTIAL] subscriber creation failed — continuing with anon probe only")
+                return _LabSession(lab=lab, base_url=base_url, admin_id=admin_id,
+                                   admin_user=admin_user, admin_pass=admin_pass,
+                                   sub_user="", sub_pass="", sub_sess=None,
+                                   admin_sess=admin_sess, shots=shots, capture=capture,
+                                   shortcode_page_path=None, directory_hash=None, db_pw=db_pw)
+            res.detail = _sub_fail_detail
             res.evidence["screenshots"] = shots
             return None
     step("capturando pantalla: usuario de bajo privilegio creado de verdad (lista de "
@@ -13796,7 +13806,8 @@ def verify_wordpress_missing_auth_probe(
     boot = None
     try:
         boot = _bootstrap_lab(lab, plugin_source_dir, slug, step, res, t0, budget_s,
-                              companion_plugins=companion_plugins)
+                              companion_plugins=companion_plugins,
+                              allow_partial_on_subscriber_fail=True)
         if boot is None:
             res.detail = res.detail or "fallo al arrancar el laboratorio WordPress"
             return res

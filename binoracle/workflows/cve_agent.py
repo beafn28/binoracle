@@ -16883,6 +16883,60 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                      "dynamic verification not attempted: could not auto-detect "
                                      "the plugin folder inside the .zip (multiple top-level "
                                      "folders, none with a recognizable 'Plugin Name:' header)"))
+            elif (not is_drupal and not is_joomla and not plugin_dir
+                  and inv.vuln_class in ("missing-authorization", "idor", "auth-bypass",
+                                         "information-disclosure", "sensitive-info-exposure",
+                                         "data-exposure", "unauthorized-read")
+                  and notes.get("endpoint")
+                  and (notes.get("docker_image") or "").lower().startswith("wordpress:")
+                  and any((notes.get("endpoint") or "").startswith(p) for p in
+                          ("/wp-admin/", "/wp-json/", "/wp-login.php", "/?", "/wp-"))):
+                # WP CVEs where no plugin source was provided (source_url=?) but we know the
+                # docker_image and endpoint. Run verify_wordpress_missing_auth_probe with
+                # an empty slug — _check_prereqs already allows slug="" for docker-image CVEs.
+                from .wpverify import verify_wordpress_missing_auth_probe
+                import tempfile as _tmpf2
+                _probe_src2 = _tmpf2.mkdtemp(prefix="binoracle-wpprobe-nosrc-")
+                _probe_params2 = notes.get("parameters") or []
+                _diff_routes2 = []
+                if getattr(inv, "diff_analysis", None):
+                    _diff_routes2 = inv.diff_analysis.get("rest_routes") or []
+                _desc_low_p2 = (inv.description or "").lower()
+                _probe_role2 = (
+                    notes.get("required_role") or
+                    ("administrator" if any(w in _desc_low_p2 for w in
+                        ("administrator", "admin user", "admin role", "admin-only")) else
+                     "editor" if "editor" in _desc_low_p2 else
+                     "author" if "author" in _desc_low_p2 else
+                     "contributor" if "contributor" in _desc_low_p2 else
+                     "subscriber")
+                )
+                step(("intentando sonda no-auth (sin fuente de plugin, solo docker_image+endpoint) "
+                      "..." if es else
+                      "attempting no-auth probe (no plugin source, docker_image+endpoint only) ..."))
+                wr = verify_wordpress_missing_auth_probe(
+                    _probe_src2, "", notes.get("endpoint"),
+                    notes.get("http_method") or "POST", _probe_params2,
+                    on_step=step, budget_s=budget_s, companion_plugins=None,
+                    keep_lab_on_failure=keep_lab_on_failure,
+                    confirm_string=notes.get("confirm_string") or None,
+                    json_body=bool(notes.get("json_body")),
+                    post_verify_wp_option=notes.get("post_verify_wp_option") or None,
+                    post_verify_expected=notes.get("post_verify_expected") or None,
+                    setup_wp_options=notes.get("setup_wp_options") or None,
+                    setup_wp_commands=notes.get("setup_wp_commands") or None,
+                    diff_rest_routes=_diff_routes2 or None,
+                    required_role=_probe_role2)
+                _apply_wpverify_result(inv, wr, es, llm)
+                if not wr.available:
+                    inv.blockers.append(("verificacion dinamica no intentada: " + wr.limitations[0]
+                                         if wr.limitations else
+                                         "verificacion dinamica no disponible (sin Docker)"))
+                elif not wr.verified:
+                    inv.blockers.append((f"verificacion dinamica (nosrc) intentada pero no confirmada: "
+                                         f"{wr.detail}" if es else
+                                         f"dynamic verification (nosrc) attempted but not confirmed: "
+                                         f"{wr.detail}"))
             # mismo mecanismo de laboratorio efimero, para path-traversal/LFI en Drupal (segunda
             # clase de Drupal, "poco a poco" -- ver drupalverify.py).
             elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
