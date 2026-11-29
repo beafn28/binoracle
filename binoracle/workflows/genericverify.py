@@ -136,6 +136,120 @@ def _build_json_params(
     return body, target_url, headers
 
 
+_STDLIB_MODULES = frozenset({
+    "os", "sys", "re", "json", "time", "datetime", "math", "random", "string",
+    "collections", "functools", "itertools", "pathlib", "tempfile", "subprocess",
+    "threading", "concurrent", "socket", "ssl", "struct", "io", "base64", "uuid",
+    "logging", "traceback", "abc", "copy", "decimal", "fractions", "statistics",
+    "typing", "dataclasses", "enum", "inspect", "ast", "textwrap", "configparser",
+    "argparse", "shutil", "glob", "fnmatch", "csv", "gzip", "zipfile", "tarfile",
+    "pickle", "shelve", "sqlite3", "xml", "html", "http", "email", "smtplib",
+    "urllib", "hashlib", "hmac", "secrets", "binascii", "codecs", "unicodedata",
+    "locale", "gettext", "calendar", "heapq", "bisect", "array", "queue",
+    "signal", "mmap", "select", "selectors", "asyncio", "contextlib",
+    "importlib", "pkgutil", "site", "builtins", "types", "operator",
+    "warnings", "gc", "weakref", "ctypes", "platform", "pprint",
+    # well-known embedded: tomllib (3.11+), zoneinfo, graphlib
+    "tomllib", "zoneinfo", "graphlib",
+})
+
+_THIRDPARTY_PYPI_MAP: dict[str, str] = {
+    "flask": "flask",
+    "fastapi": "fastapi uvicorn[standard]",
+    "uvicorn": "uvicorn",
+    "starlette": "starlette",
+    "django": "django",
+    "aiohttp": "aiohttp",
+    "httpx": "httpx",
+    "requests": "requests",
+    "werkzeug": "werkzeug",
+    "jinja2": "jinja2",
+    "sqlalchemy": "sqlalchemy",
+    "pymongo": "pymongo",
+    "redis": "redis",
+    "pydantic": "pydantic",
+    "gunicorn": "gunicorn",
+    "waitress": "waitress",
+    "bottle": "bottle",
+    "tornado": "tornado",
+    "pyramid": "pyramid",
+    "marshmallow": "marshmallow",
+    "click": "click",
+    "paramiko": "paramiko",
+    "cryptography": "cryptography",
+    "jwt": "pyjwt",
+    "yaml": "pyyaml",
+    "psutil": "psutil",
+    "PIL": "pillow",
+    "numpy": "numpy",
+    "pandas": "pandas",
+    "lxml": "lxml",
+    "bs4": "beautifulsoup4",
+    "dotenv": "python-dotenv",
+    "pycparser": "pycparser",
+    "toml": "toml",
+    "pytest": "pytest",
+    "multipart": "python-multipart",
+    "httptools": "httptools",
+    "anyio": "anyio",
+    "trio": "trio",
+    "quart": "quart",
+    "sanic": "sanic",
+    "falcon": "falcon",
+    "cherrypy": "cherrypy",
+}
+
+
+def _inject_missing_pip_packages(dockerfile_body: str, extra_files: Optional[dict]) -> str:
+    """When a Python-based Dockerfile is missing RUN pip install for packages that
+    app.py (or other .py extra_files) import, inject them before the CMD/ENTRYPOINT.
+
+    Safe: only adds packages; never removes or reorders existing RUN lines.
+    """
+    if not dockerfile_body or not extra_files:
+        return dockerfile_body
+    if not any(line.strip().startswith("FROM python:") or "FROM python:" in line
+               for line in dockerfile_body.splitlines()):
+        return dockerfile_body
+
+    # Collect all imports from Python files in extra_files
+    missing_pkgs: list[str] = []
+    df_lower = dockerfile_body.lower()
+    for fname, content in extra_files.items():
+        if not fname.endswith(".py") or not content:
+            continue
+        for line in content.splitlines():
+            line = line.strip()
+            m = None
+            if line.startswith("import "):
+                m = line[7:].split()[0].split(".")[0].strip(",;")
+            elif line.startswith("from "):
+                parts = line[5:].split()
+                if parts:
+                    m = parts[0].split(".")[0]
+            if not m or m.startswith("_") or m in _STDLIB_MODULES:
+                continue
+            pkg = _THIRDPARTY_PYPI_MAP.get(m, m)
+            install_name = pkg.split()[0]
+            if install_name.lower() in df_lower:
+                continue
+            if pkg not in missing_pkgs:
+                missing_pkgs.append(pkg)
+
+    if not missing_pkgs:
+        return dockerfile_body
+
+    install_line = f"RUN pip install --no-cache-dir {' '.join(missing_pkgs)}\n"
+    # Insert before CMD/ENTRYPOINT if present, otherwise append
+    lines = dockerfile_body.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        s = line.strip().upper()
+        if s.startswith("CMD ") or s.startswith("CMD[") or s.startswith("ENTRYPOINT"):
+            lines.insert(i, install_line)
+            return "".join(lines)
+    return dockerfile_body + install_line
+
+
 def _best_python_image() -> str:
     """Returns the best available Python base image.
 
@@ -2352,8 +2466,10 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
     if not dockerfile_body and docker_image:
         # Auto-generate minimal Dockerfile when only a docker_image is known (no source/dockerfile).
         # Pull port hints from docker_profiles.py; fall back to common ports.
+        _prof: dict = {}
+        _img_ports: list = []
         try:
-            from binoracle.workflows.docker_profiles import _DOCKER_IMAGE_PROFILES as _DP
+            from binoracle.workflows.docker_profiles import _DOCKER_IMAGE_PROFILES as _DP, dockerfile_from_profile
             # docker_image may have a tag (e.g. "dpage/pgadmin4:8.3") but profile keys use
             # prefix patterns like "dpage/pgadmin4:" — try exact match first, then prefix.
             _prof = _DP.get(docker_image) or {}
@@ -2362,23 +2478,34 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
                     if docker_image.startswith(_pk) or _pk.rstrip(":").rstrip("-") == docker_image.split(":")[0]:
                         _prof = _DP[_pk] or {}
                         break
+            # If the profile has a full custom Dockerfile template, use it (e.g. Paperless-ngx
+            # bundles redis-server; a bare FROM line would leave Redis absent and the app unable to start).
+            if _prof.get("dockerfile"):
+                _full_df = dockerfile_from_profile(docker_image)
+                if _full_df:
+                    dockerfile_body = _full_df
+                    step(f"docker_image={docker_image!r}: usando Dockerfile completo del perfil")
             # Support both "port" (single) and "ports" (list) in profiles
             _img_ports = _prof.get("ports") or ([_prof["port"]] if _prof.get("port") else [])
         except Exception:
-            _img_ports = []
-        _auto_expose = " ".join(str(p) for p in _img_ports) if _img_ports else "8080 3000 5000 80"
-        # Include required ENV vars from the profile (e.g. PGADMIN_DEFAULT_EMAIL for pgAdmin)
-        _env_lines = ""
-        try:
-            _envs = _prof.get("envs") or {}
-            if _envs:
-                _env_lines = "\n" + "\n".join(f"ENV {k}={v}" for k, v in _envs.items())
-        except Exception:
+            pass
+        if not dockerfile_body:
+            _auto_expose = " ".join(str(p) for p in _img_ports) if _img_ports else "8080 3000 5000 80"
+            # Include required ENV vars from the profile (e.g. PGADMIN_DEFAULT_EMAIL for pgAdmin)
             _env_lines = ""
-        dockerfile_body = f"FROM {docker_image}{_env_lines}\nEXPOSE {_auto_expose}\n"
-        step(f"docker_image={docker_image!r}: generando Dockerfile minimo (EXPOSE {_auto_expose})")
+            try:
+                _envs = _prof.get("envs") or {}
+                if _envs:
+                    _env_lines = "\n" + "\n".join(f"ENV {k}={v}" for k, v in _envs.items())
+            except Exception:
+                _env_lines = ""
+            dockerfile_body = f"FROM {docker_image}{_env_lines}\nEXPOSE {_auto_expose}\n"
+            step(f"docker_image={docker_image!r}: generando Dockerfile minimo (EXPOSE {_auto_expose})")
 
     if dockerfile_body:
+        # Auto-inject missing pip packages for Python apps (e.g. app.py imports requests
+        # but Dockerfile has no RUN pip install requests)
+        dockerfile_body = _inject_missing_pip_packages(dockerfile_body, extra_files)
         # Analyst-provided Dockerfile takes priority over anything in source_dir
         import tempfile
         # Garantizar EXPOSE: sin él `-P` no publica ningún puerto y discover_http agota reintentos.
