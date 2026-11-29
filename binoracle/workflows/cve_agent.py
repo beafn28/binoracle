@@ -5721,7 +5721,36 @@ def _inject_custom_docker_lab(source_dir: str, notes: dict, step=None) -> None:
         _generated = _dfp(docker_image)
         df_content = _generated if _generated is not None else f"FROM {docker_image}\n"
     elif docker_image:
-        df_content = dockerfile_body + "\n"
+        # When BOTH docker_image and dockerfile_body are set: inject profile ENV vars that
+        # are missing from dockerfile_body. This fixes CVEs like Directus SSRF where the
+        # analyst provides a minimal dockerfile_body (just one or two custom ENVs) but
+        # the profile holds required infra vars (DB config, admin credentials, SECRET key).
+        from binoracle.workflows.docker_profiles import _match_profile as _mp
+        _profile = _mp(docker_image)
+        _body_lines = dockerfile_body.splitlines()
+        _body_envs = set()
+        for _bline in _body_lines:
+            _bline_s = _bline.strip()
+            if _bline_s.startswith("ENV "):
+                _env_part = _bline_s[4:].split("=", 1)[0].strip()
+                _body_envs.add(_env_part)
+        _extra_envs = []
+        for _k, _v in ((_profile or {}).get("envs") or {}).items():
+            if _k not in _body_envs:
+                _extra_envs.append(f"ENV {_k}={_v}")
+        if _extra_envs:
+            # Inject profile ENVs before the first CMD/ENTRYPOINT (or at end)
+            _last_cmd = next((i for i in reversed(range(len(_body_lines)))
+                              if _body_lines[i].lstrip().startswith(("CMD ", "ENTRYPOINT "))), -1)
+            if _last_cmd >= 0:
+                for _env_line in reversed(_extra_envs):
+                    _body_lines.insert(_last_cmd, _env_line)
+            else:
+                _body_lines.extend(_extra_envs)
+            if step:
+                step(f"[docker-profile] inyectadas {len(_extra_envs)} ENV de perfil en dockerfile_body: "
+                     f"{', '.join(e.split()[1].split('=')[0] for e in _extra_envs)}")
+        df_content = "\n".join(_body_lines) + "\n"
     else:
         df_content = dockerfile_body + "\n"
     df_content = _fix_multiline_echo_in_dockerfile(df_content)
