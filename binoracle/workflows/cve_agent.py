@@ -17796,6 +17796,33 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             getattr(wr_fb, 'detail', '')).get("category", "")
                         if _lab_should_abort_retries(_auth_err_history, _auth_curr_cat):
                             break
+                # Fallback: si nada de lo anterior (candidatos de cabecera, header
+                # simple o scaffold+feedback) verifico, probar la ruta mas completa
+                # verify_generic_missing_authorization -- cubre tecnicas que el bucle
+                # de candidatos no prueba: HTTP method override, normalizacion de
+                # rutas, bypass de cabecera interna de middleware (estilo
+                # CVE-2025-29927), JSON POST sin auth y enumeracion por paginacion.
+                # Se aplica a TODAS las CVEs de esta rama por igual, sin hardcodear
+                # ningun caso particular; verified sigue dependiendo EXCLUSIVAMENTE
+                # de esta comprobacion dinamica contra el lab Docker real, nunca del LLM.
+                if not wr.verified:
+                    from .genericverify import verify_generic_missing_authorization
+                    step(("sin verificar aun -- probando verificacion extendida "
+                          "(method-override, normalizacion de ruta, bypass de "
+                          "middleware, JSON POST, enumeracion por paginacion)..." if es else
+                          "not yet verified -- trying extended verification "
+                          "(method-override, path-normalization, middleware bypass, "
+                          "JSON POST, pagination enumeration)..."))
+                    wr_ext = verify_generic_missing_authorization(
+                        _auth_local_path_str, _auth_ep,
+                        http_method=notes.get("http_method") or "GET",
+                        confirm_string=_auth_confirm,
+                        on_step=step, budget_s=budget_s,
+                        dockerfile_body=_auth_dockerfile,
+                        extra_files=_auth_extra_files,
+                        setup_commands=_auth_setup_cmds)
+                    if wr_ext.verified:
+                        wr = wr_ext
                 if _scf_auth and wr.verified:
                     _scaffold_cache[(_detect_lab_tech_stack(_auth_local_path_str, notes), inv.vuln_class or "missing-authorization")] = {
                         "dockerfile_body": _auth_dockerfile, "extra_files": _auth_extra_files,
