@@ -2203,6 +2203,9 @@ def _run_investigate_batch_and_report(cve_ids, config, parallel: int, budget_s: 
         "bypass_header", "bypass_value", "bypass_url", "poc_cmd",
         "source_url",  # preserve known source URL to avoid re-discovery from scratch
         "ssrf_header",  # header-based SSRF vector (e.g. x-zitadel-forwarded)
+        # Lab setup keys missing from original list — analyst may configure these manually
+        "docker_port", "startup_delay", "request_chain", "analyst_request_chain",
+        "multipart_fields", "confirm_status",
     }
     hints_by_cve: dict = {}
     # CVEs whose batch report carries _skip_reason are excluded from investigation
