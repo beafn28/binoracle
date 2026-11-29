@@ -2820,7 +2820,7 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
                 or "not found" in _be_low and "error" in _be_low
             )
             if _is_image_missing:
-                _img_in_err = re.search(r'for\s+([\w./-]+:\S+)', _build_err) or re.search(r'for\s+([\w./-]+)', _build_err)
+                _img_in_err = re.search(r'for\s+([\w./-]+:\S+)', _build_err)
                 _img_name = _img_in_err.group(1) if _img_in_err else docker_image or "la imagen base"
                 res.detail = (f"fallo al construir el objetivo: imagen Docker '{_img_name}' no encontrada "
                               f"(pull access denied / manifest unknown) — la imagen puede no existir en "
