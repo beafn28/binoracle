@@ -8645,9 +8645,27 @@ def run_request_chain(
                 any(x in ep.lower() for x in ("%2e", "%2f", "%5c"))
             )
             try:
+                _multipart_def = step_def.get("multipart_fields") or {}
                 if _ep_has_traversal and method.upper() == "GET" and not _qparams:
                     r = _http_request_raw_path(method, url, timeout=15,
                                                extra_headers=hdrs or None)
+                elif _multipart_def:
+                    # multipart/form-data upload — build files= dict for requests
+                    _mp_files = {}
+                    for _field, _fdef in _multipart_def.items():
+                        if isinstance(_fdef, dict):
+                            _fc = _substitute(str(_fdef.get("content", "")))
+                            _fn = _substitute(_fdef.get("filename", _field))
+                            _ft = _fdef.get("content_type", "application/octet-stream")
+                            _mp_files[_field] = (_fn, _fc.encode() if isinstance(_fc, str) else _fc, _ft)
+                        else:
+                            _mp_files[_field] = (None, _substitute(str(_fdef)))
+                    # remove Content-Type header — requests sets multipart boundary
+                    _mp_hdrs = {k: v for k, v in hdrs.items() if k.lower() != "content-type"}
+                    r = _chain_request(method, url, headers=_mp_hdrs,
+                                       files=_mp_files,
+                                       params=_qparams or None,
+                                       timeout=15, allow_redirects=_follow_redirects)
                 else:
                     r = _chain_request(method, url, headers=hdrs,
                                        data=body_raw or None,

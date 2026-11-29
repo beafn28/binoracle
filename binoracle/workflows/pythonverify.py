@@ -323,7 +323,11 @@ def verify_python_web_cve(source_path: str, endpoint: str,
             step(f"  pythonverify: Dockerfile generado para {framework}")
 
     _container_port = 8000 if framework in ("django", "fastapi") else 5000
-    container = f"bo_pyverify_{os.path.basename(source_path.rstrip('/'))}"
+    # Docker tag names cannot end with _ . - or contain uppercase; sanitize basename.
+    _raw_base = os.path.basename(source_path.rstrip('/'))
+    import re as _re_pt
+    _safe_base = _re_pt.sub(r'[^a-z0-9]+', '_', _raw_base.lower()).strip('_') or "lab"
+    container = f"bo_pyverify_{_safe_base}"
 
     # Pick a free dynamic host port to avoid conflicts with the binoracle web server
     # (which runs on 8000) and other lab containers.
