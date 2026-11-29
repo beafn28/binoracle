@@ -5377,165 +5377,271 @@ main {
     const content = $('dash-content');
     if (!content) return;
     content.innerHTML = '<div style="padding:20px;color:var(--dim);font-size:12px">Loading…</div>';
-    fetch('/api/dashboard').then(r=>r.json()).then(d=>{
-      const pct = d.rate || 0;
-      const cves = d.cves || [];
-      const vcBreakdown = d.vc_breakdown || {};
-      const vcSorted = Object.entries(vcBreakdown).sort((a,b)=>b[1].total-a[1].total);
-      const maxVc = vcSorted[0]?.[1]?.total || 1;
-      // cvss buckets
-      let crit=0,critV=0, high=0,highV=0, med=0,medV=0, low=0,lowV=0;
-      cves.forEach(c => {
-        const s = c.cvss_score || 0, v = c.verdict==='VERIFIED';
-        if (s >= 9) { crit++; if(v) critV++; }
-        else if (s >= 7) { high++; if(v) highV++; }
-        else if (s >= 4) { med++; if(v) medV++; }
-        else if (s > 0) { low++; if(v) lowV++; }
-      });
-      const maxSev = Math.max(crit,high,med,low,1);
-      // recent 10
-      const recent = [...cves].sort((a,b)=>b.ts-a.ts).slice(0,10);
-      // top 8 by cvss
-      const top8 = [...cves].filter(c=>c.cvss_score).sort((a,b)=>b.cvss_score-a.cvss_score).slice(0,8);
-      // failed cves for quick relaunch
-      const failedCves = cves.filter(c=>c.verdict==='NOT_VERIFIED').map(c=>c.cve_id);
 
-      function bibar(v, f, tot) {
-        if (!tot) return '<div class="dash-bar-track"></div>';
-        const vw = Math.round(v*100/tot), fw = Math.round(f*100/tot);
-        return `<div class="dash-bar-track" style="display:flex;overflow:hidden">
-          <div style="width:${vw}%;background:#34d399;height:100%"></div>
-          <div style="width:${fw}%;background:#f87171;height:100%"></div>
-        </div>`;
-      }
+    function makeGauge(pct, color) {
+      const r=36, cx=44, cy=44, circ=2*Math.PI*r, filled=circ*pct/100;
+      return `<svg width="88" height="88" viewBox="0 0 88 88">
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="8"/>
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="8"
+          stroke-dasharray="${filled.toFixed(2)} ${circ.toFixed(2)}" stroke-linecap="round"
+          transform="rotate(-90 ${cx} ${cy})"/>
+        <text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="middle"
+          fill="${color}" font-size="14" font-weight="700" font-family="monospace">${pct}%</text>
+      </svg>`;
+    }
+
+    function makeDonut(slices) {
+      const r=28, cx=36, cy=36, circ=2*Math.PI*r;
+      const total=slices.reduce((s,x)=>s+x.v,0)||1;
+      let offset=0;
+      const paths=slices.map(s=>{
+        const len=circ*s.v/total;
+        const p=`<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${s.c}" stroke-width="10"
+          stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"
+          transform="rotate(-90 ${cx} ${cy})"/>`;
+        offset+=len; return p;
+      });
+      return `<svg width="72" height="72" viewBox="0 0 72 72">
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="10"/>
+        ${paths.join('')}
+        <text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="middle"
+          fill="var(--text,#e2e8f0)" font-size="10" font-family="monospace">${total}</text>
+      </svg>`;
+    }
+
+    function makeSparkline(cves, days=14) {
+      const W=300, H=48, now=Date.now()/1000;
+      const buckets=Array.from({length:days},()=>({v:0,f:0}));
+      cves.forEach(c=>{
+        const daysAgo=Math.floor((now-c.ts)/86400);
+        if(daysAgo>=0&&daysAgo<days){ const idx=days-1-daysAgo;
+          if(c.verdict==='VERIFIED') buckets[idx].v++;
+          else if(c.verdict==='NOT_VERIFIED') buckets[idx].f++;
+        }
+      });
+      const maxV=Math.max(...buckets.map(b=>b.v+b.f),1);
+      const pts=(key)=>buckets.map((b,i)=>`${Math.round(i*W/(days-1))},${Math.round(H-(b[key]/maxV)*(H-4)+2)}`).join(' ');
+      return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="overflow:visible">
+        <polyline points="${pts('v')}" fill="none" stroke="#34d399" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+        <polyline points="${pts('f')}" fill="none" stroke="#f87171" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+      </svg>`;
+    }
+
+    function bibar(v,f,tot) {
+      if(!tot) return '<div class="dash-bar-track"></div>';
+      const vw=Math.round(v*100/tot), fw=Math.round(f*100/tot);
+      return `<div class="dash-bar-track" style="display:flex;overflow:hidden;border-radius:4px">
+        <div style="width:${vw}%;background:#34d399;height:100%"></div>
+        <div style="width:${fw}%;background:#f87171;height:100%"></div>
+      </div>`;
+    }
+    function vcTag(verdict) {
+      if(verdict==='VERIFIED') return '<span class="rp-verdict v">✓</span>';
+      if(verdict==='NOT_VERIFIED') return '<span class="rp-verdict nv">✗</span>';
+      return '<span class="rp-verdict pend">?</span>';
+    }
+
+    fetch('/api/dashboard').then(r=>r.json()).then(d=>{
+      const sys=d.system||{}, cves=d.cves||[];
+      const vc=d.vc_breakdown||{}, cms=d.cms_breakdown||{}, cvss=d.cvss_buckets||{};
+      const vcSorted=Object.entries(vc).sort((a,b)=>b[1].total-a[1].total);
+      const cmsSorted=Object.entries(cms).filter(([k])=>k).sort((a,b)=>b[1].total-a[1].total).slice(0,5);
+      const failedCves=cves.filter(c=>c.verdict==='NOT_VERIFIED').map(c=>c.cve_id);
+      const verifiedWithHtml=cves.filter(c=>c.verdict==='VERIFIED'&&c.has_html).length;
+      const verifiedNoHtml=cves.filter(c=>c.verdict==='VERIFIED'&&!c.has_html).length;
+      const recent=[...cves].sort((a,b)=>b.ts-a.ts).slice(0,12);
+      const topCvss=[...cves].filter(c=>c.cvss_score>0).sort((a,b)=>b.cvss_score-a.cvss_score).slice(0,10);
+      const pct=d.rate||0;
+      const pctColor=pct>=65?'#34d399':pct>=50?'#60a5fa':pct>=35?'#fbbf24':'#f87171';
+      const cBkt=cvss.critical||{}, hBkt=cvss.high||{}, mBkt=cvss.medium||{}, lBkt=cvss.low||{};
+      const maxCvss=Math.max(cBkt.total||0,hBkt.total||0,mBkt.total||0,lBkt.total||0,1);
 
       content.innerHTML = `
-        <!-- KPIs -->
-        <div class="dash-stat-row" style="padding:14px 14px 10px">
-          <div class="dash-stat"><div class="dash-stat-val" style="color:#34d399">${d.verified}</div><div class="dash-stat-lbl">Verified</div></div>
-          <div class="dash-stat"><div class="dash-stat-val" style="color:#f87171">${d.not_verified}</div><div class="dash-stat-lbl">Failed</div></div>
-          <div class="dash-stat"><div class="dash-stat-val">${d.total}</div><div class="dash-stat-lbl">Total</div></div>
-          <div class="dash-stat"><div class="dash-stat-val" style="color:${pct>=60?'#34d399':pct>=40?'#fbbf24':'#f87171'}">${pct}%</div><div class="dash-stat-lbl">Rate</div></div>
+        <!-- System status bar -->
+        <div class="dash-sysbar">
+          <div class="dash-syspill ${sys.ollama_ok?'ok':'err'}">
+            <svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="currentColor"/></svg>
+            ollama${sys.ollama_ok&&sys.ollama_model?' · '+escHtml(sys.ollama_model.split(':')[0]):''}
+          </div>
+          <div class="dash-syspill ${sys.docker_ok?'ok':'err'}">
+            <svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="currentColor"/></svg>
+            docker${sys.docker_ok?' · '+sys.docker_running+'/'+sys.docker_total+' up':''}
+          </div>
+          <div style="margin-left:auto;display:flex;gap:6px">
+            <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener" class="dash-link-btn">GitHub</a>
+            <a href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener" class="dash-link-btn">Docs</a>
+            <button class="dash-syspill" id="dash-refresh-pill" style="cursor:pointer;border:1px solid var(--border);background:none">↻ refresh</button>
+          </div>
         </div>
-        <!-- Quick actions -->
-        <div class="dash-section" style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="dk-tbtn" id="dash-reinvestigar" title="Re-launch NOT_VERIFIED CVEs">Re-investigate failed (${failedCves.length})</button>
-          <button class="dk-tbtn" id="dash-export-csv">Export verified CSV</button>
-          <button class="dk-tbtn danger" id="dash-clean-failed">Clean failed (no HTML)</button>
-          <button class="dk-tbtn" id="dash-refresh" title="Reload">↻</button>
-        </div>
-        <div id="dash-action-msg" style="padding:0 14px;font-size:11px;color:var(--dim);min-height:18px"></div>
-        <!-- Vuln class breakdown -->
-        <div class="dash-section">
-          <div class="dash-sh">By vuln class <span style="font-size:9px;color:var(--dim);font-weight:400">(green=✓ red=✗ — click→Reports)</span></div>
-          ${vcSorted.slice(0,12).map(([vc,{total,verified:vv,failed}])=>`
-            <div class="dash-bar-row" data-vc="${escHtml(vc)}">
-              <span class="dash-bar-label" title="${escHtml(vc)}">${escHtml(vc)}</span>
-              ${bibar(vv,failed,total)}
-              <span class="dash-bar-count" style="width:40px">${vv}/${total}</span>
-            </div>`).join('')}
-        </div>
-        <!-- CVSS -->
-        <div class="dash-section">
-          <div class="dash-sh">CVSS distribution</div>
-          ${[['Critical ≥9',crit,critV,'#f87171'],['High 7-9',high,highV,'#fbbf24'],['Medium 4-7',med,medV,'#60a5fa'],['Low <4',low,lowV,'#9ca3af']].map(([lbl,cnt,vv,col])=>`
-            <div class="dash-bar-row">
-              <span class="dash-bar-label">${lbl}</span>
-              <div class="dash-bar-track"><div class="dash-bar-fill" style="width:${Math.round(cnt*100/maxSev)}%;background:${col}"></div></div>
-              <span class="dash-bar-count" style="width:50px;color:var(--dim);font-size:10px">${cnt} (${vv}✓)</span>
-            </div>`).join('')}
-        </div>
-        <!-- Recent activity -->
-        <div class="dash-section">
-          <div class="dash-sh">Recent activity</div>
-          ${recent.map(c=>{
-            const vc2 = c.verdict==='VERIFIED'?'v':c.verdict==='NOT_VERIFIED'?'nv':'pend';
-            const vt = c.verdict==='VERIFIED'?'✓':c.verdict==='NOT_VERIFIED'?'✗':'?';
-            const dt = c.ts ? new Date(c.ts*1000).toLocaleDateString('es',{day:'2-digit',month:'short'}) : '';
-            return `<div class="dash-top-row" data-cve="${escHtml(c.cve_id)}">
-              <span class="dash-top-cve">${escHtml(c.cve_id)}</span>
-              <span class="dash-top-vc">${escHtml(c.vuln_class||'')}</span>
-              <span style="font-size:10px;color:var(--dim)">${dt}</span>
-              <span class="rp-verdict ${vc2}" style="font-size:9px;padding:1px 5px">${vt}</span>
-            </div>`;
-          }).join('')}
-        </div>
-        <!-- Top CVSS -->
-        ${top8.length ? `<div class="dash-section">
-          <div class="dash-sh">Top CVSS</div>
-          ${top8.map(c=>{
-            const vc2=c.verdict==='VERIFIED'?'v':c.verdict==='NOT_VERIFIED'?'nv':'pend';
-            return `<div class="dash-top-row" data-cve="${escHtml(c.cve_id)}">
-              <span class="dash-top-cve">${escHtml(c.cve_id)}</span>
-              <span class="dash-top-vc">${escHtml(c.vuln_class||'')}</span>
-              <span style="font-size:10px;color:var(--dim)">${escHtml(c.cms||'')}</span>
-              <span class="dash-top-score">${(c.cvss_score||0).toFixed(1)}</span>
-              <span class="rp-verdict ${vc2}" style="font-size:9px;padding:1px 5px">${c.verdict==='VERIFIED'?'✓':c.verdict==='NOT_VERIFIED'?'✗':'?'}</span>
-            </div>`;
-          }).join('')}
-        </div>` : ''}
-        <div style="height:20px"></div>`;
 
-      // wire up interactions
-      content.querySelectorAll('.dash-bar-row[data-vc]').forEach(row => {
-        row.addEventListener('click', () => {
-          const vc = row.dataset.vc;
-          _rpVcFilter = new Set([vc]);
+        <!-- KPI tiles -->
+        <div class="dash-kpi-row">
+          <div class="dash-kpi" style="border-color:rgba(52,211,153,.3)">
+            <div class="dash-kpi-val" style="color:#34d399">${d.verified}</div>
+            <div class="dash-kpi-lbl">Verified</div>
+            <div class="dash-kpi-sub">${verifiedWithHtml} with HTML report</div>
+          </div>
+          <div class="dash-kpi" style="border-color:rgba(248,113,113,.3)">
+            <div class="dash-kpi-val" style="color:#f87171">${d.failed}</div>
+            <div class="dash-kpi-lbl">Failed</div>
+            <div class="dash-kpi-sub">${failedCves.length} retriable</div>
+          </div>
+          <div class="dash-kpi">
+            <div class="dash-kpi-val">${d.total}</div>
+            <div class="dash-kpi-lbl">Total CVEs</div>
+            <div class="dash-kpi-sub">${d.pending||0} pending</div>
+          </div>
+          <div class="dash-kpi" style="border-color:rgba(96,165,250,.3);display:flex;flex-direction:column;align-items:center;justify-content:center">
+            ${makeGauge(pct, pctColor)}
+            <div class="dash-kpi-lbl" style="margin-top:4px">Rate</div>
+          </div>
+        </div>
+
+        <!-- Progress bar -->
+        <div style="padding:12px 14px 0">
+          <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--dim);margin-bottom:5px">
+            <span>Verification progress</span><span style="color:${pctColor}">${d.verified} / ${d.total}</span>
+          </div>
+          <div style="height:7px;border-radius:4px;background:rgba(248,113,113,.18);overflow:hidden">
+            <div style="height:100%;width:${pct}%;background:${pctColor};border-radius:4px;transition:width .5s ease"></div>
+          </div>
+        </div>
+
+        <!-- Quick actions -->
+        <div class="dash-section" style="display:flex;gap:8px;flex-wrap:wrap;padding-bottom:6px">
+          <button class="dash-action-btn primary" id="dash-reinvestigar">↺ Re-investigate failed (${failedCves.length})</button>
+          <button class="dash-action-btn" id="dash-export-csv">⬇ Export verified CSV</button>
+          <button class="dash-action-btn danger" id="dash-clean-failed">✕ Clean failed (no HTML)</button>
+        </div>
+        <div id="dash-action-msg" style="padding:0 14px 6px;font-size:11px;color:var(--dim);min-height:16px"></div>
+
+        <!-- Two-col: vuln class + CVSS/CMS -->
+        <div style="display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--border)">
+          <div class="dash-section" style="border-right:1px solid var(--border);padding-bottom:14px">
+            <div class="dash-sh">By vuln class <span style="font-size:9px;font-weight:400">— click to filter</span></div>
+            ${vcSorted.slice(0,10).map(([vcName,{total:t,verified:vv,failed:ff}])=>`
+              <div class="dash-bar-row clickable" data-vc="${escHtml(vcName)}">
+                <span class="dash-bar-label" title="${escHtml(vcName)}">${escHtml(vcName.replace(/-/g,' '))}</span>
+                ${bibar(vv,ff,t)}
+                <span class="dash-bar-count">${vv}/${t}</span>
+              </div>`).join('')}
+          </div>
+          <div class="dash-section" style="padding-bottom:14px">
+            <div class="dash-sh" style="display:flex;align-items:center;gap:10px">
+              CVSS severity
+              <span style="margin-left:4px">${makeDonut([
+                {v:cBkt.total||0,c:'#ef4444'},{v:hBkt.total||0,c:'#f97316'},
+                {v:mBkt.total||0,c:'#eab308'},{v:lBkt.total||0,c:'#6b7280'}
+              ])}</span>
+            </div>
+            ${[['Critical ≥9',cBkt,'#ef4444'],['High 7–9',hBkt,'#f97316'],['Medium 4–7',mBkt,'#eab308'],['Low < 4',lBkt,'#6b7280']].map(([lbl,bkt,col])=>`
+              <div class="dash-bar-row">
+                <span class="dash-bar-label">${lbl}</span>
+                <div class="dash-bar-track"><div class="dash-bar-fill" style="width:${Math.round((bkt.total||0)*100/maxCvss)}%;background:${col}"></div></div>
+                <span class="dash-bar-count">${bkt.total||0}<span style="color:#34d399;margin-left:3px">(${bkt.verified||0}✓)</span></span>
+              </div>`).join('')}
+            ${cmsSorted.length?`<div class="dash-sh" style="margin-top:14px">By CMS</div>
+            ${cmsSorted.map(([cmsName,{total:t,verified:vv}])=>`
+              <div class="dash-bar-row">
+                <span class="dash-bar-label">${escHtml(cmsName)}</span>
+                <div class="dash-bar-track"><div class="dash-bar-fill" style="width:${Math.round(t*100/(cmsSorted[0][1].total||1))}%;background:#60a5fa"></div></div>
+                <span class="dash-bar-count">${vv}/${t}</span>
+              </div>`).join('')}`:''}
+          </div>
+        </div>
+
+        <!-- Report coverage -->
+        <div class="dash-section" style="border-top:1px solid var(--border);padding-bottom:14px">
+          <div class="dash-sh">Report coverage</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+            <div class="dash-cov-pill ok">${verifiedWithHtml} verified + HTML</div>
+            <div class="dash-cov-pill warn">${verifiedNoHtml} verified, no report</div>
+            <div class="dash-cov-pill err">${d.failed} failed</div>
+          </div>
+          <div style="height:6px;border-radius:3px;background:rgba(255,255,255,.06);overflow:hidden;display:flex">
+            <div style="width:${Math.round(verifiedWithHtml*100/d.total)}%;background:#34d399"></div>
+            <div style="width:${Math.round(verifiedNoHtml*100/d.total)}%;background:#60a5fa"></div>
+            <div style="width:${Math.round(d.failed*100/d.total)}%;background:#f87171"></div>
+          </div>
+        </div>
+
+        <!-- Sparkline activity -->
+        <div class="dash-section" style="border-top:1px solid var(--border);padding-bottom:14px">
+          <div class="dash-sh" style="margin-bottom:4px">14-day activity <span style="font-size:9px;font-weight:400;color:#34d399">— verified</span> <span style="font-size:9px;font-weight:400;color:#f87171">— failed</span></div>
+          <div style="padding:4px 0">${makeSparkline(cves)}</div>
+        </div>
+
+        <!-- Top 10 CVSS -->
+        <div class="dash-section" style="border-top:1px solid var(--border);padding-bottom:14px">
+          <div class="dash-sh">Top 10 by CVSS score</div>
+          <div class="dash-table">
+            <div class="dash-table-head"><span>CVE</span><span>Vuln class</span><span>CVSS</span><span></span></div>
+            ${topCvss.map(c=>`
+              <div class="dash-table-row clickable" data-cve="${escHtml(c.cve_id)}">
+                <span class="dash-mono">${escHtml(c.cve_id)}</span>
+                <span class="dash-vc-tag">${escHtml(c.vuln_class||'')}</span>
+                <span class="dash-score" style="color:${c.cvss_score>=9?'#ef4444':c.cvss_score>=7?'#f97316':'#eab308'}">${(c.cvss_score||0).toFixed(1)}</span>
+                ${vcTag(c.verdict)}
+              </div>`).join('')}
+          </div>
+        </div>
+
+        <!-- Recent activity -->
+        <div class="dash-section" style="border-top:1px solid var(--border);padding-bottom:14px">
+          <div class="dash-sh">Recent activity (last 12)</div>
+          <div class="dash-table">
+            ${recent.map(c=>{
+              const dt=c.ts?new Date(c.ts*1000).toLocaleDateString('en',{day:'2-digit',month:'short'}):'';
+              return `<div class="dash-table-row clickable" data-cve="${escHtml(c.cve_id)}">
+                <span class="dash-mono">${escHtml(c.cve_id)}</span>
+                <span class="dash-vc-tag">${escHtml(c.vuln_class||'')}</span>
+                <span style="font-size:10px;color:var(--dim)">${dt}</span>
+                ${vcTag(c.verdict)}
+              </div>`;
+            }).join('')}
+          </div>
+        </div>
+        <div style="height:24px"></div>`;
+
+      // wire interactions
+      content.querySelectorAll('.dash-bar-row.clickable[data-vc]').forEach(row=>{
+        row.addEventListener('click',()=>{
+          _rpVcFilter=new Set([row.dataset.vc]);
           sbOpen('reports');
-          setTimeout(()=>{ _buildVcChips('rp-vc-chips', _rpVcFilter, _rpApplyFilters); _rpApplyFilters(); }, 50);
+          setTimeout(()=>{ _buildVcChips?.('rp-vc-chips',_rpVcFilter,_rpApplyFilters); _rpApplyFilters?.(); },60);
         });
       });
-      content.querySelectorAll('.dash-top-row[data-cve]').forEach(row => {
-        row.addEventListener('click', () => openCveModal(row.dataset.cve));
+      content.querySelectorAll('.dash-table-row.clickable[data-cve]').forEach(row=>{
+        row.addEventListener('click',()=>openCveModal(row.dataset.cve));
       });
-      $('dash-refresh')?.addEventListener('click', loadDash);
-      $('dash-export-csv')?.addEventListener('click', () => { window.location.href='/api/export/verified'; });
-      $('dash-reinvestigar')?.addEventListener('click', () => {
-        if (!failedCves.length) return;
-        // pre-fill batch launcher and open it
+      $('dash-refresh-pill')?.addEventListener('click',loadDash);
+      $('dash-export-csv')?.addEventListener('click',()=>{ window.location.href='/api/export/verified'; });
+      $('dash-reinvestigar')?.addEventListener('click',()=>{
+        if(!failedCves.length) return;
         sbOpen('batch');
         setTimeout(()=>{
-          const ta = $('bt-cve-input');
-          if (ta) { ta.value = failedCves.join('\n'); }
-          // switch to launch tab
-          const launchTab = document.querySelector('#sp-batch .dk-tab[data-tab="launch"]');
-          if (launchTab) launchTab.click();
-        }, 100);
+          const tab=document.querySelector('[data-bttab="launch"]');
+          if(tab) tab.click();
+          const ta=$('bt-cve-input');
+          if(ta) ta.value=failedCves.join('\n');
+        },80);
       });
-      $('dash-clean-failed')?.addEventListener('click', () => {
-        const msg = $('dash-action-msg');
-        if (msg.dataset.confirm !== '1') {
-          msg.textContent = `Delete JSON for ${failedCves.length} failed CVEs with no HTML? Click again to confirm.`;
-          msg.style.color = '#fbbf24'; msg.dataset.confirm = '1';
-          setTimeout(()=>{ msg.dataset.confirm=''; msg.textContent=''; msg.style.color='var(--dim)'; }, 5000);
-          return;
-        }
-        msg.dataset.confirm=''; msg.textContent='Cleaning…';
-        fetch('/api/reports/list').then(r=>r.json()).then(repData=>{
-          const htmlSet = new Set(repData.reports.filter(r=>r.has_html).map(r=>r.cve_id));
-          const toDelete = failedCves.filter(cve=>!htmlSet.has(cve));
-          return Promise.all(toDelete.map(cve=>
-            fetch('/api/reports/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cve_id:cve,type:'json'})})
-          )).then(()=>{ msg.textContent=`Deleted ${toDelete.length} JSON files (failed CVEs, no HTML)`; msg.style.color='#34d399'; loadDash(); });
+      $('dash-clean-failed')?.addEventListener('click',()=>{
+        const msg=$('dash-action-msg');
+        const toDelete=cves.filter(c=>c.verdict==='NOT_VERIFIED'&&!c.has_html).map(c=>c.cve_id);
+        if(!toDelete.length){msg.textContent='No failed CVEs without HTML report.';return;}
+        msg.innerHTML=`Delete ${toDelete.length} JSON files? <button id="dash-confirm-del" class="dash-action-btn danger" style="padding:2px 8px;margin-left:8px">Yes</button> <button id="dash-cancel-del" class="dash-action-btn" style="padding:2px 8px">Cancel</button>`;
+        $('dash-cancel-del')?.addEventListener('click',()=>{msg.textContent='';});
+        $('dash-confirm-del')?.addEventListener('click',()=>{
+          msg.textContent='Deleting…';
+          Promise.all(toDelete.map(id=>fetch('/api/reports/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cve_id:id,type:'json'})}))).then(()=>{
+            msg.textContent=`Deleted ${toDelete.length} files.`;msg.style.color='#34d399';setTimeout(loadDash,800);
+          });
         });
       });
-    }).catch(()=>{ content.innerHTML='<div style="padding:16px;color:#f87171;font-size:12px">Error loading stats</div>'; });
-    // System health pills
-    fetch('/api/docker/status').then(r=>r.json()).then(d=>{
-      const pill = $('dash-sys-docker');
-      if (!pill) return;
-      if (d.daemon) {
-        const running = d.containers.filter(c=>c.status.startsWith('Up')).length;
-        pill.textContent = `docker ${running}/${d.containers.length}`;
-        pill.className = 'dash-sys-pill ok';
-      } else { pill.textContent = 'docker offline'; pill.className = 'dash-sys-pill err'; }
-    }).catch(()=>{ const p=$('dash-sys-docker'); if(p){p.textContent='docker ?'; p.className='dash-sys-pill err';} });
-    fetch('/api/ollama/status').then(r=>r.json()).then(d=>{
-      const pill = $('dash-sys-ollama');
-      if (!pill) return;
-      pill.textContent = d.ok ? `ollama ${d.model||'ok'}` : 'ollama offline';
-      pill.className = 'dash-sys-pill ' + (d.ok ? 'ok' : 'err');
-    }).catch(()=>{ const p=$('dash-sys-ollama'); if(p){p.textContent='ollama ?'; p.className='dash-sys-pill err';} });
+    }).catch(err=>{
+      if(content) content.innerHTML=`<div style="padding:16px;color:#f87171;font-size:12px">Error loading dashboard: ${escHtml(String(err))}</div>`;
+    });
   }
 
   // ── Search section ────────────────────────────────────────────────────────
