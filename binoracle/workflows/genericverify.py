@@ -3006,6 +3006,22 @@ def verify_generic_path_traversal(
     else:
         _url_path_mode_from_template = False
 
+    # Strip traversal payload already embedded in the endpoint (Rack CVE-2025-27610 pattern).
+    # LLM sometimes puts the full PoC URL as the endpoint: '/assets/%2F..%2F..%2Fetc%2Fpasswd'.
+    # The verifier builds its OWN traversal to reach the canary, so it needs just the base
+    # prefix ('/assets/') — appending more traversal to an already-traversing endpoint would
+    # produce a broken URL. Activate URL_PATH mode so the generated payloads are appended.
+    if endpoint and re.search(r'(?i)(%2[Ff]\.\.|\.\./|/\.\.)', endpoint):
+        _stripped = re.split(r'(?i)%2[Ff]\.\.|\.\./', endpoint)[0]
+        # Also handle '/..' pattern
+        _stripped2 = re.split(r'/\.\.', _stripped)[0]
+        _stripped = _stripped2 if len(_stripped2) < len(_stripped) else _stripped
+        if _stripped and _stripped != endpoint:
+            if not _stripped.endswith('/'):
+                _stripped = _stripped.rstrip('/') + '/'
+            endpoint = _stripped
+            _url_path_mode_from_template = True
+
     path_param = path_param_hint or _pick_param(parameters, _PATH_HINTS)
     _url_path_mode = _is_url_path_mode(parameters) or _url_path_mode_from_template
 
@@ -8139,11 +8155,23 @@ def run_request_chain(
             # allow_redirects: True by default to follow login redirects (session cookie is set
             # on the final destination); steps can override with allow_redirects: false
             _follow_redirects = step_def.get("allow_redirects", True)
+            # Raw path: use socket-level HTTP when the endpoint contains percent-encoded
+            # dots/slashes (%2e, %2f) or literal path traversal (../) that requests would
+            # normalize before sending — bypasses like /hls/../../../../etc/passwd or
+            # /static/%2e%2e%2f../etc/passwd require the path to reach the server as-is.
+            _ep_has_traversal = (
+                "../" in ep or "/.." in ep or
+                any(x in ep.lower() for x in ("%2e", "%2f", "%5c"))
+            )
             try:
-                r = _chain_request(method, url, headers=hdrs,
-                                   data=body_raw or None,
-                                   params=_qparams or None,
-                                   timeout=15, allow_redirects=_follow_redirects)
+                if _ep_has_traversal and method.upper() == "GET" and not _qparams:
+                    r = _http_request_raw_path(method, url, timeout=15,
+                                               extra_headers=hdrs or None)
+                else:
+                    r = _chain_request(method, url, headers=hdrs,
+                                       data=body_raw or None,
+                                       params=_qparams or None,
+                                       timeout=15, allow_redirects=_follow_redirects)
                 status = r.status_code
                 body = getattr(r, "text", "") or ""
                 step_ev["status"] = status

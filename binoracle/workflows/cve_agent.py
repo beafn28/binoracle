@@ -14947,6 +14947,17 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             inv.vuln_class = "path-traversal"
                             step(("auto-corrección vuln_class: sqli→path-traversal (file read sin SQL en handler)" if es else
                                   "auto-correct vuln_class: sqli→path-traversal (file read without SQL in handler)"))
+                        # If LLM said information-disclosure but source shows file inclusion → lfi.
+                        # WordPress AJAX handlers that include/require a user-controlled path are LFI,
+                        # not information-disclosure — rerouting to the LFI verifier gives a real PoC.
+                        elif (_vc in ("information-disclosure", "sensitive-info-exposure",
+                                      "data-exposure", "sensitive-data-exposure")
+                              and _has_file_read and not _has_sql and not _has_unser):
+                            inv.vuln_class = "lfi"
+                            step(("auto-corrección vuln_class: information-disclosure→lfi "
+                                  "(include/file_get_contents en handler sin SQL)" if es else
+                                  "auto-correct vuln_class: information-disclosure→lfi "
+                                  "(include/file_get_contents in handler without SQL)"))
                 except Exception:
                     pass
             # Auto-detect admin-only vulnerability from description keywords.
@@ -14966,6 +14977,67 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     notes["auth_required"] = "admin"
                     step(("auto-detect: descripción indica vuln solo explotable por admin → auth_required=admin" if es else
                           "auto-detect: description indicates admin-only vuln → auth_required=admin"))
+
+            # Description-based vuln_class corrections (fire for all CVEs, not just those with
+            # local source — catches docker_image-only CVEs like audiobookshelf):
+            # auth-bypass that is actually path-traversal: description mentions path traversal,
+            # URL encoding, or regex bypass via path segments.
+            if not inv.llm_notes.get("analyst_endpoint_lock"):
+                _vc_desc = (inv.vuln_class or "").lower()
+                _d_low2 = (inv.description or "").lower()
+                if (_vc_desc in ("auth-bypass", "authentication-bypass") and
+                        any(kw in _d_low2 for kw in (
+                            "path traversal", "%2f", "url path", "path segment",
+                            "path encoding", "encoded slash", "req.path", "url decoding",
+                            "urldecode", "path normali",
+                        ))):
+                    inv.vuln_class = "path-traversal"
+                    step(("auto-corrección vuln_class: auth-bypass→path-traversal "
+                          "(descripción indica traversal de path/encoding)" if es else
+                          "auto-correct vuln_class: auth-bypass→path-traversal "
+                          "(description indicates path traversal/encoding)"))
+                # lfi/path-traversal that is actually deserialization: description says
+                # "object injection" / "deserialization" but LLM said lfi (params contain
+                # serialized payload). Re-route to the deserialization verifier.
+                elif (_vc_desc in ("lfi", "path-traversal", "directory-traversal",
+                                   "information-disclosure") and
+                        any(kw in _d_low2 for kw in (
+                            "object injection", "deserialization", "unserialize",
+                            "insecure deserialization", "unsafe deserialization",
+                            "pickle", "yaml.load", "marshal",
+                        ))):
+                    inv.vuln_class = "deserialization"
+                    step(("auto-corrección vuln_class: lfi→deserialization "
+                          "(descripción indica inyección de objetos/unserialize)" if es else
+                          "auto-correct vuln_class: lfi→deserialization "
+                          "(description indicates object injection/unserialize)"))
+
+            # Auto-detect ssrf_header when SSRF CVE description names the specific header.
+            # Covers cases like CVE-2025-67494 (x-zitadel-forward-host) where the LLM
+            # populates ssrf_header="" instead of the actual header name.
+            if (not inv.llm_notes.get("analyst_endpoint_lock") and
+                    not notes.get("ssrf_header") and
+                    (inv.vuln_class or "").lower() == "ssrf"):
+                import re as _re_ssrf
+                _desc_ssrf = inv.description or ""
+                # Look for patterns like "x-forwarded-host", "x-zitadel-forward-host", etc.
+                # Only match lowercase-or-mixed HTTP header patterns (x-*, X-*)
+                _hdr_m = _re_ssrf.search(
+                    r'\b(X-[A-Za-z0-9][-A-Za-z0-9]{3,50})\b',
+                    _desc_ssrf,
+                )
+                if _hdr_m:
+                    _detected_hdr = _hdr_m.group(1)
+                    # Only set when the matched header is near SSRF-related context
+                    _hdr_ctx = _desc_ssrf[max(0, _hdr_m.start() - 60): _hdr_m.end() + 60].lower()
+                    if any(kw in _hdr_ctx for kw in
+                            ("forward", "host", "url", "request", "proxy", "redirect", "ssrf")):
+                        notes["ssrf_header"] = _detected_hdr
+                        inv.llm_notes["ssrf_header"] = _detected_hdr
+                        step(("auto-detect: ssrf_header=" + _detected_hdr +
+                              " (cabecera SSRF encontrada en descripción)" if es else
+                              "auto-detect: ssrf_header=" + _detected_hdr +
+                              " (SSRF header found in description)"))
 
             # HUECO path: when no public exploit exists, derive the attack from the real
             # source code BEFORE grounding — the taint scanner finds the vulnerable
@@ -20115,6 +20187,17 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 _fu_extra_upload    = notes.get("extra_upload_data") or (
                     dict(_fu_slug_cfg["extra_upload_data"]) if _fu_slug_cfg.get("extra_upload_data") else None)
                 _fu_shortcode = shortcode_name_generic or _fu_slug_cfg.get("shortcode_name")
+                # Auto-detect required role from description keywords (same logic as missing-auth probe).
+                _desc_low_fu = (inv.description or "").lower()
+                _fu_role = (
+                    notes.get("required_role") or notes.get("auth_role") or
+                    ("administrator" if any(w in _desc_low_fu for w in
+                        ("administrator", "admin user", "admin role", "admin-only")) else
+                     "editor" if "editor" in _desc_low_fu else
+                     "author" if "author" in _desc_low_fu else
+                     "contributor" if "contributor" in _desc_low_fu else
+                     "subscriber")
+                )
                 step(("intentando verificacion DINAMICA -- webshell subido que calcula una suma "
                      "(WordPress+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- uploaded webshell computing a sum "
@@ -20125,7 +20208,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                                   companion_plugins=companion_plugins, shortcode_name=_fu_shortcode,
                                                   keep_lab_on_failure=keep_lab_on_failure,
                                                   file_field_tpl=_fu_file_field_tpl,
-                                                  extra_upload_data=_fu_extra_upload)
+                                                  extra_upload_data=_fu_extra_upload,
+                                                  required_role=_fu_role)
                 # PHP 8.x compat fallback for file-upload
                 _fu_detail_low = (wr.detail or "").lower()
                 from .wpverify import _get_active_wp_image as _gwi_fu
@@ -20156,7 +20240,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         companion_plugins=companion_plugins, shortcode_name=_fu_shortcode,
                         keep_lab_on_failure=keep_lab_on_failure,
                         file_field_tpl=_fu_file_field_tpl,
-                        extra_upload_data=_fu_extra_upload)
+                        extra_upload_data=_fu_extra_upload,
+                        required_role=_fu_role)
                 fu_wp_extra_nonce_pages: List[str] = []
                 fu_wp_extra_setup_trigger_paths: List[str] = []
                 def _on_fu_wp_suggestion(sug):
@@ -20171,7 +20256,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         file_field_tpl=_fu_file_field_tpl,
                         extra_upload_data=_fu_extra_upload,
                         extra_nonce_pages=list(fu_wp_extra_nonce_pages),
-                        extra_setup_trigger_paths=list(fu_wp_extra_setup_trigger_paths))
+                        extra_setup_trigger_paths=list(fu_wp_extra_setup_trigger_paths),
+                        required_role=_fu_role)
                 wr = _retry_or_keep_lab_alive(
                     keep_lab_on_failure, step, es, wr, lambda: _run_evidence_retry_loop(
                         llm, step, es, _WP_GENERIC_RETRY_SYS, _WP_GENERIC_RETRY_EVIDENCE_KEYS,

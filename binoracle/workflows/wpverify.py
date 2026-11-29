@@ -2554,14 +2554,16 @@ def _http_request_retrying(method: str, url: str, *,
     return _http_request(method, url, _retries=_retries, _delay=_delay, **kwargs)
 
 
-def _http_request_raw_path(method: str, url: str, timeout: float = 15):
+def _http_request_raw_path(method: str, url: str, timeout: float = 15,
+                           extra_headers: Optional[dict] = None):
     """Como _http_request pero SIN normalizar los secuencias percent-encoded en el path de la URL.
     requests.request() llama a PreparedRequest.prepare_url() que decodifica %2e a '.' antes de
     enviar la peticion -- exactamente lo que rompe CVE-2021-41773 y CVE-2021-42013 (Apache 2.4.49/
     2.4.50), cuyo bypass requiere que el servidor vea '.%2e' o '%2e%2e' sin normalizar.
     urllib.request.urlopen usa http.client que envia el path tal cual, sin tocar el encoding.
-    Solo usable para GET sin body ni cookies -- suficiente para verificacion de path-traversal
-    en URL_PATH mode donde el payload va en el path, no en un parametro POST."""
+    Solo usable para GET sin body -- suficiente para verificacion de path-traversal
+    en URL_PATH mode donde el payload va en el path, no en un parametro POST.
+    extra_headers: dict de cabeceras adicionales (ej. Authorization para apps con auth)."""
     import urllib.request
     import urllib.error
 
@@ -2574,6 +2576,8 @@ def _http_request_raw_path(method: str, url: str, timeout: float = 15):
 
     try:
         req = urllib.request.Request(url, method=method.upper())
+        for _hk, _hv in (extra_headers or {}).items():
+            req.add_header(str(_hk), str(_hv))
         with urllib.request.urlopen(req, timeout=timeout) as r:
             body = r.read().decode("utf-8", errors="replace")
             _hdrs = dict(r.info())
@@ -12780,6 +12784,7 @@ def verify_wordpress_file_upload(
     keep_lab_on_failure: bool = False,
     file_field_tpl: str = "",
     extra_upload_data: Optional[dict] = None,
+    required_role: str = "subscriber",
 ) -> WpVerifyResult:
     """Verifica unrestricted file upload (webshell) en dos pasos, ambos con prueba dura:
 
@@ -12871,7 +12876,8 @@ def verify_wordpress_file_upload(
         boot = _bootstrap_lab(lab, plugin_source_dir, slug, step, res, t0, budget_s,
                               companion_plugins=companion_plugins,
                               extra_setup_trigger_paths=extra_setup_trigger_paths,
-                              shortcode_name=shortcode_name)
+                              shortcode_name=shortcode_name,
+                              required_role=required_role)
         if boot is None:
             return res
 
