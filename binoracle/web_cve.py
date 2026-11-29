@@ -1080,19 +1080,36 @@ class _Handler(BaseHTTPRequestHandler):
                         continue
 
             # Merge: SQLite infrastructure repairs + batch verification run stats
+            # JS expects: total_cases, total_succeeded, by_category[cat]={tried,succeeded}
             combined_total = stats.get("total", 0) + batch_attempted
             combined_succ  = stats.get("succeeded", 0) + batch_succ
-            by_cat = dict(stats.get("by_category", {}))
-            for k, v in batch_cats.items():
-                by_cat[k] = by_cat.get(k, 0) + v
+
+            # Build by_category as {cat: {tried, succeeded}} for the JS renderer
+            by_cat: dict = {}
+            # From RepairMemory (by_category is a list of [cat, n] from mem.stats())
+            for entry in (stats.get("by_category") or []):
+                cat_name = entry[0] if isinstance(entry, (list, tuple)) else entry
+                n = entry[1] if isinstance(entry, (list, tuple)) else 1
+                by_cat.setdefault(cat_name, {"tried": 0, "succeeded": 0})
+                by_cat[cat_name]["tried"] += n
+            # From batch JSON files (batch_cats already has total tried per vuln_class)
+            for k, v_tried in batch_cats.items():
+                by_cat.setdefault(k, {"tried": 0, "succeeded": 0})
+                by_cat[k]["tried"] += v_tried
+            # Add succeeded per category from batch_recent
+            for item in batch_recent:
+                cat_k = item["category"]
+                if cat_k in by_cat and item["outcome"] == "success":
+                    by_cat[cat_k]["succeeded"] += 1
+
             combined_recent = (batch_recent[:15] + recent)[:20]
 
             self._send_json(200, {
-                "total":       combined_total,
-                "succeeded":   combined_succ,
-                "by_category": by_cat,
-                "recent":      combined_recent,
-                "_sources":    {"repair_memory": stats.get("total", 0), "batch_runs": batch_attempted},
+                "total_cases":     combined_total,
+                "total_succeeded": combined_succ,
+                "by_category":     by_cat,
+                "recent":          combined_recent,
+                "_sources":        {"repair_memory": stats.get("total", 0), "batch_runs": batch_attempted},
             })
         except Exception as e:
             self._send_json(500, {"error": str(e)})
