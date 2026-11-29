@@ -3517,7 +3517,7 @@ main {
       </div>
       <div class="modal-info" id="modal-info"></div>
       <div class="modal-error" id="modal-error"></div>
-      <div class="modal-scroll">
+      <div class="modal-scroll" id="modal-scroll">
         <div class="modal-field">
           <label class="modal-flabel">vuln_class</label>
           <select id="modal-vuln-class" class="modal-select">
