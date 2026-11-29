@@ -695,6 +695,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._bin_sse(path.split("/")[-1])
         elif path.startswith("/api/binary/result/"):
             self._bin_result(path.split("/")[-1])
+        elif path == "/api/docker/status":
+            self._docker_status_api()
+        elif path == "/api/batch/status":
+            self._batch_status_api()
+        elif path == "/api/cve/detail":
+            self._cve_detail_api()
         else:
             self._404()
 
@@ -724,6 +730,18 @@ class _Handler(BaseHTTPRequestHandler):
             self._bin_run()
         elif p.path == "/api/export-pdf":
             self._export_pdf()
+        elif p.path == "/api/docker/action":
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            self._docker_action_api(body)
+        elif p.path == "/api/cve/update":
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            self._cve_update_api(body)
+        elif p.path == "/api/batch/launch":
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            self._batch_launch_api(body)
         else:
             self._404()
 
@@ -999,6 +1017,246 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(200, {**stats, "recent": recent})
         except Exception as e:
             self._send_json(500, {"error": str(e)})
+
+    def _docker_status_api(self):
+        import subprocess as _sp
+        from urllib.parse import urlparse, parse_qs
+        try:
+            ping = _sp.run(["docker", "info", "--format", "{{.ServerVersion}}"],
+                           capture_output=True, text=True, timeout=5)
+            daemon_ok = ping.returncode == 0
+            version = ping.stdout.strip() if daemon_ok else ""
+        except Exception:
+            daemon_ok = False
+            version = ""
+        # support ?filter= query param
+        qs = parse_qs(urlparse(self.path).query)
+        name_filter = qs.get("filter", ["binoracle"])[0] or "binoracle"
+        containers = []
+        if daemon_ok:
+            try:
+                ps = _sp.run(["docker", "ps", "-a", "--format",
+                               "{{.Names}}\t{{.Status}}\t{{.Image}}\t{{.ID}}",
+                               "--filter", f"name={name_filter}"],
+                              capture_output=True, text=True, timeout=10)
+                for line in ps.stdout.splitlines():
+                    parts = line.split("\t")
+                    if len(parts) >= 4:
+                        containers.append({"name": parts[0], "status": parts[1],
+                                           "image": parts[2], "id": parts[3][:12]})
+            except Exception:
+                pass
+        disk = ""
+        if daemon_ok:
+            try:
+                df = _sp.run(["docker", "system", "df", "--format",
+                               "{{.Type}}\t{{.Size}}\t{{.Reclaimable}}"],
+                              capture_output=True, text=True, timeout=10)
+                disk = df.stdout.strip()
+            except Exception:
+                pass
+        result = {"daemon": daemon_ok, "version": version,
+                  "containers": containers, "disk": disk}
+        body = json.dumps(result).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _docker_action_api(self, body: dict):
+        import subprocess as _sp
+        action = body.get("action", "")
+        container = body.get("container", "")
+        out = ""
+        try:
+            if action == "stop" and container:
+                r = _sp.run(["docker", "stop", container], capture_output=True, text=True, timeout=20)
+                out = r.stdout + r.stderr
+            elif action == "kill" and container:
+                r = _sp.run(["docker", "kill", container], capture_output=True, text=True, timeout=10)
+                out = r.stdout + r.stderr
+            elif action == "logs" and container:
+                tail = str(int(body.get("lines", 100)))
+                r = _sp.run(["docker", "logs", "--tail", tail, "--timestamps", container],
+                             capture_output=True, text=True, timeout=15)
+                out = (r.stderr + r.stdout).strip()
+            elif action == "prune":
+                r = _sp.run(["docker", "system", "prune", "-f", "--volumes"],
+                             capture_output=True, text=True, timeout=60)
+                out = r.stdout + r.stderr
+            elif action == "prune_images":
+                r = _sp.run(["docker", "image", "prune", "-a", "-f"],
+                             capture_output=True, text=True, timeout=60)
+                out = r.stdout + r.stderr
+            elif action == "stop_all":
+                ps = _sp.run(["docker", "ps", "-q", "--filter", "name=binoracle"],
+                              capture_output=True, text=True, timeout=10)
+                ids = ps.stdout.split()
+                if ids:
+                    r = _sp.run(["docker", "stop"] + ids, capture_output=True, text=True, timeout=60)
+                    out = r.stdout + r.stderr
+                else:
+                    out = "No running binoracle containers."
+            else:
+                out = f"Unknown action: {action}"
+        except Exception as e:
+            out = str(e)
+        result = {"ok": True, "output": out.strip()}
+        body_b = json.dumps(result).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body_b)))
+        self.end_headers()
+        self.wfile.write(body_b)
+
+    def _batch_status_api(self):
+        import glob as _glob, time as _time
+        reports_dir = os.path.join(os.getcwd(), "binoracle_batch_reports")
+        cves = []
+        for fpath in sorted(_glob.glob(os.path.join(reports_dir, "*.json")),
+                             key=lambda f: os.path.getmtime(f), reverse=True):
+            try:
+                with open(fpath, encoding="utf-8") as fh:
+                    rec = json.load(fh)
+                cve_id = rec.get("cve_id") or os.path.basename(fpath).replace(".json", "")
+                lln = rec.get("llm_notes") or {}
+                raw_verified = rec.get("verified")
+                if raw_verified is True:
+                    verdict = "VERIFIED"
+                elif raw_verified is False:
+                    verdict = "NOT_VERIFIED"
+                else:
+                    verdict = rec.get("verdict") or lln.get("verdict") or None
+                vuln_class = lln.get("vuln_class") or rec.get("vuln_class") or ""
+                cms = lln.get("cms") or rec.get("cms") or ""
+                error = rec.get("error_message") or lln.get("error") or ""
+                ts = os.path.getmtime(fpath)
+                cves.append({"cve_id": cve_id, "verdict": verdict,
+                             "vuln_class": vuln_class, "cms": cms,
+                             "error": error[:200], "ts": ts})
+            except Exception:
+                pass
+        total = len(cves)
+        verified = sum(1 for c in cves if c["verdict"] == "VERIFIED")
+        not_verified = sum(1 for c in cves if c["verdict"] == "NOT_VERIFIED")
+        pending = sum(1 for c in cves if not c["verdict"])
+        rate = round(verified / total * 100, 1) if total else 0.0
+        result = {"total": total, "verified": verified, "not_verified": not_verified,
+                  "pending": pending, "rate": rate, "cves": cves}
+        body = json.dumps(result).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _cve_detail_api(self):
+        from urllib.parse import urlparse as _up, parse_qs as _pqs
+        qs = _pqs(_up(self.path).query)
+        cve_id = qs.get("id", [""])[0].strip()
+        if not cve_id:
+            self._send_json(400, {"error": "id required"}); return
+        import re as _re
+        if not _re.match(r'^(CVE-\d{4}-\d+|GHSA-[A-Z0-9-]+)$', cve_id, _re.IGNORECASE):
+            self._send_json(400, {"error": "invalid id"}); return
+        fpath = os.path.join(os.getcwd(), "binoracle_batch_reports", f"{cve_id}.json")
+        if not os.path.exists(fpath):
+            self._send_json(404, {"error": "not found"}); return
+        try:
+            with open(fpath, encoding="utf-8") as fh:
+                rec = json.load(fh)
+            lln = rec.get("llm_notes") or {}
+            raw_v = rec.get("verified")
+            if raw_v is True:
+                verdict = "VERIFIED"
+            elif raw_v is False:
+                verdict = "NOT_VERIFIED"
+            else:
+                verdict = rec.get("verdict") or lln.get("verdict") or None
+            vuln_class = lln.get("vuln_class") or rec.get("vuln_class") or ""
+            cms = lln.get("cms") or rec.get("cms") or ""
+            endpoint = lln.get("endpoint") or rec.get("endpoint") or ""
+            docker_image = lln.get("docker_image") or rec.get("docker_image") or ""
+            startup_delay = lln.get("startup_delay") or rec.get("startup_delay") or 0
+            budget_s = lln.get("budget_s") or rec.get("budget_s") or 300
+            analyst_endpoint_lock = rec.get("analyst_endpoint_lock", False)
+            analyst_request_chain = rec.get("analyst_request_chain", False)
+            error_message = rec.get("error_message") or lln.get("error") or ""
+            lln_str = json.dumps(lln, ensure_ascii=False)
+            llm_notes_summary = lln_str[:2000] if len(lln_str) > 2000 else lln_str
+            self._send_json(200, {
+                "cve_id": cve_id, "verdict": verdict, "vuln_class": vuln_class,
+                "cms": cms, "endpoint": endpoint, "docker_image": docker_image,
+                "startup_delay": startup_delay, "budget_s": budget_s,
+                "analyst_endpoint_lock": analyst_endpoint_lock,
+                "analyst_request_chain": analyst_request_chain,
+                "error_message": error_message[:500],
+                "llm_notes_summary": llm_notes_summary,
+            })
+        except Exception as e:
+            self._send_json(500, {"error": str(e)})
+
+    def _cve_update_api(self, body: dict):
+        import re as _re
+        cve_id = str(body.get("cve_id", "")).strip()
+        fields = body.get("fields") or {}
+        if not cve_id:
+            self._send_json(400, {"error": "cve_id required"}); return
+        if not _re.match(r'^(CVE-\d{4}-\d+|GHSA-[A-Z0-9-]+)$', cve_id, _re.IGNORECASE):
+            self._send_json(400, {"error": "invalid cve_id"}); return
+        fpath = os.path.join(os.getcwd(), "binoracle_batch_reports", f"{cve_id}.json")
+        if not os.path.exists(fpath):
+            self._send_json(404, {"error": "not found"}); return
+        try:
+            with open(fpath, encoding="utf-8") as fh:
+                rec = json.load(fh)
+            # root-level analyst fields
+            root_fields = {"analyst_endpoint_lock", "analyst_request_chain"}
+            # llm_notes fields
+            lln_fields = {"vuln_class", "endpoint", "docker_image", "startup_delay", "budget_s"}
+            lln = rec.get("llm_notes") or {}
+            for k, v in fields.items():
+                if v is None:
+                    continue
+                if k in root_fields:
+                    rec[k] = v
+                elif k in lln_fields:
+                    if "llm_notes" not in rec:
+                        rec["llm_notes"] = {}
+                    rec["llm_notes"][k] = v
+                    lln[k] = v
+                else:
+                    rec[k] = v
+            with open(fpath, "w", encoding="utf-8") as fh:
+                json.dump(rec, fh, ensure_ascii=False, indent=2)
+            self._send_json(200, {"ok": True})
+        except Exception as e:
+            self._send_json(500, {"ok": False, "error": str(e)})
+
+    def _batch_launch_api(self, body: dict):
+        import subprocess as _sp, sys as _sys, shlex as _shlex
+        cves = [str(c).strip() for c in body.get("cves", []) if str(c).strip()]
+        if not cves:
+            self._send_json(400, {"ok": False, "error": "no CVEs provided"}); return
+        parallel = max(1, min(5, int(body.get("parallel", 3))))
+        budget = max(100, min(2000, int(body.get("budget", 500))))
+        no_cache = bool(body.get("no_cache", True))
+        log_path = "/tmp/binoracle_batch_ui.log"
+        cmd = [_sys.executable, "-m", "binoracle", "investigate-batch"] + cves + [
+            "--parallel", str(parallel), "--budget", str(budget),
+            "--out-dir", "binoracle_batch_reports"
+        ]
+        if no_cache:
+            cmd.append("--no-cache")
+        try:
+            with open(log_path, "w") as lf:
+                proc = _sp.Popen(cmd, stdout=lf, stderr=lf,
+                                 cwd=os.getcwd(), start_new_session=True)
+            self._send_json(200, {"ok": True, "pid": proc.pid, "log": log_path,
+                                  "cves": len(cves)})
+        except Exception as e:
+            self._send_json(500, {"ok": False, "error": str(e)})
 
     def _delete_failed_history(self):
         deleted = []
@@ -1890,6 +2148,217 @@ main {
   background: rgba(167,139,250,.18); color: #a78bfa; border-radius: 10px;
   padding: 1px 7px; font-size: 10px; font-weight: 700;
 }
+#docker-btn {
+  background: none; border: 1px solid var(--border); border-radius: 6px;
+  color: var(--dim); font-family: var(--sans); font-size: 12px; font-weight: 500;
+  padding: 6px 12px; cursor: pointer; display: flex; align-items: center; gap: 6px;
+  transition: color .15s, border-color .15s; white-space: nowrap;
+}
+#docker-btn:hover { color: #60a5fa; border-color: #60a5fa; }
+#docker-btn .dk-count {
+  background: rgba(96,165,250,.15); color: #60a5fa; border-radius: 10px;
+  padding: 1px 7px; font-size: 10px; font-weight: 700; display: none;
+}
+#docker-btn .dk-count.has-containers { display: inline; }
+/* ── batch monitor panel ── */
+#batch-btn {
+  background: none; border: 1px solid var(--border); border-radius: 6px;
+  color: var(--dim); font-family: var(--sans); font-size: 12px; font-weight: 500;
+  padding: 6px 12px; cursor: pointer; display: flex; align-items: center; gap: 6px;
+  transition: color .15s, border-color .15s; white-space: nowrap;
+}
+#batch-btn:hover { color: #34d399; border-color: #34d399; }
+#batch-btn .bt-count {
+  background: rgba(52,211,153,.15); color: #34d399; border-radius: 10px;
+  padding: 1px 7px; font-size: 10px; font-weight: 700; display: none;
+}
+#batch-btn .bt-count.active { display: inline; }
+.bt-panel {
+  position: fixed; top: 0; right: 0; bottom: 0; width: 440px;
+  background: var(--bg2); border-left: 1px solid var(--border);
+  display: flex; flex-direction: column; z-index: 101;
+  transform: translateX(100%); transition: transform .22s ease;
+  box-shadow: -4px 0 24px rgba(0,0,0,.45); overflow: hidden;
+}
+.bt-panel.open { transform: translateX(0); }
+.bt-panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 16px 10px; border-bottom: 1px solid var(--border);
+  font-size: 13px; font-weight: 600; color: #34d399; flex-shrink: 0;
+}
+.bt-x { background: none; border: none; color: var(--dim); cursor: pointer;
+  font-size: 20px; line-height: 1; padding: 2px 6px; }
+.bt-x:hover { color: var(--text); }
+.bt-tabs { display: flex; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.bt-tab { flex: 1; background: none; border: none; border-bottom: 2px solid transparent;
+  color: var(--dim); font-size: 12px; font-weight: 500; padding: 8px 4px;
+  cursor: pointer; transition: color .15s; margin-bottom: -1px; }
+.bt-tab:hover { color: var(--text); }
+.bt-tab.active { color: #34d399; border-bottom-color: #34d399; }
+.bt-tabpane { display: none; flex-direction: column; overflow: hidden; flex: 1; }
+.bt-tabpane.active { display: flex; }
+.bt-summary {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 14px 16px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0;
+}
+.bt-rate { font-size: 28px; font-weight: 700; color: #34d399; font-family: var(--mono); }
+.bt-counts { font-size: 11px; color: var(--dim); display: flex; flex-direction: column; gap: 2px; }
+.bt-count-ok { color: #34d399; }
+.bt-count-fail { color: #f87171; }
+.bt-count-pend { color: var(--dim); }
+.bt-filter-bar { display: flex; gap: 4px; padding: 8px 14px;
+  border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.bt-filter { background: none; border: 1px solid var(--border); border-radius: 4px;
+  color: var(--dim); font-size: 10px; padding: 3px 8px; cursor: pointer;
+  transition: color .12s, border-color .12s; }
+.bt-filter:hover, .bt-filter.active { color: #34d399; border-color: #34d399; }
+.bt-refresh-ind { font-size: 10px; color: var(--dim); margin-left: auto; align-self: center; }
+.bt-list { flex: 1; overflow-y: auto; }
+.bt-row { display: flex; align-items: center; gap: 8px; padding: 7px 14px;
+  border-bottom: 1px solid var(--border); cursor: pointer; transition: background .12s; }
+.bt-row:hover { background: rgba(255,255,255,.03); }
+.bt-cve { flex: 1; font-family: var(--mono); font-size: 12px; color: var(--text); }
+.bt-vc { font-size: 10px; color: var(--dim); font-family: var(--mono); max-width: 90px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bt-verdict { font-size: 10px; padding: 2px 7px; border-radius: 3px; white-space: nowrap; flex-shrink: 0; }
+.bt-verdict.ok { background: rgba(52,211,153,.15); color: #34d399; }
+.bt-verdict.fail { background: rgba(248,113,113,.15); color: #f87171; }
+.bt-verdict.pend { background: rgba(107,114,128,.12); color: #6b7280; }
+/* launch tab */
+.bt-launch-form { display: flex; flex-direction: column; gap: 14px; padding: 16px;
+  overflow-y: auto; }
+.bt-field { display: flex; flex-direction: column; gap: 4px; }
+.bt-label { font-size: 11px; color: var(--dim); font-weight: 500; }
+.bt-textarea { background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
+  color: var(--text); font-size: 11px; font-family: var(--mono); padding: 8px 10px;
+  resize: vertical; min-height: 90px; width: 100%; box-sizing: border-box; }
+.bt-row-inline { display: flex; gap: 10px; align-items: center; }
+.bt-num { background: var(--bg); border: 1px solid var(--border); border-radius: 4px;
+  color: var(--text); font-size: 12px; padding: 5px 8px; width: 70px; }
+.bt-launch-btn { background: rgba(52,211,153,.12); border: 1px solid #34d399;
+  border-radius: 6px; color: #34d399; font-size: 13px; font-weight: 600;
+  padding: 8px 20px; cursor: pointer; transition: background .15s; }
+.bt-launch-btn:hover { background: rgba(52,211,153,.22); }
+.bt-launch-btn:disabled { opacity: .4; cursor: not-allowed; }
+.bt-launch-result { font-size: 11px; color: var(--dim); font-family: var(--mono);
+  padding: 8px 10px; background: var(--bg); border: 1px solid var(--border);
+  border-radius: 5px; display: none; }
+/* CVE detail modal */
+#cve-modal {
+  display: none; position: fixed; inset: 0; z-index: 200;
+  background: rgba(0,0,0,.55); align-items: center; justify-content: center;
+}
+#cve-modal.open { display: flex; }
+.modal-box {
+  background: var(--bg2); border: 1px solid var(--border); border-radius: 10px;
+  width: 520px; max-width: 95vw; max-height: 90vh; display: flex;
+  flex-direction: column; box-shadow: 0 8px 40px rgba(0,0,0,.6);
+}
+.modal-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 18px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0;
+}
+.modal-title { font-size: 14px; font-weight: 700; color: var(--text); font-family: var(--mono); }
+.modal-x { background: none; border: none; color: var(--dim); cursor: pointer;
+  font-size: 20px; line-height: 1; padding: 2px 6px; }
+.modal-x:hover { color: var(--text); }
+.modal-info { padding: 10px 18px; border-bottom: 1px solid var(--border);
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap; flex-shrink: 0; }
+.modal-verdict { font-size: 11px; padding: 2px 8px; border-radius: 3px; font-weight: 600; }
+.modal-verdict.ok { background: rgba(52,211,153,.15); color: #34d399; }
+.modal-verdict.fail { background: rgba(248,113,113,.15); color: #f87171; }
+.modal-verdict.pend { background: rgba(107,114,128,.12); color: #6b7280; }
+.modal-meta { font-size: 11px; color: var(--dim); }
+.modal-error { font-size: 11px; color: #f87171; font-family: var(--mono);
+  padding: 6px 18px; border-bottom: 1px solid var(--border); display: none; }
+.modal-scroll { overflow-y: auto; padding: 14px 18px; flex: 1; display: flex;
+  flex-direction: column; gap: 12px; }
+.modal-field { display: flex; flex-direction: column; gap: 4px; }
+.modal-flabel { font-size: 11px; color: var(--dim); font-weight: 500; }
+.modal-input { background: var(--bg); border: 1px solid var(--border); border-radius: 4px;
+  color: var(--text); font-size: 12px; padding: 6px 8px; width: 100%; box-sizing: border-box;
+  font-family: var(--mono); }
+.modal-select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px;
+  color: var(--text); font-size: 12px; padding: 6px 8px; width: 100%; cursor: pointer; }
+.modal-row-check { display: flex; align-items: center; gap: 8px; }
+.modal-check-label { font-size: 12px; color: var(--text); }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px;
+  padding: 12px 18px; border-top: 1px solid var(--border); flex-shrink: 0; }
+.modal-cancel { background: none; border: 1px solid var(--border); border-radius: 5px;
+  color: var(--dim); font-size: 12px; padding: 6px 14px; cursor: pointer; }
+.modal-cancel:hover { color: var(--text); border-color: var(--text); }
+.modal-save { background: rgba(96,165,250,.12); border: 1px solid #60a5fa;
+  border-radius: 5px; color: #60a5fa; font-size: 12px; font-weight: 600;
+  padding: 6px 16px; cursor: pointer; transition: background .15s; }
+.modal-save:hover { background: rgba(96,165,250,.22); }
+.modal-notes-box { font-size: 10px; color: #9ca3af; font-family: var(--mono);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
+  padding: 8px; white-space: pre-wrap; word-break: break-all;
+  max-height: 140px; overflow-y: auto; }
+.dk-panel {
+  position: fixed; top: 0; right: 0; bottom: 0; width: 400px;
+  background: var(--bg2); border-left: 1px solid var(--border);
+  display: flex; flex-direction: column; z-index: 101;
+  transform: translateX(100%); transition: transform .22s ease;
+  box-shadow: -4px 0 24px rgba(0,0,0,.45); overflow: hidden;
+}
+.dk-panel.open { transform: translateX(0); }
+.dk-panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 16px 10px; border-bottom: 1px solid var(--border);
+  font-size: 13px; font-weight: 600; letter-spacing: .05em; color: #60a5fa;
+  flex-shrink: 0;
+}
+.dk-x { background: none; border: none; color: var(--dim); cursor: pointer;
+  font-size: 20px; line-height: 1; padding: 2px 6px; }
+.dk-x:hover { color: var(--text); }
+.dk-tabs { display: flex; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.dk-tab { flex: 1; background: none; border: none; border-bottom: 2px solid transparent;
+  color: var(--dim); font-size: 12px; font-weight: 500; padding: 8px 4px;
+  cursor: pointer; transition: color .15s; margin-bottom: -1px; }
+.dk-tab:hover { color: var(--text); }
+.dk-tab.active { color: #60a5fa; border-bottom-color: #60a5fa; }
+.dk-tabpane { display: none; flex-direction: column; overflow-y: auto; flex: 1; }
+.dk-tabpane.active { display: flex; }
+.dk-toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 14px;
+  border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.dk-tbtn { background: none; border: 1px solid var(--border); border-radius: 4px;
+  color: var(--dim); font-size: 11px; padding: 4px 10px; cursor: pointer;
+  transition: color .15s, border-color .15s; }
+.dk-tbtn:hover { color: var(--text); border-color: var(--text); }
+.dk-tbtn.danger:hover { color: #f87171; border-color: #f87171; }
+.dk-empty { padding: 20px 16px; color: var(--dim); font-size: 12px; }
+.dk-card { border-bottom: 1px solid var(--border); }
+.dk-card-head { display: flex; align-items: center; gap: 8px; padding: 9px 14px;
+  cursor: pointer; user-select: none; }
+.dk-card-head:hover { background: rgba(255,255,255,.03); }
+.dk-card-name { flex: 1; color: var(--text); font-family: monospace; font-size: 11px;
+  word-break: break-all; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk-status { font-size: 10px; padding: 2px 7px; border-radius: 3px; white-space: nowrap; flex-shrink: 0; }
+.dk-status.up { background: rgba(52,211,153,.15); color: #34d399; }
+.dk-status.ex { background: rgba(107,114,128,.15); color: #6b7280; }
+.dk-chevron { color: var(--dim); font-size: 10px; transition: transform .15s; flex-shrink: 0; }
+.dk-card.open .dk-chevron { transform: rotate(90deg); }
+.dk-card-body { display: none; padding: 0 14px 10px; flex-direction: column; gap: 8px; }
+.dk-card.open .dk-card-body { display: flex; }
+.dk-card-actions { display: flex; gap: 6px; }
+.dk-btn { background: none; border: 1px solid var(--border); border-radius: 3px;
+  color: var(--dim); font-size: 10px; padding: 3px 8px; cursor: pointer;
+  transition: color .12s, border-color .12s; }
+.dk-btn:hover { color: #f87171; border-color: #f87171; }
+.dk-btn.logs { }
+.dk-btn.logs:hover { color: #60a5fa; border-color: #60a5fa; }
+.dk-log-box { background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
+  font-size: 10px; color: #9ca3af; white-space: pre-wrap; overflow-y: auto;
+  max-height: 220px; padding: 8px 10px; font-family: monospace; word-break: break-all; }
+.dk-card-meta { font-size: 10px; color: var(--dim); font-family: monospace; }
+.dk-setting-row { display: flex; align-items: center; justify-content: space-between;
+  font-size: 12px; color: var(--text); }
+.dk-setting-label { color: var(--dim); font-size: 12px; }
+.dk-select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px;
+  color: var(--text); font-size: 12px; padding: 4px 8px; cursor: pointer; }
+.dk-input { background: var(--bg); border: 1px solid var(--border); border-radius: 4px;
+  color: var(--text); font-size: 12px; padding: 4px 8px; width: 140px; }
 .rep-panel {
   position: fixed; top: 0; right: 0; bottom: 0; width: 340px;
   background: var(--bg2); border-left: 1px solid var(--border);
@@ -2401,11 +2870,195 @@ main {
     <div style="margin-left:auto;display:flex;align-items:center;gap:10px">
       <span id="status-badge"></span>
       <a class="wiki-link" href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener">Docs</a>
+      <button id="docker-btn" title="Docker containers">
+        Docker <span class="dk-count" id="dk-count"></span>
+      </button>
+      <button id="batch-btn" title="Batch monitor">
+        Batch <span class="bt-count" id="bt-count"></span>
+      </button>
       <button id="history-btn" title="Session history">
         History <span class="hist-count" id="hist-count">0</span>
       </button>
     </div>
   </header>
+
+  <!-- Docker panel -->
+  <div class="dk-panel" id="dk-panel">
+    <div class="dk-panel-head">
+      <span>Docker</span>
+      <button id="dk-close" class="dk-x">×</button>
+    </div>
+    <!-- tabs -->
+    <div class="dk-tabs">
+      <button class="dk-tab active" data-tab="containers">Containers</button>
+      <button class="dk-tab" data-tab="system">Sistema</button>
+      <button class="dk-tab" data-tab="settings">Ajustes</button>
+    </div>
+    <!-- containers tab -->
+    <div class="dk-tabpane active" id="dk-tab-containers">
+      <div class="dk-toolbar">
+        <button class="dk-tbtn danger" id="dk-stop-all">Stop all</button>
+        <span id="dk-refresh-indicator" style="font-size:10px;color:var(--dim);margin-left:auto"></span>
+      </div>
+      <div id="dk-containers-list"><div class="dk-empty">Cargando…</div></div>
+    </div>
+    <!-- system tab -->
+    <div class="dk-tabpane" id="dk-tab-system">
+      <div class="dk-toolbar">
+        <button class="dk-tbtn" id="dk-prune">Prune sistema</button>
+        <button class="dk-tbtn" id="dk-prune-imgs">Prune imágenes</button>
+      </div>
+      <div id="dk-disk-info" style="padding:12px 16px;font-size:12px;font-family:monospace;color:var(--dim);white-space:pre-wrap">—</div>
+    </div>
+    <!-- settings tab -->
+    <div class="dk-tabpane" id="dk-tab-settings">
+      <div style="padding:16px;display:flex;flex-direction:column;gap:14px">
+        <label class="dk-setting-row">
+          <span class="dk-setting-label">Auto-refresco</span>
+          <select id="dk-interval" class="dk-select">
+            <option value="0">Desactivado</option>
+            <option value="5000">5 s</option>
+            <option value="10000" selected>10 s</option>
+            <option value="30000">30 s</option>
+            <option value="60000">1 min</option>
+          </select>
+        </label>
+        <label class="dk-setting-row">
+          <span class="dk-setting-label">Filtro nombre</span>
+          <input id="dk-filter" class="dk-input" type="text" placeholder="binoracle" value="binoracle">
+        </label>
+        <label class="dk-setting-row">
+          <span class="dk-setting-label">Líneas de log</span>
+          <select id="dk-log-lines" class="dk-select">
+            <option value="50">50</option>
+            <option value="100" selected>100</option>
+            <option value="300">300</option>
+            <option value="500">500</option>
+          </select>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- Batch monitor panel -->
+  <div class="bt-panel" id="bt-panel">
+    <div class="bt-panel-head">
+      <span>Batch Monitor</span>
+      <button id="bt-close" class="bt-x">×</button>
+    </div>
+    <div class="bt-tabs">
+      <button class="bt-tab active" data-btab="monitor">Monitor</button>
+      <button class="bt-tab" data-btab="launch">Lanzar</button>
+    </div>
+    <!-- monitor tab -->
+    <div class="bt-tabpane active" id="bt-tab-monitor">
+      <div class="bt-summary">
+        <div class="bt-rate" id="bt-rate">—</div>
+        <div class="bt-counts">
+          <div><span class="bt-count-ok" id="bt-n-ok">0</span> verificados</div>
+          <div><span class="bt-count-fail" id="bt-n-fail">0</span> fallidos</div>
+          <div><span class="bt-count-pend" id="bt-n-pend">0</span> pendientes</div>
+        </div>
+        <span class="bt-refresh-ind" id="bt-refresh-ind"></span>
+      </div>
+      <div class="bt-filter-bar">
+        <button class="bt-filter active" data-f="all">Todos</button>
+        <button class="bt-filter" data-f="fail">Fallos</button>
+        <button class="bt-filter" data-f="ok">Verificados</button>
+        <button class="bt-filter" data-f="pend">Pendientes</button>
+      </div>
+      <div class="bt-list" id="bt-list"><div style="padding:16px;color:var(--dim);font-size:12px">Cargando…</div></div>
+    </div>
+    <!-- launch tab -->
+    <div class="bt-tabpane" id="bt-tab-launch">
+      <div class="bt-launch-form">
+        <div class="bt-field">
+          <label class="bt-label">CVE IDs (uno por línea o separados por espacio/coma)</label>
+          <textarea id="bt-cves-input" class="bt-textarea" placeholder="CVE-2024-1071&#10;CVE-2025-1234"></textarea>
+        </div>
+        <div class="bt-field">
+          <label class="bt-label">Paralelo (1-5)</label>
+          <input id="bt-parallel" class="bt-num" type="number" min="1" max="5" value="3">
+        </div>
+        <div class="bt-field">
+          <label class="bt-label">Budget (segundos)</label>
+          <input id="bt-budget" class="bt-num" type="number" min="100" max="2000" value="500">
+        </div>
+        <div class="bt-row-inline">
+          <input id="bt-nocache" type="checkbox" checked>
+          <label class="bt-check-label" style="font-size:12px;color:var(--text)">--no-cache</label>
+        </div>
+        <button id="bt-launch-btn" class="bt-launch-btn">Lanzar batch</button>
+        <div id="bt-launch-result" class="bt-launch-result"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CVE detail / editor modal -->
+  <div id="cve-modal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <span class="modal-title" id="modal-cve-id">CVE-…</span>
+        <button class="modal-x" id="modal-close">×</button>
+      </div>
+      <div class="modal-info" id="modal-info"></div>
+      <div class="modal-error" id="modal-error"></div>
+      <div class="modal-scroll">
+        <div class="modal-field">
+          <label class="modal-flabel">vuln_class</label>
+          <select id="modal-vuln-class" class="modal-select">
+            <option value="">— auto —</option>
+            <option value="path-traversal">path-traversal</option>
+            <option value="sqli">sqli</option>
+            <option value="ssrf">ssrf</option>
+            <option value="missing-authorization">missing-authorization</option>
+            <option value="rce">rce</option>
+            <option value="xss">xss</option>
+            <option value="ssti">ssti</option>
+            <option value="other">other</option>
+          </select>
+        </div>
+        <div class="modal-field">
+          <label class="modal-flabel">endpoint</label>
+          <input id="modal-endpoint" class="modal-input" type="text" placeholder="/wp-admin/...">
+        </div>
+        <div class="modal-field">
+          <label class="modal-flabel">docker_image</label>
+          <input id="modal-docker-image" class="modal-input" type="text" placeholder="wordpress:6.4-apache">
+        </div>
+        <div class="modal-field">
+          <div class="modal-row-check">
+            <input id="modal-lock" type="checkbox">
+            <label class="modal-check-label" for="modal-lock">analyst_endpoint_lock</label>
+          </div>
+        </div>
+        <div class="modal-field">
+          <div class="modal-row-check">
+            <input id="modal-chain" type="checkbox">
+            <label class="modal-check-label" for="modal-chain">analyst_request_chain</label>
+          </div>
+        </div>
+        <div class="modal-field" style="display:flex;gap:12px">
+          <div style="flex:1">
+            <label class="modal-flabel">startup_delay (s)</label>
+            <input id="modal-startup" class="modal-input" type="number" min="0" max="300" value="30">
+          </div>
+          <div style="flex:1">
+            <label class="modal-flabel">budget_s (s)</label>
+            <input id="modal-budget" class="modal-input" type="number" min="60" max="2000" value="300">
+          </div>
+        </div>
+        <div class="modal-field" id="modal-notes-wrap" style="display:none">
+          <label class="modal-flabel">llm_notes (read-only)</label>
+          <div class="modal-notes-box" id="modal-notes"></div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="modal-cancel" id="modal-cancel">Cancelar</button>
+        <button class="modal-save" id="modal-save">Guardar</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Repair stats panel -->
   <div class="rep-panel" id="rep-panel">
@@ -3834,8 +4487,347 @@ main {
     $('rep-panel').classList.remove('open');
   }
 
-  // Load count on page load
+  // ── Docker panel ────────────────────────────────────────────────────────────
+  let _dkTimer = null;
+  let _dkOpenCards = new Set();
+
+  function toggleDocker() {
+    const panel = $('dk-panel');
+    const open = panel.classList.toggle('open');
+    if (open) {
+      _dkRefreshInterval();
+      loadDocker();
+      _dkUpdateSystem();
+    } else {
+      clearInterval(_dkTimer); _dkTimer = null;
+    }
+  }
+
+  function _dkRefreshInterval() {
+    clearInterval(_dkTimer); _dkTimer = null;
+    const ms = parseInt($('dk-interval')?.value || '10000', 10);
+    if (ms > 0) _dkTimer = setInterval(() => {
+      const panel = $('dk-panel');
+      if (panel?.classList.contains('open')) { loadDocker(); _dkUpdateSystem(); }
+    }, ms);
+  }
+
+  function loadDocker() {
+    const filter = $('dk-filter')?.value?.trim() || '';
+    const url = filter ? `/api/docker/status?filter=${encodeURIComponent(filter)}` : '/api/docker/status';
+    fetch(url).then(r=>r.json()).then(d=>{
+      const list = $('dk-containers-list');
+      if (!d.daemon) { list.innerHTML='<div class="dk-empty" style="color:#f87171">Docker daemon no disponible</div>'; return; }
+      const cs = d.containers;
+      const running = cs.filter(c=>c.status.startsWith('Up')).length;
+      const dkCount = $('dk-count');
+      if (cs.length) { dkCount.textContent = running + '/' + cs.length; dkCount.classList.add('has-containers'); }
+      else { dkCount.textContent=''; dkCount.classList.remove('has-containers'); }
+      const ri = $('dk-refresh-indicator');
+      if (ri) ri.textContent = `↻ ${new Date().toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}`;
+      if (!cs.length) {
+        list.innerHTML='<div class="dk-empty">Sin containers activos</div>'; return;
+      }
+      list.innerHTML = cs.map(c=>{
+        const up = c.status.startsWith('Up');
+        const isOpen = _dkOpenCards.has(c.name);
+        return `<div class="dk-card${isOpen?' open':''}" data-ctr="${escHtml(c.name)}">
+          <div class="dk-card-head">
+            <span class="dk-chevron">▶</span>
+            <span class="dk-card-name" title="${escHtml(c.image)}">${escHtml(c.name)}</span>
+            <span class="dk-status ${up?'up':'ex'}">${escHtml(c.status.split('(')[0].trim())}</span>
+          </div>
+          <div class="dk-card-body">
+            <div class="dk-card-meta">${escHtml(c.image)}</div>
+            <div class="dk-card-actions">
+              <button class="dk-btn" data-action="stop">Stop</button>
+              <button class="dk-btn" data-action="kill">Kill</button>
+              <button class="dk-btn logs" data-action="logs">Logs</button>
+            </div>
+            <pre class="dk-log-box" id="dk-log-${escHtml(c.name)}" style="display:none"></pre>
+          </div>
+        </div>`;
+      }).join('');
+      list.querySelectorAll('.dk-card').forEach(card => {
+        const name = card.dataset.ctr;
+        card.querySelector('.dk-card-head').addEventListener('click', (e) => {
+          if (e.target.closest('button')) return;
+          card.classList.toggle('open');
+          if (card.classList.contains('open')) _dkOpenCards.add(name);
+          else _dkOpenCards.delete(name);
+        });
+        card.querySelectorAll('button[data-action]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const act = btn.dataset.action;
+            if (act === 'logs') _dkShowLogs(name, card);
+            else _dkAction({action: act, container: name});
+          });
+        });
+      });
+    }).catch(()=>{
+      const list = $('dk-containers-list');
+      if (list) list.innerHTML='<div class="dk-empty" style="color:#f87171">Error contactando Docker</div>';
+    });
+  }
+
+  function _dkShowLogs(name, card) {
+    const lines = parseInt($('dk-log-lines')?.value || '100', 10);
+    const logBox = card.querySelector('.dk-log-box');
+    if (!logBox) return;
+    logBox.textContent = 'Cargando…';
+    logBox.style.display = 'block';
+    card.classList.add('open');
+    _dkOpenCards.add(name);
+    fetch('/api/docker/action', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'logs', container: name, lines})})
+      .then(r=>r.json()).then(d=>{
+        logBox.textContent = d.output || '(sin salida)';
+        logBox.scrollTop = logBox.scrollHeight;
+      }).catch(()=>{ logBox.textContent = 'Error obteniendo logs'; });
+  }
+
+  function _dkAction(payload) {
+    fetch('/api/docker/action', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)})
+      .then(r=>r.json()).then(()=>{ setTimeout(loadDocker, 500); })
+      .catch(()=>{});
+  }
+
+  function _dkUpdateSystem() {
+    fetch('/api/docker/status').then(r=>r.json()).then(d=>{
+      const di = $('dk-disk-info');
+      if (di) di.textContent = d.disk || '—';
+    }).catch(()=>{});
+  }
+
+  // tabs
+  document.querySelectorAll('.dk-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.dk-tab').forEach(t=>t.classList.remove('active'));
+      document.querySelectorAll('.dk-tabpane').forEach(p=>p.classList.remove('active'));
+      tab.classList.add('active');
+      $('dk-tab-' + tab.dataset.tab)?.classList.add('active');
+    });
+  });
+
+  $('docker-btn').addEventListener('click', toggleDocker);
+  $('dk-close').addEventListener('click', toggleDocker);
+  $('dk-stop-all').addEventListener('click', () => _dkAction({action:'stop_all'}));
+  $('dk-prune').addEventListener('click', () => _dkAction({action:'prune'}));
+  $('dk-prune-imgs').addEventListener('click', () => _dkAction({action:'prune_images'}));
+  $('dk-interval')?.addEventListener('change', _dkRefreshInterval);
+
+  // ── Batch monitor panel ───────────────────────────────────────────────────
+  let _btTimer = null;
+  let _btFilter = 'all';
+  let _btData = null;
+
+  function toggleBatch() {
+    const panel = $('bt-panel');
+    const open = panel.classList.toggle('open');
+    if (open) {
+      loadBatch();
+      _btTimer = setInterval(loadBatch, 15000);
+    } else {
+      clearInterval(_btTimer); _btTimer = null;
+    }
+  }
+
+  function loadBatch() {
+    fetch('/api/batch/status').then(r => r.json()).then(d => {
+      _btData = d;
+      $('bt-rate').textContent = d.total ? `${d.verified}/${d.total} (${d.rate}%)` : '—';
+      $('bt-n-ok').textContent = d.verified;
+      $('bt-n-fail').textContent = d.not_verified;
+      $('bt-n-pend').textContent = d.pending;
+      const ind = $('bt-refresh-ind');
+      if (ind) ind.textContent = new Date().toLocaleTimeString('es', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+      const btc = $('bt-count');
+      if (d.total) { btc.textContent = `${d.verified}/${d.total}`; btc.classList.add('active'); }
+      else { btc.textContent = ''; btc.classList.remove('active'); }
+      renderBatchList(d.cves);
+    }).catch(() => {
+      $('bt-list').innerHTML = '<div style="padding:16px;color:#f87171;font-size:12px">Error cargando batch status</div>';
+    });
+  }
+
+  function renderBatchList(cves) {
+    const list = $('bt-list');
+    if (!cves || !cves.length) {
+      list.innerHTML = '<div style="padding:16px;color:var(--dim);font-size:12px">Sin CVEs en batch reports</div>'; return;
+    }
+    let filtered = cves;
+    if (_btFilter === 'ok') filtered = cves.filter(c => c.verdict === 'VERIFIED');
+    else if (_btFilter === 'fail') filtered = cves.filter(c => c.verdict === 'NOT_VERIFIED');
+    else if (_btFilter === 'pend') filtered = cves.filter(c => !c.verdict);
+    list.innerHTML = filtered.map(c => {
+      const v = c.verdict;
+      const vc = v === 'VERIFIED' ? 'ok' : v === 'NOT_VERIFIED' ? 'fail' : 'pend';
+      const vt = v || 'pending';
+      return `<div class="bt-row" data-cve="${escHtml(c.cve_id)}" title="Click para editar">
+        <span class="bt-cve">${escHtml(c.cve_id)}</span>
+        <span class="bt-vc" title="${escHtml(c.vuln_class)}">${escHtml(c.vuln_class || c.cms || '—')}</span>
+        <span class="bt-verdict ${vc}">${escHtml(vt)}</span>
+      </div>`;
+    }).join('');
+    list.querySelectorAll('.bt-row').forEach(row => {
+      row.addEventListener('click', () => openCveModal(row.dataset.cve));
+    });
+  }
+
+  // batch tabs
+  document.querySelectorAll('.bt-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.bt-tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.bt-tabpane').forEach(p => p.classList.remove('active'));
+      tab.classList.add('active');
+      $('bt-tab-' + tab.dataset.btab)?.classList.add('active');
+    });
+  });
+
+  // batch filters
+  document.querySelectorAll('.bt-filter').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.bt-filter').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      _btFilter = btn.dataset.f;
+      if (_btData) renderBatchList(_btData.cves);
+    });
+  });
+
+  $('batch-btn').addEventListener('click', toggleBatch);
+  $('bt-close').addEventListener('click', toggleBatch);
+
+  // batch launch
+  $('bt-launch-btn').addEventListener('click', () => {
+    const raw = $('bt-cves-input').value;
+    const cves = raw.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
+    if (!cves.length) return;
+    const parallel = parseInt($('bt-parallel').value) || 3;
+    const budget = parseInt($('bt-budget').value) || 500;
+    const no_cache = $('bt-nocache').checked;
+    const btn = $('bt-launch-btn');
+    btn.disabled = true; btn.textContent = 'Lanzando…';
+    const res = $('bt-launch-result');
+    fetch('/api/batch/launch', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({cves, parallel, budget, no_cache})})
+      .then(r => r.json()).then(d => {
+        btn.disabled = false; btn.textContent = 'Lanzar batch';
+        res.style.display = 'block';
+        if (d.ok) {
+          res.style.color = '#34d399';
+          res.textContent = `Lanzado PID ${d.pid} — ${d.cves} CVEs\nLog: ${d.log}`;
+          // switch to monitor tab
+          document.querySelectorAll('.bt-tab').forEach(t => t.classList.remove('active'));
+          document.querySelectorAll('.bt-tabpane').forEach(p => p.classList.remove('active'));
+          $('bt-panel').querySelector('[data-btab="monitor"]').classList.add('active');
+          $('bt-tab-monitor').classList.add('active');
+          setTimeout(loadBatch, 2000);
+        } else {
+          res.style.color = '#f87171';
+          res.textContent = 'Error: ' + (d.error || 'desconocido');
+        }
+      }).catch(e => {
+        btn.disabled = false; btn.textContent = 'Lanzar batch';
+        res.style.display = 'block'; res.style.color = '#f87171';
+        res.textContent = 'Error de red';
+      });
+  });
+
+  // ── CVE detail / editor modal ─────────────────────────────────────────────
+  let _modalCveId = null;
+
+  function openCveModal(cveId) {
+    _modalCveId = cveId;
+    $('modal-cve-id').textContent = cveId;
+    $('modal-info').innerHTML = '<span style="color:var(--dim);font-size:11px">Cargando…</span>';
+    $('modal-error').style.display = 'none';
+    $('modal-notes-wrap').style.display = 'none';
+    $('cve-modal').classList.add('open');
+    fetch(`/api/cve/detail?id=${encodeURIComponent(cveId)}`)
+      .then(r => r.json()).then(d => {
+        // info bar
+        const vc = d.verdict === 'VERIFIED' ? 'ok' : d.verdict === 'NOT_VERIFIED' ? 'fail' : 'pend';
+        $('modal-info').innerHTML = `
+          <span class="modal-verdict ${vc}">${d.verdict || 'pending'}</span>
+          ${d.vuln_class ? `<span class="modal-meta">${escHtml(d.vuln_class)}</span>` : ''}
+          ${d.cms ? `<span class="modal-meta">${escHtml(d.cms)}</span>` : ''}
+        `;
+        if (d.error_message) {
+          $('modal-error').textContent = d.error_message;
+          $('modal-error').style.display = 'block';
+        }
+        // fill fields
+        $('modal-vuln-class').value = d.vuln_class || '';
+        $('modal-endpoint').value = d.endpoint || '';
+        $('modal-docker-image').value = d.docker_image || '';
+        $('modal-lock').checked = !!d.analyst_endpoint_lock;
+        $('modal-chain').checked = !!d.analyst_request_chain;
+        $('modal-startup').value = d.startup_delay || 30;
+        $('modal-budget').value = d.budget_s || 300;
+        if (d.llm_notes_summary && d.llm_notes_summary !== '{}') {
+          $('modal-notes').textContent = d.llm_notes_summary;
+          $('modal-notes-wrap').style.display = 'block';
+        }
+      }).catch(() => {
+        $('modal-info').innerHTML = '<span style="color:#f87171;font-size:11px">Error cargando detalle</span>';
+      });
+  }
+
+  function closeCveModal() {
+    $('cve-modal').classList.remove('open');
+    _modalCveId = null;
+  }
+
+  $('modal-close').addEventListener('click', closeCveModal);
+  $('modal-cancel').addEventListener('click', closeCveModal);
+  $('cve-modal').addEventListener('click', e => { if (e.target === $('cve-modal')) closeCveModal(); });
+
+  $('modal-save').addEventListener('click', () => {
+    if (!_modalCveId) return;
+    const fields = {
+      vuln_class: $('modal-vuln-class').value || null,
+      endpoint: $('modal-endpoint').value || null,
+      docker_image: $('modal-docker-image').value || null,
+      analyst_endpoint_lock: $('modal-lock').checked,
+      analyst_request_chain: $('modal-chain').checked,
+      startup_delay: parseInt($('modal-startup').value) || null,
+      budget_s: parseInt($('modal-budget').value) || null,
+    };
+    const btn = $('modal-save');
+    btn.disabled = true; btn.textContent = 'Guardando…';
+    fetch('/api/cve/update', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({cve_id: _modalCveId, fields})})
+      .then(r => r.json()).then(d => {
+        btn.disabled = false; btn.textContent = 'Guardar';
+        if (d.ok) {
+          closeCveModal();
+          if (_btData) loadBatch();
+        } else {
+          alert('Error: ' + (d.error || 'desconocido'));
+        }
+      }).catch(() => {
+        btn.disabled = false; btn.textContent = 'Guardar';
+        alert('Error de red');
+      });
+  });
+
+  // edit button in batch rows opens the modal
+  document.addEventListener('click', e => {
+    const btn = e.target.closest('.bt-edit-btn');
+    if (btn && btn.dataset.cve) {
+      e.stopPropagation();
+      openCveModal(btn.dataset.cve);
+    }
+  });
+
+  // Load count on page load — also load batch count
   loadHistory();
+  fetch('/api/batch/status').then(r => r.json()).then(d => {
+    if (d.total) {
+      $('bt-count').textContent = `${d.verified}/${d.total}`;
+      $('bt-count').classList.add('active');
+    }
+  }).catch(() => {});
   fetch('/api/repair-stats').then(r=>r.json()).then(d=>{
     $('rep-count').textContent = d.total_cases || 0;
   }).catch(()=>{});
