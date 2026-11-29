@@ -15133,3 +15133,257 @@ def verify_generic_user_enumeration(
         return res
 
 
+# ═══════════════════════════════════════════════════════════════════════════════════════
+# CWE-1021 (Improper Restriction of Rendered UI Layers or Frames / Clickjacking)
+# ═══════════════════════════════════════════════════════════════════════════════════════
+# Antes de esto, clickjacking (CWE-1021, ya presente en CWE_TO_VULN_CLASS en cve_agent.py)
+# caia directo al LLM sin ningun verificador dinamico que lo respaldara -- el veredicto
+# final dependia enteramente del juicio del LLM sobre si la ausencia de una cabecera
+# "parecia" explotable, violando la regla de "el LLM nunca fija el veredicto". Este
+# verificador prueba la unica cosa que de verdad demuestra explotabilidad: que un
+# NAVEGADOR REAL puede efectivamente enmarcar (<iframe>) el contenido del objetivo y
+# LEER su contenido renderizado -- no solo que falte X-Frame-Options/CSP frame-ancestors
+# en la respuesta HTTP cruda, que por si sola puede dar falsos positivos (un proxy/CDN
+# intermedio que SI añade la cabecera en produccion pero no en el lab efimero, o un
+# framework que solo la fija para ciertas rutas/metodos). Si el propio navegador bloquea
+# el frame (por la cabecera, por CSP, o por cualquier otro mecanismo que el parseo de
+# cabeceras no capturase), la verificacion falla honestamente en vez de asumir
+# explotabilidad por la mera ausencia de una cabecera.
+def _parse_frame_ancestors_restrictive(csp_value: str) -> bool:
+    """True si la directiva frame-ancestors de un header Content-Security-Policy es
+    restrictiva (no permite framing arbitrario). Ausencia de la directiva, o un valor que
+    incluya '*', NO es restrictivo."""
+    if not csp_value:
+        return False
+    for directive in csp_value.split(";"):
+        directive = directive.strip()
+        if not directive.lower().startswith("frame-ancestors"):
+            continue
+        sources = directive.split()[1:]
+        if not sources:
+            return False
+        if "*" in sources:
+            return False
+        return True  # 'none', 'self', o lista de origenes concretos -> restrictivo
+    return False  # no hay directiva frame-ancestors en absoluto
+
+
+def verify_generic_clickjacking(
+    source_dir: str, endpoint: str = "/",
+    on_step: Optional[Callable[[str], None]] = None,
+    budget_s: float = 900.0, custom_headers: Optional[dict] = None,
+    dockerfile_body: str = "", extra_files: Optional[dict] = None,
+    setup_commands: Optional[List[str]] = None,
+    docker_image: str = "",
+) -> WpVerifyResult:
+    """Verifica clickjacking/UI-redressing (CWE-1021): ausencia de proteccion anti-framing
+    EN la respuesta real del lab, confirmada renderizando el endpoint objetivo dentro de un
+    <iframe> cross-origin en un Chromium headless real.
+
+    Mecanismo:
+    1) Levanta el lab efimero.
+    2) Pide el endpoint (sin auth) y revisa X-Frame-Options / CSP frame-ancestors en la
+       respuesta REAL -- si cualquiera de las dos es restrictiva, no hay nada que confirmar
+       (NOT verified, sin gastar el navegador).
+    3) Si ninguna protege, abre un Chromium headless, construye una pagina "atacante" local
+       con un <iframe src=endpoint> apuntando al lab (origen distinto al de la pagina
+       atacante -- el mismo escenario que una pagina de phishing real), y mide si el DOM
+       del iframe se renderizo con contenido comparable al de la respuesta HTTP directa.
+    4) CONFIRMADO solo si el navegador efectivamente cargo y expuso ese contenido dentro del
+       frame -- prueba de explotabilidad real, no una inferencia sobre cabeceras ausentes.
+    Degrada a 'plausible' (sin Chromium) si Playwright no esta disponible: se reporta la
+    ausencia de cabecera pero NO se marca verified=True, siguiendo la regla de que solo un
+    lab Docker real (aqui, un navegador real contra el) puede fijar el veredicto."""
+    step = on_step or (lambda _m: None)
+    res = WpVerifyResult()
+    if not _docker_daemon_ok():
+        res.available = False
+        res.detail = "sin daemon Docker alcanzable"
+        res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
+        return res
+
+    boot = _bootstrap_generic_lab(source_dir, step, res, budget_s,
+                                   dockerfile_body=dockerfile_body, extra_files=extra_files,
+                                   docker_image=docker_image, setup_commands=setup_commands)
+    if boot is None:
+        return res
+    lab, base_url, container = boot
+    try:
+        ep = endpoint if endpoint.startswith("/") else "/" + endpoint
+        target_url = base_url.rstrip("/") + ep
+        step(f"pidiendo {ep} sin auth para revisar cabeceras anti-framing...")
+        try:
+            r = _http_request("GET", target_url, timeout=15, headers=custom_headers or None)
+        except Exception as e:
+            res.detail = f"peticion HTTP fallida: {e}"
+            return res
+
+        hdrs = {k.lower(): v for k, v in (getattr(r, "headers", {}) or {}).items()}
+        xfo = hdrs.get("x-frame-options", "").strip().lower()
+        csp = hdrs.get("content-security-policy", "")
+        xfo_restrictive = xfo in ("deny", "sameorigin")
+        csp_restrictive = _parse_frame_ancestors_restrictive(csp)
+        reference_body = (getattr(r, "text", "") or "")
+        res.evidence.update({
+            "endpoint": ep, "x_frame_options": xfo or "(ausente)",
+            "csp": csp[:200] or "(ausente)",
+            "xfo_restrictive": xfo_restrictive, "csp_restrictive": csp_restrictive,
+            "status_code": getattr(r, "status_code", None),
+            "reference_body_len": len(reference_body),
+        })
+
+        if xfo_restrictive or csp_restrictive:
+            res.ok = True
+            res.detail = (f"{ep} SI tiene proteccion anti-framing real "
+                          f"(X-Frame-Options={xfo or '(ausente)'!r}, "
+                          f"CSP frame-ancestors restrictivo={csp_restrictive}) -- "
+                          f"no es vulnerable a clickjacking")
+            return res
+
+        if len(reference_body) < 50:
+            res.ok = True
+            res.detail = (f"{ep} no tiene proteccion anti-framing pero la respuesta esta "
+                          f"practicamente vacia ({len(reference_body)} bytes) -- no hay "
+                          f"contenido que un atacante pueda enmarcar de forma util, "
+                          f"verificacion inconclusa")
+            res.confidence = "inconclusive"
+            return res
+
+        try:
+            from playwright.sync_api import sync_playwright  # noqa: F401
+            from .. import chromium_launch_kwargs
+        except Exception:
+            res.ok = True
+            res.confidence = "plausible"
+            res.limitations.append("Playwright no instalado -- no se pudo confirmar el "
+                                   "framing real en un navegador")
+            res.detail = (f"{ep} NO tiene X-Frame-Options ni CSP frame-ancestors "
+                          f"restrictivo -- PROBABLEMENTE vulnerable a clickjacking, pero sin "
+                          f"Playwright no se pudo confirmar que un navegador real renderice "
+                          f"el contenido dentro de un iframe cross-origin (instalar "
+                          f"Playwright para confirmacion completa)")
+            return res
+
+        step("arrancando Chromium headless para confirmar el framing cross-origin real...")
+        import base64
+        import concurrent.futures as _cf
+        import tempfile as _tf
+
+        _fd, _png_path = _tf.mkstemp(suffix=".png")
+        os.close(_fd)
+
+        def _do_frame_check() -> dict:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(**chromium_launch_kwargs())
+                try:
+                    # Pagina "atacante" servida desde un origen LOCAL (file://) distinto del
+                    # lab -- exactamente el escenario real: una pagina de phishing en otro
+                    # dominio enmarca el objetivo. set_content() sirve la pagina atacante
+                    # desde 'about:blank', asi que el iframe hacia base_url es, a todos los
+                    # efectos del navegador, una carga cross-origin real.
+                    page = browser.new_context(viewport={"width": 1024, "height": 768}).new_page()
+                    page.set_content(
+                        f'<html><body style="margin:0">'
+                        f'<iframe id="target" src="{target_url}" '
+                        f'width="1000" height="700"></iframe></body></html>',
+                        wait_until="domcontentloaded",
+                    )
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=8000)
+                    except Exception:
+                        pass
+                    frame = page.frame(name="target") or next(
+                        (f for f in page.frames if f != page.main_frame), None)
+                    frame_len = 0
+                    frame_text = ""
+                    if frame is not None:
+                        try:
+                            frame_text = frame.evaluate(
+                                "() => document.documentElement ? "
+                                "document.documentElement.outerHTML : ''") or ""
+                            frame_len = len(frame_text)
+                        except Exception:
+                            frame_len = 0
+                    try:
+                        page.screenshot(path=_png_path)
+                    except Exception:
+                        pass
+                    return {"frame_len": frame_len, "frame_text": frame_text[:300]}
+                finally:
+                    browser.close()
+
+        try:
+            with _cf.ThreadPoolExecutor(max_workers=1) as executor:
+                frame_result = executor.submit(_do_frame_check).result(timeout=40)
+        except Exception as e:
+            res.detail = f"error renderizando el iframe en Chromium: {e}"
+            return res
+
+        frame_len = frame_result.get("frame_len", 0)
+        res.evidence["frame_rendered_len"] = frame_len
+        # El contenido renderizado DENTRO del iframe debe ser comparable en magnitud al de la
+        # respuesta HTTP directa -- si el navegador bloqueo el frame (o lo redirigio a un
+        # about:blank/pagina de error), el DOM del iframe es minusculo frente al original,
+        # aunque la cabecera ausente sugiriera lo contrario.
+        _ratio = frame_len / max(len(reference_body), 1)
+        if frame_len > 100 and _ratio > 0.3:
+            res.verified = True
+            res.ok = True
+            res.confidence = "confirmed"
+            res.detail = (f"CLICKJACKING CONFIRMADO: {ep} carece de X-Frame-Options/CSP "
+                          f"frame-ancestors, y un Chromium headless real logro enmarcarlo "
+                          f"cross-origin y leer su contenido renderizado ({frame_len} bytes "
+                          f"dentro del iframe vs {len(reference_body)} bytes en la respuesta "
+                          f"directa) -- un atacante puede superponer controles clicables "
+                          f"reales sobre este contenido (UI redressing).")
+            step(f"VERIFICADO (clickjacking): iframe cross-origin renderizo {ep} "
+                 f"({frame_len} bytes, ratio={_ratio:.2f})")
+            try:
+                with open(_png_path, "rb") as fh:
+                    _png_b64 = base64.b64encode(fh.read()).decode("ascii")
+                res.evidence.setdefault("screenshots", []).append({
+                    "png_b64": _png_b64, "url": target_url,
+                    "caption_es": (f"Clickjacking confirmado: {ep} se renderizo dentro de un "
+                                   f"iframe cross-origin real, sin ninguna proteccion "
+                                   f"anti-framing."),
+                    "caption_en": (f"Clickjacking confirmed: {ep} rendered inside a real "
+                                   f"cross-origin iframe, with no anti-framing protection."),
+                })
+            except OSError:
+                pass
+            _add_exploit_evidence(
+                res=res, method="GET", url=target_url,
+                resp_or_body=frame_result.get("frame_text", ""),
+                highlight=ep,
+                caption_es=(f"CLICKJACKING CONFIRMADO: {ep} sin X-Frame-Options/CSP "
+                            f"frame-ancestors, enmarcado y leido con exito desde un iframe "
+                            f"cross-origin en un navegador real."),
+                caption_en=(f"CLICKJACKING CONFIRMED: {ep} with no X-Frame-Options/CSP "
+                            f"frame-ancestors, successfully framed and read from a "
+                            f"cross-origin iframe in a real browser."),
+            )
+        else:
+            res.ok = True
+            res.detail = (f"{ep} no tiene X-Frame-Options/CSP frame-ancestors, pero el "
+                          f"navegador NO logro enmarcar/leer su contenido real dentro del "
+                          f"iframe ({frame_len} bytes renderizados vs {len(reference_body)} "
+                          f"de la respuesta directa) -- clickjacking NO confirmado "
+                          f"(posible bloqueo por otro mecanismo, redireccion, o contenido que "
+                          f"requiere JS/cookies no presentes en esta prueba sin auth)")
+        try:
+            os.unlink(_png_path)
+        except OSError:
+            pass
+        return res
+    except subprocess.TimeoutExpired as e:
+        res.detail = _diagnose_infra_error(e, source_dir)
+        return res
+    except Exception as e:
+        res.detail = f"error inesperado en verify_generic_clickjacking: {e}"
+        return res
+    finally:
+        step("desmontando el laboratorio generico...")
+        if lab is not None:
+            lab.teardown()
+
+

@@ -21449,6 +21449,35 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # de esos guardias) -- si eso pasa, sacar de la cache el scaffold que se acaba de meter.
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "cors"), None)
+            # --- Clickjacking / UI redressing (CWE-1021): confirmado renderizando el endpoint
+            # dentro de un iframe cross-origin en un Chromium headless real, no solo inferido
+            # de la ausencia de X-Frame-Options/CSP frame-ancestors (ver verify_generic_clickjacking).
+            # Mismo patron que CORS/user-enumeration: fr.local_path puede ser None si el repo no
+            # se descargo, pero con dockerfile_body/docker_image en el JSON se puede arrancar el
+            # lab igual.
+            elif (not plugin_dir and
+                  inv.vuln_class in ("clickjacking", "ui-redressing", "ui-redress",
+                                     "frame-injection", "missing-anti-clickjacking") and
+                  (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image"))):
+                from .genericverify import verify_generic_clickjacking
+                _ck_ep  = notes.get("endpoint") or "/"
+                _ck_df  = _notes_dockerfile(notes)
+                _ck_ext = notes.get("extra_files") or None
+                _ck_sc  = notes.get("setup_cmds") or notes.get("setup_commands") or None
+                _ck_hdrs = notes.get("custom_headers") or None
+                _inject_custom_docker_lab(str(fr.local_path) if fr.local_path else "", notes, step)
+                step(("intentando verificacion DINAMICA GENERICA -- clickjacking "
+                     "(enmarcado cross-origin en navegador real)..." if es else
+                     "attempting GENERIC DYNAMIC verification -- clickjacking "
+                     "(cross-origin framing in a real browser)..."))
+                wr = verify_generic_clickjacking(
+                    str(fr.local_path) if fr.local_path else "",
+                    _ck_ep,
+                    on_step=step, budget_s=budget_s, custom_headers=_ck_hdrs,
+                    dockerfile_body=_ck_df, extra_files=_ck_ext,
+                    docker_image=notes.get("docker_image") or "",
+                    setup_commands=_ck_sc)
+                _apply_wpverify_result(inv, wr, es, llm)
             # JWT bypass: alg:none + weak secret
             # Mismo patron que CORS: fr.local_path puede ser None si el repo no se descargo,
             # pero con dockerfile_body en el JSON podemos arrancar el lab sin el source dir.
