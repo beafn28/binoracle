@@ -12915,23 +12915,35 @@ def verify_generic_werkzeug_debug_rce(
     # Inject Flask debug env vars when no Dockerfile is provided — the auto-generated
     # Dockerfile doesn't enable debug mode, which makes /__debugger__ return 404.
     _wz_dockerfile = dockerfile_body or ""
-    if not _wz_dockerfile:
+    _env_line = "ENV FLASK_DEBUG=1 WERKZEUG_DEBUG_PIN=off FLASK_ENV=development"
+
+    def _inject_debug_envs(df_text: str) -> str:
+        """Inject Flask debug env vars before the last CMD/ENTRYPOINT if not already present."""
+        if not df_text or _env_line in df_text:
+            return df_text
+        _lines = df_text.splitlines()
+        _last_cmd_idx = next(
+            (i for i in reversed(range(len(_lines)))
+             if _lines[i].lstrip().startswith(("CMD ", "ENTRYPOINT "))),
+            -1,
+        )
+        if _last_cmd_idx >= 0:
+            _lines.insert(_last_cmd_idx, _env_line)
+        return "\n".join(_lines)
+
+    if _wz_dockerfile:
+        # Even scaffold-provided Dockerfiles need debug vars — inject if missing
+        _wz_dockerfile = _inject_debug_envs(_wz_dockerfile)
+        if _env_line in _wz_dockerfile:
+            step("[werkzeug-debug] ENV FLASK_DEBUG=1 WERKZEUG_DEBUG_PIN=off asegurado en Dockerfile")
+    else:
         import os as _os
         _auto = _detect_and_write_auto_dockerfile(source_dir)
         if _auto and _auto.get("path") and _os.path.isfile(_auto["path"]):
             with open(_auto["path"]) as _f:
                 _raw_df = _f.read()
-            # Inject debug env vars just before the last CMD / ENTRYPOINT line
-            _lines = _raw_df.splitlines()
-            _env_line = "ENV FLASK_DEBUG=1 WERKZEUG_DEBUG_PIN=off FLASK_ENV=development"
-            _last_cmd_idx = next(
-                (i for i in reversed(range(len(_lines)))
-                 if _lines[i].lstrip().startswith(("CMD ", "ENTRYPOINT "))),
-                -1,
-            )
-            if _last_cmd_idx >= 0 and _env_line not in _lines:
-                _lines.insert(_last_cmd_idx, _env_line)
-                _wz_dockerfile = "\n".join(_lines)
+            _wz_dockerfile = _inject_debug_envs(_raw_df)
+            if _wz_dockerfile != _raw_df:
                 step("[werkzeug-debug] ENV FLASK_DEBUG=1 WERKZEUG_DEBUG_PIN=off inyectado en Dockerfile auto")
 
     lab = None
@@ -12945,8 +12957,9 @@ def verify_generic_werkzeug_debug_rce(
             # Step 0: Trigger an exception first — the debugger page only appears AFTER
             # an exception is raised. Try common exception endpoints from the app config.
             # Also look for a werkzeug debug page on the exception endpoint itself.
-            _exc_paths = ["/exception", "/trigger-error", "/error", "/debug-error",
-                          "/trigger_exc", "/trigger_exception", "/raise"]
+            _exc_paths = ["/crash", "/exception", "/trigger-error", "/error", "/debug-error",
+                          "/trigger_exc", "/trigger_exception", "/raise", "/trigger-exception",
+                          "/debug", "/error500", "/throw"]
             _debug_page_found_at: Optional[str] = None
             for _exc_path in _exc_paths:
                 try:
