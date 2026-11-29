@@ -17497,7 +17497,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # ANALYST-LOCK: skip LLM-generated request_chain when analyst locked the endpoint.
             # Exception: if analyst explicitly provided a request_chain (analyst_request_chain=True),
             # always run it — the chain was set by the analyst and specifies the exact steps.
-            elif (not plugin_dir and
+            elif ((not plugin_dir or notes.get("analyst_request_chain")) and
                   (not notes.get("analyst_endpoint_lock") or notes.get("analyst_request_chain")) and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   notes.get("request_chain") and
