@@ -21275,7 +21275,16 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("boolean-oracle", "boolean-injection", "data-leak",
                                      "filter-bypass", "information-disclosure",
-                                     "sensitive-info-exposure") and notes.get("endpoint")):
+                                     "sensitive-info-exposure",
+                                     # LDAP/XPath injection no tienen verificador dinamico
+                                     # dedicado -- ambos son clasicamente blind/boolean-based
+                                     # (auth_bypass vía condicion TRUE/FALSE en el filtro), asi
+                                     # que reusan este oracle generico en vez de caer sin
+                                     # verificar al LLM. El esquema LLM de estas dos clases
+                                     # (_CLASS_SPECS) emite true_payload/false_payload en lugar
+                                     # de true_value/false_value -- ver fallback mas abajo.
+                                     "ldap-injection", "ldap", "ldapi",
+                                     "xpath-injection", "xpath") and notes.get("endpoint")):
                 from .genericverify import verify_generic_boolean_oracle
                 bool_ep = notes.get("endpoint") or "/"
                 bool_method = notes.get("http_method") or "GET"
@@ -21288,9 +21297,13 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     else None
                 )
                 true_p = notes.get("true_param") or _first_param or "where[id][$gt]"
-                true_v = notes.get("true_value") or "0"
+                # true_value/false_value son el nombre de campo del esquema boolean-oracle
+                # "clasico"; ldap-injection/xpath-injection (y nosql-injection) usan
+                # true_payload/false_payload en su propio esquema LLM -- aceptar ambos para
+                # no caer a la verificacion LLM-only solo por una diferencia de nombre de campo.
+                true_v = notes.get("true_value") or notes.get("true_payload") or "0"
                 false_p = notes.get("false_param") or _first_param or "where[id][$lt]"
-                false_v = notes.get("false_value") or "0"
+                false_v = notes.get("false_value") or notes.get("false_payload") or "0"
                 confirm_f = notes.get("confirm_field") or notes.get("leak_field") or ""
                 _inject_custom_docker_lab(str(fr.local_path), notes, step)
                 step(("intentando verificacion DINAMICA GENERICA -- boolean oracle "
