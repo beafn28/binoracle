@@ -425,7 +425,11 @@ def classify_cve(text: str) -> Optional[str]:
     if ("nosql" in t or "mongodb" in t or "mongo" in t) and \
             ("injection" in t or "inject" in t or "auth" in t):
         return "nosql-injection"
-    if has("authentication", "bypass") or has("auth", "bypass"):
+    # Paperless-style: "allows API access even if API access is explicitly disabled" — no keyword
+    # "bypass" in the description; pattern is "explicitly disabled" + API access still allowed.
+    if has("authentication", "bypass") or has("auth", "bypass") or \
+       ("explicitly disabled" in t and "access" in t) or \
+       ("even if" in t and "disabled" in t and "access" in t and "api" in t):
         return "auth-bypass"
     if ("oauth" in t and ("forge" in t or "bypass" in t or "tamper" in t or "token" in t or
                           "redirect_uri" in t or "redirect" in t)) or \
@@ -484,6 +488,12 @@ def classify_cve(text: str) -> Optional[str]:
         return "path-traversal"
     if has("arbitrary", "file", "write") or has("arbitrary", "file", "upload"):
         return "file-upload"
+    # Directus-style: "user-controlled filename_disk... match the storage path of another user's
+    # file, an attacker can overwrite that file's content" — path-based file access control bypass.
+    if ("storage path" in t and "overwrite" in t and "file" in t) or \
+       ("filename" in t and "disk" in t and ("overwrite" in t or "another" in t)) or \
+       (has("user-controlled") and "path" in t and "overwrite" in t and "file" in t):
+        return "path-traversal"
     # --- information-disclosure / data exposure ---
     # Cache-proxy leaking session cookies entre usuarios = information-disclosure.
     if (has("session", "cookie") and ("proxy" in t or "cache" in t)) or \
