@@ -14702,6 +14702,55 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                 os.symlink(".", _sym_t)
                             except Exception:
                                 pass
+            # Wrong-source recovery: when source_url is a WP.org downloads URL but the
+            # fetched repo is not a WP plugin (no "Plugin Name:" in PHP files), re-fetch
+            # directly from the WP.org zip URL.  Covers cases where the LLM hallucinated
+            # a GitHub URL that resolved to an unrelated repo.
+            if (not plugin_dir and fr.kind == "git" and fr.ok and fr.local_path and notes):
+                _wporg_src = notes.get("source_url") or ""
+                import re as _re_wporg
+                _m_wporg = _re_wporg.search(
+                    r'downloads\.wordpress\.org/plugin/([a-z0-9][a-z0-9-]{0,80})\.',
+                    _wporg_src, _re_wporg.IGNORECASE)
+                if _m_wporg:
+                    _wporg_slug = _m_wporg.group(1).lower()
+                    # Check if current local path has WP plugin files
+                    _lp_gi = str(fr.local_path)
+                    _has_wp_plugin = False
+                    try:
+                        for _fn in os.listdir(_lp_gi):
+                            if _fn.endswith(".php") and os.path.isfile(os.path.join(_lp_gi, _fn)):
+                                _h = open(os.path.join(_lp_gi, _fn), "rb").read(4096).decode("utf-8", errors="replace")
+                                if "Plugin Name:" in _h:
+                                    _has_wp_plugin = True
+                                    break
+                    except Exception:
+                        pass
+                    if not _has_wp_plugin:
+                        # Re-fetch directly from WP.org zip
+                        step(("fuente incorrecta detectada (no es plugin WP), reintentando "
+                              f"descarga desde WP.org: {_wporg_src}" if es else
+                              f"wrong source detected (not a WP plugin), re-fetching "
+                              f"from WP.org: {_wporg_src}"))
+                        try:
+                            from binoracle.workflows.fetchsource import fetch_source
+                            _fr2 = fetch_source(_wporg_src, budget_s=60.0)
+                            if _fr2 and _fr2.ok and _fr2.local_path:
+                                fr = _fr2
+                                _lp2 = str(_fr2.local_path)
+                                _slug2 = _fr2.plugin_dir or _wporg_slug
+                                if _slug2:
+                                    plugin_dir = _slug2
+                                    fr.kind = "wordpress-plugin"
+                                    fr.plugin_dir = _slug2
+                                    inv.source_fetch = dict(vars(_fr2)) if hasattr(_fr2, "__dict__") else {
+                                        "ok": True, "kind": "zip-url", "source": _wporg_src,
+                                        "local_path": _lp2, "plugin_dir": _slug2}
+                                    step(("re-fetch WP.org OK — plugin_dir=" + _slug2 if es else
+                                          "re-fetch WP.org OK — plugin_dir=" + _slug2))
+                        except Exception as _rfe:
+                            step(f"re-fetch WP.org fallido: {_rfe}")
+
             inv.source_fetch["plugin_dir"] = plugin_dir
             is_drupal = fr.kind == "drupal-module" or (
                 fr.kind in ("local-zip", "zip-url") and _looks_like_drupal_module(fr.local_path, plugin_dir))
@@ -14960,6 +15009,34 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                   "(include/file_get_contents in handler without SQL)"))
                 except Exception:
                     pass
+            # Description-based vuln_class correction: when the description explicitly names
+            # a different class than what the LLM assigned (e.g. "Local PHP File Inclusion"
+            # but vuln_class = "information-disclosure"), correct from description.
+            # Only fires when analyst_endpoint_lock is NOT set.
+            if not inv.llm_notes.get("analyst_endpoint_lock"):
+                _vc_desc_now = (inv.vuln_class or "").lower()
+                _d_low_desc = (inv.description or "").lower()
+                # information-disclosure/data-exposure → lfi when description says "file inclusion"
+                if (_vc_desc_now in ("information-disclosure", "sensitive-info-exposure",
+                                     "data-exposure", "sensitive-data-exposure")
+                        and any(kw in _d_low_desc for kw in (
+                            "local file inclusion", "local php file inclusion",
+                            " lfi ", "file inclusion vulnerability", "arbitrary file read",
+                            "php file inclusion",
+                        ))):
+                    inv.vuln_class = "lfi"
+                    step(("auto-corrección vuln_class (descripción): information-disclosure→lfi" if es else
+                          "auto-correct vuln_class (description): information-disclosure→lfi"))
+                # information-disclosure/data-exposure → ssrf when description says "ssrf"
+                elif (_vc_desc_now in ("information-disclosure", "sensitive-info-exposure",
+                                       "data-exposure")
+                        and any(kw in _d_low_desc for kw in (
+                            "server-side request forgery", "ssrf", "make http request to",
+                        ))):
+                    inv.vuln_class = "ssrf"
+                    step(("auto-corrección vuln_class (descripción): information-disclosure→ssrf" if es else
+                          "auto-correct vuln_class (description): information-disclosure→ssrf"))
+
             # Infer vuln_class from description when the LLM left it empty.
             # Prevents the routing chain from silently skipping the CVE.
             if not inv.vuln_class:

@@ -9204,6 +9204,11 @@ def verify_generic_cors_misconfig(
             )
         else:
             res.ok = True
+            # Save first few tried entries for diagnosis (acao header value, status)
+            _diag = [{"ep": t.get("endpoint",""), "acao": t.get("acao","")[:80],
+                      "status": t.get("status"), "err": t.get("error","")[:60]}
+                     for t in tried[:6]]
+            res.evidence["cors_tried_sample"] = _diag
             res.detail = (f"CORS reflection no detectada en {len(tried)} endpoints — "
                           f"ninguno reflejo el Origin en Access-Control-Allow-Origin")
         return res
