@@ -8686,16 +8686,27 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                                "algorithmic complexity"]),
         ("rce",              ["remote code execution", "arbitrary code execution", "command injection",
                                "arbitrary commands", "code execution"]),
-        # code-injection: PHP/server eval, shortcode chains — NOT generic RCE
-        ("code-injection",   ["code injection", "function injection", "shortcode", "eval(", "php function call",
-                               "arbitrary php", "call_user_func", "restricted function"]),
-        ("xss",              ["cross-site scripting", "xss", "reflected xss", "stored xss", "dom xss"]),
+        # code-injection: PHP/server eval chains — NOT "shortcode" alone (XSS-via-shortcode
+        # descriptions contain "shortcode" but are stored-xss, not code-injection)
+        ("code-injection",   ["code injection", "function injection", "eval(", "php function call",
+                               "arbitrary php", "call_user_func", "restricted function",
+                               "php code injection", "php eval", "eval injection"]),
+        # stored-xss BEFORE xss: "stored cross-site scripting" must not collapse to plain "xss"
+        ("stored-xss",       ["stored cross-site scripting", "persistent cross-site scripting",
+                               "stored xss", "persistent xss"]),
+        ("xss",              ["cross-site scripting", "xss", "reflected xss", "dom xss"]),
         ("ssrf",             ["server-side request forgery", "ssrf", "unvalidated upstream"]),
         ("path-traversal",   ["path traversal", "directory traversal", "lfi", "local file inclusion",
-                               "arbitrary file read", "file disclosure"]),
+                               "arbitrary file read", "file disclosure", "arbitrary file deletion",
+                               "arbitrary file removal"]),
         ("file-upload",      ["arbitrary file upload", "unrestricted file upload", "file upload"]),
         ("missing-authorization", ["missing authorization", "capability check", "nonce check",
-                                    "authentication bypass", "auth bypass", "unauthenticated"]),
+                                    "nonce validation", "missing nonce",
+                                    "authentication bypass", "auth bypass", "unauthenticated",
+                                    "unauthorized modification", "unauthorized deletion",
+                                    "unauthorized access", "unauthorized read",
+                                    "arbitrary options update", "broken access control",
+                                    "insufficient authorization", "improper access control"]),
         ("idor",             ["insecure direct object", "idor", "object reference"]),
     ]
     _original_vc = vc

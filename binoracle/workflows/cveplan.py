@@ -220,6 +220,11 @@ def classify_cve(text: str) -> Optional[str]:
     # atajo: slugs web conocidos que no pasan por _CLASSES (cors, etc.)
     if t in WEB_CLASSES:
         return t
+    # ARBITRARY FILE DELETION: "arbitrary file deletion" / "arbitrary file removal" →
+    # path-traversal (deletion via path escape), not file-upload. Must come before the
+    # broad "arbitrary file" + "insufficient" file-upload fast-path below.
+    if "arbitrary file" in t and ("delet" in t or "remov" in t or "purge" in t):
+        return "path-traversal"
     # FILE-UPLOAD ANTES que _CLASSES["rce"]: "arbitrary file uploads...may make RCE possible"
     # → el _CLASSES loop llega a "remote code execution" y devuelve "rce" sin alcanzar "file-upload".
     # La clave diagnostica es "file upload" (mecanismo) + indicador de falta de validación.
@@ -366,7 +371,12 @@ def classify_cve(text: str) -> Optional[str]:
        (has("component", "does", "not") and "permission" in t) or \
        (has("without", "authentication") and not "bypass" in t) or \
        has("unauthenticated", "read") or has("unauthenticated", "write") or \
-       has("unauthenticated", "delete") or has("unauthenticated", "update"):
+       has("unauthenticated", "delete") or has("unauthenticated", "update") or \
+       has("missing", "nonce") or has("nonce", "validation") or \
+       has("unauthorized", "modification") or has("unauthorized", "deletion") or \
+       has("unauthorized", "read") or has("unauthorized", "write") or \
+       has("unauthorized", "access") or has("unauthorized", "options") or \
+       has("insufficient", "authorization") or has("improper", "access", "control"):
         return "missing-authorization"
     if has("insecure", "direct", "object") or has("idor"):
         return "idor"
@@ -426,6 +436,7 @@ def classify_cve(text: str) -> Optional[str]:
     # has("sensitive","file") la clasifica como info-disclosure: incorrecto. El mecanismo
     # (file read vía path traversal) es lo que importa para el verificador.
     if (has("arbitrary", "file", "read") or has("arbitrary", "file", "download") or
+            has("arbitrary", "file", "delet") or
             (has("read", "arbitrary") and "file" in t)):
         return "path-traversal"
     if has("arbitrary", "file", "write") or has("arbitrary", "file", "upload"):
