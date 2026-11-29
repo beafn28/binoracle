@@ -3939,6 +3939,7 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
                                 "critical error", "there has been a critical error",
                                 "uncaught", "parse error", "must be of type",
                                 "must be compatible with"))
+        _user_ok = False
         if _user_has_fatal:
             step("plugin causa fatal en wp user create — reintentando con --skip-plugins...")
             r2 = lab.wp_cli("user", "create", sub_user, "subscriber@binoracle-lab.invalid",
@@ -3946,10 +3947,30 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
                             "--skip-plugins", timeout=30)
             if r2.returncode == 0:
                 r = r2
+                _user_ok = True
                 step("usuario creado con --skip-plugins (plugins omitidos en creacion)")
             else:
-                _user_err = (r2.stderr or r2.stdout or _user_err).strip()
-        if r.returncode != 0:
+                _user_err2 = (r2.stderr or r2.stdout or "").strip()
+                # First attempt may have created the user despite crashing post-creation
+                # (the PHP hook fires AFTER the INSERT, so the user IS in the DB).
+                # If --skip-plugins retry says "already exists", the user is there — accept it.
+                _already_exists = any(s in _user_err2.lower() for s in
+                                      ("already exists", "already registered",
+                                       "that username is already registered",
+                                       "that email address is already registered"))
+                if _already_exists:
+                    # Verify user is actually in DB before accepting
+                    _r_chk = lab.wp_cli("user", "get", sub_user, "--field=user_login",
+                                        "--skip-plugins", timeout=15)
+                    if _r_chk and (_r_chk.returncode == 0
+                                   or sub_user in (_r_chk.stdout or "")):
+                        step("usuario ya existia (creado a pesar del crash de PHP) -- aceptando")
+                        _user_ok = True
+                    else:
+                        _user_err = _user_err2
+                else:
+                    _user_err = _user_err2
+        if r.returncode != 0 and not _user_ok:
             res.detail = (f"creacion del usuario de bajo privilegio ({required_role}) fallo: "
                           f"{_user_err[:300]}")
             res.evidence["screenshots"] = shots
