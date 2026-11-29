@@ -1572,6 +1572,35 @@ class _Handler(BaseHTTPRequestHandler):
                          "cvss_score": score, "ts": ts, "has_html": has_html})
         total = verified + failed + pending
         rate = round(verified * 100 / total, 1) if total else 0
+        # Investigation quality metrics
+        q_verified_no_blockers = q_verified_had_blockers = 0
+        q_failed_had_blockers = q_failed_no_blockers = 0
+        q_poc_github = q_poc_nuclei = q_poc_llm_only = 0
+        q_ep_llm = q_ep_analyst = q_ep_raw_http = q_ep_unknown = 0
+        for f in _glob.glob(os.path.join(reports_dir, "*.json")):
+            try:
+                d2 = json.load(open(f))
+            except Exception:
+                continue
+            is_v = d2.get("verified")
+            has_b = bool(d2.get("blockers"))
+            if is_v is True:
+                if has_b: q_verified_had_blockers += 1
+                else: q_verified_no_blockers += 1
+            elif is_v is False:
+                if has_b: q_failed_had_blockers += 1
+                else: q_failed_no_blockers += 1
+            ln2 = d2.get("llm_notes") or {}
+            has_gh = bool(ln2.get("_intel_poc_repos"))
+            has_nu = bool(ln2.get("_intel_nuclei_nuclei_name"))
+            if has_gh: q_poc_github += 1
+            if has_nu: q_poc_nuclei += 1
+            if not has_gh and not has_nu: q_poc_llm_only += 1
+            ep_src = ln2.get("_ep_source") or d2.get("_ep_source", "")
+            if ep_src == "poc_llm_extract": q_ep_llm += 1
+            elif ep_src == "analyst_lock": q_ep_analyst += 1
+            elif ep_src == "poc_raw_http": q_ep_raw_http += 1
+            else: q_ep_unknown += 1
         docker_ok = False; docker_running = 0; docker_total = 0
         try:
             ps = _sp.run(["docker", "ps", "-a", "--filter", "name=binoracle", "--format", "{{.Status}}"],
@@ -1598,7 +1627,20 @@ class _Handler(BaseHTTPRequestHandler):
             "cvss_buckets": cvss_buckets, "cves": cves,
             "system": {"docker_ok": docker_ok, "docker_running": docker_running,
                        "docker_total": docker_total, "ollama_ok": ollama_ok,
-                       "ollama_model": ollama_model}
+                       "ollama_model": ollama_model},
+            "quality": {
+                "verified_first_try": q_verified_no_blockers,
+                "verified_needed_fixes": q_verified_had_blockers,
+                "failed_blocked": q_failed_had_blockers,
+                "failed_no_blockers": q_failed_no_blockers,
+                "poc_github": q_poc_github,
+                "poc_nuclei": q_poc_nuclei,
+                "poc_llm_only": q_poc_llm_only,
+                "ep_llm": q_ep_llm,
+                "ep_analyst": q_ep_analyst,
+                "ep_raw_http": q_ep_raw_http,
+                "ep_unknown": q_ep_unknown,
+            }
         })
 
     def _delete_failed_history(self):
@@ -5638,6 +5680,38 @@ main {
           <button class="dash-action-btn danger" id="dash-clean-failed">✕ Clean failed (no HTML)</button>
         </div>
         <div id="dash-action-msg" style="padding:0 14px 6px;font-size:11px;color:var(--dim);min-height:16px"></div>
+
+        <!-- Investigation Depth -->
+        ${(()=>{const q=d.quality||{}; if(!Object.keys(q).length) return '';
+          const ep_total=q.ep_llm+q.ep_analyst+q.ep_raw_http+q.ep_unknown||1;
+          const poc_total=q.poc_github+q.poc_nuclei+q.poc_llm_only||1;
+          const v_total=q.verified_first_try+q.verified_needed_fixes||1;
+          function bar(n,tot,color){const w=Math.round(n*100/tot);return `<div style="display:flex;align-items:center;gap:6px;margin-bottom:3px"><div style="flex:1;height:5px;background:rgba(255,255,255,.06);border-radius:3px"><div style="width:${w}%;height:100%;background:${color};border-radius:3px"></div></div><span style="font-size:10px;font-family:monospace;color:var(--dim);min-width:28px;text-align:right">${n}</span></div>`;}
+          return `
+        <div class="dash-section" style="border-top:1px solid var(--border);padding-bottom:12px">
+          <div class="dash-sh">Investigation depth</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px">
+            <div>
+              <div style="font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin-bottom:6px">Verification</div>
+              <div style="font-size:10px;color:var(--dim);margin-bottom:3px">First try</div>${bar(q.verified_first_try,v_total,'#34d399')}
+              <div style="font-size:10px;color:var(--dim);margin-bottom:3px">Needed fixes</div>${bar(q.verified_needed_fixes,v_total,'#60a5fa')}
+              <div style="font-size:10px;color:var(--dim);margin-bottom:3px">Blocked (failed)</div>${bar(q.failed_blocked,poc_total,'#f87171')}
+            </div>
+            <div>
+              <div style="font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin-bottom:6px">PoC Source</div>
+              <div style="font-size:10px;color:var(--dim);margin-bottom:3px">GitHub PoC</div>${bar(q.poc_github,poc_total,'#a78bfa')}
+              <div style="font-size:10px;color:var(--dim);margin-bottom:3px">Nuclei template</div>${bar(q.poc_nuclei,poc_total,'#60a5fa')}
+              <div style="font-size:10px;color:var(--dim);margin-bottom:3px">LLM-only</div>${bar(q.poc_llm_only,poc_total,'#6b7280')}
+            </div>
+            <div>
+              <div style="font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin-bottom:6px">Endpoint source</div>
+              <div style="font-size:10px;color:var(--dim);margin-bottom:3px">LLM extract</div>${bar(q.ep_llm,ep_total,'#60a5fa')}
+              <div style="font-size:10px;color:var(--dim);margin-bottom:3px">Analyst lock</div>${bar(q.ep_analyst,ep_total,'#34d399')}
+              <div style="font-size:10px;color:var(--dim);margin-bottom:3px">Raw HTTP PoC</div>${bar(q.ep_raw_http,ep_total,'#a78bfa')}
+              <div style="font-size:10px;color:var(--dim);margin-bottom:3px">Unknown</div>${bar(q.ep_unknown,ep_total,'#374151')}
+            </div>
+          </div>
+        </div>`;})()}
 
         <!-- Two-col: vuln class + CVSS/CMS -->
         <div style="display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--border)">
