@@ -486,6 +486,7 @@ document.addEventListener('click',function(e){
 <a href="#corpus">Corpus</a>
 <a href="#configuracion">Configuración</a>
 <a href="#comparacion">Comparación</a>
+<a href="#benchmark">Benchmark</a>
 <a href="#hoja-ruta">Hoja de ruta</a>
 <hr class="sidebar-sep">
 <p class="sidebar-section">Navegación</p>
@@ -509,6 +510,7 @@ document.addEventListener('click',function(e){
       <div class="doc-metric"><div class="metric-value">10</div><div class="metric-label">Formatos binarios</div></div>
       <div class="doc-metric"><div class="metric-value">~100</div><div class="metric-label">Herramientas MCP</div></div>
       <div class="doc-metric"><div class="metric-value">40+</div><div class="metric-label">Muestras de práctica</div></div>
+      <div class="doc-metric"><div class="metric-value">64%</div><div class="metric-label">Tasa verif. CVE</div></div>
     </div>
 
     <div class="doc-callout danger">
@@ -588,8 +590,11 @@ binoracle pwn    ./binario</code></pre>
 <tr><td>Apache httpd</td><td><code>httpd Docker</code></td><td class="cmp-yes">sí</td></tr>
 <tr><td>Spring / Struts / Log4j</td><td><code>Maven</code></td><td class="cmp-yes">sí</td></tr>
 <tr><td>Paquetes PHP Composer</td><td><code>PHP Docker</code></td><td class="cmp-yes">sí</td></tr>
-<tr><td>npm / Node.js / Next.js</td><td><code>Node Docker</code></td><td class="cmp-yes">sí</td></tr>
-<tr><td>Gems Ruby (Rails, Rack, Sinatra)</td><td><code>Ruby Docker</code></td><td class="cmp-yes">sí</td></tr></tbody>
+<tr><td>npm / Node.js / Next.js / h3 / Nuxt</td><td><code>Node Docker</code></td><td class="cmp-yes">sí</td></tr>
+<tr><td>Gems Ruby (Rails, Rack, Sinatra)</td><td><code>Ruby Docker</code></td><td class="cmp-yes">sí</td></tr>
+<tr><td>Ghost CMS</td><td><code>Ghost Docker</code></td><td class="cmp-yes">sí</td></tr>
+<tr><td>Directus (headless CMS)</td><td><code>Directus Docker</code></td><td class="cmp-yes">sí</td></tr>
+<tr><td>Strapi (headless CMS)</td><td><code>Strapi Docker</code></td><td class="cmp-yes">sí</td></tr></tbody>
     </table>
 
     <h3>Comandos</h3>
@@ -607,6 +612,40 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --
 
 # Lote con directorio de salida
 binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
+
+    <h2 id="benchmark">Benchmark — Tasa de verificación CVE</h2>
+    <p>binoracle se evalúa sobre un corpus de 79 CVEs que abarca plugins de WordPress, frameworks Python, CMS Node.js / Ruby y objetivos Docker genéricos. Cada CVE se verifica con evidencia concreta (exfiltración de datos, salida RCE, marcador XSS) en un laboratorio Docker aislado — nunca se acepta un HTTP 200 como prueba.</p>
+
+    <div class="doc-metrics">
+      <div class="doc-metric"><div class="metric-value">79</div><div class="metric-label">CVEs en corpus</div></div>
+      <div class="doc-metric"><div class="metric-value">51+</div><div class="metric-label">Verificados</div></div>
+      <div class="doc-metric"><div class="metric-value">64,6%</div><div class="metric-label">Tasa de verificación</div></div>
+      <div class="doc-metric"><div class="metric-value">$0</div><div class="metric-label">Coste por CVE</div></div>
+    </div>
+
+    <table>
+      <thead><tr><th>Herramienta</th><th>Corpus CVE</th><th>Tasa verif.</th><th>Coste / CVE</th><th>Ejecución local</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>binoracle</strong></td>
+          <td>79 (plugins WP, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
+          <td class="cmp-yes"><strong>64,6 %</strong></td>
+          <td class="cmp-yes">$0 — Qwen 2.5 Coder via Ollama</td>
+          <td class="cmp-yes">sí</td>
+        </tr>
+        <tr>
+          <td>CVE-Genie</td>
+          <td>100 (aplicaciones web)</td>
+          <td>51 %</td>
+          <td>$2,77 (GPT-4o)</td>
+          <td class="cmp-no">no</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="doc-callout tip">
+      <strong>Metodología.</strong> Cada resultado CVE exige un artefacto concreto: datos extraídos para SQLi, código ejecutado para RCE, marcador disparado para XSS, recurso interno recuperado para SSRF. Los códigos de estado HTTP y los mensajes de error nunca se aceptan como prueba de explotación.
+    </div>
 
     <h2 id="motor-re-binario">Motor RE Binario</h2>
     <p>Pipeline de análisis estático y dinámico para ficheros binarios. Cubre 50+ familias de exploit en las categorías stack, heap, format string y bajo nivel. Todo el análisis se ejecuta localmente sin subir el binario.</p>
@@ -774,19 +813,19 @@ export BINORACLE_LANG=en</code></pre>
 
     <h2 id="comparacion">Comparación</h2>
     <table>
-      <thead><tr><th>Capacidad</th><th>binoracle</th><th>REA</th></tr></thead>
-      <tbody><tr><td>Pipeline autónomo CVE (NVD &rarr; lab &rarr; PoC)</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td></tr>
-<tr><td>LLM local via Ollama</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td></tr>
-<tr><td>Laboratorios Docker efímeros por CVE</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td></tr>
-<tr><td>Evidencia Playwright en informes</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td></tr>
-<tr><td>Scaffolding WordPress / Joomla / Drupal</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td></tr>
-<tr><td>Servidor MCP (~100 herramientas)</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td></tr>
-<tr><td>Análisis APK / .NET / WASM / EVM</td><td class="cmp-yes">sí</td><td class="cmp-partial">parcial</td></tr>
-<tr><td>Operación 100 % offline</td><td class="cmp-yes">sí</td><td class="cmp-partial">parcial</td></tr>
-<tr><td>Cadenas stack / heap / format string / SROP</td><td class="cmp-yes">sí</td><td class="cmp-yes">sí</td></tr>
-<tr><td>Síntesis de cadenas ROP</td><td class="cmp-yes">sí</td><td class="cmp-yes">sí</td></tr>
-<tr><td>Decompilación multi-backend</td><td class="cmp-yes">sí</td><td class="cmp-yes">sí</td></tr>
-<tr><td>Corpus de práctica</td><td class="cmp-yes">sí</td><td class="cmp-yes">sí</td></tr></tbody>
+      <thead><tr><th>Capacidad</th><th>binoracle</th><th>REA</th><th>CVE-Genie</th></tr></thead>
+      <tbody><tr><td>Pipeline autónomo CVE (NVD &rarr; lab &rarr; PoC)</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td><td class="cmp-yes">sí</td></tr>
+<tr><td>LLM local via Ollama — $0/CVE</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td><td class="cmp-no">no</td></tr>
+<tr><td>Laboratorios Docker efímeros por CVE</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td><td class="cmp-yes">sí</td></tr>
+<tr><td>Evidencia Playwright en informes</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td><td class="cmp-partial">parcial</td></tr>
+<tr><td>Scaffolding WordPress / Joomla / Drupal / Ghost / Directus / Strapi</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td><td class="cmp-partial">parcial</td></tr>
+<tr><td>Servidor MCP (~100 herramientas)</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td><td class="cmp-no">no</td></tr>
+<tr><td>Análisis APK / .NET / WASM / EVM</td><td class="cmp-yes">sí</td><td class="cmp-partial">parcial</td><td class="cmp-no">no</td></tr>
+<tr><td>Operación 100 % offline</td><td class="cmp-yes">sí</td><td class="cmp-partial">parcial</td><td class="cmp-no">no</td></tr>
+<tr><td>Cadenas stack / heap / format string / SROP</td><td class="cmp-yes">sí</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td></tr>
+<tr><td>Síntesis de cadenas ROP</td><td class="cmp-yes">sí</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td></tr>
+<tr><td>Decompilación multi-backend</td><td class="cmp-yes">sí</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td></tr>
+<tr><td>Corpus de práctica</td><td class="cmp-yes">sí</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td></tr></tbody>
     </table>
 
     <h2 id="hoja-ruta">Hoja de ruta</h2>

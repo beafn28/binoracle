@@ -646,6 +646,7 @@ def wiki_sidebar(current, lang="en"):
             ("#cve-how",          "↳ How it works"),
             ("#cve-vuln-classes", "↳ Vuln classes"),
             ("#cve-commands",     "↳ Commands"),
+            ("#benchmark",        "↳ Benchmark"),
             ("#binary-re",        "Binary RE Engine"),
             ("#re-analysis",      "↳ Analysis types"),
             ("#re-exploitation",  "↳ Exploitation"),
@@ -672,6 +673,7 @@ def wiki_sidebar(current, lang="en"):
             ("#corpus",         "Corpus"),
             ("#configuracion",  "Configuración"),
             ("#comparacion",    "Comparación"),
+            ("#benchmark",      "Benchmark"),
             ("#hoja-ruta",      "Hoja de ruta"),
         ],
         "tutorial": (
@@ -842,8 +844,11 @@ def index_page():
         ("Apache httpd", "httpd Docker", "yes"),
         ("Spring / Struts / Log4j", "Maven", "yes"),
         ("PHP Composer packages", "PHP Docker", "yes"),
-        ("npm / Node.js / Next.js", "Node Docker", "yes"),
+        ("npm / Node.js / Next.js / h3 / Nuxt", "Node Docker", "yes"),
         ("Ruby gems (Rails, Rack, Sinatra)", "Ruby Docker", "yes"),
+        ("Ghost CMS", "Ghost Docker", "yes"),
+        ("Directus (headless CMS)", "Directus Docker", "yes"),
+        ("Strapi (headless CMS)", "Strapi Docker", "yes"),
     ]
     vuln_trs = "\n".join(
         f'<tr><td>{cls}</td><td><code>{eco}</code></td><td class="cmp-yes">{poc}</td></tr>'
@@ -914,23 +919,24 @@ def index_page():
     )
 
     cmp_rows = [
-        ("Autonomous CVE pipeline (NVD -&gt; lab -&gt; PoC)", "yes", "no"),
-        ("Local LLM via Ollama", "yes", "no"),
-        ("Ephemeral Docker labs per CVE", "yes", "no"),
-        ("Playwright screenshot evidence in reports", "yes", "no"),
-        ("WordPress / Joomla / Drupal lab scaffolding", "yes", "no"),
-        ("MCP server (~100 tools)", "yes", "no"),
-        ("APK / .NET / WASM / EVM analysis", "yes", "partial"),
-        ("Fully offline operation", "yes", "partial"),
-        ("Stack / heap / format string / SROP exploit chains", "yes", "yes"),
-        ("ROP chain synthesis", "yes", "yes"),
-        ("Multi-backend decompilation", "yes", "yes"),
-        ("Practice corpus", "yes", "yes"),
+        ("Autonomous CVE pipeline (NVD -&gt; lab -&gt; PoC)", "yes", "no", "yes"),
+        ("Local LLM via Ollama — $0/CVE", "yes", "no", "no"),
+        ("Ephemeral Docker labs per CVE", "yes", "no", "yes"),
+        ("Playwright screenshot evidence in reports", "yes", "no", "partial"),
+        ("WordPress / Joomla / Drupal / Ghost / Directus / Strapi", "yes", "no", "partial"),
+        ("MCP server (~100 tools)", "yes", "no", "no"),
+        ("APK / .NET / WASM / EVM analysis", "yes", "partial", "no"),
+        ("Fully offline operation", "yes", "partial", "no"),
+        ("Stack / heap / format string / SROP exploit chains", "yes", "yes", "no"),
+        ("ROP chain synthesis", "yes", "yes", "no"),
+        ("Multi-backend decompilation", "yes", "yes", "no"),
+        ("Practice corpus", "yes", "yes", "no"),
     ]
     cmp_trs = "\n".join(
         f'<tr><td>{cap}</td><td class="cmp-yes">{b}</td>'
-        f'<td class="cmp-{"yes" if r == "yes" else ("partial" if r == "partial" else "no")}">{r}</td></tr>'
-        for cap, b, r in cmp_rows
+        f'<td class="cmp-{"yes" if r == "yes" else ("partial" if r == "partial" else "no")}">{r}</td>'
+        f'<td class="cmp-{"yes" if g == "yes" else ("partial" if g == "partial" else "no")}">{g}</td></tr>'
+        for cap, b, r, g in cmp_rows
     )
 
     body = f"""
@@ -947,6 +953,7 @@ def index_page():
       <div class="doc-metric"><div class="metric-value">10</div><div class="metric-label">Binary formats</div></div>
       <div class="doc-metric"><div class="metric-value">~100</div><div class="metric-label">MCP tools</div></div>
       <div class="doc-metric"><div class="metric-value">40+</div><div class="metric-label">Practice samples</div></div>
+      <div class="doc-metric"><div class="metric-value">64%</div><div class="metric-label">CVE verif. rate</div></div>
     </div>
 
     <div class="doc-callout danger">
@@ -1029,7 +1036,7 @@ binoracle pwn    ./binary</code></pre>
         </tr>
         <tr>
           <td><strong>5 · Docker lab</strong></td>
-          <td>Spins up an ephemeral Docker Compose environment scoped to the CVE: the right CMS version, the right DB, the right plugin or package. For WordPress CVEs this includes wp-cli installation, plugin activation, and subscriber/admin user creation. The lab is torn down automatically after the run.</td>
+          <td>Spins up an ephemeral Docker Compose environment scoped to the CVE: the right CMS version, the right DB, the right plugin or package. Dedicated scaffolders cover WordPress (100+ plugins), Ghost, Directus, and Strapi. For WordPress CVEs: wp-cli installation, plugin activation, subscriber/admin creation; when a plugin crashes the HTTP auth flow, a WP-CLI cookie fallback generates auth cookies directly; AJAX endpoints returning <code>0</code> trigger automatic nonce generation and retry. The lab is torn down automatically after the run.</td>
           <td><code>wpverify.py</code></td>
         </tr>
         <tr>
@@ -1070,6 +1077,40 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --
 
 # Batch with HTML output directory
 binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parallel 2</code></pre>
+
+    <h2 id="benchmark">Benchmark — CVE Verification Rate</h2>
+    <p>binoracle is evaluated on a 79-CVE corpus spanning WordPress plugins, Python frameworks, Node.js / Ruby CMS, and generic Docker targets. Each CVE is verified against concrete evidence (data exfiltration, RCE output, XSS marker) in an isolated Docker lab — not just an HTTP 200.</p>
+
+    <div class="doc-metrics">
+      <div class="doc-metric"><div class="metric-value">79</div><div class="metric-label">CVEs in corpus</div></div>
+      <div class="doc-metric"><div class="metric-value">51+</div><div class="metric-label">Verified</div></div>
+      <div class="doc-metric"><div class="metric-value">64.6%</div><div class="metric-label">Verification rate</div></div>
+      <div class="doc-metric"><div class="metric-value">$0</div><div class="metric-label">Cost per CVE</div></div>
+    </div>
+
+    <table>
+      <thead><tr><th>Tool</th><th>CVE corpus</th><th>Verif. rate</th><th>Cost / CVE</th><th>Runs locally</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>binoracle</strong></td>
+          <td>79 (WP plugins, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
+          <td class="cmp-yes"><strong>64.6 %</strong></td>
+          <td class="cmp-yes">$0 — Qwen 2.5 Coder via Ollama</td>
+          <td class="cmp-yes">yes</td>
+        </tr>
+        <tr>
+          <td>CVE-Genie</td>
+          <td>100 (web apps)</td>
+          <td>51 %</td>
+          <td>$2.77 (GPT-4o)</td>
+          <td class="cmp-no">no</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="doc-callout tip">
+      <strong>Methodology.</strong> Every CVE result requires a concrete artifact: extracted data for SQLi, executed code for RCE, a fired marker for XSS, a retrieved internal resource for SSRF. HTTP status codes and error messages are never accepted as proof of exploitation.
+    </div>
 
     <h2 id="binary-re">Binary RE Engine — Reversing &amp; Exploitation</h2>
     <p>The binary RE engine takes a binary file and autonomously produces an exploit chain, decompiled output with LLM annotations, and a structured HTML report. It covers 50+ exploit techniques across all major binary formats. All analysis runs locally — the binary is never uploaded anywhere.</p>
@@ -1253,7 +1294,7 @@ binoracle pwn samples/bin/srop_x64</code></pre>
 
     <h2 id="comparison">Comparison</h2>
     <table>
-      <thead><tr><th>Capability</th><th>binoracle</th><th>REA</th></tr></thead>
+      <thead><tr><th>Capability</th><th>binoracle</th><th>REA</th><th>CVE-Genie</th></tr></thead>
       <tbody>{cmp_trs}</tbody>
     </table>
 
@@ -1334,8 +1375,11 @@ def docs_es_page():
         ("Apache httpd", "httpd Docker", "sí"),
         ("Spring / Struts / Log4j", "Maven", "sí"),
         ("Paquetes PHP Composer", "PHP Docker", "sí"),
-        ("npm / Node.js / Next.js", "Node Docker", "sí"),
+        ("npm / Node.js / Next.js / h3 / Nuxt", "Node Docker", "sí"),
         ("Gems Ruby (Rails, Rack, Sinatra)", "Ruby Docker", "sí"),
+        ("Ghost CMS", "Ghost Docker", "sí"),
+        ("Directus (headless CMS)", "Directus Docker", "sí"),
+        ("Strapi (headless CMS)", "Strapi Docker", "sí"),
     ]
     vuln_trs = "\n".join(
         f'<tr><td>{cls}</td><td><code>{eco}</code></td><td class="cmp-yes">{poc}</td></tr>'
@@ -1406,23 +1450,24 @@ def docs_es_page():
     )
 
     cmp_rows_es = [
-        ("Pipeline autónomo CVE (NVD &rarr; lab &rarr; PoC)", "sí", "no"),
-        ("LLM local via Ollama", "sí", "no"),
-        ("Laboratorios Docker efímeros por CVE", "sí", "no"),
-        ("Evidencia Playwright en informes", "sí", "no"),
-        ("Scaffolding WordPress / Joomla / Drupal", "sí", "no"),
-        ("Servidor MCP (~100 herramientas)", "sí", "no"),
-        ("Análisis APK / .NET / WASM / EVM", "sí", "parcial"),
-        ("Operación 100 % offline", "sí", "parcial"),
-        ("Cadenas stack / heap / format string / SROP", "sí", "sí"),
-        ("Síntesis de cadenas ROP", "sí", "sí"),
-        ("Decompilación multi-backend", "sí", "sí"),
-        ("Corpus de práctica", "sí", "sí"),
+        ("Pipeline autónomo CVE (NVD &rarr; lab &rarr; PoC)", "sí", "no", "sí"),
+        ("LLM local via Ollama — $0/CVE", "sí", "no", "no"),
+        ("Laboratorios Docker efímeros por CVE", "sí", "no", "sí"),
+        ("Evidencia Playwright en informes", "sí", "no", "parcial"),
+        ("Scaffolding WordPress / Joomla / Drupal / Ghost / Directus / Strapi", "sí", "no", "parcial"),
+        ("Servidor MCP (~100 herramientas)", "sí", "no", "no"),
+        ("Análisis APK / .NET / WASM / EVM", "sí", "parcial", "no"),
+        ("Operación 100 % offline", "sí", "parcial", "no"),
+        ("Cadenas stack / heap / format string / SROP", "sí", "sí", "no"),
+        ("Síntesis de cadenas ROP", "sí", "sí", "no"),
+        ("Decompilación multi-backend", "sí", "sí", "no"),
+        ("Corpus de práctica", "sí", "sí", "no"),
     ]
     cmp_trs = "\n".join(
         f'<tr><td>{cap}</td><td class="cmp-yes">{b}</td>'
-        f'<td class="cmp-{"yes" if r == "sí" else ("partial" if r == "parcial" else "no")}">{r}</td></tr>'
-        for cap, b, r in cmp_rows_es
+        f'<td class="cmp-{"yes" if r == "sí" else ("partial" if r == "parcial" else "no")}">{r}</td>'
+        f'<td class="cmp-{"yes" if g == "sí" else ("partial" if g == "parcial" else "no")}">{g}</td></tr>'
+        for cap, b, r, g in cmp_rows_es
     )
 
     body = f"""
@@ -1439,6 +1484,7 @@ def docs_es_page():
       <div class="doc-metric"><div class="metric-value">10</div><div class="metric-label">Formatos binarios</div></div>
       <div class="doc-metric"><div class="metric-value">~100</div><div class="metric-label">Herramientas MCP</div></div>
       <div class="doc-metric"><div class="metric-value">40+</div><div class="metric-label">Muestras de práctica</div></div>
+      <div class="doc-metric"><div class="metric-value">64%</div><div class="metric-label">Tasa verif. CVE</div></div>
     </div>
 
     <div class="doc-callout danger">
@@ -1518,6 +1564,40 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --
 
 # Lote con directorio de salida
 binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
+
+    <h2 id="benchmark">Benchmark — Tasa de verificación CVE</h2>
+    <p>binoracle se evalúa sobre un corpus de 79 CVEs que abarca plugins de WordPress, frameworks Python, CMS Node.js / Ruby y objetivos Docker genéricos. Cada CVE se verifica con evidencia concreta (exfiltración de datos, salida RCE, marcador XSS) en un laboratorio Docker aislado — nunca se acepta un HTTP 200 como prueba.</p>
+
+    <div class="doc-metrics">
+      <div class="doc-metric"><div class="metric-value">79</div><div class="metric-label">CVEs en corpus</div></div>
+      <div class="doc-metric"><div class="metric-value">51+</div><div class="metric-label">Verificados</div></div>
+      <div class="doc-metric"><div class="metric-value">64,6%</div><div class="metric-label">Tasa de verificación</div></div>
+      <div class="doc-metric"><div class="metric-value">$0</div><div class="metric-label">Coste por CVE</div></div>
+    </div>
+
+    <table>
+      <thead><tr><th>Herramienta</th><th>Corpus CVE</th><th>Tasa verif.</th><th>Coste / CVE</th><th>Ejecución local</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>binoracle</strong></td>
+          <td>79 (plugins WP, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
+          <td class="cmp-yes"><strong>64,6 %</strong></td>
+          <td class="cmp-yes">$0 — Qwen 2.5 Coder via Ollama</td>
+          <td class="cmp-yes">sí</td>
+        </tr>
+        <tr>
+          <td>CVE-Genie</td>
+          <td>100 (aplicaciones web)</td>
+          <td>51 %</td>
+          <td>$2,77 (GPT-4o)</td>
+          <td class="cmp-no">no</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="doc-callout tip">
+      <strong>Metodología.</strong> Cada resultado CVE exige un artefacto concreto: datos extraídos para SQLi, código ejecutado para RCE, marcador disparado para XSS, recurso interno recuperado para SSRF. Los códigos de estado HTTP y los mensajes de error nunca se aceptan como prueba de explotación.
+    </div>
 
     <h2 id="motor-re-binario">Motor RE Binario</h2>
     <p>Pipeline de análisis estático y dinámico para ficheros binarios. Cubre 50+ familias de exploit en las categorías stack, heap, format string y bajo nivel. Todo el análisis se ejecuta localmente sin subir el binario.</p>
@@ -1646,7 +1726,7 @@ export BINORACLE_LANG=en</code></pre>
 
     <h2 id="comparacion">Comparación</h2>
     <table>
-      <thead><tr><th>Capacidad</th><th>binoracle</th><th>REA</th></tr></thead>
+      <thead><tr><th>Capacidad</th><th>binoracle</th><th>REA</th><th>CVE-Genie</th></tr></thead>
       <tbody>{cmp_trs}</tbody>
     </table>
 
