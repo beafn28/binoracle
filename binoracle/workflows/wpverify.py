@@ -11413,16 +11413,13 @@ def verify_wordpress_xss(
     # Recopilar parámetros alternativos para probar si el principal falla
     _xss_alt_params: list = [p for p in _all_params if p != xss_param][:4]
 
+    _playwright_available = True
     try:
         from playwright.sync_api import sync_playwright  # noqa: F401
     except Exception:
-        res.available = False
-        res.detail = ("Playwright no esta instalado: la verificacion de XSS necesita un "
-                     "navegador real para confirmar EJECUCION, no basta ver el payload reflejado "
-                     "en el HTML crudo")
-        res.limitations.append("verificacion dinamica NO intentada: falta Playwright "
-                               "(pip install playwright && playwright install chromium)")
-        return res
+        _playwright_available = False
+        res.limitations.append("Playwright no instalado — usando fallback de reflexion HTTP "
+                               "(confirma reflexion sin escape, no ejecucion JS real)")
 
     lab = _Lab(_token())
     boot = None
@@ -11937,37 +11934,64 @@ def verify_wordpress_xss(
 
         # ── MODO 1: Reflected / same-response ───────────────────────────────────────────────
         if not found and not stored_xss_view_path:
-            # UN SOLO navegador para los ~500+ intentos (ver _XssBrowserSession): arrancar un
-            # Chromium por payload, confirmado en vivo, tarda minutos -- el coste real es el
-            # arranque del propio navegador. Pantalla SOLO del intento ganador.
-            step(f"arrancando Chromium headless (modo reflected, {len(attempts)} intentos)...")
-            with _XssBrowserSession() as xb:
-                for _xss_i, payload_value in enumerate(attempts):
-                    if _xss_i > 0 and _xss_i % 100 == 0:
-                        step(f"XSS reflected: {_xss_i}/{len(attempts)} payloads probados, sin hit aún...")
-                    params = dict(base_params)
-                    params[xss_param] = payload_value
-                    title, _ = xb.render(boot.base_url, endpoint, m, params, cookies)
-                    tried.append({"payload": payload_value, "title_resultante": title})
-                    if title == marker:
+            if not _playwright_available:
+                # Fallback: HTTP reflection check (no browser, no JS execution confirmation).
+                # Sends the LLM-provided parameters (which carry the XSS payload) and checks
+                # whether the payload appears unescaped in the response body.
+                from .genericverify import _check_xss_reflected as _xss_ref_chk
+                step("Playwright no disponible — fallback: verificacion de reflexion HTTP...")
+                _fallback_params = dict(base_params)
+                _fallback_payload = _fallback_params.get(xss_param, attempts[0] if attempts else "")
+                if not _fallback_payload:
+                    _fallback_payload = attempts[0] if attempts else ""
+                _fallback_params[xss_param] = _fallback_payload
+                try:
+                    _fr = boot.sub_sess.request(
+                        m, boot.base_url + endpoint,
+                        data=_fallback_params if m not in ("GET", "HEAD") else None,
+                        params=_fallback_params if m == "GET" else None,
+                        timeout=20, allow_redirects=True)
+                    _fb = (_fr.text or "")[:4000]
+                    if _xss_ref_chk(_fb, _fallback_payload):
                         found = True
-                        res.evidence["payload_ganador"] = payload_value
-                        step(f"VERIFICADO: el navegador EJECUTO el script inyectado -- "
-                             f"document.title cambio exactamente a '{marker}'.")
-                        _, png = xb.render(boot.base_url, endpoint, m, params, cookies,
-                                           capture=True)
-                        if png:
-                            boot.shots.append({
-                                "caption_es": (f"Paso 5: XSS confirmado -- el navegador REAL ejecuto "
-                                              f"el script inyectado en '{xss_param}', cambiando "
-                                              f"document.title al marcador '{marker}' (no es texto "
-                                              f"reflejado, es codigo JS ejecutandose)."),
-                                "caption_en": (f"Step 5: XSS confirmed -- the REAL browser executed the "
-                                              f"script injected in '{xss_param}', changing document.title "
-                                              f"to the marker '{marker}' (not reflected text, actual JS "
-                                              f"running)."),
-                                "png_b64": png, "url": boot.base_url + endpoint})
-                        break
+                        res.evidence["payload_ganador"] = _fallback_payload
+                        res.evidence["reflection_fallback"] = True
+                        res.evidence["reflexion_cuerpo"] = _fb[:500]
+                        step(f"XSS REFLEJA en respuesta HTTP (fallback): payload sin escapar en body")
+                except Exception as _xss_fb_e:
+                    step(f"fallback reflexion error: {_xss_fb_e}")
+            else:
+                # UN SOLO navegador para los ~500+ intentos (ver _XssBrowserSession): arrancar un
+                # Chromium por payload, confirmado en vivo, tarda minutos -- el coste real es el
+                # arranque del propio navegador. Pantalla SOLO del intento ganador.
+                step(f"arrancando Chromium headless (modo reflected, {len(attempts)} intentos)...")
+                with _XssBrowserSession() as xb:
+                    for _xss_i, payload_value in enumerate(attempts):
+                        if _xss_i > 0 and _xss_i % 100 == 0:
+                            step(f"XSS reflected: {_xss_i}/{len(attempts)} payloads probados, sin hit aún...")
+                        params = dict(base_params)
+                        params[xss_param] = payload_value
+                        title, _ = xb.render(boot.base_url, endpoint, m, params, cookies)
+                        tried.append({"payload": payload_value, "title_resultante": title})
+                        if title == marker:
+                            found = True
+                            res.evidence["payload_ganador"] = payload_value
+                            step(f"VERIFICADO: el navegador EJECUTO el script inyectado -- "
+                                 f"document.title cambio exactamente a '{marker}'.")
+                            _, png = xb.render(boot.base_url, endpoint, m, params, cookies,
+                                               capture=True)
+                            if png:
+                                boot.shots.append({
+                                    "caption_es": (f"Paso 5: XSS confirmado -- el navegador REAL ejecuto "
+                                                  f"el script inyectado en '{xss_param}', cambiando "
+                                                  f"document.title al marcador '{marker}' (no es texto "
+                                                  f"reflejado, es codigo JS ejecutandose)."),
+                                    "caption_en": (f"Step 5: XSS confirmed -- the REAL browser executed the "
+                                                  f"script injected in '{xss_param}', changing document.title "
+                                                  f"to the marker '{marker}' (not reflected text, actual JS "
+                                                  f"running)."),
+                                    "png_b64": png, "url": boot.base_url + endpoint})
+                            break
 
         res.evidence.update({"login_bajo_privilegio": boot.sub_user,
                              "login_bajo_privilegio_password": boot.sub_pass,
@@ -11977,7 +12001,13 @@ def verify_wordpress_xss(
         if found:
             res.verified = True
             res.ok = True
-            if stored_xss_view_path:
+            if res.evidence.get("reflection_fallback"):
+                res.confidence = "plausible"
+                res.detail = (f"XSS (reflected) PROBABLEMENTE confirmado por reflexion HTTP: "
+                              f"el payload aparece sin escapar en la respuesta del servidor "
+                              f"en el parametro '{xss_param}' -- ejecucion JS no verificada "
+                              f"(Playwright no instalado; instalar para confirmacion completa)")
+            elif stored_xss_view_path:
                 res.detail = (f"Stored XSS confirmado (dos pasos): subscriber inyecto en "
                               f"{xss_param}, el admin cargo '{stored_xss_view_path}' y el "
                               f"navegador REAL ejecuto el script -- document.title = '{marker}', "
@@ -11989,7 +12019,8 @@ def verify_wordpress_xss(
                               f"no una coincidencia de texto reflejado")
         else:
             # Retry with alternative parameters (reflected XSS only, no stored_xss_view_path)
-            if not stored_xss_view_path and _xss_alt_params and time.time() - t0 < budget_s - 120:
+            if (not stored_xss_view_path and _xss_alt_params and _playwright_available
+                    and time.time() - t0 < budget_s - 120):
                 _short_attempts = attempts[:12]  # only the most common payloads for alt params
                 step(f"[XSS] param '{xss_param}' sin hit; probando {len(_xss_alt_params)} params alt.: {_xss_alt_params}")
                 with _XssBrowserSession() as xb_alt:

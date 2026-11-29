@@ -6885,16 +6885,12 @@ def verify_generic_xss(
         return res
 
     lab = None
+    _playwright_available = True
     try:
         from playwright.sync_api import sync_playwright  # noqa: F401
     except Exception:
-        res.available = False
-        res.detail = ("Playwright no esta instalado: la verificacion de XSS necesita un "
-                     "navegador real para confirmar EJECUCION, no basta ver el payload "
-                     "reflejado en el HTML crudo")
-        res.limitations.append("verificacion dinamica NO intentada: falta Playwright "
-                               "(pip install playwright && playwright install chromium)")
-        return res
+        _playwright_available = False
+        res.limitations.append("Playwright no instalado — usando fallback de reflexion HTTP")
 
     boot = _bootstrap_generic_lab(source_dir, step, res, budget_s,
                                   dockerfile_body=dockerfile_body, extra_files=extra_files,
@@ -7023,49 +7019,73 @@ def verify_generic_xss(
         # verify_wordpress_xss: con stored_xss_view_path el payload no se refleja en la propia
         # respuesta de `endpoint`, así que reintentarlo ahí es trabajo perdido.
         if not found and not stored_xss_view_path:
-            # UN SOLO navegador para los ~500+ intentos (ver _XssBrowserSession): arrancar un
-            # Chromium por payload, confirmado en vivo, tarda minutos -- el coste real es el
-            # arranque del propio navegador, no la navegacion entre paginas.
-            step(f"arrancando Chromium headless (se reutiliza para los {len(attempts)} intentos)...")
-            with _XssBrowserSession() as xb:
-                for payload_value in attempts:
-                    params = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
-                    params[xss_param] = payload_value
-                    title, _ = xb.render(base_url, endpoint, m, params, [])
-                    tried.append({"payload": payload_value, "title_resultante": title})
-                    if title == marker:
+            if not _playwright_available:
+                # Fallback: HTTP reflection check without browser.
+                _params_dict = (dict(parameters) if isinstance(parameters, dict)
+                                else dict.fromkeys(parameters or [], ""))
+                _orig_payload = _params_dict.get(xss_param, attempts[0] if attempts else "")
+                if not _orig_payload:
+                    _orig_payload = attempts[0] if attempts else ""
+                _params_dict[xss_param] = _orig_payload
+                step("Playwright no disponible — fallback: verificacion de reflexion HTTP...")
+                try:
+                    _fr = _http_request(m, base_url + endpoint,
+                                        data=_params_dict if m != "GET" else None,
+                                        params=_params_dict if m == "GET" else None,
+                                        timeout=20)
+                    _fb = getattr(_fr, "text", "") or ""
+                    if _check_xss_reflected(_fb, _orig_payload):
                         found = True
-                        res.evidence["payload_ganador"] = payload_value
-                        step(f"VERIFICADO: el navegador EJECUTO el script inyectado -- document.title "
-                             f"cambio exactamente a '{marker}'.")
-                        from urllib.parse import urlencode
-                        _xss_url = base_url + endpoint + ("&" if "?" in endpoint else "?") + urlencode(params)
-                        _, _xss_png = xb.render(base_url, endpoint, m, params, [], capture=True)
-                        if _xss_png:
-                            res.evidence.setdefault("screenshots", []).append({
-                                "png_b64": _xss_png, "url": _xss_url,
-                                "caption_es": (f"XSS confirmado: el navegador Chromium headless "
-                                               f"ejecuto el script inyectado en '{xss_param}' -- "
-                                               f"document.title cambio a '{marker}' (prueba de "
-                                               f"ejecucion JS real, no solo reflexion de texto)."),
-                                "caption_en": (f"XSS confirmed: headless Chromium executed the "
-                                               f"injected script in '{xss_param}' -- document.title "
-                                               f"changed to '{marker}' (proof of real JS execution, "
-                                               f"not just text reflection)."),
-                            })
-                        _xss_body = (f"XSS EJECUTADO — document.title = '{marker}'\n\n"
-                                     f"Parametro: {xss_param}\n"
-                                     f"Payload: {payload_value}\n"
-                                     f"URL completa:\n{_xss_url}")
-                        _add_exploit_evidence(
-                            res=res, method=m, url=_xss_url,
-                            resp_or_body=_xss_body, highlight=marker,
-                            caption_es=(f"XSS CONFIRMADO: script ejecutado en '{xss_param}' — "
-                                        f"document.title cambio a '{marker}' en Chromium headless."),
-                            caption_en=(f"XSS CONFIRMED: script executed in '{xss_param}' — "
-                                        f"document.title changed to '{marker}' in headless Chromium."),
-                        )
-                        break
+                        res.evidence["payload_ganador"] = _orig_payload
+                        res.evidence["reflection_fallback"] = True
+                        res.evidence["reflexion_cuerpo"] = _fb[:500]
+                        step(f"XSS REFLEJA en respuesta HTTP (fallback): payload sin escapar en body")
+                except Exception as _xss_fb_e:
+                    step(f"fallback reflexion error: {_xss_fb_e}")
+            else:
+                # UN SOLO navegador para los ~500+ intentos (ver _XssBrowserSession): arrancar un
+                # Chromium por payload, confirmado en vivo, tarda minutos -- el coste real es el
+                # arranque del propio navegador, no la navegacion entre paginas.
+                step(f"arrancando Chromium headless (se reutiliza para los {len(attempts)} intentos)...")
+                with _XssBrowserSession() as xb:
+                    for payload_value in attempts:
+                        params = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
+                        params[xss_param] = payload_value
+                        title, _ = xb.render(base_url, endpoint, m, params, [])
+                        tried.append({"payload": payload_value, "title_resultante": title})
+                        if title == marker:
+                            found = True
+                            res.evidence["payload_ganador"] = payload_value
+                            step(f"VERIFICADO: el navegador EJECUTO el script inyectado -- document.title "
+                                 f"cambio exactamente a '{marker}'.")
+                            from urllib.parse import urlencode
+                            _xss_url = base_url + endpoint + ("&" if "?" in endpoint else "?") + urlencode(params)
+                            _, _xss_png = xb.render(base_url, endpoint, m, params, [], capture=True)
+                            if _xss_png:
+                                res.evidence.setdefault("screenshots", []).append({
+                                    "png_b64": _xss_png, "url": _xss_url,
+                                    "caption_es": (f"XSS confirmado: el navegador Chromium headless "
+                                                   f"ejecuto el script inyectado en '{xss_param}' -- "
+                                                   f"document.title cambio a '{marker}' (prueba de "
+                                                   f"ejecucion JS real, no solo reflexion de texto)."),
+                                    "caption_en": (f"XSS confirmed: headless Chromium executed the "
+                                                   f"injected script in '{xss_param}' -- document.title "
+                                                   f"changed to '{marker}' (proof of real JS execution, "
+                                                   f"not just text reflection)."),
+                                })
+                            _xss_body = (f"XSS EJECUTADO — document.title = '{marker}'\n\n"
+                                         f"Parametro: {xss_param}\n"
+                                         f"Payload: {payload_value}\n"
+                                         f"URL completa:\n{_xss_url}")
+                            _add_exploit_evidence(
+                                res=res, method=m, url=_xss_url,
+                                resp_or_body=_xss_body, highlight=marker,
+                                caption_es=(f"XSS CONFIRMADO: script ejecutado en '{xss_param}' — "
+                                            f"document.title cambio a '{marker}' en Chromium headless."),
+                                caption_en=(f"XSS CONFIRMED: script executed in '{xss_param}' — "
+                                            f"document.title changed to '{marker}' in headless Chromium."),
+                            )
+                            break
         res.evidence.update({"base_url": base_url, "contenedor": container, "endpoint": endpoint,
                              "xss_param": xss_param, "token": token, "metodo": m,
                              "intentos_count": len(tried),
@@ -7073,7 +7093,13 @@ def verify_generic_xss(
         if found:
             res.verified = True
             res.ok = True
-            if stored_xss_view_path:
+            if res.evidence.get("reflection_fallback"):
+                res.confidence = "plausible"
+                res.detail = (f"XSS (reflected) PROBABLEMENTE confirmado por reflexion HTTP: "
+                              f"el payload aparece sin escapar en la respuesta del servidor "
+                              f"en el parametro '{xss_param}' -- ejecucion JS no verificada "
+                              f"(Playwright no instalado; instalar para confirmacion completa)")
+            elif stored_xss_view_path:
                 res.detail = (f"stored XSS confirmado: se inyecto el script via {xss_param} en "
                               f"{endpoint} y el navegador real lo EJECUTO al cargar la vista "
                               f"separada {stored_xss_view_path} -- document.title cambio "

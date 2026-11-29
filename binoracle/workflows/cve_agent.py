@@ -16698,7 +16698,20 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # --custom-headers. Corre incluso si login-as ya intento y fallo (wr no None
                 # pero wr.verified False), porque el mecanismo es completamente distinto.
                 # (_custom_headers ya definido arriba, antes del elif chain)
-                if _custom_headers and isinstance(_custom_headers, dict) and not (wr and wr.verified):
+                # Filtrar cabeceras que no son auth-bypass: X-Requested-With, Content-Type,
+                # Accept, etc. son marcadores de peticion AJAX/REST, no mecanismos de bypass.
+                # Solo usar header-bypass cuando al menos una cabecera sea especifica de auth.
+                _SAFE_REQ_HEADERS = frozenset({
+                    "x-requested-with", "content-type", "accept", "accept-encoding",
+                    "accept-language", "cache-control", "origin", "referer",
+                    "user-agent", "accept-charset",
+                })
+                _auth_bypass_headers = (
+                    {k: v for k, v in (_custom_headers or {}).items()
+                     if k.lower() not in _SAFE_REQ_HEADERS}
+                    if isinstance(_custom_headers, dict) else {}
+                )
+                if _auth_bypass_headers and not (wr and wr.verified):
                     from .wpverify import verify_wordpress_header_auth_bypass
                     step(("intentando verificacion DINAMICA -- header-based auth bypass "
                          "(WordPress+MySQL efimero en Docker)..." if es else
@@ -16706,7 +16719,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                          "(ephemeral WordPress+MySQL in Docker)..."))
                     wr = verify_wordpress_header_auth_bypass(
                         fr.local_path, plugin_dir, notes.get("endpoint"),
-                        notes.get("http_method") or "GET", _custom_headers,
+                        notes.get("http_method") or "GET", _auth_bypass_headers,
                         on_step=step, budget_s=budget_s, companion_plugins=companion_plugins,
                         shortcode_name=shortcode_name_generic,
                         keep_lab_on_failure=keep_lab_on_failure)
