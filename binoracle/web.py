@@ -1202,9 +1202,96 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _docker_status(self) -> dict:
+        import subprocess as _sp
+        result = {"ok": True, "containers": [], "disk": [], "daemon": False}
+        try:
+            ping = _sp.run(["docker", "info", "--format", "{{.ServerVersion}}"],
+                           capture_output=True, text=True, timeout=5)
+            result["daemon"] = ping.returncode == 0
+            result["daemon_version"] = ping.stdout.strip()
+        except Exception:
+            result["daemon"] = False
+        try:
+            ps = _sp.run(["docker", "ps", "-a", "--format",
+                          '{"id":"{{.ID}}","name":"{{.Names}}","image":"{{.Image}}",'
+                          '"status":"{{.Status}}","ports":"{{.Ports}}","created":"{{.RunningFor}}"}'],
+                         capture_output=True, text=True, timeout=10)
+            for line in ps.stdout.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    c = json.loads(line)
+                    n = c.get("name", "").lower()
+                    img = c.get("image", "").lower()
+                    if "binoracle" in n or "binoracle" in img:
+                        result["containers"].append(c)
+                except Exception:
+                    pass
+        except Exception as e:
+            result["containers_error"] = str(e)
+        try:
+            df = _sp.run(["docker", "system", "df", "--format",
+                          '{"type":"{{.Type}}","total":"{{.TotalCount}}","active":"{{.Active}}",'
+                          '"size":"{{.Size}}","reclaimable":"{{.Reclaimable}}"}'],
+                         capture_output=True, text=True, timeout=10)
+            for line in df.stdout.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    result["disk"].append(json.loads(line))
+                except Exception:
+                    pass
+        except Exception as e:
+            result["disk_error"] = str(e)
+        return result
+
+    def _docker_action(self, body: dict) -> dict:
+        import subprocess as _sp
+        action = body.get("action", "")
+        container = body.get("container", "").strip()
+        if action == "stop":
+            if not container:
+                return {"ok": False, "text": "container name required"}
+            r = _sp.run(["docker", "stop", container], capture_output=True, text=True, timeout=20)
+            return {"ok": r.returncode == 0, "text": (r.stdout + r.stderr).strip()}
+        elif action == "kill":
+            if not container:
+                return {"ok": False, "text": "container name required"}
+            r = _sp.run(["docker", "kill", container], capture_output=True, text=True, timeout=10)
+            return {"ok": r.returncode == 0, "text": (r.stdout + r.stderr).strip()}
+        elif action == "logs":
+            if not container:
+                return {"ok": False, "text": "container name required"}
+            r = _sp.run(["docker", "logs", "--tail", "200", "--timestamps", container],
+                        capture_output=True, text=True, timeout=15)
+            return {"ok": True, "text": (r.stdout + r.stderr).strip() or "(sin logs)"}
+        elif action == "prune":
+            r = _sp.run(["docker", "system", "prune", "-f", "--volumes"],
+                        capture_output=True, text=True, timeout=120)
+            return {"ok": r.returncode == 0, "text": (r.stdout + r.stderr).strip()}
+        elif action == "prune_images":
+            r = _sp.run(["docker", "image", "prune", "-a", "-f"],
+                        capture_output=True, text=True, timeout=120)
+            return {"ok": r.returncode == 0, "text": (r.stdout + r.stderr).strip()}
+        elif action == "stop_all":
+            ps = _sp.run(["docker", "ps", "-q", "--filter", "name=binoracle"],
+                         capture_output=True, text=True, timeout=10)
+            ids = ps.stdout.strip().split()
+            if not ids:
+                return {"ok": True, "text": "No hay contenedores binoracle activos"}
+            r = _sp.run(["docker", "stop"] + ids, capture_output=True, text=True, timeout=60)
+            return {"ok": r.returncode == 0, "text": f"Detenidos: {', '.join(ids)}"}
+        return {"ok": False, "text": f"accion desconocida: {action!r}"}
+
     def do_GET(self):
         if self.path in ("/", "/index.html"):
             self._send(200, INDEX_HTML)
+        elif self.path == "/api/docker/status":
+            result = self._docker_status()
+            self._send(200, json.dumps(result), "application/json")
         elif self.path.startswith("/api/stream"):
             q = parse_qs(urlparse(self.path).query)
             command = q.get("command", [""])[0]
@@ -1232,7 +1319,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, "not found", "text/plain")
 
     def do_POST(self):
-        if self.path not in ("/api/run", "/api/upload", "/api/upload_raw"):
+        if self.path not in ("/api/run", "/api/upload", "/api/upload_raw", "/api/docker/action"):
             self._send(404, "not found", "text/plain")
             return
         length = int(self.headers.get("Content-Length", 0))
@@ -1241,6 +1328,9 @@ class Handler(BaseHTTPRequestHandler):
                 # binarios grandes: se hace streaming del cuerpo a disco (sin base64 ni JSON)
                 fname = self.headers.get("X-Filename", "upload.bin")
                 result = save_upload_raw(self.rfile, length, fname)
+            elif self.path == "/api/docker/action":
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                result = self._docker_action(payload)
             else:
                 payload = json.loads(self.rfile.read(length) or b"{}")
                 result = save_upload(payload) if self.path == "/api/upload" else run_command(payload)
@@ -1437,6 +1527,7 @@ const CMDS=[
  {g:"Herramientas"},
  {c:"kb",n:"Conocimiento",ic:"KB",d:"Biblioteca de teoria de explotacion",nobin:true},
  {c:"doctor",n:"Estado",ic:"ES",d:"Oracles, modelo LLM y herramientas disponibles",nobin:true},
+ {c:"docker",n:"Docker",ic:"DK",d:"Gestiona contenedores binoracle activos — estado, logs, parar/matar, prunar disco",nobin:true},
 ];
 const side=document.getElementById('side');
 var _tb=document.createElement('div');_tb.className='sidetb';_tb.innerHTML='<button class="stb" id="collapse" title="colapsar menu">&laquo;</button><button class="stb" id="hist" title="historial de binarios">H</button>';side.appendChild(_tb);
@@ -1444,10 +1535,11 @@ CMDS.forEach(it=>{ if(it.g){const d=document.createElement('div');d.className='g
  const b=document.createElement('button');b.innerHTML='<span class="ic">'+it.ic+'</span><span class="lab"><span class="cn">'+it.n+'</span><span class="cd">'+(it.d||'')+'</span></span>';b.title=it.d||'';b.onclick=()=>select(it,b);side.appendChild(b);});
 let current=null; var activeES=null;
 function closeStream(){if(activeES){try{activeES.close();}catch(e){} activeES=null;}}
-function select(it,btn){closeStream();current=it;[...side.querySelectorAll('button')].forEach(x=>x.classList.remove('active'));btn.classList.add('active');
+function select(it,btn){closeStream();if(_dockerTimer){clearInterval(_dockerTimer);_dockerTimer=null;}current=it;[...side.querySelectorAll('button')].forEach(x=>x.classList.remove('active'));btn.classList.add('active');
  const opts=document.getElementById('opts');opts.innerHTML='';
  const out=document.getElementById('out');out.innerHTML='';   // limpia el panel al instante (no arrastrar la opcion anterior)
  if(it.c==='kb'||it.c==='doctor'){exec(it.c,{});return;}   // opciones baratas: se cargan solas, sin barra
+ if(it.c==='docker'){loadDocker();return;}
  // la descripcion ya se ve en la barra lateral (resaltada al seleccionar); repetirla aqui era
  // ruido duplicado -- el formulario va directo a lo que hay que rellenar.
  (it.opts||[]).forEach(o=>{const f=document.createElement('div');f.className='f';const lab=document.createElement('label');lab.textContent=o.label;let el;
@@ -1462,6 +1554,106 @@ function select(it,btn){closeStream();current=it;[...side.querySelectorAll('butt
  const bin=document.getElementById('target').value.trim();
  out.innerHTML='<div class="empty"><div>'+ (it.n) +': pulsa <b>Ejecutar</b>'+(it.nobin?'':(bin?' para '+bin.split('/').pop():' tras poner la ruta del binario arriba'))+'</div></div>';
 }
+var _dockerTimer=null;
+function loadDocker(){
+ clearInterval(_dockerTimer);
+ const out=document.getElementById('out');
+ out.innerHTML='<div class="empty"><div>Cargando estado Docker...</div></div>';
+ function refresh(){
+  fetch('/api/docker/status').then(r=>r.json()).then(d=>{
+   var html='<div style="padding:12px 16px;font-family:monospace;font-size:13px;">';
+   var daemon=d.daemon?'<span style="color:#4caf50">activo v'+d.daemon_version+'</span>':'<span style="color:#f44">no disponible</span>';
+   html+='<div style="margin-bottom:14px"><b>Docker daemon:</b> '+daemon+'</div>';
+   if(!d.daemon){out.innerHTML=html+'<div style="color:#888">Docker no esta disponible en este sistema.</div></div>';return;}
+   // Global actions
+   html+='<div style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;">';
+   html+='<button onclick="dkAction({action:\'stop_all\'});return false;" style="background:#e65100;color:#fff;border:none;padding:5px 12px;border-radius:4px;cursor:pointer;font-size:12px">Parar todos binoracle</button>';
+   html+='<button onclick="dkAction({action:\'prune\'});return false;" style="background:#424242;color:#fff;border:none;padding:5px 12px;border-radius:4px;cursor:pointer;font-size:12px">Prunar sistema (containers+volumes)</button>';
+   html+='<button onclick="dkAction({action:\'prune_images\'});return false;" style="background:#424242;color:#fff;border:none;padding:5px 12px;border-radius:4px;cursor:pointer;font-size:12px">Prunar imagenes</button>';
+   html+='<button onclick="loadDocker();return false;" style="background:#1565c0;color:#fff;border:none;padding:5px 12px;border-radius:4px;cursor:pointer;font-size:12px">Refrescar ahora</button>';
+   html+='</div>';
+   // Containers table
+   var cs=d.containers||[];
+   html+='<div style="margin-bottom:6px;color:#90caf9"><b>Contenedores binoracle ('+cs.length+')</b></div>';
+   if(cs.length===0){html+='<div style="color:#666;margin-bottom:14px">No hay contenedores binoracle en este momento.</div>';}
+   else{
+    html+='<table style="width:100%;border-collapse:collapse;margin-bottom:14px;">';
+    html+='<thead><tr style="border-bottom:1px solid #333;color:#90caf9;text-align:left">';
+    html+='<th style="padding:4px 6px">Nombre</th><th style="padding:4px 6px">Imagen</th><th style="padding:4px 6px">Estado</th><th style="padding:4px 6px">Puertos</th><th style="padding:4px 6px">Creado</th><th style="padding:4px 6px">Acciones</th></tr></thead><tbody>';
+    cs.forEach(function(c){
+     var running=c.status&&c.status.startsWith('Up');
+     var sc=running?'#4caf50':'#888';
+     html+='<tr style="border-bottom:1px solid #2a2a2a;">';
+     html+='<td style="padding:4px 6px;color:#fff;word-break:break-all">'+esc(c.name)+'</td>';
+     html+='<td style="padding:4px 6px;color:#aaa;word-break:break-all">'+esc(c.image)+'</td>';
+     html+='<td style="padding:4px 6px;color:'+sc+'">'+esc(c.status)+'</td>';
+     html+='<td style="padding:4px 6px;color:#aaa;word-break:break-all">'+esc(c.ports||'-')+'</td>';
+     html+='<td style="padding:4px 6px;color:#888">'+esc(c.created||'-')+'</td>';
+     html+='<td style="padding:4px 6px;white-space:nowrap">';
+     html+='<button onclick="dkAction({action:\'stop\',container:'+JSON.stringify(c.name)+'})" style="background:#e65100;color:#fff;border:none;padding:3px 8px;border-radius:3px;cursor:pointer;font-size:11px;margin-right:4px">Parar</button>';
+     html+='<button onclick="dkAction({action:\'kill\',container:'+JSON.stringify(c.name)+'})" style="background:#b71c1c;color:#fff;border:none;padding:3px 8px;border-radius:3px;cursor:pointer;font-size:11px;margin-right:4px">Kill</button>';
+     html+='<button onclick="dkLogs('+JSON.stringify(c.name)+')" style="background:#1565c0;color:#fff;border:none;padding:3px 8px;border-radius:3px;cursor:pointer;font-size:11px">Logs</button>';
+     html+='</td></tr>';
+    });
+    html+='</tbody></table>';
+   }
+   // Disk usage
+   var dk=d.disk||[];
+   if(dk.length>0){
+    html+='<div style="margin-bottom:6px;color:#90caf9"><b>Uso de disco Docker</b></div>';
+    html+='<table style="width:100%;border-collapse:collapse;margin-bottom:8px;">';
+    html+='<thead><tr style="border-bottom:1px solid #333;color:#90caf9;text-align:left">';
+    html+='<th style="padding:4px 6px">Tipo</th><th style="padding:4px 6px">Total</th><th style="padding:4px 6px">Activo</th><th style="padding:4px 6px">Tama&ntilde;o</th><th style="padding:4px 6px">Recuperable</th></tr></thead><tbody>';
+    dk.forEach(function(row){
+     html+='<tr style="border-bottom:1px solid #2a2a2a;">';
+     html+='<td style="padding:4px 6px;color:#fff">'+esc(row.type)+'</td>';
+     html+='<td style="padding:4px 6px;color:#aaa">'+esc(row.total)+'</td>';
+     html+='<td style="padding:4px 6px;color:#aaa">'+esc(row.active)+'</td>';
+     html+='<td style="padding:4px 6px;color:#aaa">'+esc(row.size)+'</td>';
+     html+='<td style="padding:4px 6px;color:#4caf50">'+esc(row.reclaimable)+'</td>';
+     html+='</tr>';
+    });
+    html+='</tbody></table>';
+   }
+   if(d.disk_error)html+='<div style="color:#f44;margin-top:4px">Error disco: '+esc(d.disk_error)+'</div>';
+   if(d.containers_error)html+='<div style="color:#f44;margin-top:4px">Error contenedores: '+esc(d.containers_error)+'</div>';
+   html+='<div style="color:#555;margin-top:8px;font-size:11px">Auto-refresco cada 10s &mdash; <span id="dk_ts">'+new Date().toLocaleTimeString()+'</span></div>';
+   html+='</div>';
+   out.innerHTML=html;
+  }).catch(function(e){out.innerHTML='<div class="empty"><div style="color:#f44">Error: '+esc(String(e))+'</div></div>';});
+ }
+ refresh();
+ _dockerTimer=setInterval(refresh,10000);
+}
+function dkAction(payload){
+ clearInterval(_dockerTimer);
+ const out=document.getElementById('out');
+ out.innerHTML='<div class="empty"><div>Ejecutando...</div></div>';
+ fetch('/api/docker/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+  .then(r=>r.json()).then(function(res){
+   var msg='<div style="padding:12px 16px;font-family:monospace;font-size:13px;">';
+   msg+='<div style="color:'+(res.ok?'#4caf50':'#f44')+';margin-bottom:12px">'+(res.ok?'OK':'ERROR')+'</div>';
+   msg+='<pre style="color:#ccc;white-space:pre-wrap;word-break:break-all">'+esc(res.text||'(sin salida)')+'</pre>';
+   msg+='<button onclick="loadDocker()" style="margin-top:12px;background:#1565c0;color:#fff;border:none;padding:5px 12px;border-radius:4px;cursor:pointer">Volver</button>';
+   msg+='</div>';
+   out.innerHTML=msg;
+  }).catch(function(e){out.innerHTML='<div class="empty"><div style="color:#f44">Error: '+esc(String(e))+'</div></div>';});
+}
+function dkLogs(name){
+ clearInterval(_dockerTimer);
+ const out=document.getElementById('out');
+ out.innerHTML='<div class="empty"><div>Cargando logs...</div></div>';
+ fetch('/api/docker/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'logs',container:name})})
+  .then(r=>r.json()).then(function(res){
+   var msg='<div style="padding:12px 16px;font-family:monospace;font-size:12px;">';
+   msg+='<div style="color:#90caf9;margin-bottom:8px">Logs: '+esc(name)+'</div>';
+   msg+='<pre style="color:#ccc;white-space:pre-wrap;word-break:break-all;max-height:65vh;overflow:auto;background:#111;padding:8px;border-radius:4px">'+esc(res.text||'(sin logs)')+'</pre>';
+   msg+='<button onclick="loadDocker()" style="margin-top:12px;background:#1565c0;color:#fff;border:none;padding:5px 12px;border-radius:4px;cursor:pointer">Volver</button>';
+   msg+='</div>';
+   out.innerHTML=msg;
+  }).catch(function(e){out.innerHTML='<div class="empty"><div style="color:#f44">Error: '+esc(String(e))+'</div></div>';});
+}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 function downloadReport(html){
  var name='informe_'+((document.getElementById('target').value.trim().split('/').pop())||'binario')+'.html';
  var blob=new Blob([html],{type:'text/html'});var url=URL.createObjectURL(blob);
