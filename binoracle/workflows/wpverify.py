@@ -492,6 +492,9 @@ def _wp_run_request_chain(
                 except Exception:
                     body_data = _sub(raw_body)
         step(f"  wp-chain[{idx}]: {method} {ep} (auth={sd.get('auth','anon')})")
+        # When confirm_status is a redirect (3xx), don't follow so we can check it.
+        _expect_st_now = sd.get("confirm_status")
+        _follow_redirects = not (isinstance(_expect_st_now, int) and 300 <= _expect_st_now < 400)
         try:
             r = sess.request(
                 method, url,
@@ -500,7 +503,7 @@ def _wp_run_request_chain(
                 params=({k: _sub(str(v)) for k, v in (sd.get("params") or {}).items()} or None),
                 headers=hdrs,
                 timeout=20,
-                allow_redirects=True,
+                allow_redirects=_follow_redirects,
             )
         except Exception as exc:
             return False, f"wp-chain[{idx}] request error: {exc}", {}
@@ -530,6 +533,19 @@ def _wp_run_request_chain(
                 if nonces:
                     vars_[var_name] = nonces[0]
                     step(f"  wp-chain[{idx}]: nonce extracted → {vars_[var_name]}")
+            elif expr == "_set_cookie":
+                # Collect all Set-Cookie values from the response as a single string
+                _ck_hdr = r.headers.get("Set-Cookie", "") or "; ".join(
+                    f"{c.name}={c.value}" for c in r.cookies)
+                if _ck_hdr:
+                    vars_[var_name] = _ck_hdr
+                    step(f"  wp-chain[{idx}]: _set_cookie extracted ({len(_ck_hdr)} chars)")
+            elif expr == "_session_cookies":
+                # Build a Cookie header string from all session cookies (for reuse)
+                _ck_str = "; ".join(f"{c.name}={c.value}" for c in r.cookies)
+                if _ck_str:
+                    vars_[var_name] = _ck_str
+                    step(f"  wp-chain[{idx}]: _session_cookies extracted ({len(_ck_str)} chars)")
         # Status check
         expect_st = sd.get("confirm_status")
         if expect_st and r.status_code != expect_st:
@@ -14148,6 +14164,8 @@ def verify_wordpress_missing_auth_probe(
         # Generate the action nonce via WP-CLI and retry before giving up.
         # Covers missing-auth CVEs where the nonce check is the ONLY gate that was
         # removed (or not), and anon gets '0' because WP_AJAX_nopriv_ is not registered.
+        _ep_lower_ma = (endpoint or "").lower()
+        _is_admin_ep = "admin-ajax.php" in _ep_lower_ma or "/wp-admin/" in _ep_lower_ma
         _is_ajax_zero = (_is_admin_ep and status == 200
                          and body.strip() in ("0", "-1")
                          and _rejected and boot is not None
