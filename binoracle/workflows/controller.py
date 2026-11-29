@@ -662,6 +662,15 @@ def auto_repair_on_exc(
     )
     log(f"[auto_repair] exception in {stage}: {err.root_cause}")
     ok, msg = execute_repair(err, cwd=cwd, log=log, context=context or {})
+    try:
+        RepairMemory().record(
+            error=err,
+            fix_applied=msg,
+            outcome="success" if ok else "failure",
+            project_type=f"cve/{cve_id}" if cve_id else "cve",
+        )
+    except Exception:
+        pass
     if not ok and reraise:
         raise
     return ok, msg
