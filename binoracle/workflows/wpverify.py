@@ -6056,7 +6056,9 @@ def verify_wordpress_lfi(
         res.confidence = "not_reproducible"
         return res
     except Exception as e:
+        import traceback as _tb_lfi
         res.detail = f"error inesperado: {e}"
+        res.evidence["traceback"] = _tb_lfi.format_exc()[-800:]
         res.confidence = "not_reproducible"
         return res
     finally:
@@ -7953,8 +7955,13 @@ def verify_wordpress_sqli(
                             # Si docker logs falla con "No such container", el contenedor ya fue
                             # limpiado por el teardown — anotamos eso en vez del error confuso.
                             if "no such container" in _last_logs.lower():
-                                _last_logs = (f"[contenedor {_ct_name} eliminado antes de capturar logs "
-                                              f"— probable crash de Apache/PHP tras el arranque]")
+                                # Container crashed before logs could be captured.
+                                # Mark as infrastructure failure so the agent can retry.
+                                res.detail = (f"contenedor WordPress crasheo durante la prueba "
+                                              f"({_ct_name}) — probable OOM o crash de Apache/PHP; "
+                                              f"reintento puede ayudar")
+                                res.confidence = "not_reproducible"
+                                return res
                             _php_patterns = (
                                 "cannot make non static method",
                                 "must be compatible with",

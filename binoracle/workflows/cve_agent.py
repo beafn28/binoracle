@@ -15012,8 +15012,9 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # Description-based vuln_class correction: when the description explicitly names
             # a different class than what the LLM assigned (e.g. "Local PHP File Inclusion"
             # but vuln_class = "information-disclosure"), correct from description.
-            # Only fires when analyst_endpoint_lock is NOT set.
-            if not inv.llm_notes.get("analyst_endpoint_lock"):
+            # analyst_endpoint_lock only locks the endpoint, not the vuln_class — apply this
+            # correction always (the locked endpoint is preserved; only the class changes).
+            if True:  # was: if not inv.llm_notes.get("analyst_endpoint_lock"):
                 _vc_desc_now = (inv.vuln_class or "").lower()
                 _d_low_desc = (inv.description or "").lower()
                 # information-disclosure/data-exposure → lfi when description says "file inclusion"
@@ -15066,7 +15067,9 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     inv.vuln_class = "deserialization"
                 elif any(kw in _d_low_vc for kw in (
                         "missing authorization", "unauthorized access", "broken access control",
-                        "unauthenticated", "privilege escalation", "improper access control")):
+                        "unauthenticated", "privilege escalation", "improper access control",
+                        "overwrite that file", "file content while", "obscure the tamper",
+                        "user-controlled filename", "modify another user")):
                     inv.vuln_class = "missing-authorization"
                 elif any(kw in _d_low_vc for kw in (
                         "file upload", "arbitrary file upload", "upload arbitrary", "upload malicious")):
