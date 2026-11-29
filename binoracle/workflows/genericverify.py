@@ -250,6 +250,165 @@ def _inject_missing_pip_packages(dockerfile_body: str, extra_files: Optional[dic
     return dockerfile_body + install_line
 
 
+# Map of common Node.js require() names → npm package names
+_NODE_BUILTIN_MODULES = frozenset({
+    "assert", "buffer", "child_process", "cluster", "console", "constants", "crypto",
+    "dgram", "dns", "domain", "events", "fs", "http", "http2", "https", "inspector",
+    "module", "net", "os", "path", "perf_hooks", "process", "punycode", "querystring",
+    "readline", "repl", "stream", "string_decoder", "timers", "tls", "trace_events",
+    "tty", "url", "util", "v8", "vm", "wasi", "worker_threads", "zlib",
+})
+
+_NODE_PKG_MAP: dict[str, str] = {
+    "express": "express",
+    "fastify": "fastify",
+    "koa": "koa",
+    "hapi": "hapi",
+    "restify": "restify",
+    "axios": "axios",
+    "node-fetch": "node-fetch",
+    "superagent": "superagent",
+    "got": "got",
+    "lodash": "lodash",
+    "underscore": "underscore",
+    "moment": "moment",
+    "dayjs": "dayjs",
+    "uuid": "uuid",
+    "dotenv": "dotenv",
+    "mongoose": "mongoose",
+    "sequelize": "sequelize",
+    "mysql": "mysql",
+    "mysql2": "mysql2",
+    "pg": "pg",
+    "sqlite3": "sqlite3",
+    "redis": "redis",
+    "ioredis": "ioredis",
+    "socket.io": "socket.io",
+    "ws": "ws",
+    "jsonwebtoken": "jsonwebtoken",
+    "bcrypt": "bcrypt",
+    "bcryptjs": "bcryptjs",
+    "passport": "passport",
+    "helmet": "helmet",
+    "cors": "cors",
+    "body-parser": "body-parser",
+    "multer": "multer",
+    "morgan": "morgan",
+    "winston": "winston",
+    "pino": "pino",
+    "joi": "joi",
+    "yup": "yup",
+    "cheerio": "cheerio",
+    "xml2js": "xml2js",
+    "archiver": "archiver",
+    "sharp": "sharp",
+    "jimp": "jimp",
+    "nodemailer": "nodemailer",
+    "config": "config",
+    "nconf": "nconf",
+    "commander": "commander",
+    "yargs": "yargs",
+    "minimist": "minimist",
+    "chalk": "chalk",
+    "colors": "colors",
+    "ora": "ora",
+    "inquirer": "inquirer",
+    "mime": "mime",
+    "mime-types": "mime-types",
+    "serialize-javascript": "serialize-javascript",
+    "serialize": "serialize-javascript",
+    "flat": "flat",
+    "merge": "merge",
+    "deepmerge": "deepmerge",
+    "object-assign": "object-assign",
+}
+
+
+def _inject_missing_npm_packages(
+    dockerfile_body: str,
+    extra_files: Optional[dict],
+) -> str:
+    """When a Node.js Dockerfile is missing npm packages that app.js (or other .js files)
+    require(), inject a 'RUN npm install <pkgs>' before CMD/ENTRYPOINT.
+
+    Also auto-generates a minimal package.json in extra_files when the Dockerfile uses
+    'COPY package.json' but no package.json is provided, to prevent build failures.
+
+    Safe: only adds packages; never removes or reorders existing RUN lines.
+    """
+    if not dockerfile_body:
+        return dockerfile_body
+    df_lines = dockerfile_body.splitlines()
+    is_node = any(
+        ("FROM node:" in ln or "FROM node " in ln) for ln in df_lines
+    )
+    if not is_node:
+        return dockerfile_body
+
+    # Collect required packages from JS files
+    missing_pkgs: list[str] = []
+    df_lower = dockerfile_body.lower()
+    if extra_files:
+        for fname, content in extra_files.items():
+            if not fname.endswith((".js", ".mjs", ".cjs")) or not content:
+                continue
+            for line in content.splitlines():
+                line = line.strip()
+                # CommonJS require() — use search, not match, so it finds require() mid-line
+                m = re.search(r"""require\s*\(\s*['"]([^'"./][^'"]*)['"]\s*\)""", line)
+                # ESM import — search from start
+                if not m:
+                    m = re.search(r"""(?:^|;)\s*import\s+.*?from\s+['"]([^'"./][^'"]+)['"]""", line)
+                if not m:
+                    continue
+                pkg = m.group(1).split("/")[0]  # strip subpath e.g. 'lodash/merge' → 'lodash'
+                if pkg in _NODE_BUILTIN_MODULES:
+                    continue
+                canonical = _NODE_PKG_MAP.get(pkg, pkg)
+                if canonical.lower().replace("-", "").replace("_", "") in df_lower.replace("-", "").replace("_", ""):
+                    continue
+                if canonical not in missing_pkgs:
+                    missing_pkgs.append(canonical)
+
+    # Auto-generate package.json when Dockerfile expects it but it's not in extra_files
+    has_copy_pkg = any("COPY package" in ln and ".json" in ln for ln in df_lines)
+    has_pkg_json = extra_files and "package.json" in extra_files
+    if has_copy_pkg and not has_pkg_json and extra_files is not None:
+        deps: dict[str, str] = {}
+        # Include packages detected from JS files plus those in RUN npm install lines
+        for ln in df_lines:
+            if "npm install" in ln:
+                # Only extract packages that appear AFTER "npm install <space>"
+                _m_pkgs = re.search(r"npm install\s+(.+)$", ln)
+                if not _m_pkgs:
+                    continue  # bare "npm install" with no packages listed
+                parts = _m_pkgs.group(1).split()
+                for p in parts:
+                    if p.startswith("-") or p in ("&&", "\\", "||", "RUN"):
+                        continue
+                    deps[p] = "*"
+        for pkg in missing_pkgs:
+            deps[pkg] = "*"
+        pkg_json_content = json.dumps({
+            "name": "binoracle-lab",
+            "version": "1.0.0",
+            "private": True,
+            "dependencies": deps,
+        }, indent=2)
+        extra_files["package.json"] = pkg_json_content
+
+    if not missing_pkgs:
+        return dockerfile_body
+
+    install_line = f"RUN npm install --no-fund --no-audit {' '.join(missing_pkgs)}\n"
+    for i, line in enumerate(df_lines):
+        s = line.strip().upper()
+        if s.startswith("CMD ") or s.startswith("CMD[") or s.startswith("ENTRYPOINT"):
+            df_lines.insert(i, install_line.rstrip())
+            return "\n".join(df_lines) + "\n"
+    return dockerfile_body + install_line
+
+
 def _best_python_image() -> str:
     """Returns the best available Python base image.
 
@@ -2506,6 +2665,9 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
         # Auto-inject missing pip packages for Python apps (e.g. app.py imports requests
         # but Dockerfile has no RUN pip install requests)
         dockerfile_body = _inject_missing_pip_packages(dockerfile_body, extra_files)
+        # Auto-inject missing npm packages for Node.js apps (and auto-generate package.json
+        # when Dockerfile uses COPY package.json but none is provided in extra_files)
+        dockerfile_body = _inject_missing_npm_packages(dockerfile_body, extra_files)
         # Analyst-provided Dockerfile takes priority over anything in source_dir
         import tempfile
         # Garantizar EXPOSE: sin él `-P` no publica ningún puerto y discover_http agota reintentos.
@@ -2647,12 +2809,18 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
         if not _recovered:
             # Enrich the error message for common Docker pull failures
             _be_low = (_build_err or "").lower()
-            if "pull access denied" in _be_low or "repository does not exist" in _be_low:
+            _is_image_missing = (
+                "pull access denied" in _be_low
+                or "repository does not exist" in _be_low
+                or "manifest unknown" in _be_low
+                or "not found" in _be_low and "error" in _be_low
+            )
+            if _is_image_missing:
                 _img_in_err = re.search(r'for\s+([\w./-]+:\S+)', _build_err) or re.search(r'for\s+([\w./-]+)', _build_err)
                 _img_name = _img_in_err.group(1) if _img_in_err else docker_image or "la imagen base"
-                res.detail = (f"fallo al construir el objetivo: imagen Docker '{_img_name}' no accesible "
-                              f"(pull access denied) — la imagen puede no existir en Docker Hub con esa tag, "
-                              f"o ser privada; verifica el nombre/tag exacto de la imagen en Docker Hub o ghcr.io")
+                res.detail = (f"fallo al construir el objetivo: imagen Docker '{_img_name}' no encontrada "
+                              f"(pull access denied / manifest unknown) — la imagen puede no existir en "
+                              f"Docker Hub / ghcr.io con esa tag, o ser privada; verifica el nombre/tag exacto")
             else:
                 res.detail = f"fallo al construir/arrancar el objetivo: {_build_err[:2000]}"
             if lab is not None:

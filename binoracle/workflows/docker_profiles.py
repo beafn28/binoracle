@@ -35,7 +35,7 @@ _DOCKER_IMAGE_PROFILES: dict[str, dict] = {
             "ZITADEL_EXTERNALSECURE": "false",
         },
         "cmd": ["start-from-init", "--tlsMode", "disabled"],
-        "startup_wait": 60,
+        "startup_wait": 120,
         "health_path": "/debug/healthz",
     },
     "directus/directus:": {
@@ -301,14 +301,19 @@ _DOCKER_IMAGE_PROFILES: dict[str, dict] = {
         "cmd": None,
     },
     # --- MasaCMS (Lucee CFML CMS) ---
-    # MasaCMS uses Lucee (JVM) + H2 database; needs 150-240s to initialise on first boot.
-    # The JVM cold-start and H2 schema migration are slow on constrained lab machines.
+    # masacms/masacms is no longer publicly available on Docker Hub.
+    # lopezs/commandbox-lucee5-masacms (confirmed port 8080, HEALTHCHECK_URI=http://127.0.0.1:8080/)
+    # is the available alternative; use it as the base image to avoid pull failures.
     "masacms/masacms:": {
         "port": 8080,
-        "envs": {},
-        "cmd": None,
         "startup_wait": 240,
         "health_path": "/",
+        "dockerfile": (
+            "FROM lopezs/commandbox-lucee5-masacms:latest\n"
+            "EXPOSE 8080\n"
+        ),
+        "envs": {},
+        "cmd": None,
     },
 }
 
