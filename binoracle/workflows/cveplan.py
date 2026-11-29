@@ -228,13 +228,24 @@ def classify_cve(text: str) -> Optional[str]:
     # FILE-UPLOAD ANTES que _CLASSES["rce"]: "arbitrary file uploads...may make RCE possible"
     # → el _CLASSES loop llega a "remote code execution" y devuelve "rce" sin alcanzar "file-upload".
     # La clave diagnostica es "file upload" (mecanismo) + indicador de falta de validación.
-    if ("file upload" in t or "arbitrary file" in t) and (
+    # EXCEPCION: "file upload" solo en el NOMBRE del plugin ("WordPress File Upload plugin is
+    # vulnerable to Path Traversal") → la frase "path traversal" / "lfi" / "local file inclus"
+    # en la misma descripcion indica que el mecanismo real es path traversal, no file upload.
+    _not_traversal = ("path traversal" not in t and "local file inclus" not in t
+                      and "directory traversal" not in t
+                      and "php file inclus" not in t)
+    # For "arbitrary file X": only treat as file-upload when X implies upload context (upload,
+    # extension, mime), NOT when X implies include/execute/read (which are LFI/path-traversal).
+    _arb_is_upload = ("arbitrary file" in t and
+                      ("upload" in t or "extension" in t or "mime" in t or
+                       "unrestricted" in t or "type" in t))
+    if _not_traversal and ("file upload" in t or _arb_is_upload) and (
             "missing" in t or "unrestricted" in t or "insufficient" in t or "lack" in t
             or "without" in t or "no validation" in t or "bypass" in t or "unauthenticated" in t
             or "extension" in t or "type validation" in t or "mime" in t):
         return "file-upload"
     # También captura "unauthenticated file upload" y "arbitrary file upload" sin modificador
-    if "unauthenticated file upload" in t or "arbitrary file upload" in t:
+    if _not_traversal and ("unauthenticated file upload" in t or "arbitrary file upload" in t):
         return "file-upload"
     # STORED-XSS ANTES que _CLASSES: "stored xss" y "xss" estan ambos en _CLASSES["xss"] →
     # "stored XSS via settings page" devolveria "xss" sin llegar a "stored-xss".
@@ -334,6 +345,14 @@ def classify_cve(text: str) -> Optional[str]:
     if ("smuggling" in t and ("http" in t or "request" in t)) or "desync attack" in t or \
        ("te.cl" in t or "cl.te" in t or "te.te" in t):
         return "http-smuggling"
+    # CODE-INJECTION ANTES que el loop _CLASSES: "PHP Code Injection leading to RCE...missing
+    # authorization check" → _CLASSES["missing-authorization"] precede a _CLASSES["code-injection"]
+    # en la lista, así que "missing authorization" como keyword secundario gana. El mecanismo
+    # (code injection) importa más que la condición que lo habilita (falta de cap check).
+    if "php code inject" in t or \
+       ("code injection" in t and "php" in t and "nosql" not in t) or \
+       "php eval" in t or "eval injection" in t:
+        return "code-injection"
     for cls, kws, _prim, _refs in _CLASSES:
         if any(k in t for k in kws):
             return cls
@@ -365,6 +384,14 @@ def classify_cve(text: str) -> Optional[str]:
        has("argument", "injection") or has("git", "option", "inject") or \
        has("inject", "git", "option"):
         return "command-injection"
+    # CODE-INJECTION ANTES que missing-authorization: "PHP Code Injection leading to RCE...
+    # along with missing capability check" → capability check fires first in the loop below.
+    # The root cause is code injection; the missing cap check is a secondary contributing factor.
+    if has("php", "code", "inject") or \
+       ("code injection" in t and not "nosql" in t) or \
+       has("server-side", "code", "inject") or \
+       ("eval" in t and ("inject" in t or "arbitar" in t or "arbitrary" in t) and "php" in t):
+        return "code-injection"
     # --- clases web/app (respaldo por co-ocurrencia; la redaccion varia mucho entre CVEs) ---
     if has("missing", "authorization") or has("broken", "access", "control") or \
        has("missing", "capability") or has("capability", "check") or \
