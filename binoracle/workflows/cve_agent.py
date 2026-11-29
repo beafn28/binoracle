@@ -17369,6 +17369,15 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 )
                 step(("intentando sonda WP no-auth (docker_image sin plugin_dir)..." if es else
                       "attempting WP no-auth probe (docker_image without plugin_dir)..."))
+                # Pass bypass_header/bypass_value as extra_headers when set.
+                # This supports CVEs where the attack uses a special header to bypass an
+                # authorization check (e.g. X-UpdraftPlus-Signature) while the plugin is
+                # installed via companion_plugins. The probe sends the header on every request.
+                _wp_bypass_hdr = (notes.get("bypass_header") or "").strip()
+                _wp_bypass_val = (notes.get("bypass_value") or "").strip()
+                _wp_extra_hdrs: dict = {}
+                if _wp_bypass_hdr:
+                    _wp_extra_hdrs[_wp_bypass_hdr] = _wp_bypass_val
                 wr = verify_wordpress_missing_auth_probe(
                     _wp_probe_src, "",  # empty slug — companion_plugins installs the plugin
                     notes.get("endpoint"),
@@ -17379,7 +17388,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     json_body=bool(notes.get("json_body")),
                     setup_wp_options=notes.get("setup_wp_options") or None,
                     setup_wp_commands=notes.get("setup_wp_commands") or None,
-                    required_role=_wp_probe_role)
+                    required_role=_wp_probe_role,
+                    extra_headers=_wp_extra_hdrs if _wp_extra_hdrs else None)
                 params = _wp_probe_params
                 _apply_wpverify_result(inv, wr, es, llm)
             # "cualquier entorno": bypass de autorizacion via CABECERA HTTP (p.ej.

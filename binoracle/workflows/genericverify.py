@@ -1562,6 +1562,7 @@ class _GenericLab:
             # between creation and docker run — recreate it and retry once.
             if r.returncode != 0 and "network" in ((r.stderr or "") + (r.stdout or "")).lower() and "not found" in ((r.stderr or "") + (r.stdout or "")).lower():
                 self.sh("network", "create", self.net, timeout=30)
+                import time as _time_net; _time_net.sleep(1)  # allow network to settle
                 r = self.sh("run", "-d", "--platform", "linux/amd64", "--name", self.container,
                             "--network", self.net, "-P",
                             "--cpus", "2.0", "--memory", "1g", "--pids-limit", "500",

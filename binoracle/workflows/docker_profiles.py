@@ -249,7 +249,7 @@ _DOCKER_IMAGE_PROFILES: dict[str, dict] = {
     # This covers path-traversal CVEs in Rack::Static (CVE-2025-27610 etc.).
     "ruby:": {
         "port": 9292,
-        "startup_wait": 20,
+        "startup_wait": 35,
         "health_path": "/",
         "dockerfile": (
             "FROM ruby:{VERSION}\n"
@@ -301,12 +301,13 @@ _DOCKER_IMAGE_PROFILES: dict[str, dict] = {
         "cmd": None,
     },
     # --- MasaCMS (Lucee CFML CMS) ---
-    # MasaCMS uses Lucee (JVM) + H2 database; needs 120-180s to initialise on first boot.
+    # MasaCMS uses Lucee (JVM) + H2 database; needs 150-240s to initialise on first boot.
+    # The JVM cold-start and H2 schema migration are slow on constrained lab machines.
     "masacms/masacms:": {
         "port": 8080,
         "envs": {},
         "cmd": None,
-        "startup_wait": 150,
+        "startup_wait": 240,
         "health_path": "/",
     },
 }

@@ -13675,6 +13675,7 @@ def verify_wordpress_missing_auth_probe(
     setup_wp_commands: Optional[list] = None,
     diff_rest_routes: Optional[list] = None,
     required_role: str = "subscriber",
+    extra_headers: Optional[dict] = None,
 ) -> WpVerifyResult:
     """Sonda no-autenticada para information-disclosure / missing-authorization.
 
@@ -13743,6 +13744,7 @@ def verify_wordpress_missing_auth_probe(
 
         # Probamos como sesion ANONIMA (sin cookies de autenticacion)
         anon_sess = _make_session()
+        _xhdrs = dict(extra_headers) if extra_headers else {}
         try:
             _PROBE_CONN_ERR = ("connection reset", "max retries", "connection refused",
                                "connection aborted", "new connection", "remotedisconnected")
@@ -13753,6 +13755,7 @@ def verify_wordpress_missing_auth_probe(
                         json=params_dict if (m not in ("GET", "HEAD") and json_body) else None,
                         data=params_dict if (m not in ("GET", "HEAD") and not json_body) else None,
                         params=params_dict if m == "GET" else None,
+                        headers=_xhdrs if _xhdrs else None,
                         timeout=20, allow_redirects=True)
                     break
                 except Exception as _ep_e:
