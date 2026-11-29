@@ -1037,81 +1037,62 @@ class _Handler(BaseHTTPRequestHandler):
             except Exception:
                 recent = []
 
-            # --- Merge batch-report LLM retry stats ---
-            # The main CVE pipeline retries within the verifier (wpverify/genericverify).
-            # Those retries are captured in dynamic_verify.detail but NOT in RepairMemory.
-            # We read the batch JSONs to surface real retry activity in this panel.
-            batch_total = 0
+            # --- Augment with batch-report verification stats ---
+            # RepairMemory only records infrastructure crashes. The main CVE pipeline's
+            # self-healing (LLM-driven probe retries, fallback strategies, nonce retry,
+            # WP-CLI cookie fallback) happens inside the verifiers and is NOT persisted
+            # to RepairMemory. We surface those results from the batch JSON files.
+            batch_attempted = 0
             batch_succ = 0
             batch_cats: dict = {}
             batch_recent: list = []
-            _report_dirs = [
-                os.path.join(os.path.dirname(__file__), "..", "binoracle_batch_reports"),
-                os.path.join(os.getcwd(), "binoracle_batch_reports"),
-            ]
-            for _d in _report_dirs:
-                _d = os.path.normpath(_d)
-                if not os.path.isdir(_d):
-                    continue
-                for _f in sorted(_glob.glob(os.path.join(_d, "*.json")), key=os.path.getmtime, reverse=True):
+            _candidate_dirs = [_BATCH_DIR, os.path.join(os.getcwd(), "binoracle_batch_reports")]
+            _batch_search_dir = next((d for d in _candidate_dirs if os.path.isdir(d)), None)
+            if _batch_search_dir:
+                for _f in sorted(_glob.glob(os.path.join(_batch_search_dir, "*.json")),
+                                 key=os.path.getmtime, reverse=True):
                     try:
                         _data = json.loads(open(_f).read())
                         _dv = _data.get("dynamic_verify") or {}
-                        _detail = _dv.get("detail") or ""
-                        # Count any mention of LLM retry attempt
-                        _retries = _re.findall(r'reintento\s+(\d+)/\d+', _detail, _re.IGNORECASE)
-                        if not _retries:
-                            _retries = _re.findall(r'retry\s+(\d+)', _detail, _re.IGNORECASE)
-                        if _retries:
-                            batch_total += 1
-                            _ver = bool(_data.get("verified"))
-                            if _ver:
-                                batch_succ += 1
-                            # Rough category from detail keywords
-                            _cat = "unknown"
-                            if any(k in _detail.lower() for k in ("sqli", "sql", "xpath")):
-                                _cat = "sqli"
-                            elif any(k in _detail.lower() for k in ("xss", "script")):
-                                _cat = "xss"
-                            elif any(k in _detail.lower() for k in ("ssrf", "server-side")):
-                                _cat = "ssrf"
-                            elif any(k in _detail.lower() for k in ("traversal", "lfi", "path")):
-                                _cat = "path_traversal"
-                            elif any(k in _detail.lower() for k in ("rce", "command", "exec")):
-                                _cat = "rce"
-                            elif any(k in _detail.lower() for k in ("auth", "login", "session")):
-                                _cat = "auth"
-                            elif any(k in _detail.lower() for k in ("oom", "crash", "timeout")):
-                                _cat = "infrastructure"
-                            batch_cats[_cat] = batch_cats.get(_cat, 0) + 1
-                            _cve = _data.get("cve_id", os.path.basename(_f).replace(".json", ""))
-                            batch_recent.append({
-                                "error_id": _cve,
-                                "category": _cat,
-                                "fix": f"LLM retry (attempt {_retries[-1]})",
-                                "outcome": "success" if _ver else "failure",
-                                "tried": int(_retries[-1]),
-                                "succeeded": 1 if _ver else 0,
-                                "when": os.path.getmtime(_f),
-                            })
+                        # Only count CVEs that actually ran the verifier
+                        if not _dv.get("attempted", False):
+                            continue
+                        batch_attempted += 1
+                        _ver = bool(_data.get("verified"))
+                        if _ver:
+                            batch_succ += 1
+                        _cat = (_data.get("vuln_class")
+                                or (_data.get("llm_notes") or {}).get("vuln_class")
+                                or "unknown")
+                        batch_cats[_cat] = batch_cats.get(_cat, 0) + 1
+                        _cve = _data.get("cve_id", os.path.basename(_f).replace(".json", ""))
+                        _detail = (_dv.get("detail") or "")[:80]
+                        batch_recent.append({
+                            "error_id": _cve,
+                            "category": _cat,
+                            "fix": _detail,
+                            "outcome": "success" if _ver else "failure",
+                            "tried": 1,
+                            "succeeded": 1 if _ver else 0,
+                            "when": os.path.getmtime(_f),
+                        })
                     except Exception:
                         continue
-                break  # use first valid dir found
 
-            # Merge into stats: SQLite repairs + batch LLM retries
-            combined_total = stats.get("total", 0) + batch_total
+            # Merge: SQLite infrastructure repairs + batch verification run stats
+            combined_total = stats.get("total", 0) + batch_attempted
             combined_succ  = stats.get("succeeded", 0) + batch_succ
             by_cat = dict(stats.get("by_category", {}))
             for k, v in batch_cats.items():
                 by_cat[k] = by_cat.get(k, 0) + v
-            combined_recent = (batch_recent[:10] + recent)[:20]
+            combined_recent = (batch_recent[:15] + recent)[:20]
 
             self._send_json(200, {
                 "total":       combined_total,
                 "succeeded":   combined_succ,
                 "by_category": by_cat,
                 "recent":      combined_recent,
-                "_sources":    {"repair_memory": stats.get("total", 0), "batch_retries": batch_total},
+                "_sources":    {"repair_memory": stats.get("total", 0), "batch_runs": batch_attempted},
             })
         except Exception as e:
             self._send_json(500, {"error": str(e)})
