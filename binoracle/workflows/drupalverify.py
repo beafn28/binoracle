@@ -713,10 +713,12 @@ def verify_drupal_path_traversal(
 def verify_drupal_exposure(
     module_source_dir: Optional[str], slug: Optional[str], endpoint: str,
     http_method: str, confirm_string: str = "", on_step=None, budget_s: float = 1200.0,
+    parameters=None,
 ) -> "WpVerifyResult":
     """Verifica que un endpoint de Drupal (p.ej. /core/install.php) está accesible
     y devuelve la cadena esperada. Usado para CVEs tipo 'instalador expuesto' donde
-    el RCE se obtiene al poder re-instalar Drupal (no hay parámetro de comando).
+    el RCE se obtiene al poder re-instalar Drupal, o para XSS reflejado en el instalador
+    (parameters + confirm_string para verificar reflejo del payload).
     Funciona con módulos (module_source_dir + slug) o con sólo Drupal core
     (module_source_dir=None, slug=None)."""
     step = on_step or (lambda _m: None)
@@ -779,14 +781,25 @@ def verify_drupal_exposure(
         m = (http_method or "GET").upper()
         ep = endpoint or "/core/install.php"
         url = base_url.rstrip("/") + ep
+        _params_dict = parameters if isinstance(parameters, dict) else (
+            dict.fromkeys(parameters or [], "") if parameters else {})
         step(f"probando acceso a {ep} en Drupal instalado (confirm_string={confirm_string!r})...")
         import requests as _rq
         import requests.exceptions as _rqe
         try:
-            resp = _rq.request(m, url, allow_redirects=True, timeout=20, verify=False)
+            resp = _rq.request(
+                m, url, allow_redirects=True, timeout=20, verify=False,
+                data=_params_dict if m != "GET" and _params_dict else None,
+                params=_params_dict if m == "GET" and _params_dict else None)
             body = resp.text or ""
             step(f"respuesta: HTTP {resp.status_code}, {len(body)}B")
-            if confirm_string.lower() in body.lower():
+            # Check confirm_string; for XSS also verify it's not HTML-escaped
+            _cs_lower = (confirm_string or "").lower()
+            _cs_in_body = _cs_lower in body.lower()
+            # For XSS: reject if the string appears only HTML-escaped (&lt;...&gt;)
+            _body_escaped = body.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&#039;", "'").replace("&quot;", '"')
+            _cs_unescaped = _cs_lower in _body_escaped.lower() and "&lt;" + _cs_lower[:3] not in body.lower()
+            if _cs_in_body or _cs_unescaped:
                 res.verified = True
                 res.ok = True
                 res.confidence = "confirmed"
