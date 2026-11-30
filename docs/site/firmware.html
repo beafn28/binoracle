@@ -524,12 +524,7 @@ document.addEventListener('click',function(e){
   <pre><code>binoracle firmware &lt;image.bin&gt; [options]
 
 Options:
-  --extract-to DIR         Write extracted files to DIR (default: ./firmware_out/)
-  --list                   List all ELF binaries found, don't analyse
-  --focus GLOB             Only analyse binaries matching this glob (e.g. '*/httpd')
-  --depth N                Max directory depth to recurse (default: unlimited)
-  -o FILE                  HTML report output path
-  --json FILE              Dump findings as JSON</code></pre>
+  --out DIR                Directory for extracted contents (default: auto temp dir)</code></pre>
 
   <p>Extraction is handled by a chain of format detectors:</p>
   <ol>

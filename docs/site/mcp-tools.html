@@ -504,7 +504,7 @@ document.addEventListener('click',function(e){
 
   <h2 id="setup">Setup</h2>
   <p>Start the MCP server:</p>
-  <pre><code>binoracle mcp-server</code></pre>
+  <pre><code>binoracle mcp</code></pre>
   <p>The server communicates over <strong>stdio</strong> and implements the <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">MCP specification</a>. No network port is opened — the client process spawns binoracle as a subprocess and communicates via stdin/stdout pipes.</p>
 
   <h2 id="claude-desktop">Claude Desktop</h2>
@@ -513,7 +513,7 @@ document.addEventListener('click',function(e){
   "mcpServers": {
     "binoracle": {
       "command": "binoracle",
-      "args": ["mcp-server"],
+      "args": ["mcp"],
       "env": {
         "BINORACLE_BACKEND": "ollama",
         "BINORACLE_MODEL": "qwen2.5-coder:7b"
@@ -536,7 +536,7 @@ document.addEventListener('click',function(e){
     {
       "name": "binoracle",
       "command": "binoracle",
-      "args": ["mcp-server"]
+      "args": ["mcp"]
     }
   ]
 }</code></pre>

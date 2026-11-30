@@ -910,7 +910,7 @@ def index_page():
         ("wasm", "WASM module inspection"),
         ("sqlite", "SQLite schema + data audit"),
         ("evm", "EVM bytecode inspection"),
-        ("mcp-server", "Start MCP server"),
+        ("mcp", "Start MCP server"),
         ("web", "Start local web UI"),
     ]
     cmd_trs = "\n".join(
@@ -1441,7 +1441,7 @@ def docs_es_page():
         ("wasm", "Inspección de módulos WASM"),
         ("sqlite", "Auditoría de esquema y datos SQLite"),
         ("evm", "Inspección de bytecode EVM"),
-        ("mcp-server", "Iniciar servidor MCP"),
+        ("mcp", "Iniciar servidor MCP"),
         ("web", "Iniciar interfaz web local"),
     ]
     cmd_trs = "\n".join(

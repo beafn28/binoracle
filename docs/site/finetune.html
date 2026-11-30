@@ -519,53 +519,20 @@ document.addEventListener('click',function(e){
   </table></div>
 
   <h2 id="dataset">Dataset Generation</h2>
-  <p>Every CVE investigation and binary analysis session binoracle completes is a potential training example. The <code>finetune --collect</code> command converts completed investigations into SFT examples in ShareGPT format:</p>
-  <pre><code>binoracle finetune --collect --output sft_dataset.jsonl
-
-# Options:
-#   --min-cvss 5.0     Only include investigations with CVSS >= 5.0
-#   --verified-only    Only include verified (confirmed) investigations
-#   --include-binary   Include binary RE sessions (default: CVE only)
-#   --lang es|en       Dataset language
-#   --since 2024-01-01 Only include sessions since this date</code></pre>
-  <p>Each collected session becomes one or more training examples. For a CVE investigation, binoracle generates:</p>
-  <ul>
-    <li>A <strong>hypothesis example</strong>: system prompt + CVE description → target, trigger, attack plan</li>
-    <li>A <strong>PoC example</strong>: system prompt + CVE + grounded source analysis → PoC script</li>
-    <li>A <strong>verdict example</strong>: system prompt + CVE + lab output → verification verdict</li>
-  </ul>
-  <p>For a binary RE session it generates examples for triage, vulnerability hypothesis, and exploit strategy.</p>
+  <p>Every CVE investigation binoracle completes (stored as a JSON report) is a potential training example. The <code>finetune</code> command converts a directory of completed investigation reports into SFT examples in ShareGPT format, plus a ready-to-run LoRA training script:</p>
+  <pre><code>binoracle finetune --reports-dir binoracle_batch_reports --model Qwen/Qwen2.5-Coder-7B-Instruct --out ./lora_run</code></pre>
+  <p>Each collected session becomes one or more training examples: a <strong>hypothesis example</strong> (system prompt + CVE description → target, trigger, attack plan) and a <strong>verdict example</strong> (system prompt + CVE + lab output → verification verdict).</p>
 
   <h2 id="command">finetune Command</h2>
-  <pre><code>binoracle finetune [--collect | --train | --merge | --push] [options]
+  <pre><code>binoracle finetune [options]
 
-Subcommands:
-  --collect            Generate SFT JSONL from completed sessions
-  --train              Train LoRA adapter on a JSONL dataset
-  --merge              Merge LoRA adapter into base model (creates new GGUF)
-  --push               Push merged model to Ollama local registry
-
-Options (--collect):
-  --output FILE        JSONL output path (default: sft_dataset.jsonl)
-  --verified-only      Only include verified investigations
-  --min-cvss N         Minimum CVSS score to include
-  --since DATE         Only include sessions from this date onward
-
-Options (--train):
-  --dataset FILE       JSONL dataset to train on (required)
-  --base-model NAME    Base model in Ollama (default: config llm.model)
-  --adapter-name NAME  Name for the LoRA adapter (default: binoracle-lora)
-  --rank N             LoRA rank (default: 8)
-  --epochs N           Training epochs (default: 3)
-  --lr FLOAT           Learning rate (default: 2e-4)
-  --gpu N              Number of GPUs (default: auto-detect)
-
-Options (--merge):
-  --adapter NAME       Adapter to merge (default: binoracle-lora)
-  --output NAME        Output model name in Ollama
-
-Options (--push):
-  --model NAME         Merged model to push</code></pre>
+Options:
+  --reports-dir DIR    Directory of binoracle JSON report files to include
+  --model ID           HuggingFace model ID for the LoRA script
+                        (default: Qwen/Qwen2.5-Coder-7B-Instruct)
+  --out DIR            Output directory for train.jsonl, val.jsonl and
+                        run_lora.py (default: current directory)</code></pre>
+  <p>The command writes <code>train.jsonl</code>, <code>val.jsonl</code> and a <code>run_lora.py</code> training script to <code>--out</code>; running that script does the actual LoRA training (it is a generated, standalone script, not something the <code>binoracle</code> CLI itself executes).</p>
 
   <h2 id="jsonl">JSONL Format</h2>
   <p>The dataset uses ShareGPT format — the same format used by most open-source fine-tuning frameworks (LLaMA-Factory, Axolotl, Unsloth):</p>
@@ -599,12 +566,12 @@ binoracle investigate CVE-2024-27956
 binoracle investigate CVE-2023-23752
 # ... run 20-50 investigations for a useful dataset
 
-# Step 2: Collect all verified sessions into a JSONL dataset
-binoracle finetune --collect --verified-only --output my_dataset.jsonl
-# Output: my_dataset.jsonl with N training examples
+# Step 2: Convert the stored reports into a training dataset + LoRA script
+binoracle finetune --reports-dir binoracle_batch_reports --model Qwen/Qwen2.5-Coder-7B-Instruct --out ./lora_run
+# Output: ./lora_run/train.jsonl, val.jsonl, run_lora.py
 
-# Step 3: Train a LoRA adapter on the dataset
-binoracle finetune --train --dataset my_dataset.jsonl --base-model qwen2.5-coder:7b --adapter-name my-lora --epochs 3
+# Step 3: Run the generated training script
+python ./lora_run/run_lora.py
 # This requires: a GPU with >=8 GB VRAM (or CPU with patience)
 # Training takes ~30 min for 500 examples on a 7B model with one RTX 3080
 

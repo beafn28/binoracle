@@ -658,13 +658,13 @@ binoracle pwn samples/bin/tcache_dup</code></pre>
 
     <h2 id="mcp">5. Servidor MCP</h2>
     <p>Inicia el servidor MCP para exponer todas las capacidades de binoracle como ~100 herramientas a clientes compatibles con MCP como Claude Desktop, Cursor o Zed.</p>
-    <pre><code>binoracle mcp-server</code></pre>
+    <pre><code>binoracle mcp</code></pre>
     <pre><code>// claude_desktop_config.json
 {
   "mcpServers": {
     "binoracle": {
       "command": "binoracle",
-      "args": ["mcp-server"]
+      "args": ["mcp"]
     }
   }
 }</code></pre>

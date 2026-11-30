@@ -620,18 +620,18 @@ document.addEventListener('click',function(e){
 
   <h2 id="cli-layer">CLI Layer</h2>
   <p><code>binoracle/cli.py</code> is the single entry point. It defines subcommands using <code>argparse</code> subparsers:</p>
-  <pre><code>binoracle cve &lt;CVE-ID&gt; [-o report.html] [--json evidence.json]
-binoracle investigate &lt;CVE-ID&gt; [--binary elf] [-o report.html]
-binoracle cve-chain &lt;CVE-ID&gt; [&lt;CVE-ID&gt; ...]
-binoracle autopwn &lt;binary&gt; [-o report.html]
-binoracle decompile &lt;binary&gt; [-f func] [--engine ghidra|r2]
+  <pre><code>binoracle investigate &lt;CVE-ID&gt; [--binary elf] [-o report.html] [--json evidence.json]
+binoracle investigate-batch &lt;CVE-ID&gt; [&lt;CVE-ID&gt; ...] [--parallel 2]
+binoracle cve-chain &lt;CVE-ID&gt; [&lt;CVE-ID&gt; ...] [--out dir]
+binoracle view &lt;binary&gt;
+binoracle analyze &lt;file&gt;
 binoracle triage &lt;binary&gt;
 binoracle hunt &lt;binary&gt;
-binoracle firmware &lt;image&gt; [--extract-to dir]
-binoracle kernel-exploit &lt;module.ko&gt;
-binoracle finetune --collect | --train [--adapter lora]
-binoracle mcp-server</code></pre>
-  <p>Each subcommand handler (<code>cmd_cve</code>, <code>cmd_autopwn</code>, …) is a plain function that takes <code>(args, config)</code> and returns nothing. The exit code is set by <code>sys.exit()</code> only on explicit errors.</p>
+binoracle firmware &lt;image&gt; [--out dir]
+binoracle kernel-exploit [&lt;CVE-ID&gt;] [--primitive ret2usr|uaf_driver|...]
+binoracle finetune [--reports-dir dir] [--model id] [--out dir]
+binoracle mcp</code></pre>
+  <p>Each subcommand handler (<code>cmd_investigate</code>, <code>cmd_firmware</code>, …) is a plain function that takes <code>(args, config)</code> and returns nothing. The exit code is set by <code>sys.exit()</code> only on explicit errors.</p>
   <p>The <code>config</code> object is built from environment variables and <code>~/.config/binoracle/config.toml</code>. No config file is required — sensible defaults apply for everything except the LLM backend URL.</p>
 
   <h2 id="agent-layer">Agent Layer</h2>
@@ -671,7 +671,7 @@ binoracle mcp-server</code></pre>
   <h2 id="mcp-layer">MCP Server</h2>
   <p><code>mcp_server.py</code> exposes every binoracle capability as an MCP tool. The server uses the <code>mcp</code> Python package (FastMCP) and communicates over stdio. See the <a href="mcp-tools.html">MCP Tools Reference</a> for the full tool list.</p>
   <p>Start the server with:</p>
-  <pre><code>binoracle mcp-server</code></pre>
+  <pre><code>binoracle mcp</code></pre>
 
 </main>
 </div>

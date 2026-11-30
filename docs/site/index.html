@@ -814,13 +814,13 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parall
 
     <h2 id="mcp-server">MCP Integration</h2>
     <p>binoracle exposes its full toolkit as an MCP server, making all analysis capabilities available to any MCP-compatible client: Claude Desktop, Cursor, Zed, and others. The server runs locally and does not require network access.</p>
-    <pre><code>binoracle mcp-server</code></pre>
+    <pre><code>binoracle mcp</code></pre>
     <p>Add to your client configuration:</p>
     <pre><code>{
   "mcpServers": {
     "binoracle": {
       "command": "binoracle",
-      "args": ["mcp-server"]
+      "args": ["mcp"]
     }
   }
 }</code></pre>
@@ -858,7 +858,7 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parall
 <tr><td><code>wasm</code></td><td>WASM module inspection</td></tr>
 <tr><td><code>sqlite</code></td><td>SQLite schema + data audit</td></tr>
 <tr><td><code>evm</code></td><td>EVM bytecode inspection</td></tr>
-<tr><td><code>mcp-server</code></td><td>Start MCP server</td></tr>
+<tr><td><code>mcp</code></td><td>Start MCP server</td></tr>
 <tr><td><code>web</code></td><td>Start local web UI</td></tr></tbody>
     </table>
 
