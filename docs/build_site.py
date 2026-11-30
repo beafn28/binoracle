@@ -885,59 +885,64 @@ def index_page():
         for fmt, be in format_rows
     )
 
-    cmd_rows = [
-        ("triage", "Mitigations, symbols, imports, sections"),
-        ("decompile", "Ghidra / radare2 / angr / pwndbg + LLM annotation"),
-        ("pwn", "Full exploit chain, technique auto-selected"),
-        ("rop", "ROP gadget search and chain synthesis"),
-        ("chain", "Gadget enumeration + pwntools script output"),
-        ("heap", "Heap exploit primitives (tcache / fastbin / UAF / House-of-X)"),
-        ("fmt", "Format string exploitation"),
-        ("srop", "SROP chain generator"),
-        ("shellcode", "Shellcode with bad-char filtering"),
-        ("fuzz", "Dumb and smart fuzzer (AFL integration)"),
-        ("dynamic", "strace / ltrace / gdb automation"),
-        ("hardening", "Mitigation audit with bypass notes"),
-        ("cve", "Full CVE pipeline: fetch -&gt; lab -&gt; PoC -&gt; report"),
-        ("cve-batch", "Parallelised batch CVE pipeline"),
-        ("vuln-hunt", "Static taint analysis (sinks, sources)"),
-        ("ioc-scan", "IOC and malware indicator scan"),
-        ("audit", "All oracles + LLM synthesis"),
-        ("reachability", "Source-to-sink reachability"),
-        ("diff", "Patch diff and N-day analysis"),
-        ("apk", "Android APK audit"),
-        ("dotnet", ".NET assembly inspection"),
-        ("wasm", "WASM module inspection"),
-        ("sqlite", "SQLite schema + data audit"),
-        ("evm", "EVM bytecode inspection"),
-        ("mcp", "Start MCP server"),
-        ("web", "Start local web UI"),
+    cmd_groups = [
+        ("CVE investigation", [
+            ("investigate &lt;CVE&gt;", "Full autonomous pipeline for one CVE"),
+            ("investigate-batch &lt;CVE...&gt;", "Parallel pipeline over several CVEs"),
+            ("cve-chain &lt;CVE...&gt;", "Multi-CVE exploit chain (pivot analysis)"),
+            ("cveplan &lt;CVE&gt;", "Exploitation schema from a CVE description, no lab run"),
+        ]),
+        ("Binary triage &amp; static inspection", [
+            ("triage", "Mitigations, symbols, imports, sections — no model needed"),
+            ("identify", "Detect a file's format and route it to the right reader"),
+            ("elf / pe / macho", "Format-specific static layout + mitigation candidates"),
+            ("apk / dotnet / js / wasm", "Android / .NET / JS-Electron / WASM static inspection"),
+            ("java / har / sqlite / evm", "JAR, HAR capture, SQLite DB, EVM bytecode inspection"),
+            ("go / rust", "Build-info / heuristics for Go and Rust binaries"),
+            ("secrets", "Scan any artifact for embedded IOCs/secrets"),
+        ]),
+        ("Exploit development", [
+            ("autopwn / autopoc", "Try exploitation combinations / generate+verify ret2win in a sandbox"),
+            ("rop / gadgets / arsenal", "ROP chain build, gadget search, best-gadget-per-register arsenal"),
+            ("shellcode", "Generate shellcode (execve, cat) with pwntools"),
+            ("heap", "Confirm heap corruption (double-free/overflow) by execution"),
+            ("fmtstring", "Format-string leak/write helper"),
+            ("cyclic / exploit-skeleton", "De Bruijn pattern/offset finder, pwntools skeleton generator"),
+        ]),
+        ("Dynamic analysis &amp; fuzzing", [
+            ("dynamic", "Runtime analysis — adb/frida/live browser (authorized targets)"),
+            ("fuzz / autofuzz", "Fuzzing harness generator / autonomous crash discovery"),
+            ("verify", "Deterministic reachability proof with angr"),
+        ]),
+        ("Reverse-engineering assistance", [
+            ("explain &lt;fn&gt;", "Explain a function, grounded in its disassembly"),
+            ("ask / chat", "Grounded Q&amp;A or interactive REPL about a binary"),
+            ("diff", "Patch-diff two binaries (n-day analysis)"),
+            ("audit", "Let the local LLM autonomously audit and exploit the binary"),
+        ]),
+        ("Knowledge base (RAG)", [
+            ("rag", "Show or toggle the RAG retrieval layers"),
+            ("kb &lt;query&gt;", "Query the local exploitation knowledge base"),
+            ("learn &lt;dir&gt;", "Index a folder of skills/docs into the knowledge base"),
+        ]),
+        ("Kernel &amp; firmware", [
+            ("kernel-exploit [CVE]", "Exploit-skeleton generator for kernel primitives"),
+            ("firmware &lt;image&gt;", "Extract and analyse a firmware image"),
+        ]),
+        ("Interfaces &amp; reports", [
+            ("web", "Local web UI with live log streaming and PDF export"),
+            ("mcp", "MCP server over stdio"),
+            ("view &lt;binary&gt;", "Interactive HTML report, opened in the browser"),
+            ("report &lt;binary&gt;", "Markdown report from a stored session"),
+        ]),
     ]
     cmd_trs = "\n".join(
-        f"<tr><td><code>{cmd}</code></td><td>{desc}</td></tr>"
-        for cmd, desc in cmd_rows
+        f'<tr><td colspan="2" style="font-weight:600;padding-top:14px">{group}</td></tr>\n'
+        + "\n".join(f"<tr><td><code>{cmd}</code></td><td>{desc}</td></tr>"
+                     for cmd, desc in rows)
+        for group, rows in cmd_groups
     )
 
-    cmp_rows = [
-        ("Autonomous CVE pipeline (NVD -&gt; lab -&gt; PoC)", "yes", "no", "yes"),
-        ("Local LLM via Ollama — $0/CVE", "yes", "no", "no"),
-        ("Ephemeral Docker labs per CVE", "yes", "no", "yes"),
-        ("Playwright screenshot evidence in reports", "yes", "no", "partial"),
-        ("WordPress / Joomla / Drupal / Ghost / Directus / Strapi", "yes", "no", "partial"),
-        ("MCP server (~100 tools)", "yes", "no", "no"),
-        ("APK / .NET / WASM / EVM analysis", "yes", "partial", "no"),
-        ("Fully offline operation", "yes", "partial", "no"),
-        ("Stack / heap / format string / SROP exploit chains", "yes", "yes", "no"),
-        ("ROP chain synthesis", "yes", "yes", "no"),
-        ("Multi-backend decompilation", "yes", "yes", "no"),
-        ("Practice corpus", "yes", "yes", "no"),
-    ]
-    cmp_trs = "\n".join(
-        f'<tr><td>{cap}</td><td class="cmp-yes">{b}</td>'
-        f'<td class="cmp-{"yes" if r == "yes" else ("partial" if r == "partial" else "no")}">{r}</td>'
-        f'<td class="cmp-{"yes" if g == "yes" else ("partial" if g == "partial" else "no")}">{g}</td></tr>'
-        for cap, b, r, g in cmp_rows
-    )
 
     body = f"""
 <div class="doc-layout">
@@ -1292,12 +1297,6 @@ binoracle pwn samples/bin/format_string
 binoracle pwn samples/bin/srop_x64</code></pre>
     <p>Techniques covered: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, format string GOT overwrite, canary leak, PIE leak, CSU chain, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
 
-    <h2 id="comparison">Comparison</h2>
-    <table>
-      <thead><tr><th>Capability</th><th>binoracle</th><th>REA</th><th>CVE-Genie</th></tr></thead>
-      <tbody>{cmp_trs}</tbody>
-    </table>
-
     <h2 id="roadmap">Roadmap</h2>
     <ul>
       <li>Kernel exploit chains (ret2usr, UAF in drivers)</li>
@@ -1416,59 +1415,64 @@ def docs_es_page():
         for fmt, be in format_rows_es
     )
 
-    cmd_rows_es = [
-        ("triage", "Mitigaciones, símbolos, importaciones, secciones"),
-        ("decompile", "Ghidra / radare2 / angr / pwndbg + anotación LLM"),
-        ("pwn", "Cadena de exploit completa, técnica seleccionada automáticamente"),
-        ("rop", "Búsqueda de gadgets ROP y síntesis de cadenas"),
-        ("chain", "Enumeración de gadgets + script pwntools"),
-        ("heap", "Primitivas de exploit heap (tcache / fastbin / UAF / House-of-X)"),
-        ("fmt", "Explotación de format string"),
-        ("srop", "Generador de cadenas SROP"),
-        ("shellcode", "Shellcode con filtrado de bad-chars"),
-        ("fuzz", "Fuzzer simple e inteligente (integración AFL)"),
-        ("dynamic", "strace / ltrace / automatización gdb"),
-        ("hardening", "Auditoría de mitigaciones con notas de bypass"),
-        ("cve", "Pipeline CVE completo: obtener &rarr; lab &rarr; PoC &rarr; informe"),
-        ("cve-batch", "Pipeline CVE por lotes, paralelizado"),
-        ("vuln-hunt", "Análisis de taint estático (sinks, sources)"),
-        ("ioc-scan", "Escáner de IOC e indicadores de malware"),
-        ("audit", "Todos los oráculos + síntesis LLM"),
-        ("reachability", "Alcanzabilidad source-to-sink"),
-        ("diff", "Diff de parche y análisis N-day"),
-        ("apk", "Auditoría completa de APK Android"),
-        ("dotnet", "Inspección de ensamblados .NET"),
-        ("wasm", "Inspección de módulos WASM"),
-        ("sqlite", "Auditoría de esquema y datos SQLite"),
-        ("evm", "Inspección de bytecode EVM"),
-        ("mcp", "Iniciar servidor MCP"),
-        ("web", "Iniciar interfaz web local"),
+    cmd_groups_es = [
+        ("Investigación de CVEs", [
+            ("investigate &lt;CVE&gt;", "Pipeline autónomo completo para un CVE"),
+            ("investigate-batch &lt;CVE...&gt;", "Pipeline en paralelo sobre varios CVEs"),
+            ("cve-chain &lt;CVE...&gt;", "Cadena de explotación multi-CVE (análisis de pivotes)"),
+            ("cveplan &lt;CVE&gt;", "Esquema de explotación desde la descripción, sin lab"),
+        ]),
+        ("Triaje y análisis estático de binarios", [
+            ("triage", "Mitigaciones, símbolos, importaciones, secciones — sin modelo"),
+            ("identify", "Detecta el formato de un fichero y lo enruta al lector correcto"),
+            ("elf / pe / macho", "Layout estático + mitigaciones específicas por formato"),
+            ("apk / dotnet / js / wasm", "Inspección estática Android / .NET / JS-Electron / WASM"),
+            ("java / har / sqlite / evm", "Inspección de JAR, captura HAR, BD SQLite, bytecode EVM"),
+            ("go / rust", "Build-info / heurísticas para binarios Go y Rust"),
+            ("secrets", "Escanea cualquier artefacto en busca de IOCs/secretos embebidos"),
+        ]),
+        ("Desarrollo de exploits", [
+            ("autopwn / autopoc", "Prueba combinaciones de explotación / genera+verifica ret2win en sandbox"),
+            ("rop / gadgets / arsenal", "Cadena ROP, búsqueda de gadgets, mejor gadget por registro"),
+            ("shellcode", "Genera shellcode (execve, cat) con pwntools"),
+            ("heap", "Confirma corrupción heap (double-free/overflow) por ejecución"),
+            ("fmtstring", "Ayudante de fuga/escritura por format string"),
+            ("cyclic / exploit-skeleton", "Patrón De Bruijn/offset, generador de esqueleto pwntools"),
+        ]),
+        ("Análisis dinámico y fuzzing", [
+            ("dynamic", "Análisis en tiempo de ejecución — adb/frida/navegador en vivo"),
+            ("fuzz / autofuzz", "Generador de harness de fuzzing / descubrimiento autónomo de crashes"),
+            ("verify", "Prueba determinista de alcanzabilidad con angr"),
+        ]),
+        ("Asistencia de ingeniería inversa", [
+            ("explain &lt;fn&gt;", "Explica una función, fundamentado en su desensamblado"),
+            ("ask / chat", "Preguntas fundamentadas o REPL interactivo sobre un binario"),
+            ("diff", "Diff de parche entre dos binarios (análisis N-day)"),
+            ("audit", "El LLM local audita y explota el binario de forma autónoma"),
+        ]),
+        ("Base de conocimiento (RAG)", [
+            ("rag", "Muestra o activa las capas de recuperación RAG"),
+            ("kb &lt;consulta&gt;", "Consulta la base de conocimiento local de explotación"),
+            ("learn &lt;dir&gt;", "Indexa una carpeta de skills/docs en la base de conocimiento"),
+        ]),
+        ("Kernel y firmware", [
+            ("kernel-exploit [CVE]", "Generador de esqueleto de exploit para primitivas de kernel"),
+            ("firmware &lt;imagen&gt;", "Extrae y analiza una imagen de firmware"),
+        ]),
+        ("Interfaces e informes", [
+            ("web", "Interfaz web local con streaming de logs y exportación PDF"),
+            ("mcp", "Servidor MCP sobre stdio"),
+            ("view &lt;binario&gt;", "Informe HTML interactivo, abierto en el navegador"),
+            ("report &lt;binario&gt;", "Informe markdown desde una sesión guardada"),
+        ]),
     ]
     cmd_trs = "\n".join(
-        f"<tr><td><code>{cmd}</code></td><td>{desc}</td></tr>"
-        for cmd, desc in cmd_rows_es
+        f'<tr><td colspan="2" style="font-weight:600;padding-top:14px">{group}</td></tr>\n'
+        + "\n".join(f"<tr><td><code>{cmd}</code></td><td>{desc}</td></tr>"
+                     for cmd, desc in rows)
+        for group, rows in cmd_groups_es
     )
 
-    cmp_rows_es = [
-        ("Pipeline autónomo CVE (NVD &rarr; lab &rarr; PoC)", "sí", "no", "sí"),
-        ("LLM local via Ollama — $0/CVE", "sí", "no", "no"),
-        ("Laboratorios Docker efímeros por CVE", "sí", "no", "sí"),
-        ("Evidencia Playwright en informes", "sí", "no", "parcial"),
-        ("Scaffolding WordPress / Joomla / Drupal / Ghost / Directus / Strapi", "sí", "no", "parcial"),
-        ("Servidor MCP (~100 herramientas)", "sí", "no", "no"),
-        ("Análisis APK / .NET / WASM / EVM", "sí", "parcial", "no"),
-        ("Operación 100 % offline", "sí", "parcial", "no"),
-        ("Cadenas stack / heap / format string / SROP", "sí", "sí", "no"),
-        ("Síntesis de cadenas ROP", "sí", "sí", "no"),
-        ("Decompilación multi-backend", "sí", "sí", "no"),
-        ("Corpus de práctica", "sí", "sí", "no"),
-    ]
-    cmp_trs = "\n".join(
-        f'<tr><td>{cap}</td><td class="cmp-yes">{b}</td>'
-        f'<td class="cmp-{"yes" if r == "sí" else ("partial" if r == "parcial" else "no")}">{r}</td>'
-        f'<td class="cmp-{"yes" if g == "sí" else ("partial" if g == "parcial" else "no")}">{g}</td></tr>'
-        for cap, b, r, g in cmp_rows_es
-    )
 
     body = f"""
 <div class="doc-layout">
@@ -1723,12 +1727,6 @@ export BINORACLE_MODEL=gpt-4o-mini
 
 # Informes en inglés
 export BINORACLE_LANG=en</code></pre>
-
-    <h2 id="comparacion">Comparación</h2>
-    <table>
-      <thead><tr><th>Capacidad</th><th>binoracle</th><th>REA</th><th>CVE-Genie</th></tr></thead>
-      <tbody>{cmp_trs}</tbody>
-    </table>
 
     <h2 id="hoja-ruta">Hoja de ruta</h2>
     <ul>

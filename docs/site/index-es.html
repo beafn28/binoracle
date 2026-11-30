@@ -742,32 +742,47 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --paral
     <h2 id="referencia-comandos">Referencia CLI</h2>
     <table>
       <thead><tr><th>Comando</th><th>Descripción</th></tr></thead>
-      <tbody><tr><td><code>triage</code></td><td>Mitigaciones, símbolos, importaciones, secciones</td></tr>
-<tr><td><code>decompile</code></td><td>Ghidra / radare2 / angr / pwndbg + anotación LLM</td></tr>
-<tr><td><code>pwn</code></td><td>Cadena de exploit completa, técnica seleccionada automáticamente</td></tr>
-<tr><td><code>rop</code></td><td>Búsqueda de gadgets ROP y síntesis de cadenas</td></tr>
-<tr><td><code>chain</code></td><td>Enumeración de gadgets + script pwntools</td></tr>
-<tr><td><code>heap</code></td><td>Primitivas de exploit heap (tcache / fastbin / UAF / House-of-X)</td></tr>
-<tr><td><code>fmt</code></td><td>Explotación de format string</td></tr>
-<tr><td><code>srop</code></td><td>Generador de cadenas SROP</td></tr>
-<tr><td><code>shellcode</code></td><td>Shellcode con filtrado de bad-chars</td></tr>
-<tr><td><code>fuzz</code></td><td>Fuzzer simple e inteligente (integración AFL)</td></tr>
-<tr><td><code>dynamic</code></td><td>strace / ltrace / automatización gdb</td></tr>
-<tr><td><code>hardening</code></td><td>Auditoría de mitigaciones con notas de bypass</td></tr>
-<tr><td><code>cve</code></td><td>Pipeline CVE completo: obtener &rarr; lab &rarr; PoC &rarr; informe</td></tr>
-<tr><td><code>cve-batch</code></td><td>Pipeline CVE por lotes, paralelizado</td></tr>
-<tr><td><code>vuln-hunt</code></td><td>Análisis de taint estático (sinks, sources)</td></tr>
-<tr><td><code>ioc-scan</code></td><td>Escáner de IOC e indicadores de malware</td></tr>
-<tr><td><code>audit</code></td><td>Todos los oráculos + síntesis LLM</td></tr>
-<tr><td><code>reachability</code></td><td>Alcanzabilidad source-to-sink</td></tr>
-<tr><td><code>diff</code></td><td>Diff de parche y análisis N-day</td></tr>
-<tr><td><code>apk</code></td><td>Auditoría completa de APK Android</td></tr>
-<tr><td><code>dotnet</code></td><td>Inspección de ensamblados .NET</td></tr>
-<tr><td><code>wasm</code></td><td>Inspección de módulos WASM</td></tr>
-<tr><td><code>sqlite</code></td><td>Auditoría de esquema y datos SQLite</td></tr>
-<tr><td><code>evm</code></td><td>Inspección de bytecode EVM</td></tr>
-<tr><td><code>mcp</code></td><td>Iniciar servidor MCP</td></tr>
-<tr><td><code>web</code></td><td>Iniciar interfaz web local</td></tr></tbody>
+      <tbody><tr><td colspan="2" style="font-weight:600;padding-top:14px">Investigación de CVEs</td></tr>
+<tr><td><code>investigate &lt;CVE&gt;</code></td><td>Pipeline autónomo completo para un CVE</td></tr>
+<tr><td><code>investigate-batch &lt;CVE...&gt;</code></td><td>Pipeline en paralelo sobre varios CVEs</td></tr>
+<tr><td><code>cve-chain &lt;CVE...&gt;</code></td><td>Cadena de explotación multi-CVE (análisis de pivotes)</td></tr>
+<tr><td><code>cveplan &lt;CVE&gt;</code></td><td>Esquema de explotación desde la descripción, sin lab</td></tr>
+<tr><td colspan="2" style="font-weight:600;padding-top:14px">Triaje y análisis estático de binarios</td></tr>
+<tr><td><code>triage</code></td><td>Mitigaciones, símbolos, importaciones, secciones — sin modelo</td></tr>
+<tr><td><code>identify</code></td><td>Detecta el formato de un fichero y lo enruta al lector correcto</td></tr>
+<tr><td><code>elf / pe / macho</code></td><td>Layout estático + mitigaciones específicas por formato</td></tr>
+<tr><td><code>apk / dotnet / js / wasm</code></td><td>Inspección estática Android / .NET / JS-Electron / WASM</td></tr>
+<tr><td><code>java / har / sqlite / evm</code></td><td>Inspección de JAR, captura HAR, BD SQLite, bytecode EVM</td></tr>
+<tr><td><code>go / rust</code></td><td>Build-info / heurísticas para binarios Go y Rust</td></tr>
+<tr><td><code>secrets</code></td><td>Escanea cualquier artefacto en busca de IOCs/secretos embebidos</td></tr>
+<tr><td colspan="2" style="font-weight:600;padding-top:14px">Desarrollo de exploits</td></tr>
+<tr><td><code>autopwn / autopoc</code></td><td>Prueba combinaciones de explotación / genera+verifica ret2win en sandbox</td></tr>
+<tr><td><code>rop / gadgets / arsenal</code></td><td>Cadena ROP, búsqueda de gadgets, mejor gadget por registro</td></tr>
+<tr><td><code>shellcode</code></td><td>Genera shellcode (execve, cat) con pwntools</td></tr>
+<tr><td><code>heap</code></td><td>Confirma corrupción heap (double-free/overflow) por ejecución</td></tr>
+<tr><td><code>fmtstring</code></td><td>Ayudante de fuga/escritura por format string</td></tr>
+<tr><td><code>cyclic / exploit-skeleton</code></td><td>Patrón De Bruijn/offset, generador de esqueleto pwntools</td></tr>
+<tr><td colspan="2" style="font-weight:600;padding-top:14px">Análisis dinámico y fuzzing</td></tr>
+<tr><td><code>dynamic</code></td><td>Análisis en tiempo de ejecución — adb/frida/navegador en vivo</td></tr>
+<tr><td><code>fuzz / autofuzz</code></td><td>Generador de harness de fuzzing / descubrimiento autónomo de crashes</td></tr>
+<tr><td><code>verify</code></td><td>Prueba determinista de alcanzabilidad con angr</td></tr>
+<tr><td colspan="2" style="font-weight:600;padding-top:14px">Asistencia de ingeniería inversa</td></tr>
+<tr><td><code>explain &lt;fn&gt;</code></td><td>Explica una función, fundamentado en su desensamblado</td></tr>
+<tr><td><code>ask / chat</code></td><td>Preguntas fundamentadas o REPL interactivo sobre un binario</td></tr>
+<tr><td><code>diff</code></td><td>Diff de parche entre dos binarios (análisis N-day)</td></tr>
+<tr><td><code>audit</code></td><td>El LLM local audita y explota el binario de forma autónoma</td></tr>
+<tr><td colspan="2" style="font-weight:600;padding-top:14px">Base de conocimiento (RAG)</td></tr>
+<tr><td><code>rag</code></td><td>Muestra o activa las capas de recuperación RAG</td></tr>
+<tr><td><code>kb &lt;consulta&gt;</code></td><td>Consulta la base de conocimiento local de explotación</td></tr>
+<tr><td><code>learn &lt;dir&gt;</code></td><td>Indexa una carpeta de skills/docs en la base de conocimiento</td></tr>
+<tr><td colspan="2" style="font-weight:600;padding-top:14px">Kernel y firmware</td></tr>
+<tr><td><code>kernel-exploit [CVE]</code></td><td>Generador de esqueleto de exploit para primitivas de kernel</td></tr>
+<tr><td><code>firmware &lt;imagen&gt;</code></td><td>Extrae y analiza una imagen de firmware</td></tr>
+<tr><td colspan="2" style="font-weight:600;padding-top:14px">Interfaces e informes</td></tr>
+<tr><td><code>web</code></td><td>Interfaz web local con streaming de logs y exportación PDF</td></tr>
+<tr><td><code>mcp</code></td><td>Servidor MCP sobre stdio</td></tr>
+<tr><td><code>view &lt;binario&gt;</code></td><td>Informe HTML interactivo, abierto en el navegador</td></tr>
+<tr><td><code>report &lt;binario&gt;</code></td><td>Informe markdown desde una sesión guardada</td></tr></tbody>
     </table>
 
     <h2 id="arquitectura">Arquitectura</h2>
@@ -810,23 +825,6 @@ export BINORACLE_MODEL=gpt-4o-mini
 
 # Informes en inglés
 export BINORACLE_LANG=en</code></pre>
-
-    <h2 id="comparacion">Comparación</h2>
-    <table>
-      <thead><tr><th>Capacidad</th><th>binoracle</th><th>REA</th><th>CVE-Genie</th></tr></thead>
-      <tbody><tr><td>Pipeline autónomo CVE (NVD &rarr; lab &rarr; PoC)</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td><td class="cmp-yes">sí</td></tr>
-<tr><td>LLM local via Ollama — $0/CVE</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td><td class="cmp-no">no</td></tr>
-<tr><td>Laboratorios Docker efímeros por CVE</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td><td class="cmp-yes">sí</td></tr>
-<tr><td>Evidencia Playwright en informes</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td><td class="cmp-partial">parcial</td></tr>
-<tr><td>Scaffolding WordPress / Joomla / Drupal / Ghost / Directus / Strapi</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td><td class="cmp-partial">parcial</td></tr>
-<tr><td>Servidor MCP (~100 herramientas)</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td><td class="cmp-no">no</td></tr>
-<tr><td>Análisis APK / .NET / WASM / EVM</td><td class="cmp-yes">sí</td><td class="cmp-partial">parcial</td><td class="cmp-no">no</td></tr>
-<tr><td>Operación 100 % offline</td><td class="cmp-yes">sí</td><td class="cmp-partial">parcial</td><td class="cmp-no">no</td></tr>
-<tr><td>Cadenas stack / heap / format string / SROP</td><td class="cmp-yes">sí</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td></tr>
-<tr><td>Síntesis de cadenas ROP</td><td class="cmp-yes">sí</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td></tr>
-<tr><td>Decompilación multi-backend</td><td class="cmp-yes">sí</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td></tr>
-<tr><td>Corpus de práctica</td><td class="cmp-yes">sí</td><td class="cmp-yes">sí</td><td class="cmp-no">no</td></tr></tbody>
-    </table>
 
     <h2 id="hoja-ruta">Hoja de ruta</h2>
     <ul>
