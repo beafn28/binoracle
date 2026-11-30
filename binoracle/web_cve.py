@@ -3490,10 +3490,10 @@ main {
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <span class="sb-label">Search</span>
     </button>
-    <button class="sb-btn" data-sb="docs" id="sb-docs-btn">
+    <a class="sb-btn" href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener" id="sb-docs-btn" style="text-decoration:none">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-      <span class="sb-label">Docs</span>
-    </button>
+      <span class="sb-label">Docs ↗</span>
+    </a>
     <div class="sb-bottom">
       <span id="status-badge"></span>
     </div>
@@ -3676,18 +3676,6 @@ main {
           <div class="srch-hint">Live results · min 2 chars</div>
         </div>
         <div class="srch-results" id="srch-results"></div>
-      </div>
-
-      <!-- Docs section -->
-      <!-- Docs section: redirects to the full wiki on GitHub Pages -->
-      <div id="sp-docs" class="sp-section" style="flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px;padding:40px 24px;height:100%">
-        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="color:var(--dim)"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-        <div style="font-size:13px;font-weight:600;color:var(--text)">Full documentation lives on GitHub Pages</div>
-        <div style="font-size:12px;color:var(--dim);max-width:280px;line-height:1.5">Quick Start, CVE Investigation, Engine Architecture, CLI Reference, Web UI Guide, CVE Chains, Kernel Exploits, Firmware Analysis, Fine-tuning and MCP Tools — kept up to date there instead of duplicated here.</div>
-        <a href="https://beafn28.github.io/binoracle/" target="_blank" rel="noopener" class="dash-link-btn" style="font-size:12px;padding:8px 16px">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-          Open the wiki
-        </a>
       </div>
 
     </div>
@@ -5090,7 +5078,7 @@ main {
     _activeSb = name;
     document.querySelectorAll('.sb-btn').forEach(b => b.classList.toggle('active', b.dataset.sb === name));
     document.querySelectorAll('.sp-section').forEach(s => s.classList.remove('active'));
-    const titles = {batch:'Batch',docker:'Docker',history:'History',repairs:'Repairs',reports:'Reports',dash:'Dashboard',search:'Search',docs:'Documentation'};
+    const titles = {batch:'Batch',docker:'Docker',history:'History',repairs:'Repairs',reports:'Reports',dash:'Dashboard',search:'Search'};
     const t = $('sp-title'); if (t) t.textContent = titles[name] || name;
     const sec = $('sp-' + name);
     if (sec) sec.classList.add('active');
@@ -5119,7 +5107,7 @@ main {
 
   $('sb-toggle').addEventListener('click', () => $('sidebar').classList.toggle('expanded'));
   $('sp-close').addEventListener('click', sbClose);
-  document.querySelectorAll('.sb-btn').forEach(btn => {
+  document.querySelectorAll('.sb-btn[data-sb]').forEach(btn => {
     btn.addEventListener('click', () => sbOpen(btn.dataset.sb));
   });
 
@@ -6086,33 +6074,6 @@ main {
   });
   // build search vc chips once
   _buildVcChips('srch-vc-chips', _srchVcFilter, () => { clearTimeout(_srchTimer); _srchTimer = setTimeout(_doSearch, 100); });
-
-  // ── Docs section ──────────────────────────────────────────────────────────
-  document.querySelectorAll('#docs-toc .docs-toc-item').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('#docs-toc .docs-toc-item').forEach(b => b.classList.remove('active'));
-      document.querySelectorAll('#sp-docs .docs-article').forEach(a => a.classList.remove('active'));
-      btn.classList.add('active');
-      const article = document.getElementById('docs-' + btn.dataset.doc);
-      if (article) article.classList.add('active');
-    });
-  });
-
-  // Docs language toggle
-  document.querySelectorAll('.docs-lang-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const lang = btn.dataset.lang;
-      document.querySelectorAll('.docs-lang-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
-      document.querySelectorAll('.lang-en').forEach(el => el.style.display = lang === 'en' ? '' : 'none');
-      document.querySelectorAll('.lang-es').forEach(el => el.style.display = lang === 'es' ? '' : 'none');
-      try { localStorage.setItem('bo_docs_lang', lang); } catch(_) {}
-    });
-  });
-  // Restore saved language preference
-  try {
-    const saved = localStorage.getItem('bo_docs_lang');
-    if (saved && saved !== 'en') document.querySelector('.docs-lang-btn[data-lang="' + saved + '"]')?.click();
-  } catch(_) {}
 
   // ── utils ─────────────────────────────────────────────────────────────────
   function escHtml(s) {
