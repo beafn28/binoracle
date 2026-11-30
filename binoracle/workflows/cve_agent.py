@@ -16784,6 +16784,18 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     "x-requested-with", "content-type", "accept", "accept-encoding",
                     "accept-language", "cache-control", "origin", "referer",
                     "user-agent", "accept-charset",
+                    # Cabeceras Fetch/Priority estandar que CUALQUIER navegador moderno añade
+                    # automaticamente a toda peticion -- nunca son un mecanismo de bypass,
+                    # solo metadatos de como se hizo la peticion. Sin esto, cualquier CVE cuyo
+                    # PoC se capturo de un navegador real (trae estas cabeceras de serie)
+                    # disparaba el probador de header-bypass aunque la vulnerabilidad real no
+                    # tuviera nada que ver con cabeceras -- confirmado en vivo: CVE-2024-52380
+                    # (picsmize, file-upload) con custom_headers={'Sec-Fetch-Dest':'empty',
+                    # 'Sec-Fetch-Mode':'cors', 'Sec-Fetch-Site':'same-origin', 'Priority':'u=0',
+                    # 'Te':'trailers'} -- ninguna de estas es un mecanismo de auth-bypass.
+                    "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-user",
+                    "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform",
+                    "priority", "te", "connection", "dnt", "upgrade-insecure-requests",
                 })
                 _auth_bypass_headers = (
                     {k: v for k, v in (_custom_headers or {}).items()
