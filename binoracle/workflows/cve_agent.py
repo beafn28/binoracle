@@ -17503,7 +17503,15 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # ANALYST-LOCK: skip LLM-generated request_chain when analyst locked the endpoint.
             # Exception: if analyst explicitly provided a request_chain (analyst_request_chain=True),
             # always run it — the chain was set by the analyst and specifies the exact steps.
-            elif ((not plugin_dir or notes.get("analyst_request_chain")) and
+            # wr is None: the SEXTA-BIS block above (verify_wordpress_request_chain) is a
+            # standalone `if`, not chained via elif to this block — without this check, when
+            # plugin_dir resolves AND analyst_request_chain=True, SEXTA-BIS already ran the
+            # chain against a full WP+MySQL lab (with companion_plugins installed), but this
+            # branch would unconditionally re-run it against a bare docker_image (no companion
+            # plugins installed at all — see run_request_chain, which has no companion_plugins
+            # param), silently clobbering wr with a guaranteed-failing generic-lab result.
+            elif (wr is None and
+                  (not plugin_dir or notes.get("analyst_request_chain")) and
                   (not notes.get("analyst_endpoint_lock") or notes.get("analyst_request_chain")) and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   notes.get("request_chain") and
