@@ -4078,11 +4078,19 @@ binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
             <div class="docs-kv"><span class="docs-kv-key">--vuln-class &lt;cls&gt;</span><span class="docs-kv-val">Force a specific vuln class (sqli, ssrf, rce, path-traversal…)</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--endpoint &lt;path&gt;</span><span class="docs-kv-val">Lock investigation to a specific endpoint path</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--confirm-string &lt;s&gt;</span><span class="docs-kv-val">String that must appear in the response to count as verified</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--source &lt;s&gt;</span><span class="docs-kv-val">Known source for a web CVE: a WordPress.org plugin slug, a Drupal.org module machine name, a git URL, or a local/remote .zip — overrides the LLM's guess</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--cms {wordpress,drupal}</span><span class="docs-kv-val">Disambiguates --source when the slug could be either</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">-o, --html &lt;path&gt;</span><span class="docs-kv-val">Also export the full HTML report</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--json &lt;path&gt;</span><span class="docs-kv-val">Dump the complete Investigation object as JSON</span></div>
             <div class="docs-h2">investigate-batch flags</div>
-            <div class="docs-kv"><span class="docs-kv-key">--parallel &lt;n&gt;</span><span class="docs-kv-val">Concurrent workers (default: 2, hard cap: 6)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--parallel &lt;n&gt;</span><span class="docs-kv-val">Concurrent workers (default: 2, hard cap: 6 — each spins up its own WordPress+MySQL Docker lab, so more at once is more likely to exhaust RAM/CPU than to finish faster)</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--budget &lt;s&gt;</span><span class="docs-kv-val">Budget per CVE in seconds (default: 300)</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--no-cache</span><span class="docs-kv-val">Re-run all CVEs ignoring cached results</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--out-dir &lt;path&gt;</span><span class="docs-kv-val">Output directory for JSON reports (default: binoracle_batch_reports/)</span></div>
+            <div class="docs-h2">Other commands</div>
+            <div class="docs-kv"><span class="docs-kv-key">doctor</span><span class="docs-kv-val">Show Ollama/LLM and Docker availability</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">view &lt;binary&gt;</span><span class="docs-kv-val">Build an interactive HTML report for a binary and open it in the browser</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">analyze &lt;file&gt;</span><span class="docs-kv-val">One-shot: give a .c source or a binary, get the full report</span></div>
             </div><!-- /lang-en -->
             <div class="docs-lang-block lang-es" style="display:none">
             <div class="docs-h1">Referencia CLI</div>
@@ -4098,11 +4106,19 @@ binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
             <div class="docs-kv"><span class="docs-kv-key">--vuln-class &lt;cls&gt;</span><span class="docs-kv-val">Forzar una clase de vulnerabilidad específica (sqli, ssrf, rce, path-traversal…)</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--endpoint &lt;path&gt;</span><span class="docs-kv-val">Bloquear la investigación a un endpoint específico</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--confirm-string &lt;s&gt;</span><span class="docs-kv-val">Cadena que debe aparecer en la respuesta para contar como verificado</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--source &lt;s&gt;</span><span class="docs-kv-val">Fuente conocida para un CVE web: un slug de WordPress.org, un machine name de módulo Drupal.org, una URL git, o un .zip local/remoto — anula la suposición del LLM</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--cms {wordpress,drupal}</span><span class="docs-kv-val">Desambigua --source cuando el slug podría ser cualquiera de los dos</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">-o, --html &lt;path&gt;</span><span class="docs-kv-val">Exporta también el informe HTML completo</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--json &lt;path&gt;</span><span class="docs-kv-val">Vuelca el objeto Investigation completo como JSON</span></div>
             <div class="docs-h2">Flags de investigate-batch</div>
-            <div class="docs-kv"><span class="docs-kv-key">--parallel &lt;n&gt;</span><span class="docs-kv-val">Workers concurrentes (por defecto: 2, máximo: 6)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--parallel &lt;n&gt;</span><span class="docs-kv-val">Workers concurrentes (por defecto: 2, máximo: 6 — cada uno levanta su propio lab Docker WordPress+MySQL, así que más de unos pocos a la vez agota antes la RAM/CPU que acelera el conjunto)</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--budget &lt;s&gt;</span><span class="docs-kv-val">Presupuesto por CVE en segundos (por defecto: 300)</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--no-cache</span><span class="docs-kv-val">Re-ejecutar todos los CVEs ignorando resultados en caché</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--out-dir &lt;path&gt;</span><span class="docs-kv-val">Directorio de salida para informes JSON (por defecto: binoracle_batch_reports/)</span></div>
+            <div class="docs-h2">Otros comandos</div>
+            <div class="docs-kv"><span class="docs-kv-key">doctor</span><span class="docs-kv-val">Muestra disponibilidad de Ollama/LLM y Docker</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">view &lt;binario&gt;</span><span class="docs-kv-val">Genera un informe HTML interactivo de un binario y lo abre en el navegador</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">analyze &lt;fichero&gt;</span><span class="docs-kv-val">Un solo paso: da un .c o un binario, obtén el informe completo</span></div>
             </div><!-- /lang-es -->
           </div>
 
