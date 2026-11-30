@@ -3709,6 +3709,30 @@ main {
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
             CLI Reference
           </button>
+          <button class="docs-toc-item" data-doc="webui">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            Web UI Guide
+          </button>
+          <button class="docs-toc-item" data-doc="chains">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M6 9v6"/><circle cx="18" cy="12" r="3"/><path d="M9 6h4a3 3 0 0 1 3 3v0"/><path d="M9 18h4a3 3 0 0 0 3-3v0"/></svg>
+            CVE Chains
+          </button>
+          <button class="docs-toc-item" data-doc="kernel">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg>
+            Kernel Exploits
+          </button>
+          <button class="docs-toc-item" data-doc="firmware">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="10" rx="1"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            Firmware Analysis
+          </button>
+          <button class="docs-toc-item" data-doc="finetune">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 2v10l7 4"/></svg>
+            Fine-tuning
+          </button>
+          <button class="docs-toc-item" data-doc="mcp">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>
+            MCP Tools
+          </button>
           <button class="docs-toc-item" data-doc="roadmap">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
             Roadmap
@@ -3726,7 +3750,7 @@ main {
 pip install -e .</code>
             <div class="docs-h2">Start the web UI</div>
             <code class="docs-code">binoracle web</code>
-            <div class="docs-p">Opens on <code style="font-family:var(--mono);font-size:10px">http://localhost:7788</code> by default.</div>
+            <div class="docs-p">Opens on <code style="font-family:var(--mono);font-size:10px">http://localhost:8000</code> by default.</div>
             <div class="docs-h2">Investigate a CVE from the CLI</div>
             <code class="docs-code">binoracle investigate CVE-2024-1071
 binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
@@ -3768,7 +3792,7 @@ binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
 pip install -e .</code>
             <div class="docs-h2">Iniciar la interfaz web</div>
             <code class="docs-code">binoracle web</code>
-            <div class="docs-p">Se abre en <code style="font-family:var(--mono);font-size:10px">http://localhost:7788</code> por defecto.</div>
+            <div class="docs-p">Se abre en <code style="font-family:var(--mono);font-size:10px">http://localhost:8000</code> por defecto.</div>
             <div class="docs-h2">Investigar un CVE desde la CLI</div>
             <code class="docs-code">binoracle investigate CVE-2024-1071
 binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
@@ -3923,7 +3947,7 @@ binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
             <div class="docs-kv"><span class="docs-kv-key">workflows/cve_intel.py</span><span class="docs-kv-val">GitHub PoC search, Nuclei template lookup, automated patch diffs.</span></div>
             <div class="docs-kv"><span class="docs-kv-key">workflows/genericverify.py</span><span class="docs-kv-val">Universal verifier dispatcher. Routes to class-specific handlers (SQLi, SSRF, RCE, etc.).</span></div>
             <div class="docs-kv"><span class="docs-kv-key">workflows/docker_profiles.py</span><span class="docs-kv-val">Auto-generates Dockerfiles from the CVE's affected image. No hardcoded profiles.</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">web_cve.py</span><span class="docs-kv-val">This web UI. Serves on port 7788.</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">web_cve.py</span><span class="docs-kv-val">This web UI. Serves on port 8000.</span></div>
             <div class="docs-h2">Analyst lock</div>
             <div class="docs-p">Set <code style="font-family:var(--mono);font-size:10px">analyst_endpoint_lock: true</code> in a CVE's <code style="font-family:var(--mono);font-size:10px">llm_notes</code> to pin the endpoint and vuln class. The engine skips the LLM hypothesis step and goes straight to verification.</div>
             <div class="docs-h2">Repair loop</div>
@@ -3938,7 +3962,7 @@ binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
             <div class="docs-kv"><span class="docs-kv-key">workflows/cve_intel.py</span><span class="docs-kv-val">Búsqueda de PoCs en GitHub, plantillas Nuclei, diffs automatizados de parches.</span></div>
             <div class="docs-kv"><span class="docs-kv-key">workflows/genericverify.py</span><span class="docs-kv-val">Dispatcher universal. Enruta a handlers específicos por clase (SQLi, SSRF, RCE, etc.).</span></div>
             <div class="docs-kv"><span class="docs-kv-key">workflows/docker_profiles.py</span><span class="docs-kv-val">Genera Dockerfiles automáticamente desde la imagen afectada. Sin perfiles hardcodeados.</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">web_cve.py</span><span class="docs-kv-val">Esta interfaz web. Sirve en el puerto 7788.</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">web_cve.py</span><span class="docs-kv-val">Esta interfaz web. Sirve en el puerto 8000.</span></div>
             <div class="docs-h2">Analyst lock</div>
             <div class="docs-p">Establece <code style="font-family:var(--mono);font-size:10px">analyst_endpoint_lock: true</code> en <code style="font-family:var(--mono);font-size:10px">llm_notes</code> del CVE para fijar el endpoint y la clase de vuln. El motor omite la hipótesis LLM y va directamente a verificación.</div>
             <div class="docs-h2">Bucle de reparación</div>
@@ -4045,7 +4069,7 @@ binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
             <div class="docs-h2">Commands</div>
             <div class="docs-kv"><span class="docs-kv-key">investigate &lt;CVE&gt;</span><span class="docs-kv-val">Investigate a single CVE end-to-end</span></div>
             <div class="docs-kv"><span class="docs-kv-key">investigate-batch &lt;CVEs…&gt;</span><span class="docs-kv-val">Run multiple CVEs in parallel with shared budget</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">web</span><span class="docs-kv-val">Start this web UI on port 7788</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">web</span><span class="docs-kv-val">Start this web UI on port 8000</span></div>
             <div class="docs-kv"><span class="docs-kv-key">report &lt;CVE&gt;</span><span class="docs-kv-val">Generate HTML/PDF report from an existing result</span></div>
             <div class="docs-kv"><span class="docs-kv-key">doctor</span><span class="docs-kv-val">Check Ollama and Docker availability</span></div>
             <div class="docs-h2">investigate flags</div>
@@ -4065,7 +4089,7 @@ binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
             <div class="docs-h2">Comandos</div>
             <div class="docs-kv"><span class="docs-kv-key">investigate &lt;CVE&gt;</span><span class="docs-kv-val">Investigar un CVE de extremo a extremo</span></div>
             <div class="docs-kv"><span class="docs-kv-key">investigate-batch &lt;CVEs…&gt;</span><span class="docs-kv-val">Ejecutar múltiples CVEs en paralelo con presupuesto compartido</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">web</span><span class="docs-kv-val">Iniciar esta interfaz web en el puerto 7788</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">web</span><span class="docs-kv-val">Iniciar esta interfaz web en el puerto 8000</span></div>
             <div class="docs-kv"><span class="docs-kv-key">report &lt;CVE&gt;</span><span class="docs-kv-val">Generar informe HTML/PDF a partir de un resultado existente</span></div>
             <div class="docs-kv"><span class="docs-kv-key">doctor</span><span class="docs-kv-val">Verificar disponibilidad de Ollama y Docker</span></div>
             <div class="docs-h2">Flags de investigate</div>
@@ -4079,6 +4103,178 @@ binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
             <div class="docs-kv"><span class="docs-kv-key">--budget &lt;s&gt;</span><span class="docs-kv-val">Presupuesto por CVE en segundos (por defecto: 300)</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--no-cache</span><span class="docs-kv-val">Re-ejecutar todos los CVEs ignorando resultados en caché</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--out-dir &lt;path&gt;</span><span class="docs-kv-val">Directorio de salida para informes JSON (por defecto: binoracle_batch_reports/)</span></div>
+            </div><!-- /lang-es -->
+          </div>
+
+          <!-- WEB UI GUIDE -->
+          <div class="docs-article" id="docs-webui">
+            <div class="docs-lang-block lang-en">
+            <div class="docs-h1">Web UI Guide</div>
+            <div class="docs-p">A full visual interface for every binoracle capability — no terminal needed. Output streams live via Server-Sent Events as investigations run.</div>
+            <div class="docs-h2">Exploit Dev tab</div>
+            <div class="docs-p">Type a CVE ID into the input bar and press Run. The engine executes the full autonomous pipeline: NVD lookup → LLM hypothesis → source code analysis → ephemeral Docker lab → PoC execution with live screenshots → report. The phase tracker shows progress across every stage; when the run finishes, Export PDF becomes active.</div>
+            <div class="docs-h2">Binary Lab tab</div>
+            <div class="docs-p">Drag and drop any binary — ELF, PE, APK, Mach-O, WASM, JAR, .NET, Go, Rust, firmware image, HAR, SQLite, EVM bytecode, JS/Electron, core dump — or use Browse. The file is identified automatically, then two sub-panels become available:</div>
+            <div class="docs-kv"><span class="docs-kv-key">Exploit Dev Autónomo</span><span class="docs-kv-val">ROP/shellcode/format-string gadget generation, autopoc/autopwn, fuzzing, cyclic pattern helper, kernel-exploit technique picker</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">Análisis de Binarios</span><span class="docs-kv-val">Static identification (file format, architecture, mitigations), decompilation, vulnerability hunting, format-string/danger-function scans</span></div>
+            <div class="docs-h2">PDF export</div>
+            <div class="docs-p">Export PDF in the top bar downloads a full report generated server-side (via headless rendering) — dark theme, embedded screenshots, step-by-step evidence, no print dialog.</div>
+            </div><!-- /lang-en -->
+            <div class="docs-lang-block lang-es" style="display:none">
+            <div class="docs-h1">Guía de la Interfaz Web</div>
+            <div class="docs-p">Una interfaz visual completa para cada capacidad de binoracle — sin necesidad de terminal. La salida se transmite en vivo vía Server-Sent Events mientras corren las investigaciones.</div>
+            <div class="docs-h2">Pestaña Exploit Dev</div>
+            <div class="docs-p">Escribe un CVE ID en la barra y pulsa Run. El motor ejecuta el pipeline autónomo completo: consulta NVD → hipótesis LLM → análisis de código fuente → laboratorio Docker efímero → ejecución del PoC con capturas en vivo → informe. El rastreador de fases muestra el progreso en cada etapa; al terminar, se activa Export PDF.</div>
+            <div class="docs-h2">Pestaña Binary Lab</div>
+            <div class="docs-p">Arrastra y suelta cualquier binario — ELF, PE, APK, Mach-O, WASM, JAR, .NET, Go, Rust, imagen de firmware, HAR, SQLite, bytecode EVM, JS/Electron, core dump — o usa Browse. El archivo se identifica automáticamente y aparecen dos subpaneles:</div>
+            <div class="docs-kv"><span class="docs-kv-key">Exploit Dev Autónomo</span><span class="docs-kv-val">Generación de gadgets ROP/shellcode/format-string, autopoc/autopwn, fuzzing, generador de patrones cíclicos, selector de técnica kernel-exploit</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">Análisis de Binarios</span><span class="docs-kv-val">Identificación estática (formato, arquitectura, mitigaciones), descompilación, búsqueda de vulnerabilidades, escaneo de format-string/funciones peligrosas</span></div>
+            <div class="docs-h2">Exportar PDF</div>
+            <div class="docs-p">Export PDF en la barra superior descarga un informe completo generado en el servidor — tema oscuro, capturas incrustadas, evidencia paso a paso, sin diálogo de impresión.</div>
+            </div><!-- /lang-es -->
+          </div>
+
+          <!-- CVE CHAINS -->
+          <div class="docs-article" id="docs-chains">
+            <div class="docs-lang-block lang-en">
+            <div class="docs-h1">CVE Chains</div>
+            <div class="docs-p">A CVE chain is an ordered sequence of two or more vulnerabilities that, exploited in sequence, achieve an impact no single CVE reaches alone — e.g. an auth bypass granting a low-privilege session, chained to a local privilege escalation, chained to an SSRF reaching an internal service.</div>
+            <div class="docs-h2">Command</div>
+            <code class="docs-code">binoracle cve-chain CVE-2021-44228 CVE-2021-4034 --out reports/</code>
+            <div class="docs-kv"><span class="docs-kv-key">cves (positional, 1+)</span><span class="docs-kv-val">Ordered CVE IDs forming the chain</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--out &lt;dir&gt;</span><span class="docs-kv-val">Output directory for per-CVE HTML reports (default: current dir)</span></div>
+            <div class="docs-h2">Pipeline</div>
+            <div class="docs-p">Each CVE is investigated independently (NVD lookup, LLM hypothesis, source grounding, Docker verification), producing its own Investigation object. The engine then analyses pivot conditions — does CVE-A's output (an authenticated session, a leaked credential, a file write) satisfy CVE-B's preconditions? — and computes a combined CVSS and impact statement for the full chain, rendered as one unified report.</div>
+            </div><!-- /lang-en -->
+            <div class="docs-lang-block lang-es" style="display:none">
+            <div class="docs-h1">Cadenas de CVEs</div>
+            <div class="docs-p">Una cadena de CVEs es una secuencia ordenada de dos o más vulnerabilidades que, explotadas en orden, logran un impacto que ningún CVE alcanza por sí solo — p. ej. un bypass de auth que da una sesión de bajo privilegio, encadenado a una escalada de privilegios local, encadenado a un SSRF que alcanza un servicio interno.</div>
+            <div class="docs-h2">Comando</div>
+            <code class="docs-code">binoracle cve-chain CVE-2021-44228 CVE-2021-4034 --out reports/</code>
+            <div class="docs-kv"><span class="docs-kv-key">cves (posicional, 1+)</span><span class="docs-kv-val">IDs de CVE ordenados que forman la cadena</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--out &lt;dir&gt;</span><span class="docs-kv-val">Directorio de salida para los informes HTML por CVE (por defecto: directorio actual)</span></div>
+            <div class="docs-h2">Pipeline</div>
+            <div class="docs-p">Cada CVE se investiga de forma independiente (consulta NVD, hipótesis LLM, grounding de código fuente, verificación Docker), produciendo su propio objeto Investigation. El motor analiza después las condiciones de pivote — ¿la salida del CVE-A (una sesión autenticada, una credencial filtrada, una escritura de fichero) satisface las precondiciones del CVE-B? — y calcula un CVSS combinado y un relato de impacto para toda la cadena, en un único informe unificado.</div>
+            </div><!-- /lang-es -->
+          </div>
+
+          <!-- KERNEL EXPLOITS -->
+          <div class="docs-article" id="docs-kernel">
+            <div class="docs-lang-block lang-en">
+            <div class="docs-h1">Kernel Exploits</div>
+            <div class="docs-p">Generates a kernel exploit chain skeleton for a given CVE or primitive, targeting Linux kernel memory-corruption classes. Always work in an isolated VM — never run kernel exploits on production systems.</div>
+            <div class="docs-h2">Command</div>
+            <code class="docs-code">binoracle kernel-exploit CVE-2022-0847
+binoracle kernel-exploit --primitive ret2usr</code>
+            <div class="docs-kv"><span class="docs-kv-key">cve_id (positional, optional)</span><span class="docs-kv-val">NVD description auto-selects the primitive</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--primitive</span><span class="docs-kv-val">Force a specific technique: ret2usr, uaf_driver, heap_spray, rop_chain, modprobe_path, msg_msg, seq_operations, dirty_pipe, io_uring</span></div>
+            <div class="docs-h2">Supported techniques</div>
+            <div class="docs-kv"><span class="docs-kv-key">ret2usr</span><span class="docs-kv-val">Detects missing SMEP, generates a ret2usr PoC skeleton</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">uaf_driver</span><span class="docs-kv-val">Use-after-free in cdev/proc/netlink object lifetimes</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">heap_spray</span><span class="docs-kv-val">kmalloc slab spray / overflow scaffolding</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">dirty_pipe / io_uring</span><span class="docs-kv-val">Known CVE-class primitive templates</span></div>
+            </div><!-- /lang-en -->
+            <div class="docs-lang-block lang-es" style="display:none">
+            <div class="docs-h1">Exploits de Kernel</div>
+            <div class="docs-p">Genera un esqueleto de cadena de exploit de kernel para un CVE o primitiva dada, dirigido a clases de corrupción de memoria del kernel Linux. Trabaja siempre en una VM aislada — nunca ejecutes exploits de kernel en sistemas de producción.</div>
+            <div class="docs-h2">Comando</div>
+            <code class="docs-code">binoracle kernel-exploit CVE-2022-0847
+binoracle kernel-exploit --primitive ret2usr</code>
+            <div class="docs-kv"><span class="docs-kv-key">cve_id (posicional, opcional)</span><span class="docs-kv-val">La descripción de NVD auto-selecciona la primitiva</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--primitive</span><span class="docs-kv-val">Fuerza una técnica concreta: ret2usr, uaf_driver, heap_spray, rop_chain, modprobe_path, msg_msg, seq_operations, dirty_pipe, io_uring</span></div>
+            <div class="docs-h2">Técnicas soportadas</div>
+            <div class="docs-kv"><span class="docs-kv-key">ret2usr</span><span class="docs-kv-val">Detecta ausencia de SMEP, genera un esqueleto de PoC ret2usr</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">uaf_driver</span><span class="docs-kv-val">Use-after-free en ciclos de vida de objetos cdev/proc/netlink</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">heap_spray</span><span class="docs-kv-val">Scaffolding de spray/overflow de slabs kmalloc</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">dirty_pipe / io_uring</span><span class="docs-kv-val">Plantillas de primitiva para clases de CVE conocidas</span></div>
+            </div><!-- /lang-es -->
+          </div>
+
+          <!-- FIRMWARE -->
+          <div class="docs-article" id="docs-firmware">
+            <div class="docs-lang-block lang-en">
+            <div class="docs-h1">Firmware Analysis</div>
+            <div class="docs-p">Analyses firmware images from IoT devices, routers, embedded systems and industrial controllers. Extracts the filesystem, enumerates ELF binaries inside it, and applies the same static analysis pipeline used for standalone binaries.</div>
+            <div class="docs-h2">Command</div>
+            <code class="docs-code">binoracle firmware router.bin --out firmware_out/</code>
+            <div class="docs-kv"><span class="docs-kv-key">image (positional)</span><span class="docs-kv-val">Path to the firmware file — UEFI (.fd/.efi), SquashFS, JFFS2, uImage, or raw flash dump</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--out &lt;dir&gt;</span><span class="docs-kv-val">Directory for extracted contents (default: auto temp dir)</span></div>
+            <div class="docs-h2">Extraction pipeline</div>
+            <div class="docs-p">File-signature detection identifies the container format by magic bytes, then a recursive extractor decompresses each layer (unsquashfs for SquashFS — must be installed separately; Python's stdlib tarfile/zipfile/gzip/lzma for the rest). Every file with ELF magic bytes is then collected and analysed, regardless of extension.</div>
+            </div><!-- /lang-en -->
+            <div class="docs-lang-block lang-es" style="display:none">
+            <div class="docs-h1">Análisis de Firmware</div>
+            <div class="docs-p">Analiza imágenes de firmware de dispositivos IoT, routers, sistemas embebidos y controladores industriales. Extrae el sistema de archivos, enumera los binarios ELF que contiene y aplica el mismo pipeline de análisis estático usado para binarios independientes.</div>
+            <div class="docs-h2">Comando</div>
+            <code class="docs-code">binoracle firmware router.bin --out firmware_out/</code>
+            <div class="docs-kv"><span class="docs-kv-key">image (posicional)</span><span class="docs-kv-val">Ruta al fichero de firmware — UEFI (.fd/.efi), SquashFS, JFFS2, uImage, o volcado de flash en bruto</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--out &lt;dir&gt;</span><span class="docs-kv-val">Directorio para el contenido extraído (por defecto: directorio temporal automático)</span></div>
+            <div class="docs-h2">Pipeline de extracción</div>
+            <div class="docs-p">La detección por firma de fichero identifica el formato contenedor por magic bytes, y un extractor recursivo descomprime cada capa (unsquashfs para SquashFS — debe instalarse aparte; tarfile/zipfile/gzip/lzma de la librería estándar de Python para el resto). Después se recolecta y analiza cada fichero con magic bytes ELF, sin importar la extensión.</div>
+            </div><!-- /lang-es -->
+          </div>
+
+          <!-- FINE-TUNING -->
+          <div class="docs-article" id="docs-finetune">
+            <div class="docs-lang-block lang-en">
+            <div class="docs-h1">LoRA Fine-tuning</div>
+            <div class="docs-p">Exports your own completed CVE investigations as a supervised fine-tuning (SFT) dataset, then generates a LoRA training script — producing a local model better tuned to your specific tech stack and vulnerability classes.</div>
+            <div class="docs-h2">Command</div>
+            <code class="docs-code">binoracle finetune --reports-dir binoracle_batch_reports --model Qwen/Qwen2.5-Coder-7B-Instruct --out ./lora_run</code>
+            <div class="docs-kv"><span class="docs-kv-key">--reports-dir &lt;dir&gt;</span><span class="docs-kv-val">Directory of binoracle JSON report files to include</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--model &lt;id&gt;</span><span class="docs-kv-val">HuggingFace model ID for the LoRA script (default: Qwen/Qwen2.5-Coder-7B-Instruct)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--out &lt;dir&gt;</span><span class="docs-kv-val">Output directory for train.jsonl, val.jsonl and run_lora.py</span></div>
+            <div class="docs-h2">How LoRA works</div>
+            <div class="docs-p">LoRA (Low-Rank Adaptation) freezes the base model and injects small trainable rank-decomposition matrices into the attention layers (W' = W + BA), avoiding the 40-80 GB of GPU RAM a full fine-tune of a 7B model would need. At inference the LoRA weights merge with the base model with no extra latency.</div>
+            </div><!-- /lang-en -->
+            <div class="docs-lang-block lang-es" style="display:none">
+            <div class="docs-h1">Fine-tuning con LoRA</div>
+            <div class="docs-p">Exporta tus propias investigaciones CVE completadas como un dataset de fine-tuning supervisado (SFT), y genera un script de entrenamiento LoRA — produciendo un modelo local mejor ajustado a tu stack tecnológico y clases de vulnerabilidad específicas.</div>
+            <div class="docs-h2">Comando</div>
+            <code class="docs-code">binoracle finetune --reports-dir binoracle_batch_reports --model Qwen/Qwen2.5-Coder-7B-Instruct --out ./lora_run</code>
+            <div class="docs-kv"><span class="docs-kv-key">--reports-dir &lt;dir&gt;</span><span class="docs-kv-val">Directorio de ficheros JSON de informes de binoracle a incluir</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--model &lt;id&gt;</span><span class="docs-kv-val">ID de modelo HuggingFace para el script LoRA (por defecto: Qwen/Qwen2.5-Coder-7B-Instruct)</span></div>
+            <div class="docs-kv"><span class="docs-kv-key">--out &lt;dir&gt;</span><span class="docs-kv-val">Directorio de salida para train.jsonl, val.jsonl y run_lora.py</span></div>
+            <div class="docs-h2">Cómo funciona LoRA</div>
+            <div class="docs-p">LoRA (Low-Rank Adaptation) congela el modelo base e inyecta pequeñas matrices de descomposición de bajo rango entrenables en las capas de atención (W' = W + BA), evitando los 40-80 GB de RAM de GPU que necesitaría un fine-tune completo de un modelo de 7B. En inferencia, los pesos LoRA se fusionan con el modelo base sin latencia extra.</div>
+            </div><!-- /lang-es -->
+          </div>
+
+          <!-- MCP TOOLS -->
+          <div class="docs-article" id="docs-mcp">
+            <div class="docs-lang-block lang-en">
+            <div class="docs-h1">MCP Tools Reference</div>
+            <div class="docs-p">binoracle exposes its capabilities as an MCP (Model Context Protocol) server, so Claude Desktop, VS Code/Continue, Zed or any MCP-compatible client can drive the exploit research pipeline directly from an AI assistant.</div>
+            <div class="docs-h2">Starting the server</div>
+            <code class="docs-code">binoracle mcp</code>
+            <div class="docs-p">Communicates over stdio — no network port is opened. The client spawns binoracle as a subprocess and talks to it via stdin/stdout.</div>
+            <div class="docs-h2">Claude Desktop config</div>
+            <code class="docs-code">{
+  "mcpServers": {
+    "binoracle": {
+      "command": "binoracle",
+      "args": ["mcp"]
+    }
+  }
+}</code>
+            <div class="docs-p">Add this to your MCP client config and restart it — binoracle's tools then appear in the tool picker.</div>
+            </div><!-- /lang-en -->
+            <div class="docs-lang-block lang-es" style="display:none">
+            <div class="docs-h1">Referencia de Herramientas MCP</div>
+            <div class="docs-p">binoracle expone sus capacidades como un servidor MCP (Model Context Protocol), para que Claude Desktop, VS Code/Continue, Zed o cualquier cliente compatible con MCP pueda manejar el pipeline de investigación de exploits directamente desde un asistente de IA.</div>
+            <div class="docs-h2">Arrancar el servidor</div>
+            <code class="docs-code">binoracle mcp</code>
+            <div class="docs-p">Se comunica por stdio — no se abre ningún puerto de red. El cliente lanza binoracle como subproceso y habla con él vía stdin/stdout.</div>
+            <div class="docs-h2">Configuración para Claude Desktop</div>
+            <code class="docs-code">{
+  "mcpServers": {
+    "binoracle": {
+      "command": "binoracle",
+      "args": ["mcp"]
+    }
+  }
+}</code>
+            <div class="docs-p">Añade esto a la config de tu cliente MCP y reinícialo — las herramientas de binoracle aparecerán entonces en el selector de herramientas.</div>
             </div><!-- /lang-es -->
           </div>
 
