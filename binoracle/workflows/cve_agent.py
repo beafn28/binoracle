@@ -19703,8 +19703,22 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   # so this generic check set inv.verified=True here, and the real RCE
                   # attempt's later failure (no else-branch in _apply_wpverify_result) could
                   # never undo it.
+                  # Same exclusion for cors-misconfiguration: CVE-2025-53092's analyst-
+                  # written mock server JSON response includes a descriptive field
+                  # ("cors_policy": "reflect-all-origins") that ALWAYS appears in the body
+                  # regardless of whether Origin is actually reflected in
+                  # Access-Control-Allow-Origin — the generic confirm_string match can't
+                  # tell "this text describes the vuln class" from "this text proves the
+                  # vuln", only verify_generic_cors_misconfig (which inspects the actual
+                  # CORS response headers) can. TODO: this whack-a-mole pattern (a badly
+                  # chosen confirm_string lets the weak generic fallback fire before the
+                  # correct dedicated verifier, and _apply_wpverify_result has no path to
+                  # revert a stale True) will keep recurring for any vuln_class with its own
+                  # downstream verifier; the real fix is structural, not another entry here.
                   and inv.vuln_class not in ("werkzeug-debug", "debug-console-rce",
-                                             "flask-debug", "debugger-rce")):
+                                             "flask-debug", "debugger-rce",
+                                             "cors-misconfiguration", "cors-misconfig",
+                                             "cors", "cors-reflection")):
                 from .genericverify import verify_generic_http_confirm
                 _hc_local_path_str = str(fr.local_path) if fr.local_path else ""
                 _hc_ep = notes.get("endpoint")
