@@ -4905,21 +4905,39 @@ def verify_wordpress_header_auth_bypass(
                                 f"{_hdr_name}: {_hdr_val} → {detail_evidence}. No session needed."))
             else:
                 step(f"bypass no confirmado via /wp-json/wp/v2/users/me (HTTP {r.status_code})")
-                # Intentar con otros endpoints comunes
+                # Intentar con otros endpoints comunes.
+                # GUARDIA CRITICA: "admin"/"administrator" como substring suelto es casi
+                # siempre falso positivo -- /wp-admin/profile.php sin sesion real REDIRIGE
+                # (allow_redirects=True lo sigue) a wp-login.php, cuya pagina de login
+                # contiene la palabra "admin" en multiples sitios (branding, CSS, textos de
+                # ayuda) sin que haya bypass alguno. Confirmado en vivo: CVE-2024-52380
+                # (picsmize, file-upload) marcado VERIFICADO por este camino en 2 batches
+                # distintos pese a que la subida de fichero real fallo en los 25 intentos.
+                # Fix: exigir el marcador de la admin bar de WP (id="wpadminbar", solo se
+                # renderiza para un usuario realmente autenticado en una pagina admin real)
+                # Y que la URL final tras seguir redirecciones NO sea la pagina de login.
                 for path in ["/wp-admin/profile.php", "/wp-json/wp/v2/users/1"]:
                     r2 = anon_sess.get(f"{base}{path}", headers=actual_headers,
                                        timeout=15, allow_redirects=True)
-                    if r2.status_code == 200 and (
-                            str(target_user_id) in r2.text
-                            or "administrator" in r2.text.lower()
-                            or "admin" in r2.text.lower()):
+                    _landed_on_login = "wp-login.php" in (r2.url or "")
+                    _has_admin_bar = 'id="wpadminbar"' in r2.text
+                    _hard_match = (
+                        (r2.status_code == 200 and _has_admin_bar and not _landed_on_login)
+                        or (r2.status_code == 200 and str(target_user_id) in r2.text
+                            and "/wp-json/" in path)
+                    )
+                    if _hard_match:
                         res.verified = True
                         res.poc_http = (f"{list(actual_headers.keys())[0]}: "
                                         f"{list(actual_headers.values())[0]}\nGET {path}")
                         res.detail = (f"bypass via cabecera HTTP confirmado en {path}: "
-                                      f"respuesta de admin detectada sin sesion previa")
+                                      f"{'admin bar presente (sesion admin real)' if _has_admin_bar else f'ID de usuario objetivo ({target_user_id}) en respuesta JSON'}")
                         step(f"VERIFICADO en {path}: {res.detail}")
                         break
+                    elif r2.status_code == 200:
+                        step(f"  candidato {path}: HTTP 200 pero sin señal dura "
+                             f"(landed_on_login={_landed_on_login}, has_admin_bar={_has_admin_bar}) "
+                             f"-- descartado, no es prueba suficiente")
                 if not res.verified:
                     res.detail = (f"bypass no confirmado: /wp-json/wp/v2/users/me devolvio "
                                   f"HTTP {r.status_code} con la cabecera especial "
