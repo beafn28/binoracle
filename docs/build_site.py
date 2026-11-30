@@ -201,6 +201,15 @@ mark { background: rgba(88,166,255,.25); color: var(--acc); border-radius: 2px; 
   font-size: 11px; font-weight: 700; text-transform: uppercase;
   letter-spacing: .09em; color: var(--muted);
 }
+/* Sub-heading inside the Navigation block — groups pages (Start here,
+   Reference, Deep dives, Project, Language) instead of one long flat
+   list of 15+ links. Lighter than .sidebar-section since it's a second
+   level, not a new top-level block. */
+.sidebar-group {
+  padding: 10px 20px 4px;
+  font-size: 10px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: .07em; color: var(--muted); opacity: .7;
+}
 .sidebar-sep {
   border: none; border-top: 1px solid var(--brd);
   margin: 12px 20px;
@@ -896,38 +905,67 @@ def wiki_sidebar(current, lang="en"):
         f'<hr class="sidebar-sep">\n'
     ) if toc_html else ""
 
+    # Grouped so the sidebar reads as sections, not one long flat list —
+    # each group gets its own small heading under "Navigation".
     if lang == "en":
-        nav_items = [
-            ("index",          "index.html",         "Home"),
-            ("docs",           "index-es.html",      "Docs (ES)"),
-            ("getting-started","getting-started.html","Getting Started"),
-            ("tutorial",       "tutorial.html",      "Tutorial"),
-            ("roadmap",        "roadmap.html",       "Roadmap"),
-            ("architecture",   "architecture.html",  "Architecture"),
-            ("cve-chains",     "cve-chains.html",    "CVE Chains"),
-            ("firmware",       "firmware.html",      "Firmware"),
-            ("kernel-exploits","kernel-exploits.html","Kernel Exploits"),
-            ("finetune",       "finetune.html",      "Fine-tuning"),
-            ("mcp-tools",      "mcp-tools.html",     "MCP Tools"),
-            ("web-ui",         "web-ui.html",        "Web UI"),
-            ("reference",      "reference.html",     "Reference"),
-            ("deployment",     "deployment.html",    "Deployment"),
-            ("contributing",   "contributing.html",  "Contributing"),
-            ("troubleshooting","troubleshooting.html","Troubleshooting"),
-            ("changelog",      "changelog.html",     "Changelog"),
+        nav_groups = [
+            ("Start here", [
+                ("index",          "index.html",          "Home"),
+                ("getting-started","getting-started.html","Getting Started"),
+                ("tutorial",       "tutorial.html",       "Tutorial"),
+            ]),
+            ("Reference", [
+                ("architecture",   "architecture.html",   "Architecture"),
+                ("reference",      "reference.html",      "Reference"),
+                ("deployment",     "deployment.html",     "Deployment"),
+                ("contributing",   "contributing.html",   "Contributing"),
+            ]),
+            ("Deep dives", [
+                ("cve-chains",     "cve-chains.html",     "CVE Chains"),
+                ("firmware",       "firmware.html",       "Firmware"),
+                ("kernel-exploits","kernel-exploits.html","Kernel Exploits"),
+                ("finetune",       "finetune.html",       "Fine-tuning"),
+                ("mcp-tools",      "mcp-tools.html",      "MCP Tools"),
+                ("web-ui",         "web-ui.html",         "Web UI"),
+            ]),
+            ("Project", [
+                ("roadmap",        "roadmap.html",        "Roadmap"),
+                ("troubleshooting","troubleshooting.html","Troubleshooting"),
+                ("changelog",      "changelog.html",      "Changelog"),
+            ]),
+            ("Language", [
+                ("docs",           "index-es.html",       "Docs (ES)"),
+            ]),
         ]
     else:
-        nav_items = [
-            ("docs",     "index-es.html",    "Inicio"),
-            ("index",    "index.html",       "Home (EN)"),
-            ("tutorial", "tutorial-es.html", "Tutorial"),
-            ("roadmap",  "roadmap.html",     "Roadmap"),
+        nav_groups = [
+            ("Empieza aquí", [
+                ("docs",             "index-es.html",             "Inicio"),
+                ("getting-started",  "getting-started-es.html",   "Primeros pasos"),
+                ("tutorial",         "tutorial-es.html",          "Tutorial"),
+            ]),
+            ("Referencia", [
+                ("architecture",     "architecture.html",         "Arquitectura (EN)"),
+                ("reference",        "reference-es.html",         "Referencia"),
+                ("deployment",       "deployment-es.html",        "Despliegue"),
+                ("contributing",     "contributing-es.html",      "Contribuir"),
+            ]),
+            ("Proyecto", [
+                ("roadmap",          "roadmap.html",              "Hoja de ruta"),
+                ("troubleshooting",  "troubleshooting-es.html",   "Solución de problemas"),
+                ("changelog",        "changelog-es.html",         "Changelog"),
+            ]),
+            ("Idioma", [
+                ("index",            "index.html",                "Home (EN)"),
+            ]),
         ]
 
     nav_html = ""
-    for key, href, label in nav_items:
-        cls = ' class="active"' if key == current else ""
-        nav_html += f'<a href="{href}"{cls}>{label}</a>\n'
+    for group_label, items in nav_groups:
+        nav_html += f'<p class="sidebar-group">{group_label}</p>\n'
+        for key, href, label in items:
+            cls = ' class="active"' if key == current else ""
+            nav_html += f'<a href="{href}"{cls}>{label}</a>\n'
 
     return (
         f'<aside class="doc-sidebar">\n'
