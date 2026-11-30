@@ -8,7 +8,6 @@ on:
     paths:
       - 'docs/site/**'
       - 'docs/build_site.py'
-      - 'reports/**'
       - 'README.md'
   workflow_dispatch:
 
@@ -39,18 +38,11 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Build reports gallery
-        run: |
-          python3 docs/build_reports_gallery.py
+      - name: Install docs build deps
+        run: pip install -r requirements-docs.txt
 
-      - name: Copy reports to site
-        run: |
-          mkdir -p docs/site/reports
-          # Copy main reports only — exclude *_evidence.html (large base64 files, served locally)
-          for f in reports/CVE-*.html; do
-            [[ "$f" == *_evidence.html ]] && continue
-            cp "$f" docs/site/reports/ 2>/dev/null || true
-          done
+      - name: Build site
+        run: python3 docs/build_site.py
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
