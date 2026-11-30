@@ -2399,7 +2399,10 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 #status-badge {
   font-family: var(--mono); font-size: 10px; padding: 3px 8px;
   border-radius: 4px; display: none; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; max-width: 0; opacity: 0;
+  transition: opacity .15s;
 }
+#sidebar.expanded #status-badge { max-width: 140px; opacity: 1; }
 
 /* ── sidebar panel ── */
 #sidebar-panel {
@@ -2474,10 +2477,12 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 .dash-link-btn {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 4px 10px; border-radius: 5px; border: 1px solid var(--border);
-  color: var(--dim); font-size: 11px; text-decoration: none;
-  transition: color .15s, border-color .15s;
+  background: transparent; appearance: none; cursor: pointer;
+  color: var(--dim); font-size: 11px; font-family: var(--sans); text-decoration: none;
+  transition: color .15s, border-color .15s, background .15s;
 }
-.dash-link-btn:hover { color: #60a5fa; border-color: #60a5fa; }
+.dash-link-btn:hover { color: #60a5fa; border-color: #60a5fa; background: rgba(96,165,250,.08); }
+.dash-link-btn svg { stroke: currentColor; }
 .dash-stat-val { font-size: 24px; font-weight: 700; color: #60a5fa; line-height: 1; }
 .dash-stat-lbl { font-size: 10px; color: var(--dim); margin-top: 4px; }
 .dash-section { padding: 14px 14px 0; }

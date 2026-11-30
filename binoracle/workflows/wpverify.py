@@ -495,6 +495,9 @@ def _wp_run_request_chain(
         # When confirm_status is a redirect (3xx), don't follow so we can check it.
         _expect_st_now = sd.get("confirm_status")
         _follow_redirects = not (isinstance(_expect_st_now, int) and 300 <= _expect_st_now < 400)
+        _confirm_timing = sd.get("confirm_timing")  # min seconds for timing-based blind SQLi
+        _timing_timeout = max(20, int(_confirm_timing * 3) + 5) if _confirm_timing else 20
+        _t0_chain = time.time()
         try:
             r = sess.request(
                 method, url,
@@ -502,12 +505,23 @@ def _wp_run_request_chain(
                 json=body_data if isinstance(body_data, dict) and "json" in hdrs.get("Content-Type","") else None,
                 params=({k: _sub(str(v)) for k, v in (sd.get("params") or {}).items()} or None),
                 headers=hdrs,
-                timeout=20,
+                timeout=_timing_timeout,
                 allow_redirects=_follow_redirects,
             )
         except Exception as exc:
             return False, f"wp-chain[{idx}] request error: {exc}", {}
+        _elapsed_chain = time.time() - _t0_chain
         body_text = r.text or ""
+        if _confirm_timing is not None:
+            _timing_ok = _elapsed_chain >= _confirm_timing
+            step(f"  wp-chain[{idx}]: timing {_elapsed_chain:.2f}s "
+                 f"{'>=' if _timing_ok else '<'} {_confirm_timing}s "
+                 f"{'✓' if _timing_ok else '✗'}")
+            if not _timing_ok:
+                return (False,
+                        f"wp-chain[{idx}] timing {_elapsed_chain:.2f}s < {_confirm_timing}s threshold",
+                        {"elapsed_s": round(_elapsed_chain, 2),
+                         "confirm_timing_threshold": _confirm_timing})
         # Extract variables
         for var_name, expr in (sd.get("extract") or {}).items():
             if expr.startswith("json:"):
@@ -557,11 +571,17 @@ def _wp_run_request_chain(
                 "vars": {k: str(v)[:100] for k, v in vars_.items()},
                 "endpoint": ep,
             }
+            if _confirm_timing is not None:
+                final_evidence["timing_verified"] = True
+                final_evidence["elapsed_s"] = round(_elapsed_chain, 2)
             cs = sd.get("confirm_string", "")
             if cs:
                 if cs in body_text:
                     return True, f"wp-chain VERIFICADO: '{cs}' en respuesta", final_evidence
                 return False, f"wp-chain[{idx}] '{cs}' no encontrado — HTTP {r.status_code}", final_evidence
+            if _confirm_timing is not None:
+                return True, (f"wp-chain VERIFICADO (timing): {_elapsed_chain:.2f}s >= "
+                              f"{_confirm_timing}s"), final_evidence
             return True, f"wp-chain[{idx}] HTTP {r.status_code} OK (sin confirm_string)", final_evidence
     return False, "request_chain vacío", {}
 

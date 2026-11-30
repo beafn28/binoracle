@@ -6216,6 +6216,9 @@ def _apply_wpverify_result(inv, wr, es: bool, llm=None) -> None:
             _ev.get("file_read_success"),
             _ev.get("loot"),
             # Timing-based blind SQLi/RCE: confirm_timing threshold met in request chain
+            # (genericverify.run_request_chain nests per-step under chain_steps;
+            # wpverify.verify_wordpress_request_chain merges final_evidence at top level)
+            _ev.get("timing_verified"),
             any(s.get("timing_verified") for s in
                 (_ev.get("chain_steps") or []) if isinstance(s, dict)),
         ])
