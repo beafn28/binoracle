@@ -1208,13 +1208,13 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parall
 
     <h2 id="mcp-server">MCP Integration</h2>
     <p>binoracle exposes its full toolkit as an MCP server, making all analysis capabilities available to any MCP-compatible client: Claude Desktop, Cursor, Zed, and others. The server runs locally and does not require network access.</p>
-    <pre><code>binoracle mcp-server</code></pre>
+    <pre><code>binoracle mcp</code></pre>
     <p>Add to your client configuration:</p>
     <pre><code>{{
   "mcpServers": {{
     "binoracle": {{
       "command": "binoracle",
-      "args": ["mcp-server"]
+      "args": ["mcp"]
     }}
   }}
 }}</code></pre>
@@ -1660,13 +1660,13 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --paral
 
     <h2 id="integracion-mcp">Integración MCP</h2>
     <p>binoracle expone su conjunto completo de herramientas como servidor MCP, poniendo todas las capacidades de análisis a disposición de cualquier cliente compatible: Claude Desktop, Cursor, Zed y otros. El servidor se ejecuta localmente y no requiere acceso a red.</p>
-    <pre><code>binoracle mcp-server</code></pre>
+    <pre><code>binoracle mcp</code></pre>
     <p>Añade a la configuración de tu cliente:</p>
     <pre><code>{{
   "mcpServers": {{
     "binoracle": {{
       "command": "binoracle",
-      "args": ["mcp-server"]
+      "args": ["mcp"]
     }}
   }}
 }}</code></pre>
@@ -2032,7 +2032,7 @@ binoracle pwn samples/bin/tcache_dup</code></pre>
 
     <h2 id="mcp">5. MCP Server</h2>
     <p>Start the MCP server to expose all binoracle capabilities as ~100 tools to MCP-compatible clients such as Claude Desktop, Cursor, or Zed.</p>
-    <pre><code>binoracle mcp-server</code></pre>
+    <pre><code>binoracle mcp</code></pre>
 
     <p>Add the server to your client configuration:</p>
     <pre><code>// claude_desktop_config.json
@@ -2040,7 +2040,7 @@ binoracle pwn samples/bin/tcache_dup</code></pre>
   "mcpServers": {{
     "binoracle": {{
       "command": "binoracle",
-      "args": ["mcp-server"]
+      "args": ["mcp"]
     }}
   }}
 }}</code></pre>
@@ -2262,13 +2262,13 @@ binoracle pwn samples/bin/tcache_dup</code></pre>
 
     <h2 id="mcp">5. Servidor MCP</h2>
     <p>Inicia el servidor MCP para exponer todas las capacidades de binoracle como ~100 herramientas a clientes compatibles con MCP como Claude Desktop, Cursor o Zed.</p>
-    <pre><code>binoracle mcp-server</code></pre>
+    <pre><code>binoracle mcp</code></pre>
     <pre><code>// claude_desktop_config.json
 {{
   "mcpServers": {{
     "binoracle": {{
       "command": "binoracle",
-      "args": ["mcp-server"]
+      "args": ["mcp"]
     }}
   }}
 }}</code></pre>
@@ -2420,18 +2420,18 @@ def architecture_page():
 
   <h2 id="cli-layer">CLI Layer</h2>
   <p><code>binoracle/cli.py</code> is the single entry point. It defines subcommands using <code>argparse</code> subparsers:</p>
-  <pre><code>binoracle cve &lt;CVE-ID&gt; [-o report.html] [--json evidence.json]
-binoracle investigate &lt;CVE-ID&gt; [--binary elf] [-o report.html]
-binoracle cve-chain &lt;CVE-ID&gt; [&lt;CVE-ID&gt; ...]
-binoracle autopwn &lt;binary&gt; [-o report.html]
-binoracle decompile &lt;binary&gt; [-f func] [--engine ghidra|r2]
+  <pre><code>binoracle investigate &lt;CVE-ID&gt; [--binary elf] [-o report.html] [--json evidence.json]
+binoracle investigate-batch &lt;CVE-ID&gt; [&lt;CVE-ID&gt; ...] [--parallel 2]
+binoracle cve-chain &lt;CVE-ID&gt; [&lt;CVE-ID&gt; ...] [--out dir]
+binoracle view &lt;binary&gt;
+binoracle analyze &lt;file&gt;
 binoracle triage &lt;binary&gt;
 binoracle hunt &lt;binary&gt;
-binoracle firmware &lt;image&gt; [--extract-to dir]
-binoracle kernel-exploit &lt;module.ko&gt;
-binoracle finetune --collect | --train [--adapter lora]
-binoracle mcp-server</code></pre>
-  <p>Each subcommand handler (<code>cmd_cve</code>, <code>cmd_autopwn</code>, …) is a plain function that takes <code>(args, config)</code> and returns nothing. The exit code is set by <code>sys.exit()</code> only on explicit errors.</p>
+binoracle firmware &lt;image&gt; [--out dir]
+binoracle kernel-exploit [&lt;CVE-ID&gt;] [--primitive ret2usr|uaf_driver|...]
+binoracle finetune [--reports-dir dir] [--model id] [--out dir]
+binoracle mcp</code></pre>
+  <p>Each subcommand handler (<code>cmd_investigate</code>, <code>cmd_firmware</code>, …) is a plain function that takes <code>(args, config)</code> and returns nothing. The exit code is set by <code>sys.exit()</code> only on explicit errors.</p>
   <p>The <code>config</code> object is built from environment variables and <code>~/.config/binoracle/config.toml</code>. No config file is required — sensible defaults apply for everything except the LLM backend URL.</p>
 
   <h2 id="agent-layer">Agent Layer</h2>
@@ -2471,7 +2471,7 @@ binoracle mcp-server</code></pre>
   <h2 id="mcp-layer">MCP Server</h2>
   <p><code>mcp_server.py</code> exposes every binoracle capability as an MCP tool. The server uses the <code>mcp</code> Python package (FastMCP) and communicates over stdio. See the <a href="mcp-tools.html">MCP Tools Reference</a> for the full tool list.</p>
   <p>Start the server with:</p>
-  <pre><code>binoracle mcp-server</code></pre>
+  <pre><code>binoracle mcp</code></pre>
 
 </main>
 </div>"""
@@ -2547,21 +2547,14 @@ def cve_chains_page():
   <pre><code>binoracle cve-chain &lt;CVE-1&gt; [&lt;CVE-2&gt; ...] [options]
 
 Options:
-  -o FILE, --html FILE     Export combined HTML report
-  --json FILE              Dump full chain evidence as JSON
-  --lang es|en             Report language (default: config)
-  --budget N               Max seconds per CVE (default: 300)
-  --no-cache               Bypass the investigation cache
+  --out DIR                Output directory for per-CVE HTML reports (default: .)
 
 Examples:
   # Two-step: auth bypass + privilege escalation
-  binoracle cve-chain CVE-2024-1071 CVE-2023-23752 -o chain.html
+  binoracle cve-chain CVE-2024-1071 CVE-2023-23752 --out reports/
 
-  # Three-step chain with JSON evidence
-  binoracle cve-chain CVE-2023-1 CVE-2023-2 CVE-2023-3 --json chain.json -o chain.html
-
-  # Quick chain, skip Docker verification
-  binoracle cve-chain CVE-A CVE-B --budget 60</code></pre>
+  # Three-step chain
+  binoracle cve-chain CVE-2023-1 CVE-2023-2 CVE-2023-3 --out reports/</code></pre>
 
   <div class="doc-callout tip">
     <strong>Tip:</strong> Pass CVEs in exploit order — first the one that provides initial access, then each subsequent pivot. The engine infers pivot conditions automatically but ordering helps the LLM produce a better narrative.
@@ -2641,12 +2634,7 @@ def firmware_page():
   <pre><code>binoracle firmware &lt;image.bin&gt; [options]
 
 Options:
-  --extract-to DIR         Write extracted files to DIR (default: ./firmware_out/)
-  --list                   List all ELF binaries found, don't analyse
-  --focus GLOB             Only analyse binaries matching this glob (e.g. '*/httpd')
-  --depth N                Max directory depth to recurse (default: unlimited)
-  -o FILE                  HTML report output path
-  --json FILE              Dump findings as JSON</code></pre>
+  --out DIR                Directory for extracted contents (default: auto temp dir)</code></pre>
 
   <p>Extraction is handled by a chain of format detectors:</p>
   <ol>
@@ -2715,90 +2703,48 @@ def kernel_exploits_page():
 {wiki_sidebar("kernel-exploits", "en")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Kernel Exploits</h1>
-  <p class="page-lead">binoracle's kernel exploit module analyses Linux kernel modules (.ko files) and kernel-space binaries for memory corruption vulnerabilities. It integrates radare2's kernel-aware disassembly with LLM-guided analysis to identify exploitable paths.</p>
+  <p class="page-lead">binoracle's kernel exploit module generates exploit-development skeletons for common Linux kernel memory-corruption primitives — ret2usr, use-after-free in a driver, heap spray, kernel ROP, Dirty Pipe, io_uring misuse, and more — given a CVE ID or an explicit primitive choice.</p>
 
   <div class="doc-callout warn">
-    <strong>Warning:</strong> Kernel exploitation is inherently dangerous. Always work in an isolated VM or container. Never run kernel exploits on production systems. binoracle scaffolds a QEMU VM for safe kernel exploit testing.
+    <strong>Warning:</strong> Kernel exploitation is inherently dangerous. Always work in an isolated VM or container of your own. Never run kernel exploits on production systems. The generated skeletons are a starting point for manual exploit development against a target you already control — they are not a safe sandbox by themselves.
   </div>
 
-  <h2 id="techniques">Supported Techniques</h2>
+  <h2 id="techniques">Primitive Catalogue</h2>
   <div class="table-wrap"><table>
-    <thead><tr><th>Technique</th><th>Target</th><th>binoracle support</th></tr></thead>
+    <thead><tr><th>Primitive</th><th>Target</th><th>What binoracle generates</th></tr></thead>
     <tbody>
-      <tr><td>ret2usr</td><td>x86/x64, no SMEP</td><td>Full — detects missing SMEP, generates ret2usr PoC</td></tr>
-      <tr><td>Stack canary bypass</td><td>Kernel modules</td><td>Detects absence of stack protector in .ko</td></tr>
-      <tr><td>KASLR bypass</td><td>All architectures</td><td>Identifies info leak primitives that can leak kernel base</td></tr>
-      <tr><td>SMEP bypass (ret2kernel)</td><td>x64 with SMEP</td><td>Identifies kernel ROP gadgets for CR4 manipulation</td></tr>
-      <tr><td>Heap spray / slab overflow</td><td>kmalloc slab</td><td>Detects kmalloc calls adjacent to unchecked copies</td></tr>
-      <tr><td>UAF in kernel objects</td><td>cdev / proc / netlink</td><td>Identifies object lifetime issues in driver code</td></tr>
-      <tr><td>Arbitrary read/write via ioctl</td><td>Char device drivers</td><td>Full ioctl handler analysis</td></tr>
-      <tr><td>LPE via SUID binary + kernel bug</td><td>Combined</td><td>Chains kernel vulnerability with SUID binary analysis</td></tr>
+      <tr><td>ret2usr / ret2usr_smep</td><td>x86/x64, with or without SMEP</td><td>Hypothesis + C skeleton for a ret2usr PoC, with a SMEP-bypass variant</td></tr>
+      <tr><td>stack_pivot</td><td>Kernel-space stack corruption</td><td>Skeleton for pivoting RSP/ESP to a controlled buffer</td></tr>
+      <tr><td>uaf_driver</td><td>cdev / character device ioctl path</td><td>Skeleton exploiting a use-after-free in a driver's ioctl handler</td></tr>
+      <tr><td>heap_spray</td><td>kmalloc slab</td><td>Skeleton for a kmalloc slab spray to win a race or fill a freed slot</td></tr>
+      <tr><td>rop_chain</td><td>Kernel ROP</td><td>Skeleton chaining commit_creds + prepare_kernel_cred</td></tr>
+      <tr><td>dirty_pipe</td><td>Page-cache write-what-where</td><td>Skeleton implementing the CVE-2022-0847-style primitive</td></tr>
+      <tr><td>io_uring</td><td>io_uring misuse</td><td>Skeleton for SQE injection / ring buffer overflow</td></tr>
+      <tr><td>modprobe_path</td><td>Root via modprobe_path overwrite</td><td>Skeleton for overwriting modprobe_path to exec as root</td></tr>
+      <tr><td>msg_msg / seq_operations</td><td>Cross-cache heap primitives</td><td>Skeleton for the respective UAF/overflow or pointer-leak primitive</td></tr>
     </tbody>
   </table></div>
 
-  <h2 id="radare2">Radare2 Workflow</h2>
-  <p>binoracle opens the kernel module with <code>r2 -AA</code> in kernel analysis mode. Key commands used:</p>
-  <pre><code># Load a kernel module for analysis
-binoracle kernel-exploit my_driver.ko -o kernel-report.html
+  <h2 id="command">Command Reference</h2>
+  <pre><code>binoracle kernel-exploit [CVE-ID] [--primitive PRIMITIVE]
 
-# What radare2 does internally:
-# r2 -A -e anal.arch=x86 -e anal.bits=64 my_driver.ko
-# afl           - list all functions
-# pdf @ sym.ioctl_handler    - disassemble ioctl handler
-# pdd @ sym.ioctl_handler    - decompile (requires r2ghidra)
-# axt sym.kmalloc            - find all callers of kmalloc
-# axt sym.copy_from_user     - find all callers of copy_from_user
-# /R pop rdi; ret            - find ROP gadgets</code></pre>
-
-  <p>The analysis pipeline for a kernel module:</p>
-  <ol>
-    <li><strong>Symbol extraction</strong> — <code>nm -u</code> to find imported kernel symbols (kmalloc, kfree, copy_from_user, copy_to_user, printk).</li>
-    <li><strong>Entry point analysis</strong> — <code>init_module</code>, <code>cleanup_module</code>, and all <code>file_operations</code> callbacks (read, write, ioctl, mmap, poll).</li>
-    <li><strong>Taint tracking</strong> — data flow from <code>copy_from_user</code> to dangerous sinks (kmalloc size, memcpy length, kfree pointer).</li>
-    <li><strong>Mitigation check</strong> — presence of <code>__stack_chk_guard</code>, <code>-fstack-protector-strong</code> artefacts, CFI instrumentation.</li>
-    <li><strong>LLM analysis</strong> — decompiled ioctl handler analysed for integer overflow before kmalloc, missing bounds checks in copy_from_user, and type confusion.</li>
-  </ol>
-
-  <h2 id="smep-bypass">SMEP Bypass Example</h2>
-  <p>When SMEP is enabled (CR4 bit 20 set), user-space shellcode cannot be executed in kernel context. binoracle generates a ROP chain that clears CR4 bit 20 before returning to user-space payload:</p>
-  <pre><code># Example generated PoC structure (simplified):
-# 1. Trigger the kernel vulnerability to control RIP
-# 2. ROP chain to clear SMEP: mov cr4, rax; ret (gadget in kernel .text)
-# 3. Return to user-space shellcode (commit_creds(prepare_kernel_cred(0)))
-# 4. ret2user: restore registers and iretq to user-space
-
-# binoracle generates this automatically when it detects:
-# - A controllable kernel RIP
-# - SMEP enabled (detected from /proc/cpuinfo or kernel config)
-# - Suitable CR4 manipulation gadget in the target kernel
-
-binoracle kernel-exploit vuln_driver.ko --kernel vmlinuz --config .config -o report.html</code></pre>
+Options:
+  CVE-ID              Optional — the NVD description auto-selects the
+                       primitive when given
+  --primitive         Force a specific technique: ret2usr, ret2usr_smep,
+                       stack_pivot, uaf_driver, heap_spray, rop_chain,
+                       dirty_pipe, io_uring, modprobe_path, msg_msg,
+                       seq_operations</code></pre>
+  <p>Unlike a binary analyser, this command does not take a <code>.ko</code> file or a kernel image as input, and it does not run radare2 or spin up a QEMU VM. Given a CVE ID or an explicit <code>--primitive</code>, it generates — from a built-in catalogue of known Linux kernel exploitation primitives — a hypothesis (what the primitive does, its preconditions and postconditions), a C exploit skeleton, and the build/run commands for it. The skeleton is a starting point for manual exploit development against a primitive you have already identified in a real kernel module or kernel-space binary — it does not itself discover the vulnerability in your target.</p>
 
   <h2 id="examples">Examples</h2>
-  <h3>Simple stack overflow in ioctl handler</h3>
-  <pre><code># A driver with a stack buffer overflow in copy_from_user:
-# static long dev_ioctl(struct file *f, unsigned int cmd, unsigned long arg) {{
-#   char buf[64];
-#   copy_from_user(buf, (void*)arg, 512);  // overflow!
-# }}
+  <pre><code># Auto-pick the primitive from the CVE's own description
+binoracle kernel-exploit CVE-2022-0847
 
-binoracle kernel-exploit overflow_driver.ko -o overflow-report.html</code></pre>
-  <p>binoracle will: detect the overflow (copy_from_user with size &gt; buffer), measure the offset to the return address, check for stack canary, and generate a ret2usr PoC if SMEP is absent or a SMEP-bypass ROP chain if SMEP is present.</p>
-
-  <h3>Use-after-free in a cdev</h3>
-  <pre><code># A driver that frees an object in .release but uses it in a concurrent .read:
-binoracle kernel-exploit uaf_driver.ko -o uaf-report.html</code></pre>
-  <p>binoracle analyses the <code>file_operations</code> struct, identifies <code>release</code> and <code>read</code> callbacks sharing a pointer, checks for missing locking (absence of mutex/spinlock calls around the shared pointer), and flags the UAF as a finding.</p>
-
-  <h3>QEMU test environment</h3>
-  <pre><code># Scaffold a QEMU VM for safe kernel testing:
-binoracle kernel-exploit my_driver.ko --qemu --kernel bzImage --initrd initrd.img
-
-# This starts a QEMU VM with:
-# - The vulnerable kernel + driver loaded
-# - A minimal BusyBox rootfs
-# - The generated PoC pre-loaded as /tmp/exploit
-# - A serial console for interaction</code></pre>
+# Force a specific primitive directly, no CVE lookup
+binoracle kernel-exploit --primitive uaf_driver
+binoracle kernel-exploit --primitive dirty_pipe</code></pre>
+  <p>For CVE-2022-0847 ("Dirty Pipe"), the CVE description matches the <code>dirty_pipe</code> primitive automatically; the command prints the hypothesis, the preconditions to check against your actual target kernel/driver, and a C skeleton implementing the page-cache write-what-where primitive for you to adapt.</p>
 
 </main>
 </div>"""
@@ -2833,53 +2779,20 @@ def finetune_page():
   </table></div>
 
   <h2 id="dataset">Dataset Generation</h2>
-  <p>Every CVE investigation and binary analysis session binoracle completes is a potential training example. The <code>finetune --collect</code> command converts completed investigations into SFT examples in ShareGPT format:</p>
-  <pre><code>binoracle finetune --collect --output sft_dataset.jsonl
-
-# Options:
-#   --min-cvss 5.0     Only include investigations with CVSS >= 5.0
-#   --verified-only    Only include verified (confirmed) investigations
-#   --include-binary   Include binary RE sessions (default: CVE only)
-#   --lang es|en       Dataset language
-#   --since 2024-01-01 Only include sessions since this date</code></pre>
-  <p>Each collected session becomes one or more training examples. For a CVE investigation, binoracle generates:</p>
-  <ul>
-    <li>A <strong>hypothesis example</strong>: system prompt + CVE description → target, trigger, attack plan</li>
-    <li>A <strong>PoC example</strong>: system prompt + CVE + grounded source analysis → PoC script</li>
-    <li>A <strong>verdict example</strong>: system prompt + CVE + lab output → verification verdict</li>
-  </ul>
-  <p>For a binary RE session it generates examples for triage, vulnerability hypothesis, and exploit strategy.</p>
+  <p>Every CVE investigation binoracle completes (stored as a JSON report) is a potential training example. The <code>finetune</code> command converts a directory of completed investigation reports into SFT examples in ShareGPT format, plus a ready-to-run LoRA training script:</p>
+  <pre><code>binoracle finetune --reports-dir binoracle_batch_reports --model Qwen/Qwen2.5-Coder-7B-Instruct --out ./lora_run</code></pre>
+  <p>Each collected session becomes one or more training examples: a <strong>hypothesis example</strong> (system prompt + CVE description → target, trigger, attack plan) and a <strong>verdict example</strong> (system prompt + CVE + lab output → verification verdict).</p>
 
   <h2 id="command">finetune Command</h2>
-  <pre><code>binoracle finetune [--collect | --train | --merge | --push] [options]
+  <pre><code>binoracle finetune [options]
 
-Subcommands:
-  --collect            Generate SFT JSONL from completed sessions
-  --train              Train LoRA adapter on a JSONL dataset
-  --merge              Merge LoRA adapter into base model (creates new GGUF)
-  --push               Push merged model to Ollama local registry
-
-Options (--collect):
-  --output FILE        JSONL output path (default: sft_dataset.jsonl)
-  --verified-only      Only include verified investigations
-  --min-cvss N         Minimum CVSS score to include
-  --since DATE         Only include sessions from this date onward
-
-Options (--train):
-  --dataset FILE       JSONL dataset to train on (required)
-  --base-model NAME    Base model in Ollama (default: config llm.model)
-  --adapter-name NAME  Name for the LoRA adapter (default: binoracle-lora)
-  --rank N             LoRA rank (default: 8)
-  --epochs N           Training epochs (default: 3)
-  --lr FLOAT           Learning rate (default: 2e-4)
-  --gpu N              Number of GPUs (default: auto-detect)
-
-Options (--merge):
-  --adapter NAME       Adapter to merge (default: binoracle-lora)
-  --output NAME        Output model name in Ollama
-
-Options (--push):
-  --model NAME         Merged model to push</code></pre>
+Options:
+  --reports-dir DIR    Directory of binoracle JSON report files to include
+  --model ID           HuggingFace model ID for the LoRA script
+                        (default: Qwen/Qwen2.5-Coder-7B-Instruct)
+  --out DIR            Output directory for train.jsonl, val.jsonl and
+                        run_lora.py (default: current directory)</code></pre>
+  <p>The command writes <code>train.jsonl</code>, <code>val.jsonl</code> and a <code>run_lora.py</code> training script to <code>--out</code>; running that script does the actual LoRA training (it is a generated, standalone script, not something the <code>binoracle</code> CLI itself executes).</p>
 
   <h2 id="jsonl">JSONL Format</h2>
   <p>The dataset uses ShareGPT format — the same format used by most open-source fine-tuning frameworks (LLaMA-Factory, Axolotl, Unsloth):</p>
@@ -2913,12 +2826,12 @@ binoracle investigate CVE-2024-27956
 binoracle investigate CVE-2023-23752
 # ... run 20-50 investigations for a useful dataset
 
-# Step 2: Collect all verified sessions into a JSONL dataset
-binoracle finetune --collect --verified-only --output my_dataset.jsonl
-# Output: my_dataset.jsonl with N training examples
+# Step 2: Convert the stored reports into a training dataset + LoRA script
+binoracle finetune --reports-dir binoracle_batch_reports --model Qwen/Qwen2.5-Coder-7B-Instruct --out ./lora_run
+# Output: ./lora_run/train.jsonl, val.jsonl, run_lora.py
 
-# Step 3: Train a LoRA adapter on the dataset
-binoracle finetune --train --dataset my_dataset.jsonl --base-model qwen2.5-coder:7b --adapter-name my-lora --epochs 3
+# Step 3: Run the generated training script
+python ./lora_run/run_lora.py
 # This requires: a GPU with >=8 GB VRAM (or CPU with patience)
 # Training takes ~30 min for 500 examples on a 7B model with one RTX 3080
 
@@ -2969,7 +2882,7 @@ def mcp_tools_page():
 
   <h2 id="setup">Setup</h2>
   <p>Start the MCP server:</p>
-  <pre><code>binoracle mcp-server</code></pre>
+  <pre><code>binoracle mcp</code></pre>
   <p>The server communicates over <strong>stdio</strong> and implements the <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">MCP specification</a>. No network port is opened — the client process spawns binoracle as a subprocess and communicates via stdin/stdout pipes.</p>
 
   <h2 id="claude-desktop">Claude Desktop</h2>
@@ -2978,7 +2891,7 @@ def mcp_tools_page():
   "mcpServers": {{
     "binoracle": {{
       "command": "binoracle",
-      "args": ["mcp-server"],
+      "args": ["mcp"],
       "env": {{
         "BINORACLE_BACKEND": "ollama",
         "BINORACLE_MODEL": "qwen2.5-coder:7b"
@@ -3001,7 +2914,7 @@ def mcp_tools_page():
     {{
       "name": "binoracle",
       "command": "binoracle",
-      "args": ["mcp-server"]
+      "args": ["mcp"]
     }}
   ]
 }}</code></pre>
