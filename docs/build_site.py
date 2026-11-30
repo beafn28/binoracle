@@ -1301,16 +1301,7 @@ binoracle pwn samples/bin/srop_x64</code></pre>
     <p>Techniques covered: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, format string GOT overwrite, canary leak, PIE leak, CSU chain, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
 
     <h2 id="roadmap">Roadmap</h2>
-    <ul>
-      <li>Kernel exploit chains (ret2usr, UAF in drivers)</li>
-      <li>Firmware analysis (UEFI, embedded Linux)</li>
-      <li>LibFuzzer corpus seeded from CVE PoCs</li>
-      <li>Multi-CVE chains (web RCE &mdash; local privilege escalation)</li>
-      <li>CVSS v4 scoring</li>
-      <li>Burp Suite MCP bridge</li>
-      <li>JEB decompiler (Android native)</li>
-      <li>Fine-tuned model for exploit hypothesis generation</li>
-    </ul>
+    <p>Several of these are already shipped as real CLI commands (kernel exploit chains, firmware analysis, multi-CVE chains, CVSS v4, Burp Suite MCP bridge, JEB decompiler) — see the <a href="#cli-reference">CLI Reference</a>. For detailed status, target version and effort estimate per item, see the <a href="roadmap.html">full Roadmap</a> (generated directly from <code>ROADMAP.md</code>, the project's real source of truth).</p>
 
   </main>
 </div>"""
@@ -1732,16 +1723,7 @@ export BINORACLE_MODEL=gpt-4o-mini
 export BINORACLE_LANG=en</code></pre>
 
     <h2 id="hoja-ruta">Hoja de ruta</h2>
-    <ul>
-      <li>Cadenas de exploit de kernel (ret2usr, UAF en drivers)</li>
-      <li>Análisis de firmware (UEFI, Linux embebido)</li>
-      <li>Corpus LibFuzzer sembrado desde PoC de CVE</li>
-      <li>Cadenas multi-CVE (RCE web &mdash; escalada de privilegios local)</li>
-      <li>Puntuación CVSS v4</li>
-      <li>Puente Burp Suite MCP</li>
-      <li>Decompilador JEB (Android nativo)</li>
-      <li>Modelo ajustado para generación de hipótesis de exploit</li>
-    </ul>
+    <p>Varias de estas capacidades (cadenas de exploit de kernel, análisis de firmware, cadenas multi-CVE, CVSS v4, puente Burp Suite MCP, decompilador JEB) ya están implementadas como comandos reales del CLI — ver la <a href="#referencia-comandos">Referencia CLI</a>. Para el estado detallado, versión planeada y esfuerzo estimado de cada elemento, consulta la <a href="roadmap.html">Hoja de ruta completa</a> (se genera directamente desde <code>ROADMAP.md</code>, la fuente real del proyecto).</p>
 
   </main>
 </div>"""
