@@ -4913,25 +4913,28 @@ def verify_wordpress_header_auth_bypass(
                 # ayuda) sin que haya bypass alguno. Confirmado en vivo: CVE-2024-52380
                 # (picsmize, file-upload) marcado VERIFICADO por este camino en 2 batches
                 # distintos pese a que la subida de fichero real fallo en los 25 intentos.
-                # Fix: exigir el marcador de la admin bar de WP (id="wpadminbar", solo se
+                # Fix v1: exigir el marcador de la admin bar de WP (id="wpadminbar", solo se
                 # renderiza para un usuario realmente autenticado en una pagina admin real)
                 # Y que la URL final tras seguir redirecciones NO sea la pagina de login.
-                for path in ["/wp-admin/profile.php", "/wp-json/wp/v2/users/1"]:
+                # Fix v2 (misma CVE, 3er batch): el fallback a /wp-json/wp/v2/users/1 con
+                # "str(target_user_id) in r2.text" tambien es un falso positivo cuando
+                # target_user_id=1 (el admin por defecto del lab) -- ese endpoint de la REST
+                # API de WP suele ser PUBLICO por defecto (lista basica de autores
+                # publicados), asi que devuelve 200 con el ID 1 SIN NINGUN bypass. Eliminado
+                # ese fallback entero: la unica senal fiable que queda es la admin bar real.
+                for path in ["/wp-admin/profile.php"]:
                     r2 = anon_sess.get(f"{base}{path}", headers=actual_headers,
                                        timeout=15, allow_redirects=True)
                     _landed_on_login = "wp-login.php" in (r2.url or "")
                     _has_admin_bar = 'id="wpadminbar"' in r2.text
-                    _hard_match = (
-                        (r2.status_code == 200 and _has_admin_bar and not _landed_on_login)
-                        or (r2.status_code == 200 and str(target_user_id) in r2.text
-                            and "/wp-json/" in path)
-                    )
+                    _hard_match = (r2.status_code == 200 and _has_admin_bar
+                                   and not _landed_on_login)
                     if _hard_match:
                         res.verified = True
                         res.poc_http = (f"{list(actual_headers.keys())[0]}: "
                                         f"{list(actual_headers.values())[0]}\nGET {path}")
                         res.detail = (f"bypass via cabecera HTTP confirmado en {path}: "
-                                      f"{'admin bar presente (sesion admin real)' if _has_admin_bar else f'ID de usuario objetivo ({target_user_id}) en respuesta JSON'}")
+                                      f"admin bar presente (sesion admin real)")
                         step(f"VERIFICADO en {path}: {res.detail}")
                         break
                     elif r2.status_code == 200:
