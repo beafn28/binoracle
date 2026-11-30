@@ -4070,7 +4070,6 @@ binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
             <div class="docs-kv"><span class="docs-kv-key">investigate &lt;CVE&gt;</span><span class="docs-kv-val">Investigate a single CVE end-to-end</span></div>
             <div class="docs-kv"><span class="docs-kv-key">investigate-batch &lt;CVEs…&gt;</span><span class="docs-kv-val">Run multiple CVEs in parallel with shared budget</span></div>
             <div class="docs-kv"><span class="docs-kv-key">web</span><span class="docs-kv-val">Start this web UI on port 8000</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">report &lt;CVE&gt;</span><span class="docs-kv-val">Generate HTML/PDF report from an existing result</span></div>
             <div class="docs-kv"><span class="docs-kv-key">doctor</span><span class="docs-kv-val">Check Ollama and Docker availability</span></div>
             <div class="docs-h2">investigate flags</div>
             <div class="docs-kv"><span class="docs-kv-key">--budget &lt;s&gt;</span><span class="docs-kv-val">Time budget per CVE in seconds (default: 300)</span></div>
@@ -4087,6 +4086,7 @@ binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
             <div class="docs-kv"><span class="docs-kv-key">--budget &lt;s&gt;</span><span class="docs-kv-val">Budget per CVE in seconds (default: 300)</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--no-cache</span><span class="docs-kv-val">Re-run all CVEs ignoring cached results</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--out-dir &lt;path&gt;</span><span class="docs-kv-val">Output directory for JSON reports (default: binoracle_batch_reports/)</span></div>
+            <div class="docs-p">To get an HTML/PDF report for a result already stored in --out-dir, open it in the Web UI's History tab and use Export PDF / Download HTML — there is no standalone CLI command for this (only a fresh <code style="font-family:var(--mono);font-size:10px">investigate --html &lt;path&gt;</code> run writes HTML directly).</div>
             <div class="docs-h2">Other commands</div>
             <div class="docs-kv"><span class="docs-kv-key">doctor</span><span class="docs-kv-val">Show Ollama/LLM and Docker availability</span></div>
             <div class="docs-kv"><span class="docs-kv-key">view &lt;binary&gt;</span><span class="docs-kv-val">Build an interactive HTML report for a binary and open it in the browser</span></div>
@@ -4098,7 +4098,6 @@ binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
             <div class="docs-kv"><span class="docs-kv-key">investigate &lt;CVE&gt;</span><span class="docs-kv-val">Investigar un CVE de extremo a extremo</span></div>
             <div class="docs-kv"><span class="docs-kv-key">investigate-batch &lt;CVEs…&gt;</span><span class="docs-kv-val">Ejecutar múltiples CVEs en paralelo con presupuesto compartido</span></div>
             <div class="docs-kv"><span class="docs-kv-key">web</span><span class="docs-kv-val">Iniciar esta interfaz web en el puerto 8000</span></div>
-            <div class="docs-kv"><span class="docs-kv-key">report &lt;CVE&gt;</span><span class="docs-kv-val">Generar informe HTML/PDF a partir de un resultado existente</span></div>
             <div class="docs-kv"><span class="docs-kv-key">doctor</span><span class="docs-kv-val">Verificar disponibilidad de Ollama y Docker</span></div>
             <div class="docs-h2">Flags de investigate</div>
             <div class="docs-kv"><span class="docs-kv-key">--budget &lt;s&gt;</span><span class="docs-kv-val">Presupuesto de tiempo por CVE en segundos (por defecto: 300)</span></div>
@@ -4115,6 +4114,7 @@ binoracle investigate CVE-2024-1071 --budget 500 --no-cache</code>
             <div class="docs-kv"><span class="docs-kv-key">--budget &lt;s&gt;</span><span class="docs-kv-val">Presupuesto por CVE en segundos (por defecto: 300)</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--no-cache</span><span class="docs-kv-val">Re-ejecutar todos los CVEs ignorando resultados en caché</span></div>
             <div class="docs-kv"><span class="docs-kv-key">--out-dir &lt;path&gt;</span><span class="docs-kv-val">Directorio de salida para informes JSON (por defecto: binoracle_batch_reports/)</span></div>
+            <div class="docs-p">Para obtener un informe HTML/PDF de un resultado ya guardado en --out-dir, ábrelo en la pestaña Historial de la interfaz web y usa Export PDF / Download HTML — no hay un comando CLI independiente para esto (solo una ejecución nueva de <code style="font-family:var(--mono);font-size:10px">investigate --html &lt;ruta&gt;</code> escribe el HTML directamente).</div>
             <div class="docs-h2">Otros comandos</div>
             <div class="docs-kv"><span class="docs-kv-key">doctor</span><span class="docs-kv-val">Muestra disponibilidad de Ollama/LLM y Docker</span></div>
             <div class="docs-kv"><span class="docs-kv-key">view &lt;binario&gt;</span><span class="docs-kv-val">Genera un informe HTML interactivo de un binario y lo abre en el navegador</span></div>
