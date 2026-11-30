@@ -18239,7 +18239,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             confirm_string=notes.get("confirm_string") or "",
                             auth_required=_gen_auth)
                         _apply_wpverify_result(inv, wr, es, llm)
-                    elif inv.vuln_class == "ssrf":
+                    elif inv.vuln_class in ("ssrf", "k8s-ssrf", "kubernetes-ssrf",
+                                            "imds-ssrf", "cloud-ssrf"):
                         from .genericverify import verify_generic_ssrf, _pick_param
                         from .wpverify import _URL_HINTS
                         _url_p_gen = (_notes_param("url_param", notes, _gen_params,
@@ -18683,7 +18684,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             confirm_string=notes.get("confirm_string") or "",
                             auth_required=_go_gen_auth)
                         _apply_wpverify_result(inv, wr, es, llm)
-                    elif inv.vuln_class == "ssrf":
+                    elif inv.vuln_class in ("ssrf", "k8s-ssrf", "kubernetes-ssrf",
+                                            "imds-ssrf", "cloud-ssrf"):
                         from .genericverify import verify_generic_ssrf, _pick_param
                         from .wpverify import _URL_HINTS
                         _url_p_go = (_notes_param("url_param", notes, _go_gen_params,
@@ -19527,7 +19529,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # docker-compose.yml.
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class == "ssrf" and notes.get("endpoint")):
+                  inv.vuln_class in ("ssrf", "k8s-ssrf", "kubernetes-ssrf", "imds-ssrf",
+                                     "cloud-ssrf") and notes.get("endpoint")):
                 from .genericverify import verify_generic_ssrf, _pick_param
                 from .wpverify import _URL_HINTS
                 params = notes.get("parameters") or []
@@ -21534,7 +21537,12 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             elif (not plugin_dir and
                   inv.vuln_class in ("jwt-bypass", "jwt", "jwt-weakness", "jwt-vulnerability",
                                      "jwt-none-algorithm", "jwt-weak-secret",
-                                     "token-forgery", "authentication-bypass-via-jwt") and
+                                     "token-forgery", "authentication-bypass-via-jwt",
+                                     # "jwt-attack" es la clave canonica usada por el esquema LLM
+                                     # (_CLASS_SPECS); "broken-jwt"/"weak-jwt" son sus alias segun
+                                     # la normalizacion de _vc_normalized mas arriba -- sin esto
+                                     # caian al veredicto del LLM sin verificacion dinamica.
+                                     "jwt-attack", "broken-jwt", "weak-jwt") and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image"))):
                 from .genericverify import verify_generic_jwt_bypass
                 _jwt_src    = str(fr.local_path) if fr.local_path else ""
@@ -22118,7 +22126,12 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("crlf-injection", "crlf", "http-response-splitting",
-                                     "response-splitting")):
+                                     "response-splitting",
+                                     # email-header-injection es CRLF injection en cabeceras de
+                                     # correo (To/Cc/Bcc/Subject) -- misma primitiva, mismo
+                                     # verificador generico; sin esto caia al LLM sin verificar.
+                                     "email-header-injection", "mail-injection",
+                                     "smtp-injection")):
                 from .genericverify import verify_generic_crlf_injection
                 _crlf_ep     = notes.get("endpoint") or "/redirect"
                 _crlf_method = notes.get("http_method") or "GET"
@@ -22256,7 +22269,13 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("mass-assignment", "mass_assignment",
-                                     "bulk-assignment", "privilege-escalation-mass-assign")):
+                                     "bulk-assignment", "privilege-escalation-mass-assign",
+                                     # rails-mass-assignment es la clave canonica del esquema LLM
+                                     # (_CLASS_SPECS) para mass assignment via strong_params mal
+                                     # configurado en Rails -- misma primitiva de verificacion
+                                     # generica (inyectar campo privilegiado extra en el body).
+                                     "rails-mass-assignment", "rails-params",
+                                     "strong-params-bypass")):
                 from .genericverify import verify_generic_mass_assignment
                 _ma_ep       = notes.get("endpoint") or "/api/auth/local/register"
                 _ma_prof_ep  = notes.get("profile_endpoint") or ""
