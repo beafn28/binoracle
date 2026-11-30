@@ -379,6 +379,7 @@ ICONS['shield']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24"
 ICONS['package']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="16.5" y1="9.4" x2="7.5" y2="4.21"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>'
 ICONS['lock']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>'
 ICONS['server']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>'
+ICONS['check']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
 var idx=[
   {title:"Home",href:"index.html",kw:["cve", "binary", "re", "exploit", "install", "quick start", "pipeline", "overview"],icon:"zap",desc:"Overview, install, quick start"},
   {title:"Docs (ES)",href:"index-es.html",kw:["instalacion", "motor cve", "binario", "informes", "mcp", "configuracion"],icon:"book",desc:"Inicio, instalación, motor CVE"},
@@ -391,6 +392,12 @@ var idx=[
   {title:"Kernel Exploits",href:"kernel-exploits.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "privilege escalation", "lkm"],icon:"lock",desc:"Kernel LPE, ret2usr, SMEP bypass"},
   {title:"LoRA Fine-tuning",href:"finetune.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "training", "model", "fine-tuning"],icon:"cpu",desc:"LoRA fine-tuning on security data"},
   {title:"MCP Tools Reference",href:"mcp-tools.html",kw:["mcp", "tools", "claude desktop", "vscode", "server", "api", "tools reference"],icon:"server",desc:"Claude Desktop / VS Code MCP tools"},
+  {title:"Getting Started",href:"getting-started.html",kw:["install", "requirements", "ollama", "first run", "quickstart", "setup"],icon:"terminal",desc:"Requirements, install, first CVE run"},
+  {title:"Reference",href:"reference.html",kw:["environment variables", "env vars", "binoracle_", "config", "flags"],icon:"layers",desc:"All BINORACLE_* environment variables"},
+  {title:"Deployment",href:"deployment.html",kw:["deploy", "ci", "ci/cd", "github actions", "docker", "operations"],icon:"server",desc:"CI, GitHub Pages deploy, running locally"},
+  {title:"Contributing",href:"contributing.html",kw:["contribute", "repo structure", "tests", "pytest", "dev setup"],icon:"check",desc:"Repo structure, dev setup, tests"},
+  {title:"Troubleshooting",href:"troubleshooting.html",kw:["faq", "troubleshooting", "bugs", "false positive", "common issues"],icon:"shield",desc:"FAQ from real issues found in this repo"},
+  {title:"Changelog",href:"changelog.html",kw:["changelog", "history", "recent changes", "commits"],icon:"book",desc:"Recent engine changes, by date"},
 ];
 var inp=document.getElementById('nav-search-input');
 var box=document.getElementById('search-results');
@@ -497,6 +504,7 @@ document.addEventListener('click',function(e){
 <p class="sidebar-section">Navigation</p>
 <a href="index.html" class="active">Home</a>
 <a href="index-es.html">Docs (ES)</a>
+<a href="getting-started.html">Getting Started</a>
 <a href="tutorial.html">Tutorial</a>
 <a href="roadmap.html">Roadmap</a>
 <a href="architecture.html">Architecture</a>
@@ -506,6 +514,11 @@ document.addEventListener('click',function(e){
 <a href="finetune.html">Fine-tuning</a>
 <a href="mcp-tools.html">MCP Tools</a>
 <a href="web-ui.html">Web UI</a>
+<a href="reference.html">Reference</a>
+<a href="deployment.html">Deployment</a>
+<a href="contributing.html">Contributing</a>
+<a href="troubleshooting.html">Troubleshooting</a>
+<a href="changelog.html">Changelog</a>
 <hr class="sidebar-sep">
 <p class="sidebar-section">Links</p>
 <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">GitHub ↗</a>

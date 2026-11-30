@@ -441,6 +441,12 @@ SEARCH_INDEX = [
     ("Kernel Exploits", "kernel-exploits.html", ["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "privilege escalation", "lkm"]),
     ("LoRA Fine-tuning", "finetune.html", ["finetune", "lora", "sft", "dataset", "jsonl", "training", "model", "fine-tuning"]),
     ("MCP Tools Reference", "mcp-tools.html", ["mcp", "tools", "claude desktop", "vscode", "server", "api", "tools reference"]),
+    ("Getting Started", "getting-started.html", ["install", "requirements", "ollama", "first run", "quickstart", "setup"]),
+    ("Reference", "reference.html", ["environment variables", "env vars", "binoracle_", "config", "flags"]),
+    ("Deployment", "deployment.html", ["deploy", "ci", "ci/cd", "github actions", "docker", "operations"]),
+    ("Contributing", "contributing.html", ["contribute", "repo structure", "tests", "pytest", "dev setup"]),
+    ("Troubleshooting", "troubleshooting.html", ["faq", "troubleshooting", "bugs", "false positive", "common issues"]),
+    ("Changelog", "changelog.html", ["changelog", "history", "recent changes", "commits"]),
 ]
 
 def nav(current="index", lang_other=None):
@@ -469,6 +475,9 @@ def nav(current="index", lang_other=None):
         "architecture.html": "cpu", "cve-chains.html": "shield",
         "firmware.html": "package", "kernel-exploits.html": "lock",
         "finetune.html": "cpu", "mcp-tools.html": "server",
+        "getting-started.html": "terminal", "reference.html": "layers",
+        "deployment.html": "server", "contributing.html": "check",
+        "troubleshooting.html": "shield", "changelog.html": "book",
     }
     # Page descriptions
     page_desc = {
@@ -483,6 +492,12 @@ def nav(current="index", lang_other=None):
         "kernel-exploits.html": "Kernel LPE, ret2usr, SMEP bypass",
         "finetune.html": "LoRA fine-tuning on security data",
         "mcp-tools.html": "Claude Desktop / VS Code MCP tools",
+        "getting-started.html": "Requirements, install, first CVE run",
+        "reference.html": "All BINORACLE_* environment variables",
+        "deployment.html": "CI, GitHub Pages deploy, running locally",
+        "contributing.html": "Repo structure, dev setup, tests",
+        "troubleshooting.html": "FAQ from real issues found in this repo",
+        "changelog.html": "Recent engine changes, by date",
     }
     search_items_js = ""
     for title, href, keywords in SEARCH_INDEX:
@@ -524,6 +539,7 @@ var ICONS={{}};
     'package': ico('package','sr-icon').replace('width="20" height="20"','width="16" height="16"'),
     'lock': ico('lock','sr-icon').replace('width="20" height="20"','width="16" height="16"'),
     'server': ico('server','sr-icon').replace('width="20" height="20"','width="16" height="16"'),
+    'check': ico('check','sr-icon').replace('width="20" height="20"','width="16" height="16"'),
 }.items())}
 var idx=[
 {search_items_js}];
@@ -716,9 +732,49 @@ def wiki_sidebar(current, lang="en"):
             ("#cli-layer",    "CLI Layer"),
             ("#agent-layer",  "Agent Layer"),
             ("#oracle-layer", "Oracle Layer"),
+            ("#rag-layer",    "Knowledge Base (RAG)"),
             ("#report-layer", "Report Layer"),
             ("#store",        "Session Store"),
             ("#mcp-layer",    "MCP Server"),
+        ],
+        "getting-started": [
+            ("#overview",      "Overview"),
+            ("#requirements",  "Requirements"),
+            ("#install",       "Install"),
+            ("#verify-setup",  "Verify the setup"),
+            ("#first-run",     "Your first investigation"),
+            ("#next-steps",    "Next steps"),
+        ],
+        "reference": [
+            ("#overview",       "Overview"),
+            ("#llm-backend",    "LLM Backend"),
+            ("#docker-lab",     "Docker / Lab"),
+            ("#budgets",        "Budgets &amp; Limits"),
+            ("#rag",            "RAG"),
+            ("#reporting",      "Reporting &amp; Submission"),
+            ("#misc",           "Misc / System"),
+        ],
+        "deployment": [
+            ("#overview",  "Overview"),
+            ("#local",     "Running Locally"),
+            ("#ci",        "Continuous Integration"),
+            ("#pages",     "GitHub Pages Deploy"),
+        ],
+        "contributing": [
+            ("#overview",    "Overview"),
+            ("#structure",   "Repository Structure"),
+            ("#setup",       "Dev Setup"),
+            ("#tests",       "Running Tests"),
+            ("#conventions", "Conventions"),
+        ],
+        "troubleshooting": [
+            ("#overview", "Overview"),
+            ("#engine",   "Engine / Verification"),
+            ("#reports",  "Reports &amp; Screenshots"),
+            ("#docker",   "Docker"),
+        ],
+        "changelog": [
+            ("#overview", "Overview"),
         ],
         "cve-chains": [
             ("#overview",     "Overview"),
@@ -788,6 +844,7 @@ def wiki_sidebar(current, lang="en"):
         nav_items = [
             ("index",          "index.html",         "Home"),
             ("docs",           "index-es.html",      "Docs (ES)"),
+            ("getting-started","getting-started.html","Getting Started"),
             ("tutorial",       "tutorial.html",      "Tutorial"),
             ("roadmap",        "roadmap.html",       "Roadmap"),
             ("architecture",   "architecture.html",  "Architecture"),
@@ -797,6 +854,11 @@ def wiki_sidebar(current, lang="en"):
             ("finetune",       "finetune.html",      "Fine-tuning"),
             ("mcp-tools",      "mcp-tools.html",     "MCP Tools"),
             ("web-ui",         "web-ui.html",        "Web UI"),
+            ("reference",      "reference.html",     "Reference"),
+            ("deployment",     "deployment.html",    "Deployment"),
+            ("contributing",   "contributing.html",  "Contributing"),
+            ("troubleshooting","troubleshooting.html","Troubleshooting"),
+            ("changelog",      "changelog.html",     "Changelog"),
         ]
     else:
         nav_items = [
@@ -2474,6 +2536,364 @@ binoracle mcp</code></pre>
 
 
 # ---------------------------------------------------------------------------
+# Getting Started page
+# ---------------------------------------------------------------------------
+def getting_started_page():
+    body = f"""
+<div class="doc-layout">
+{wiki_sidebar("getting-started", "en")}
+<main class="doc-content" style="max-width:860px">
+  <h1 id="overview">Getting Started</h1>
+  <p class="page-lead">Requirements, install, and your first CVE investigation — fully local, no paid APIs.</p>
+
+  <h2 id="requirements">Requirements</h2>
+  <ul>
+    <li>Python &ge;3.10</li>
+    <li>A local <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> install (binoracle talks to it through Ollama's OpenAI-compatible endpoint — no cloud LLM calls)</li>
+    <li>Docker (for the ephemeral CVE verification labs and binary analysis sandboxes)</li>
+  </ul>
+
+  <h2 id="install">Install</h2>
+  <pre><code>git clone https://github.com/beafn28/binoracle
+cd binoracle
+pip install -r requirements.txt           # openai, requests, docker, Pillow, markdown, bs4
+curl -fsSL https://ollama.com/install.sh | sh &amp;&amp; ollama pull qwen2.5-coder:7b
+
+export BINORACLE_BACKEND=openai
+export BINORACLE_BASE_URL=http://127.0.0.1:11434/v1
+export BINORACLE_MODEL=qwen2.5-coder:7b</code></pre>
+  <p><code>BINORACLE_BACKEND=openai</code> is not a contradiction of "fully local" — Ollama serves an OpenAI-compatible API at <code>127.0.0.1:11434</code>, and binoracle's LLM client speaks that wire format. No request ever leaves the machine.</p>
+  <p><code>Pillow</code> is required for terminal and HTTP screenshot generation in HTML reports. It's included in <code>requirements.txt</code>.</p>
+
+  <h2 id="verify-setup">Verify the setup</h2>
+  <pre><code>binoracle doctor</code></pre>
+  <p>Prints availability of Ollama/the configured LLM backend, Docker, and optional analysis packages (e.g. the <code>cvss</code> package for CVSS 4.0 scoring) — a quick sanity check before running anything real.</p>
+
+  <h2 id="first-run">Your first CVE investigation</h2>
+  <pre><code>binoracle investigate CVE-2024-1071 --html report.html</code></pre>
+  <p>This runs the full autonomous pipeline for one CVE: NVD lookup, LLM hypothesis generation, source grounding (downloading the real affected package when identifiable), an ephemeral Docker lab, PoC execution against it, and a self-contained HTML report with the evidence. Expect this to take anywhere from under a minute to several minutes depending on the CVE and whether a Docker lab needs to build from scratch.</p>
+  <p>Or start the web UI instead, for live log streaming and a point-and-click report viewer:</p>
+  <pre><code>binoracle web</code></pre>
+  <p>Opens on <code>http://localhost:8000</code> by default.</p>
+
+  <h2 id="next-steps">Next steps</h2>
+  <ul>
+    <li><a href="#cli-reference">CLI Reference</a> (on the Home page) — the full command set, grouped by category</li>
+    <li><a href="architecture.html">Architecture</a> — how the pipeline is built, module by module</li>
+    <li><a href="reference.html">Reference</a> — every <code>BINORACLE_*</code> environment variable</li>
+    <li><a href="troubleshooting.html">Troubleshooting</a> — real issues found and fixed in this project's own history</li>
+  </ul>
+
+</main>
+</div>"""
+    return shell("Getting Started — binoracle docs", "getting-started", body)
+
+
+# ---------------------------------------------------------------------------
+# Reference page — environment variables
+# ---------------------------------------------------------------------------
+def reference_page():
+    def row(name, desc):
+        return f'<tr><td><code>{name}</code></td><td>{desc}</td></tr>'
+
+    llm_rows = "\n".join([
+        row("BINORACLE_BACKEND", "LLM backend: <code>ollama</code> (default) or <code>openai</code>-compatible endpoint"),
+        row("BINORACLE_BASE_URL", "Base URL for the OpenAI-compatible endpoint (e.g. Ollama's <code>http://127.0.0.1:11434/v1</code>)"),
+        row("BINORACLE_MODEL", "Model name/tag to use for the main LLM"),
+        row("BINORACLE_FAST_MODEL", "Optional smaller model for tiered inference (e.g. <code>qwen2.5-coder:1.5b</code>)"),
+        row("BINORACLE_API_KEY", "API key, only relevant when pointed at a real OpenAI-compatible service"),
+        row("BINORACLE_TEMPERATURE", "Sampling temperature (default: <code>0.1</code>)"),
+        row("BINORACLE_JSON_MODE", "Set to <code>0</code> to disable JSON mode for a server that doesn't support it (default: on)"),
+        row("BINORACLE_NATIVE_TOOLS", "Set to <code>1</code> to use native tool-calling instead of prompt-based tool use"),
+        row("BINORACLE_LANG", "Report language: <code>es</code> (default) or <code>en</code>"),
+        row("BINORACLE_OLLAMA_URL", "Override Ollama's own API URL directly"),
+        row("BINORACLE_OLLAMA_RETRY_S", "Retry delay in seconds when Ollama isn't responding yet"),
+        row("BINORACLE_LLM_RESERVED_GB", "RAM to reserve (not give to the model) when auto-sizing context"),
+        row("BINORACLE_TOTAL_RAM_GB", "Override auto-detected total system RAM"),
+    ])
+
+    docker_rows = "\n".join([
+        row("BINORACLE_LAB_HOST", "Override the host address Docker labs bind to"),
+        row("BINORACLE_WP_IMAGE", "Override the default WordPress Docker image tag"),
+        row("BINORACLE_FORCE_AMD64", "Set to <code>1</code> to force <code>--platform linux/amd64</code> builds (Apple Silicon compatibility for x86-only images)"),
+        row("BINORACLE_DOCKER_BUILD_CA_CERT", "Path to a CA cert to inject into Docker builds (corporate proxy environments)"),
+        row("BINORACLE_DOCKER_SETUP_ARGS", "Extra arguments appended to lab setup commands"),
+        row("BINORACLE_MAX_CONTAINERS", "Cap on concurrent lab containers"),
+        row("BINORACLE_EXTRA_SOURCES", "Additional source directories to search when grounding a CVE in real code"),
+        row("BINORACLE_SCOPE_FILE", "Path to a bug-bounty scope file (see <code>workflows/ywh_scope.py</code>)"),
+    ])
+
+    budget_rows = "\n".join([
+        row("BINORACLE_MAX_ATTEMPTS", "Max PoC attempts per investigation before giving up"),
+        row("BINORACLE_MAX_ITERS", "Max LLM reasoning iterations"),
+        row("BINORACLE_MAX_STRAT", "Max distinct exploitation strategies tried"),
+        row("BINORACLE_MAX_CHAIN_S", "Max seconds for a full CVE chain run"),
+        row("BINORACLE_PHASE_TIMEOUT", "Per-phase timeout override"),
+        row("BINORACLE_PARALLEL", "Default parallelism for batch operations"),
+        row("BINORACLE_GADGET_BUDGET", "Time budget for ROP gadget search"),
+        row("BINORACLE_ANGR_BUDGET", "Time budget for angr symbolic execution"),
+        row("BINORACLE_ANGR_REACH", "Reachability-check specific angr budget"),
+        row("BINORACLE_DECOMP_MAX", "Max functions to decompile in one pass"),
+        row("BINORACLE_DECOMP_FN", "Force decompilation of a specific function name"),
+        row("BINORACLE_MAX_FILES", "Max files to read when grounding in a source tree"),
+        row("BINORACLE_MAX_ARTIFACT_BYTES", "Max size for a single analysed artifact"),
+        row("BINORACLE_MAX_LOG_BYTES", "Max captured log size per lab"),
+        row("BINORACLE_MAX_CONTEXT_CHARS", "Max characters of context sent to the LLM in one call"),
+        row("BINORACLE_MAX_TOOL_CHARS", "Max characters in a single tool-call result"),
+        row("BINORACLE_MAX_STEPS", "Max steps in an agentic loop"),
+    ])
+
+    rag_rows = "\n".join([
+        row("BINORACLE_RAG_AUTO", "Auto-enable the RAG layers best suited to the local setup"),
+        row("BINORACLE_RAG_EMBED", "Set to <code>1</code> to enable semantic embeddings (model via <code>BINORACLE_EMBED_MODEL</code>)"),
+        row("BINORACLE_RAG_EXPAND", "Set to <code>1</code> to enable LLM query expansion"),
+        row("BINORACLE_RAG_RERANK", "Set to <code>1</code> to enable LLM reranking of candidates"),
+        row("BINORACLE_RAG_FULL", "Set to <code>1</code> to enable all three opt-in RAG layers at once"),
+        row("BINORACLE_RAG_LLM_MODEL", "Override which model the RAG expansion/rerank steps use"),
+        row("BINORACLE_EMBED_MODEL", "Embedding model name (default: <code>nomic-embed-text</code>)"),
+        row("BINORACLE_EMBED_MAXCHARS", "Max characters per chunk sent for embedding"),
+        row("BINORACLE_LESSONS_DECAY_DAYS", "How long learned lessons stay weighted in retrieval"),
+    ])
+
+    reporting_rows = "\n".join([
+        row("BINORACLE_REPORTS_DIR", "Output directory for generated reports"),
+        row("BINORACLE_CACHE_DIR", "Cache directory (embeddings, investigation cache)"),
+        row("BINORACLE_CONFIG_DIR", "Config directory override"),
+        row("BINORACLE_STATE_DIR", "State directory override"),
+        row("BINORACLE_CORPUS", "Path to the practice binary corpus"),
+        row("BINORACLE_GITHUB_ISSUES", "Set to <code>0</code>/<code>false</code>/<code>no</code> to disable auto-filing GitHub issues for findings (on by default)"),
+        row("BINORACLE_WEBHOOK_URL", "POST JSON notifications to this URL when a finding is confirmed"),
+        row("BINORACLE_TELEGRAM_TOKEN", "Telegram bot token for the CVE-feed watch command"),
+        row("BINORACLE_TELEGRAM_CHAT_ID", "Telegram chat ID to post to"),
+        row("BINORACLE_SUBMIT", "Opt-in gate (<code>1</code>) for actually submitting a writeup to the YesWeHack API — off by default"),
+        row("BINORACLE_YWH_API_BASE", "YesWeHack API base URL override"),
+        row("BINORACLE_YWH_PROGRAM_SLUG", "YesWeHack program slug to submit against"),
+        row("BINORACLE_YWH_TOKEN", "YesWeHack API token"),
+    ])
+
+    misc_rows = "\n".join([
+        row("BINORACLE_NO_CACHE", "Disable the investigation cache globally"),
+        row("BINORACLE_FORCE_COLOR", "Force ANSI color output even when not attached to a TTY"),
+        row("BINORACLE_FUZZ", "Enable fuzzing-related code paths"),
+        row("BINORACLE_DIFFTEST", "Internal flag for differential testing"),
+        row("BINORACLE_SSRF_LISTENER", "Override the SSRF callback listener address"),
+        row("BINORACLE_SSRF_ESCALATE", "Enable SSRF impact-escalation probing"),
+        row("BINORACLE_TIMEOUT", "General-purpose timeout override"),
+    ])
+
+    body = f"""
+<div class="doc-layout">
+{wiki_sidebar("reference", "en")}
+<main class="doc-content" style="max-width:860px">
+  <h1 id="overview">Reference</h1>
+  <p class="page-lead">Every <code>BINORACLE_*</code> environment variable, grouped by purpose. All configuration is via environment variables — no config file is required.</p>
+  <p>For CLI commands and flags, see the <a href="#cli-reference">CLI Reference</a> on the Home page.</p>
+
+  <h2 id="llm-backend">LLM Backend</h2>
+  <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Effect</th></tr></thead><tbody>
+{llm_rows}
+  </tbody></table></div>
+
+  <h2 id="docker-lab">Docker / Lab</h2>
+  <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Effect</th></tr></thead><tbody>
+{docker_rows}
+  </tbody></table></div>
+
+  <h2 id="budgets">Budgets &amp; Limits</h2>
+  <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Effect</th></tr></thead><tbody>
+{budget_rows}
+  </tbody></table></div>
+
+  <h2 id="rag">RAG (Knowledge Base)</h2>
+  <p>See <a href="architecture.html#rag-layer">Architecture — Knowledge Base (RAG)</a> for how these interact.</p>
+  <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Effect</th></tr></thead><tbody>
+{rag_rows}
+  </tbody></table></div>
+
+  <h2 id="reporting">Reporting &amp; Submission</h2>
+  <p>The YesWeHack submission variables gate an opt-in integration (<code>workflows/ywh_writeup.py</code>, <code>workflows/ywh_scope.py</code>) — nothing is ever submitted anywhere unless <code>BINORACLE_SUBMIT=1</code> is set explicitly.</p>
+  <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Effect</th></tr></thead><tbody>
+{reporting_rows}
+  </tbody></table></div>
+
+  <h2 id="misc">Misc / System</h2>
+  <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Effect</th></tr></thead><tbody>
+{misc_rows}
+  </tbody></table></div>
+
+</main>
+</div>"""
+    return shell("Reference — binoracle docs", "reference", body)
+
+
+# ---------------------------------------------------------------------------
+# Deployment page
+# ---------------------------------------------------------------------------
+def deployment_page():
+    body = f"""
+<div class="doc-layout">
+{wiki_sidebar("deployment", "en")}
+<main class="doc-content" style="max-width:860px">
+  <h1 id="overview">Deployment &amp; Operation</h1>
+  <p class="page-lead">binoracle is a local CLI tool, not a hosted service — "deployment" here means running it on your own machine, plus the project's own CI and docs-publishing pipelines.</p>
+
+  <h2 id="local">Running Locally</h2>
+  <p>Everything runs on the machine you invoke it from: the CLI process, the LLM calls (to a local Ollama instance), and the Docker labs it spins up per investigation. There is no server component to deploy except the optional web UI (<code>binoracle web</code>), which binds to <code>localhost:8000</code> by default and is meant for local or LAN use, not public exposure.</p>
+  <p>Logging is to stdout/stderr by default; <code>BINORACLE_FORCE_COLOR</code> forces ANSI color when output isn't a TTY (useful when piping through another tool that still wants colored output).</p>
+
+  <h2 id="ci">Continuous Integration</h2>
+  <p><code>.github/workflows/ci.yml</code> runs the test suite on every push touching <code>binoracle/**</code>, <code>tests/**</code>, the CI file itself, or <code>pyproject.toml</code>/<code>setup.cfg</code> — on both direct pushes (any branch) and pull requests, plus a manual <code>workflow_dispatch</code> trigger. Docs-only changes skip it.</p>
+  <p>The runner installs real system tools the test suite actually exercises dynamically, not just Python packages — each was added after a concrete gap was found and confirmed live: <code>radare2</code>, <code>gdb</code> (heap double-free/UAF confirmation oracles gate on <code>shutil.which("gdb")</code>), <code>wine</code> (PE ret2win verification), and <code>gcc-mingw-w64-x86-64</code> (building the Windows practice sample with the same toolchain used in local verification, instead of silently falling back to a different one via Docker). The install step retries up to 3 times with backoff, then falls back to <code>apt-get install --fix-missing</code> if mirrors are still flaky.</p>
+  <p>Python dependencies: <code>pip install -e ".[elf,dev,web,pwn,symbolic,frida]" r2pipe cvss olefile</code> — the optional extras matter because several oracles (pwntools-based exploit chains, angr symbolic execution, Frida dynamic instrumentation) import-guard themselves and silently skip their own tests when the package isn't installed.</p>
+  <p>pytest is configured with a 300-second per-test timeout (<code>pytest-timeout</code>, thread-based rather than signal-based — this codebase spawns real subprocesses and threads of its own, like Docker and r2, which a signal-based watchdog can't reliably interrupt mid-syscall) after a real incident where a hung test ran for 4+ hours with no safety net.</p>
+
+  <h2 id="pages">GitHub Pages Deploy</h2>
+  <p><code>.github/workflows/pages.yml</code> triggers on pushes to <code>main</code>/<code>master</code> that touch <code>docs/site/**</code>, <code>docs/build_site.py</code>, <code>reports/**</code>, or <code>README.md</code>, plus manual dispatch. It:</p>
+  <ol>
+    <li>Runs <code>docs/build_reports_gallery.py</code> — a separate script from <code>build_site.py</code> that builds a gallery of real CVE investigation reports</li>
+    <li>Copies non-evidence report HTML files (<code>reports/CVE-*.html</code>, excluding the large base64-embedded <code>*_evidence.html</code> variants) into <code>docs/site/reports/</code></li>
+    <li>Uploads <code>docs/site</code> as a Pages artifact and deploys it</li>
+  </ol>
+  <p>This means the live site is a combination of <code>build_site.py</code>'s hand-written pages and an auto-generated reports gallery — regenerating one doesn't regenerate the other. To update the hand-written pages, edit <code>docs/build_site.py</code> and run it locally (<code>python3 docs/build_site.py</code>, writing to <code>docs/site/</code>) before committing and pushing; the workflow itself does not run <code>build_site.py</code>, only the reports gallery script.</p>
+
+</main>
+</div>"""
+    return shell("Deployment — binoracle docs", "deployment", body)
+
+
+# ---------------------------------------------------------------------------
+# Contributing page
+# ---------------------------------------------------------------------------
+def contributing_page():
+    body = f"""
+<div class="doc-layout">
+{wiki_sidebar("contributing", "en")}
+<main class="doc-content" style="max-width:860px">
+  <h1 id="overview">Contributing</h1>
+  <p class="page-lead">Repo layout, dev setup, and how the test suite runs.</p>
+
+  <h2 id="structure">Repository Structure</h2>
+  <ul>
+    <li><code>binoracle/cli.py</code> — the single CLI entry point (<code>binoracle = "binoracle.cli:main"</code> in <code>pyproject.toml</code>), defines every subcommand</li>
+    <li><code>binoracle/workflows/</code> — the bulk of the logic: CVE investigation (<code>cve_agent.py</code>), generic/WordPress-specific dynamic verifiers (<code>genericverify.py</code>, <code>wpverify.py</code>), kernel exploit skeletons (<code>kernel_exploit.py</code>), firmware analysis (<code>firmware.py</code>), CVE chaining (<code>cve_chain.py</code>), and more</li>
+    <li><code>binoracle/oracles/</code> — thin wrappers around external analysis tools (radare2, angr, pefile, pyelftools, ...) that return structured data; each lazily imports its dependency and degrades gracefully if it's missing</li>
+    <li><code>binoracle/rag.py</code> + <code>binoracle/kb/</code> — the local knowledge-base retrieval system (see <a href="architecture.html#rag-layer">Architecture</a>)</li>
+    <li><code>binoracle/report/</code>, <code>binoracle/store/</code> — HTML report rendering, session persistence</li>
+    <li><code>tests/</code> — the test suite (currently 8 top-level test files plus <code>conftest.py</code>)</li>
+    <li><code>docs/build_site.py</code> — generates this wiki (<code>docs/site/</code>)</li>
+  </ul>
+
+  <h2 id="setup">Dev Setup</h2>
+  <pre><code>git clone https://github.com/beafn28/binoracle
+cd binoracle &amp;&amp; pip install -e ".[all]" &amp;&amp; pre-commit install</code></pre>
+  <p>The README links to a <code>CONTRIBUTING.md</code> for guidelines — at the time of writing that file doesn't exist in the repo yet; treat this page and the README's own sections as the current source until it's added.</p>
+
+  <h2 id="tests">Running Tests</h2>
+  <pre><code>pytest</code></pre>
+  <p>Tests are configured in <code>pyproject.toml</code>'s <code>[tool.pytest.ini_options]</code>: a 300-second per-test timeout using the thread-based method (not the default signal-based one — real subprocesses/threads like Docker and r2 need it). Several test files import-guard optional dependencies (pwntools, angr/<code>symbolic</code>, Frida) and skip themselves when those extras aren't installed; install <code>".[elf,dev,web,pwn,symbolic,frida]"</code> to actually exercise them, matching what CI installs.</p>
+  <p>Code style: <code>ruff</code> (<code>line-length = 120</code>, <code>target-version = "py310"</code> per <code>[tool.ruff]</code>), <code>mypy</code> for type checking — both listed in the <code>dev</code> optional-dependency group.</p>
+
+  <h2 id="conventions">Conventions</h2>
+  <ul>
+    <li>Oracles are optional and import-guarded — never make a core code path hard-depend on an analysis library that might not be installed</li>
+    <li>New dynamic verifiers (for a new vulnerability class) go in <code>workflows/genericverify.py</code> (framework-agnostic) or <code>workflows/wpverify.py</code> (WordPress-specific), dispatched from <code>workflows/cve_agent.py</code>'s per-vuln-class branches</li>
+    <li>Commit messages in this repo's own history favor a <code>type: specific description</code> format (<code>fix:</code>, <code>feat:</code>, <code>data:</code>, <code>engine:</code>, <code>docs:</code>) with the root cause and how it was confirmed, not just what changed — see <a href="changelog.html">Changelog</a> for real examples</li>
+  </ul>
+
+</main>
+</div>"""
+    return shell("Contributing — binoracle docs", "contributing", body)
+
+
+# ---------------------------------------------------------------------------
+# Troubleshooting / FAQ page
+# ---------------------------------------------------------------------------
+def troubleshooting_page():
+    body = f"""
+<div class="doc-layout">
+{wiki_sidebar("troubleshooting", "en")}
+<main class="doc-content" style="max-width:860px">
+  <h1 id="overview">Troubleshooting / FAQ</h1>
+  <p class="page-lead">Real issues found and fixed in this project's own history — not generic advice.</p>
+
+  <h2 id="engine">Engine / Verification</h2>
+
+  <h3>A CVE shows "verified" but the evidence clearly describes a failed attempt</h3>
+  <p>This was a real, recurring bug class in the verification pipeline: when a CVE investigation runs multiple verification attempts (a weak generic fallback, then a more specific dedicated verifier), the code that applies a verifier's result only had a path to set <code>verified = True</code> — no corresponding path to reset it to <code>False</code>. If an early, loosely-matching check succeeded first (e.g. a <code>confirm_string</code> that happened to appear in every response regardless of the actual exploit working), a later, correct check's failure couldn't undo that. Concretely seen with a Werkzeug debug-console RCE check (the confirm string was literally the exception message that always appears, RCE or not) and a CORS-misconfiguration check (the mock response's own descriptive JSON field matched the confirm string unconditionally). Fixed by excluding vulnerability classes with their own dedicated, more rigorous verifier from the weak generic fallback — not a complete structural fix (the underlying asymmetry is still there for other classes), so treat any "verified" result with an inconsistent or low-confidence <code>detail</code> field with suspicion.</p>
+
+  <h3>A WordPress-plugin CVE with <code>docker_image</code> set never gets a real companion-plugin install</h3>
+  <p>Setting both <code>docker_image</code> (a bare image tag) and <code>companion_plugins</code> (plugins the target depends on) routed the investigation to a single-container generic verifier that has no concept of companion plugins at all — the dependency was simply never installed, guaranteeing failure regardless of whether the core vulnerability was real. The fix routes plugin-dependent CVEs through the full WordPress+MySQL lab bootstrap instead, which does install companion plugins.</p>
+
+  <h3>A header-bypass or missing-auth check succeeds for a vulnerability that has nothing to do with headers or auth</h3>
+  <p>The heuristic that decided "this custom header looks like an auth-bypass mechanism worth testing" didn't exclude standard headers every modern browser sends automatically (<code>Sec-Fetch-*</code>, <code>Priority</code>, <code>Te</code>) — so any CVE whose proof-of-concept was captured from a real browser request could trigger an unrelated auth-bypass probe, which then matched on an overly loose signal (the word "admin" appearing anywhere in a redirect-followed response body, which includes ordinary login pages).</p>
+
+  <h2 id="reports">Reports &amp; Screenshots</h2>
+
+  <h3>A report says "Playwright not available in this container" but Playwright is clearly installed</h3>
+  <p>The screenshot-capture code had two silent <code>except Exception: return None</code> blocks — one around the Playwright import, one around the actual capture attempt with a 30-second timeout. Both swallowed the real exception, so "not available" became a catch-all message for several distinct possible causes (an actual missing install, a Chromium revision mismatch, a timeout under concurrent load, a cookie/navigation failure). Fixed to log the real exception instead of guessing from the symptom — if you hit this after the fix, the log will say what actually happened.</p>
+
+  <h2 id="docker">Docker</h2>
+
+  <h3>A build for an x86-only base image hangs or fails on Apple Silicon</h3>
+  <p>Set <code>BINORACLE_FORCE_AMD64=1</code> to force <code>--platform linux/amd64</code> on the build — some CVE targets' official Docker images were never published for arm64, and Docker Desktop's own cross-platform emulation needs to be explicitly requested for these.</p>
+
+</main>
+</div>"""
+    return shell("Troubleshooting — binoracle docs", "troubleshooting", body)
+
+
+# ---------------------------------------------------------------------------
+# Changelog page
+# ---------------------------------------------------------------------------
+def changelog_page():
+    def entry(text):
+        return f'<li>{text}</li>'
+
+    d1130 = "\n".join([
+        entry("<strong>engine:</strong> fixed a class of false positives where a weak, generic verification check could set a CVE to \"verified\" and a later, correct, more specific check's failure had no way to undo it — confirmed live against a Werkzeug debug-console check and a CORS-misconfiguration check."),
+        entry("<strong>engine:</strong> fixed WordPress companion-plugin installs being silently skipped whenever <code>docker_image</code> was also set, routing those investigations to a single-container verifier with no concept of plugin dependencies."),
+        entry("<strong>engine:</strong> fixed a <code>NameError</code> that crashed every timing-based (blind SQLi style) verification attempt outright."),
+        entry("<strong>engine:</strong> fixed an <code>UnboundLocalError</code> regression introduced by an earlier routing fix, and a generic request-chain branch that could clobber a correct WordPress-lab chain result."),
+        entry("<strong>engine:</strong> expanded the \"does this header look like an auth-bypass mechanism\" allowlist to exclude standard browser Fetch/Priority headers (<code>Sec-Fetch-*</code>, <code>Priority</code>, <code>Te</code>), which were triggering unrelated auth-bypass probes for any CVE whose PoC was captured from a real browser request."),
+        entry("<strong>engine:</strong> screenshot capture now logs the real exception instead of a generic \"Playwright not available\" message on any failure."),
+        entry("<strong>feat(web):</strong> replaced the duplicated in-app Docs panel with a redirect to this wiki."),
+        entry("<strong>fix(web):</strong> the Docs redirect panel was rendering permanently on top of other tabs due to an inline style overriding the show/hide class toggle."),
+        entry("<strong>docs:</strong> removed fabricated CLI commands from the wiki (several commands/flags that never existed in <code>cli.py</code>), removed a marketing-style competitor comparison table, documented the RAG knowledge-base system, fixed a stale inline Roadmap listing already-shipped features as \"planned\"."),
+    ])
+
+    d1129 = "\n".join([
+        entry("<strong>feat(cve_agent):</strong> new dynamic verifiers — LDAP/XPath injection via boolean oracle, insecure cookies (CWE-614/1004), clickjacking (CWE-1021) — and generic verifiers connected for JWT-attack, k8s-SSRF, email-header-injection, Rails mass-assignment vulnerability classes."),
+        entry("<strong>fix(engine):</strong> a <code>NameError</code> (<code>_is_admin_ep</code> undefined) in the missing-auth probe, request-chain multipart form support, Docker tag sanitization, 4 systematic improvements to the WordPress verification success rate."),
+        entry("<strong>fix(ssrf):</strong> the SSRF callback listener moved from a host-side thread to an in-network Docker container, fixing callbacks from labs on an isolated Docker network."),
+        entry("<strong>feat(web):</strong> live batch-run widget, an Investigation Depth dashboard section (PoC/endpoint/blocker quality breakdown), a repairs panel showing real LLM retry statistics instead of placeholder data."),
+        entry("<strong>docs:</strong> EN/ES language toggle, Roadmap article, an earlier pass rewriting wiki content for correct CLI commands and real environment variables (a recurring theme — see 2026-11-30 above for the more thorough version of the same cleanup)."),
+    ])
+
+    body = f"""
+<div class="doc-layout">
+{wiki_sidebar("changelog", "en")}
+<main class="doc-content" style="max-width:860px">
+  <h1 id="overview">Changelog</h1>
+  <p class="page-lead">binoracle is at <code>0.1.0</code> (per <code>pyproject.toml</code>) with no tagged releases yet, so this is recent changes by date rather than a versioned release log. Generated from the project's own commit history.</p>
+
+  <h2 id="d2026-11-30">2026-11-30</h2>
+  <ul>
+{d1130}
+  </ul>
+
+  <h2 id="d2026-11-29">2026-11-29</h2>
+  <ul>
+{d1129}
+  </ul>
+
+  <p>For the full history: <code>git log --oneline</code> in the repository, or the <a href="https://github.com/beafn28/binoracle/commits/main" target="_blank" rel="noopener">commit history on GitHub</a>.</p>
+
+</main>
+</div>"""
+    return shell("Changelog — binoracle docs", "changelog", body)
+
+
+# ---------------------------------------------------------------------------
 # CVE Chains page
 # ---------------------------------------------------------------------------
 def cve_chains_page():
@@ -3084,6 +3504,30 @@ def build():
     with open(os.path.join(SITE, "architecture.html"), "w", encoding="utf-8") as f:
         f.write(architecture_page())
     print("  architecture.html")
+
+    with open(os.path.join(SITE, "getting-started.html"), "w", encoding="utf-8") as f:
+        f.write(getting_started_page())
+    print("  getting-started.html")
+
+    with open(os.path.join(SITE, "reference.html"), "w", encoding="utf-8") as f:
+        f.write(reference_page())
+    print("  reference.html")
+
+    with open(os.path.join(SITE, "deployment.html"), "w", encoding="utf-8") as f:
+        f.write(deployment_page())
+    print("  deployment.html")
+
+    with open(os.path.join(SITE, "contributing.html"), "w", encoding="utf-8") as f:
+        f.write(contributing_page())
+    print("  contributing.html")
+
+    with open(os.path.join(SITE, "troubleshooting.html"), "w", encoding="utf-8") as f:
+        f.write(troubleshooting_page())
+    print("  troubleshooting.html")
+
+    with open(os.path.join(SITE, "changelog.html"), "w", encoding="utf-8") as f:
+        f.write(changelog_page())
+    print("  changelog.html")
 
     with open(os.path.join(SITE, "cve-chains.html"), "w", encoding="utf-8") as f:
         f.write(cve_chains_page())
