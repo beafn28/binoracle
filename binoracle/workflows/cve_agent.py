@@ -16582,10 +16582,17 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     # modos -- un login bypass no autenticado ES una forma de auth-bypass Y de
                     # missing-authorization a la vez. information-disclosure/sensitive-info-exposure
                     # incluidos porque el probe de no-auth (linea siguiente) los cubre directamente.
-                    and inv.vuln_class in ("missing-authorization", "idor", "auth-bypass",
-                                           "information-disclosure", "sensitive-info-exposure",
-                                           "data-exposure", "unauthorized-read")
-                    and notes.get("endpoint")):
+                    # Excepcion: SEXTA-BIS (mas abajo, request_chain explicito del analista) esta
+                    # anidado DENTRO de este elif, así que sin este `or` quedaba inalcanzable para
+                    # cualquier vuln_class fuera de esta lista -- confirmado en vivo con CVEs sqli
+                    # (CVE-2024-12404, CVE-2026-39732, CVE-2026-94259) que traían un request_chain +
+                    # analyst_request_chain=True correctos y companion_plugins instalables, pero
+                    # nunca llegaban a SEXTA-BIS y caían al lab generico (sin companion_plugins).
+                    and ((inv.vuln_class in ("missing-authorization", "idor", "auth-bypass",
+                                             "information-disclosure", "sensitive-info-exposure",
+                                             "data-exposure", "unauthorized-read")
+                          and notes.get("endpoint"))
+                         or (notes.get("analyst_request_chain") and notes.get("request_chain")))):
                 # el mecanismo exacto de account-takeover no es siempre el mismo (ver wpverify.py):
                 # unos plugins te dejan CAMBIAR la password/email de otro usuario (confirmable con
                 # un segundo login), otros te dejan CONVERTIRTE DIRECTAMENTE en su sesion sin tocar
