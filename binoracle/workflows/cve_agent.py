@@ -14895,6 +14895,15 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             step(f"re-fetch WP.org fallido: {_rfe}")
 
             inv.source_fetch["plugin_dir"] = plugin_dir
+            # Guaranteed early init: many downstream `elif wr is None and ...` branches
+            # (SEXTA-BIS WP-chain at ~16759, the generic request_chain branch, etc.) read
+            # `wr` before any branch that assigns it may have run — without this, a CVE whose
+            # vuln_class skips every earlier branch (e.g. sqli hitting SEXTA-BIS directly)
+            # raises UnboundLocalError: local variable 'wr' referenced before assignment.
+            # Confirmed live: CVE-2026-39732 and CVE-2026-94259 in batch15 crashed exactly
+            # this way once their docker_image/request_chain fix routed them straight to
+            # SEXTA-BIS with no prior branch to set wr first.
+            wr = None
             is_drupal = fr.kind == "drupal-module" or (
                 fr.kind in ("local-zip", "zip-url") and _looks_like_drupal_module(fr.local_path, plugin_dir))
             is_joomla = (not is_drupal) and fr.kind in ("local-zip", "zip-url") and _looks_like_joomla_extension(
