@@ -8658,7 +8658,7 @@ def run_request_chain(
                 any(x in ep.lower() for x in ("%2e", "%2f", "%5c"))
             )
             _confirm_timing = step_def.get("confirm_timing")  # min seconds for timing-based SQLi
-            _req_t0 = _time.time()
+            _req_t0 = time.time()
             try:
                 _multipart_def = step_def.get("multipart_fields") or {}
                 _timing_timeout = max(30, int(_confirm_timing * 3) + 5) if _confirm_timing else 15
@@ -8768,7 +8768,7 @@ def run_request_chain(
                         _step(f"    extracted {var_name}={_extracted[:60]!r}")
 
                 # Evaluate step outcome
-                _elapsed = _time.time() - _req_t0
+                _elapsed = time.time() - _req_t0
                 _2xx = status in range(200, 300)
                 _status_ok = (_2xx if expect_status is None
                               else status == expect_status)
