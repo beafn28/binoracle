@@ -567,6 +567,55 @@ _STACK_SIGNALS = _build_stack_signals()
 # tal cual, sin necesitar entender el proyecto.
 _PHP_BARE_DOCKERFILE = ["WORKDIR /app", "COPY . .",
                        'CMD ["php", "-S", "0.0.0.0:8000", "-t", "."]']
+# Directorios pesados/irrelevantes a excluir al buscar manifiestos en subcarpetas -- aplica a
+# TODOS los stacks de _STACK_SIGNALS por igual (sin hardcodear ningun proyecto concreto). Mismo
+# criterio que _LAB_STACK_PRUNE_DIRS en cve_agent.py (ese solo clasifica el stack para el LLM;
+# este es el que realmente escribe el Dockerfile del lab).
+_NESTED_STACK_PRUNE_DIRS = frozenset((
+    ".git", "node_modules", "vendor", "dist", "build", "target", "venv",
+    ".venv", "__pycache__", ".tox", "tmp", "cache",
+))
+
+
+def _find_nested_stack_signal(source_dir: str, max_depth: int = 3):
+    """Busca los manifiestos de _STACK_SIGNALS (package.json/go.mod/Cargo.toml/...) en
+    subcarpetas cuando ninguno esta en la raiz de source_dir -- caso tipico de monorepos, o de
+    un CVE cuyo local_path apunta al checkout completo mientras el componente vulnerable vive en
+    una subcarpeta. Sin este fallback, _detect_and_write_auto_dockerfile caia directo al
+    fallback PHP/Flask (o a None) aunque el stack real SI fuese detectable, generando un lab que
+    nunca arranca el objetivo real. Recorrido acotado (max_depth, podando directorios pesados),
+    respetando la MISMA prioridad de stacks que la deteccion en raiz -- se detiene en el primer
+    match, sin fijar ningun proyecto concreto.
+
+    Devuelve (signal_tuple, rel_dir) del primer match, o None si no hay ninguno.
+    """
+    import glob as _sgl2
+    for dirpath, dirnames, filenames in os.walk(source_dir):
+        if dirpath == source_dir:
+            # La raiz ya se comprueba por separado antes de llamar a esta funcion.
+            dirnames[:] = [d for d in dirnames if d not in _NESTED_STACK_PRUNE_DIRS
+                           and not d.startswith(".")]
+            continue
+        rel = os.path.relpath(dirpath, source_dir)
+        depth = rel.count(os.sep) + 1
+        if depth > max_depth:
+            dirnames[:] = []
+            continue
+        dirnames[:] = [d for d in dirnames if d not in _NESTED_STACK_PRUNE_DIRS
+                       and not d.startswith(".")]
+        _fset = set(filenames)
+        for sig in _STACK_SIGNALS:
+            signal_file = sig[0]
+            if "*" in signal_file:
+                if _sgl2.glob(os.path.join(dirpath, signal_file)):
+                    return sig, rel
+            elif signal_file in _fset:
+                if (signal_file == "package.json" and
+                        not _package_json_has_runnable_entry(
+                            os.path.join(dirpath, signal_file))):
+                    continue
+                return sig, rel
+    return None
 
 
 def _detect_bare_flask_entry(source_dir: str) -> Optional[str]:
@@ -1245,6 +1294,43 @@ def _detect_and_write_auto_dockerfile(source_dir: str,
             f.write("\n".join(lines) + "\n")
         return {"kind": "dockerfile", "path": path, "context": source_dir,
                "auto_generado": True, "stack_detectado": signal_file}
+    _nested = _find_nested_stack_signal(source_dir)
+    if _nested:
+        (signal_file, base_image, port, run_lines), _rel_dir = _nested
+        _nested_dir_abs = os.path.join(source_dir, _rel_dir)
+        _effective_run_lines = list(run_lines)
+        if (signal_file == "package.json" and
+                os.path.isfile(os.path.join(_nested_dir_abs, "tsconfig.json")) and
+                not any("npm run build" in l for l in run_lines)):
+            _idx_install = next(
+                (i for i, l in enumerate(_effective_run_lines) if "npm install" in l), -1)
+            if _idx_install >= 0:
+                _effective_run_lines.insert(
+                    _idx_install + 1,
+                    "RUN npm run build 2>/dev/null || npx tsc --noEmitOnError false 2>/dev/null || true",
+                )
+        # El manifiesto vive en una subcarpeta -- el build context sigue siendo la raiz
+        # (source_dir, via COPY . .) para no perder ficheros hermanos que el subproyecto de un
+        # monorepo pueda necesitar, pero install/build/run deben ejecutarse DENTRO de esa
+        # subcarpeta: se inserta un WORKDIR justo despues del "COPY . ." de cada plantilla
+        # (presente en TODAS las entradas de _STACK_SIGNALS), nunca antes -- si fuera antes el
+        # COPY copiaria solo dentro de esa subcarpeta en vez de la raiz completa.
+        _rel_posix = _rel_dir.replace(os.sep, "/")
+        _inserted_workdir = False
+        _final_run_lines: list = []
+        for _l in _effective_run_lines:
+            _final_run_lines.append(_l)
+            if _l == "COPY . ." and not _inserted_workdir:
+                _final_run_lines.append(f"WORKDIR /app/{_rel_posix}")
+                _inserted_workdir = True
+        lines = ([f"FROM {base_image}"] + _proxy_dockerfile_lines(source_dir) +
+                 _final_run_lines + [f"EXPOSE {port}"])
+        path = os.path.join(source_dir, _AUTO_DOCKERFILE_NAME)
+        with open(path, "w") as f:
+            f.write("\n".join(lines) + "\n")
+        return {"kind": "dockerfile", "path": path, "context": source_dir,
+               "auto_generado": True,
+               "stack_detectado": f"{signal_file} (subcarpeta: {_rel_dir})"}
     flask_module = _detect_bare_flask_entry(source_dir)
     if flask_module:
         _py_img = _best_python_image()
@@ -15129,3 +15215,481 @@ def verify_generic_user_enumeration(
         return res
 
 
+# ═══════════════════════════════════════════════════════════════════════════════════════
+# CWE-1021 (Improper Restriction of Rendered UI Layers or Frames / Clickjacking)
+# ═══════════════════════════════════════════════════════════════════════════════════════
+# Antes de esto, clickjacking (CWE-1021, ya presente en CWE_TO_VULN_CLASS en cve_agent.py)
+# caia directo al LLM sin ningun verificador dinamico que lo respaldara -- el veredicto
+# final dependia enteramente del juicio del LLM sobre si la ausencia de una cabecera
+# "parecia" explotable, violando la regla de "el LLM nunca fija el veredicto". Este
+# verificador prueba la unica cosa que de verdad demuestra explotabilidad: que un
+# NAVEGADOR REAL puede efectivamente enmarcar (<iframe>) el contenido del objetivo y
+# LEER su contenido renderizado -- no solo que falte X-Frame-Options/CSP frame-ancestors
+# en la respuesta HTTP cruda, que por si sola puede dar falsos positivos (un proxy/CDN
+# intermedio que SI añade la cabecera en produccion pero no en el lab efimero, o un
+# framework que solo la fija para ciertas rutas/metodos). Si el propio navegador bloquea
+# el frame (por la cabecera, por CSP, o por cualquier otro mecanismo que el parseo de
+# cabeceras no capturase), la verificacion falla honestamente en vez de asumir
+# explotabilidad por la mera ausencia de una cabecera.
+def _parse_frame_ancestors_restrictive(csp_value: str) -> bool:
+    """True si la directiva frame-ancestors de un header Content-Security-Policy es
+    restrictiva (no permite framing arbitrario). Ausencia de la directiva, o un valor que
+    incluya '*', NO es restrictivo."""
+    if not csp_value:
+        return False
+    for directive in csp_value.split(";"):
+        directive = directive.strip()
+        if not directive.lower().startswith("frame-ancestors"):
+            continue
+        sources = directive.split()[1:]
+        if not sources:
+            return False
+        if "*" in sources:
+            return False
+        return True  # 'none', 'self', o lista de origenes concretos -> restrictivo
+    return False  # no hay directiva frame-ancestors en absoluto
+
+
+def verify_generic_clickjacking(
+    source_dir: str, endpoint: str = "/",
+    on_step: Optional[Callable[[str], None]] = None,
+    budget_s: float = 900.0, custom_headers: Optional[dict] = None,
+    dockerfile_body: str = "", extra_files: Optional[dict] = None,
+    setup_commands: Optional[List[str]] = None,
+    docker_image: str = "",
+) -> WpVerifyResult:
+    """Verifica clickjacking/UI-redressing (CWE-1021): ausencia de proteccion anti-framing
+    EN la respuesta real del lab, confirmada renderizando el endpoint objetivo dentro de un
+    <iframe> cross-origin en un Chromium headless real.
+
+    Mecanismo:
+    1) Levanta el lab efimero.
+    2) Pide el endpoint (sin auth) y revisa X-Frame-Options / CSP frame-ancestors en la
+       respuesta REAL -- si cualquiera de las dos es restrictiva, no hay nada que confirmar
+       (NOT verified, sin gastar el navegador).
+    3) Si ninguna protege, abre un Chromium headless, construye una pagina "atacante" local
+       con un <iframe src=endpoint> apuntando al lab (origen distinto al de la pagina
+       atacante -- el mismo escenario que una pagina de phishing real), y mide si el DOM
+       del iframe se renderizo con contenido comparable al de la respuesta HTTP directa.
+    4) CONFIRMADO solo si el navegador efectivamente cargo y expuso ese contenido dentro del
+       frame -- prueba de explotabilidad real, no una inferencia sobre cabeceras ausentes.
+    Degrada a 'plausible' (sin Chromium) si Playwright no esta disponible: se reporta la
+    ausencia de cabecera pero NO se marca verified=True, siguiendo la regla de que solo un
+    lab Docker real (aqui, un navegador real contra el) puede fijar el veredicto."""
+    step = on_step or (lambda _m: None)
+    res = WpVerifyResult()
+    if not _docker_daemon_ok():
+        res.available = False
+        res.detail = "sin daemon Docker alcanzable"
+        res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
+        return res
+
+    boot = _bootstrap_generic_lab(source_dir, step, res, budget_s,
+                                   dockerfile_body=dockerfile_body, extra_files=extra_files,
+                                   docker_image=docker_image, setup_commands=setup_commands)
+    if boot is None:
+        return res
+    lab, base_url, container = boot
+    try:
+        ep = endpoint if endpoint.startswith("/") else "/" + endpoint
+        target_url = base_url.rstrip("/") + ep
+        step(f"pidiendo {ep} sin auth para revisar cabeceras anti-framing...")
+        try:
+            r = _http_request("GET", target_url, timeout=15, headers=custom_headers or None)
+        except Exception as e:
+            res.detail = f"peticion HTTP fallida: {e}"
+            return res
+
+        hdrs = {k.lower(): v for k, v in (getattr(r, "headers", {}) or {}).items()}
+        xfo = hdrs.get("x-frame-options", "").strip().lower()
+        csp = hdrs.get("content-security-policy", "")
+        xfo_restrictive = xfo in ("deny", "sameorigin")
+        csp_restrictive = _parse_frame_ancestors_restrictive(csp)
+        reference_body = (getattr(r, "text", "") or "")
+        res.evidence.update({
+            "endpoint": ep, "x_frame_options": xfo or "(ausente)",
+            "csp": csp[:200] or "(ausente)",
+            "xfo_restrictive": xfo_restrictive, "csp_restrictive": csp_restrictive,
+            "status_code": getattr(r, "status_code", None),
+            "reference_body_len": len(reference_body),
+        })
+
+        if xfo_restrictive or csp_restrictive:
+            res.ok = True
+            res.detail = (f"{ep} SI tiene proteccion anti-framing real "
+                          f"(X-Frame-Options={xfo or '(ausente)'!r}, "
+                          f"CSP frame-ancestors restrictivo={csp_restrictive}) -- "
+                          f"no es vulnerable a clickjacking")
+            return res
+
+        if len(reference_body) < 50:
+            res.ok = True
+            res.detail = (f"{ep} no tiene proteccion anti-framing pero la respuesta esta "
+                          f"practicamente vacia ({len(reference_body)} bytes) -- no hay "
+                          f"contenido que un atacante pueda enmarcar de forma util, "
+                          f"verificacion inconclusa")
+            res.confidence = "inconclusive"
+            return res
+
+        try:
+            from playwright.sync_api import sync_playwright  # noqa: F401
+            from .. import chromium_launch_kwargs
+        except Exception:
+            res.ok = True
+            res.confidence = "plausible"
+            res.limitations.append("Playwright no instalado -- no se pudo confirmar el "
+                                   "framing real en un navegador")
+            res.detail = (f"{ep} NO tiene X-Frame-Options ni CSP frame-ancestors "
+                          f"restrictivo -- PROBABLEMENTE vulnerable a clickjacking, pero sin "
+                          f"Playwright no se pudo confirmar que un navegador real renderice "
+                          f"el contenido dentro de un iframe cross-origin (instalar "
+                          f"Playwright para confirmacion completa)")
+            return res
+
+        step("arrancando Chromium headless para confirmar el framing cross-origin real...")
+        import base64
+        import concurrent.futures as _cf
+        import tempfile as _tf
+
+        _fd, _png_path = _tf.mkstemp(suffix=".png")
+        os.close(_fd)
+
+        def _do_frame_check() -> dict:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(**chromium_launch_kwargs())
+                try:
+                    # Pagina "atacante" servida desde un origen LOCAL (file://) distinto del
+                    # lab -- exactamente el escenario real: una pagina de phishing en otro
+                    # dominio enmarca el objetivo. set_content() sirve la pagina atacante
+                    # desde 'about:blank', asi que el iframe hacia base_url es, a todos los
+                    # efectos del navegador, una carga cross-origin real.
+                    page = browser.new_context(viewport={"width": 1024, "height": 768}).new_page()
+                    page.set_content(
+                        f'<html><body style="margin:0">'
+                        f'<iframe id="target" src="{target_url}" '
+                        f'width="1000" height="700"></iframe></body></html>',
+                        wait_until="domcontentloaded",
+                    )
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=8000)
+                    except Exception:
+                        pass
+                    frame = page.frame(name="target") or next(
+                        (f for f in page.frames if f != page.main_frame), None)
+                    frame_len = 0
+                    frame_text = ""
+                    if frame is not None:
+                        try:
+                            frame_text = frame.evaluate(
+                                "() => document.documentElement ? "
+                                "document.documentElement.outerHTML : ''") or ""
+                            frame_len = len(frame_text)
+                        except Exception:
+                            frame_len = 0
+                    try:
+                        page.screenshot(path=_png_path)
+                    except Exception:
+                        pass
+                    return {"frame_len": frame_len, "frame_text": frame_text[:300]}
+                finally:
+                    browser.close()
+
+        try:
+            with _cf.ThreadPoolExecutor(max_workers=1) as executor:
+                frame_result = executor.submit(_do_frame_check).result(timeout=40)
+        except Exception as e:
+            res.detail = f"error renderizando el iframe en Chromium: {e}"
+            return res
+
+        frame_len = frame_result.get("frame_len", 0)
+        res.evidence["frame_rendered_len"] = frame_len
+        # El contenido renderizado DENTRO del iframe debe ser comparable en magnitud al de la
+        # respuesta HTTP directa -- si el navegador bloqueo el frame (o lo redirigio a un
+        # about:blank/pagina de error), el DOM del iframe es minusculo frente al original,
+        # aunque la cabecera ausente sugiriera lo contrario.
+        _ratio = frame_len / max(len(reference_body), 1)
+        if frame_len > 100 and _ratio > 0.3:
+            res.verified = True
+            res.ok = True
+            res.confidence = "confirmed"
+            res.detail = (f"CLICKJACKING CONFIRMADO: {ep} carece de X-Frame-Options/CSP "
+                          f"frame-ancestors, y un Chromium headless real logro enmarcarlo "
+                          f"cross-origin y leer su contenido renderizado ({frame_len} bytes "
+                          f"dentro del iframe vs {len(reference_body)} bytes en la respuesta "
+                          f"directa) -- un atacante puede superponer controles clicables "
+                          f"reales sobre este contenido (UI redressing).")
+            step(f"VERIFICADO (clickjacking): iframe cross-origin renderizo {ep} "
+                 f"({frame_len} bytes, ratio={_ratio:.2f})")
+            try:
+                with open(_png_path, "rb") as fh:
+                    _png_b64 = base64.b64encode(fh.read()).decode("ascii")
+                res.evidence.setdefault("screenshots", []).append({
+                    "png_b64": _png_b64, "url": target_url,
+                    "caption_es": (f"Clickjacking confirmado: {ep} se renderizo dentro de un "
+                                   f"iframe cross-origin real, sin ninguna proteccion "
+                                   f"anti-framing."),
+                    "caption_en": (f"Clickjacking confirmed: {ep} rendered inside a real "
+                                   f"cross-origin iframe, with no anti-framing protection."),
+                })
+            except OSError:
+                pass
+            _add_exploit_evidence(
+                res=res, method="GET", url=target_url,
+                resp_or_body=frame_result.get("frame_text", ""),
+                highlight=ep,
+                caption_es=(f"CLICKJACKING CONFIRMADO: {ep} sin X-Frame-Options/CSP "
+                            f"frame-ancestors, enmarcado y leido con exito desde un iframe "
+                            f"cross-origin en un navegador real."),
+                caption_en=(f"CLICKJACKING CONFIRMED: {ep} with no X-Frame-Options/CSP "
+                            f"frame-ancestors, successfully framed and read from a "
+                            f"cross-origin iframe in a real browser."),
+            )
+        else:
+            res.ok = True
+            res.detail = (f"{ep} no tiene X-Frame-Options/CSP frame-ancestors, pero el "
+                          f"navegador NO logro enmarcar/leer su contenido real dentro del "
+                          f"iframe ({frame_len} bytes renderizados vs {len(reference_body)} "
+                          f"de la respuesta directa) -- clickjacking NO confirmado "
+                          f"(posible bloqueo por otro mecanismo, redireccion, o contenido que "
+                          f"requiere JS/cookies no presentes en esta prueba sin auth)")
+        try:
+            os.unlink(_png_path)
+        except OSError:
+            pass
+        return res
+    except subprocess.TimeoutExpired as e:
+        res.detail = _diagnose_infra_error(e, source_dir)
+        return res
+    except Exception as e:
+        res.detail = f"error inesperado en verify_generic_clickjacking: {e}"
+        return res
+    finally:
+        step("desmontando el laboratorio generico...")
+        if lab is not None:
+            lab.teardown()
+
+
+
+# Patrones de nombre (minusculas) que sugieren una cookie "sensible" -- sesion/auth/token.
+# Heuristica generica aplicada a CUALQUIER cookie que el lab establezca, nunca atada a un
+# nombre de app/CVE concreto (misma idea que las listas de keywords de 2fa-bypass/account-
+# takeover mas arriba en este mismo modulo).
+_SENSITIVE_COOKIE_NAME_HINTS = (
+    "session", "sess", "auth", "token", "jwt", "sid", "login", "remember",
+    "csrf", "xsrf", "secret", "credential", "api_key", "apikey",
+)
+
+# Endpoints de login candidatos para intentar que el lab establezca una cookie de sesion/auth
+# real -- mismo conjunto que usa _try_auto_auth() para JSON login, para no duplicar heuristicas
+# divergentes dentro del mismo modulo.
+_COOKIE_LOGIN_ENDPOINTS = ("/login", "/auth/login", "/api/login", "/api/auth/login",
+                           "/api/v1/login", "/signin", "/api/signin")
+
+
+def _is_sensitive_cookie_name(name: str) -> bool:
+    n = (name or "").lower()
+    return any(h in n for h in _SENSITIVE_COOKIE_NAME_HINTS)
+
+
+def verify_generic_insecure_cookie(
+    source_dir: str, endpoint: str = "/",
+    on_step: Optional[Callable[[str], None]] = None,
+    budget_s: float = 900.0,
+    login_endpoint: str = "", login_payload: Optional[dict] = None,
+    dockerfile_body: str = "", extra_files: Optional[dict] = None,
+    setup_commands: Optional[List[str]] = None,
+    docker_image: str = "",
+) -> WpVerifyResult:
+    """Verifica cookies sensibles sin atributo 'HttpOnly'/'Secure' (CWE-1004/CWE-614) EN el lab
+    Docker real -- no por inferencia estatica de texto.
+
+    Mecanismo:
+    1) Levanta el lab efimero.
+    2) Con un contexto de Chromium real (su propio cookie jar), visita 'endpoint' y, si no se
+       establece ninguna cookie con pinta de sesion/auth, intenta loguearse con credenciales de
+       prueba contra los endpoints de login mas comunes (mismo conjunto que _try_auto_auth) o
+       contra 'login_endpoint'/'login_payload' si el analista los indico.
+    3) Lee las cookies REALES que el navegador almaceno (BrowserContext.cookies(), que ya trae
+       httpOnly/secure/sameSite parseados por el propio motor del navegador -- no un parseo
+       manual de la cabecera cruda).
+    4) Para cada cookie con nombre "sensible" (sesion/auth/token/...) y httpOnly=False, navega
+       al endpoint en ese MISMO contexto y ejecuta document.cookie dentro de la pagina real --
+       si el valor de la cookie aparece ahi, es la prueba dinamica de que cualquier XSS/script
+       inyectado en esa app podria robarla (session hijacking), no solo que falte una cabecera.
+    CONFIRMADO (verified=True) solo si ese document.cookie real expuso la cookie sensible.
+    Degrada a 'plausible' (sin Chromium, o sin ninguna cookie sensible observada) sin fijar
+    verified=True, siguiendo la regla de que solo un lab Docker real fija el veredicto."""
+    step = on_step or (lambda _m: None)
+    res = WpVerifyResult()
+    if not _docker_daemon_ok():
+        res.available = False
+        res.detail = "sin daemon Docker alcanzable"
+        res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
+        return res
+
+    boot = _bootstrap_generic_lab(source_dir, step, res, budget_s,
+                                   dockerfile_body=dockerfile_body, extra_files=extra_files,
+                                   docker_image=docker_image, setup_commands=setup_commands)
+    if boot is None:
+        return res
+    lab, base_url, container = boot
+    try:
+        ep = endpoint if endpoint.startswith("/") else "/" + endpoint
+        target_url = base_url.rstrip("/") + ep
+        res.evidence.update({"endpoint": ep, "base_url": base_url, "contenedor": container})
+
+        try:
+            from playwright.sync_api import sync_playwright  # noqa: F401
+            from .. import chromium_launch_kwargs
+        except Exception:
+            # Sin navegador real: solo podemos leer la cabecera Set-Cookie cruda de una peticion
+            # HTTP normal -- suficiente para reportar la ausencia de flags, pero NUNCA para
+            # confirmar que son explotables (eso exige document.cookie en un navegador real).
+            step("Playwright no disponible -- fallback a inspeccion de cabecera cruda...")
+            try:
+                r = _http_request("GET", target_url, timeout=15)
+            except Exception as e:
+                res.detail = f"peticion HTTP fallida: {e}"
+                return res
+            raw_set_cookie = r.headers.get("set-cookie", "") or ""
+            if not raw_set_cookie:
+                res.ok = True
+                res.confidence = "inconclusive"
+                res.detail = f"{ep} no establecio ninguna cookie Set-Cookie sin login -- nada que evaluar"
+                return res
+            missing_httponly = "httponly" not in raw_set_cookie.lower()
+            missing_secure = ";secure" not in raw_set_cookie.lower().replace(" ", ";")
+            res.evidence["set_cookie_raw"] = raw_set_cookie[:300]
+            res.ok = True
+            res.confidence = "plausible"
+            res.limitations.append("Playwright no instalado -- no se pudo confirmar en un "
+                                   "navegador real que la cookie sea legible via document.cookie")
+            res.detail = (f"{ep} establece una cookie sin flags completos "
+                          f"(HttpOnly ausente={missing_httponly}, Secure ausente={missing_secure}) "
+                          f"-- PROBABLEMENTE explotable, pero sin Playwright no se confirmo con "
+                          f"document.cookie en un navegador real")
+            return res
+
+        step("arrancando Chromium headless para inspeccionar cookies reales del lab...")
+        import concurrent.futures as _cf
+
+        _login_candidates = ([login_endpoint] if login_endpoint else list(_COOKIE_LOGIN_ENDPOINTS))
+        _login_body = login_payload or {"username": "binoracle_test",
+                                        "password": "Binoracle123!",
+                                        "email": "test@binoracle.dev"}
+
+        def _do_cookie_check() -> dict:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(**chromium_launch_kwargs())
+                try:
+                    context = browser.new_context()
+                    page = context.new_page()
+                    page.goto(target_url, wait_until="domcontentloaded", timeout=15000)
+                    cookies = context.cookies()
+                    sensitive = [c for c in cookies if _is_sensitive_cookie_name(c.get("name", ""))]
+                    if not sensitive:
+                        # Nada con pinta de sesion/auth todavia -- intentar login real en el
+                        # mismo contexto (comparte cookie jar con la pagina) para que, si el
+                        # lab usa auth, la cookie de sesion SI se establezca antes de medir.
+                        for _lep in _login_candidates:
+                            try:
+                                _lresp = context.request.post(
+                                    base_url.rstrip("/") + _lep,
+                                    data=json.dumps(_login_body),
+                                    headers={"Content-Type": "application/json"},
+                                    timeout=5000)
+                                if _lresp.ok:
+                                    cookies = context.cookies()
+                                    sensitive = [c for c in cookies
+                                                if _is_sensitive_cookie_name(c.get("name", ""))]
+                                    if sensitive:
+                                        break
+                            except Exception:
+                                continue
+                    if not sensitive:
+                        return {"cookies": cookies, "sensitive": [], "doc_cookie": "",
+                               "readable": []}
+                    page.goto(target_url, wait_until="domcontentloaded", timeout=15000)
+                    try:
+                        doc_cookie = page.evaluate("() => document.cookie") or ""
+                    except Exception:
+                        doc_cookie = ""
+                    readable = [c["name"] for c in sensitive if c["name"] + "=" in doc_cookie]
+                    return {"cookies": cookies, "sensitive": sensitive, "doc_cookie": doc_cookie,
+                           "readable": readable}
+                finally:
+                    browser.close()
+
+        try:
+            with _cf.ThreadPoolExecutor(max_workers=1) as executor:
+                result = executor.submit(_do_cookie_check).result(timeout=40)
+        except Exception as e:
+            res.detail = f"error inspeccionando cookies en Chromium: {e}"
+            return res
+
+        sensitive = result.get("sensitive") or []
+        if not sensitive:
+            res.ok = True
+            res.confidence = "inconclusive"
+            res.detail = (f"ni {ep} ni los endpoints de login comunes establecieron ninguna "
+                          f"cookie con nombre de sesion/auth/token reconocible -- verificacion "
+                          f"inconclusa (puede necesitar credenciales reales o login_endpoint "
+                          f"explicito)")
+            res.evidence["cookies_observadas"] = [c.get("name") for c in (result.get("cookies") or [])]
+            return res
+
+        res.evidence["cookies_sensibles"] = [
+            {"name": c.get("name"), "httpOnly": c.get("httpOnly"), "secure": c.get("secure"),
+             "sameSite": c.get("sameSite")} for c in sensitive
+        ]
+        unprotected = [c for c in sensitive if not c.get("httpOnly")]
+        missing_secure = [c for c in sensitive if not c.get("secure")]
+        readable = result.get("readable") or []
+        res.ok = True
+
+        if readable:
+            res.verified = True
+            res.confidence = "confirmed"
+            _names = ", ".join(readable)
+            res.detail = (f"COOKIE INSEGURA CONFIRMADA: la(s) cookie(s) sensible(s) {_names!r} "
+                          f"carecen del flag HttpOnly y un Chromium headless real logro leer su "
+                          f"valor via document.cookie en {ep} -- cualquier XSS/script inyectado "
+                          f"en esta app podria robar esa cookie y secuestrar la sesion. "
+                          f"{len(missing_secure)} de {len(sensitive)} cookie(s) sensible(s) "
+                          f"tambien carecen del flag Secure.")
+            step(f"VERIFICADO (insecure-cookie): document.cookie expuso {_names!r} en un "
+                 f"navegador real (sin HttpOnly)")
+            _add_exploit_evidence(
+                res=res, method="GET", url=target_url,
+                resp_or_body=result.get("doc_cookie", ""),
+                highlight=readable[0],
+                caption_es=(f"COOKIE INSEGURA CONFIRMADA: document.cookie expuso "
+                            f"{_names!r} en un navegador real -- robable via XSS."),
+                caption_en=(f"INSECURE COOKIE CONFIRMED: document.cookie exposed "
+                            f"{_names!r} in a real browser -- stealable via XSS."),
+            )
+        elif unprotected:
+            res.confidence = "plausible"
+            _names = ", ".join(c.get("name", "") for c in unprotected)
+            res.detail = (f"{_names!r} aparece sin HttpOnly en el cookie jar del navegador, "
+                          f"pero document.cookie NO la expuso en esta prueba (quizas se "
+                          f"estableció tras una redireccion que el navegador no siguio, o el "
+                          f"login no persistio la sesion) -- no confirmado con la misma "
+                          f"fuerza que el caso document.cookie")
+        else:
+            res.detail = (f"la(s) cookie(s) sensible(s) observada(s) "
+                          f"({', '.join(c.get('name', '') for c in sensitive)}) SI tienen "
+                          f"HttpOnly -- no vulnerable a robo via document.cookie. "
+                          f"{len(missing_secure)} de {len(sensitive)} carecen de Secure "
+                          f"(solo relevante si el trafico real circula tambien por HTTP).")
+        return res
+    except subprocess.TimeoutExpired as e:
+        res.detail = _diagnose_infra_error(e, source_dir)
+        return res
+    except Exception as e:
+        res.detail = f"error inesperado en verify_generic_insecure_cookie: {e}"
+        return res
+    finally:
+        step("desmontando el laboratorio generico...")
+        if lab is not None:
+            lab.teardown()

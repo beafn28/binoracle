@@ -4087,6 +4087,7 @@ CWE_TO_VULN_CLASS: dict = {
     "CWE-16":  "cors-misconfiguration",
     "CWE-942": "cors-misconfiguration",
     "CWE-614": "insecure-cookie",
+    "CWE-1004":"insecure-cookie",  # Sensitive Cookie Without 'HttpOnly' Flag
     "CWE-1021":"clickjacking",
     # A07 Authentication Failures
     "CWE-287": "auth-bypass",
@@ -4229,6 +4230,10 @@ _DESCRIPTION_KEYWORDS: List[tuple] = [
      "2fa-bypass", 0.80),
     (("stored xss", "persistent xss", "stored cross-site"),
      "stored-xss", 0.80),
+    (("missing httponly", "missing secure attribute", "missing secure flag",
+      "cookie without the secure", "cookie without the httponly",
+      "sensitive cookie", "cookie is not marked"),
+     "insecure-cookie", 0.80),
     # RCE / code execution without a more specific class
     (("remote code execution", "arbitrary code execution", "code execution",
       "execute arbitrary", "execute code", "run arbitrary code"),
@@ -12679,23 +12684,75 @@ def _affected_version_is_exclusive(raw: str) -> bool:
     return bool(raw) and bool(_EXCLUSIVE_BOUND_RE.search(raw))
 
 
+_LAB_STACK_MARKERS = (
+    ("nodejs", ("package.json",)),
+    ("python", ("requirements.txt", "setup.py", "pyproject.toml")),
+    ("go",     ("go.mod",)),
+    ("rust",   ("Cargo.toml",)),
+    ("ruby",   ("Gemfile",)),
+    ("java",   ("pom.xml", "build.gradle", "build.gradle.kts")),
+)
+# Directorios pesados/irrelevantes a excluir al buscar manifiestos en subdirectorios --
+# aplica a TODOS los stacks por igual (sin hardcodear ningun proyecto concreto).
+_LAB_STACK_PRUNE_DIRS = frozenset((
+    ".git", "node_modules", "vendor", "dist", "build", "target", "venv",
+    ".venv", "__pycache__", ".tox", "tmp", "cache",
+))
+
+
+def _find_nested_stack_marker(root, max_depth: int = 3) -> str:
+    """Busca manifiestos de dependencias (package.json, go.mod, Cargo.toml, ...) en
+    subdirectorios cuando no estan en la raiz -- caso tipico de monorepos o CVEs cuyo
+    local_path apunta al repo completo mientras el componente vulnerable vive en una
+    subcarpeta. Recorrido acotado (max_depth, podando directorios pesados) para no
+    penalizar el tiempo de cada investigacion; se detiene en el primer match, respetando
+    la MISMA prioridad de stacks que la deteccion en raiz, sin fijar ningun proyecto.
+    """
+    import os as _os_walk
+    for dirpath, dirnames, filenames in _os_walk.walk(str(root)):
+        depth = dirpath[len(str(root)):].count(_os_walk.sep)
+        if depth >= max_depth:
+            dirnames[:] = []
+            continue
+        dirnames[:] = [d for d in dirnames if d not in _LAB_STACK_PRUNE_DIRS
+                       and not d.startswith(".")]
+        _fset = set(filenames)
+        for _stack, _markers in _LAB_STACK_MARKERS:
+            if any(m in _fset for m in _markers):
+                return _stack
+    return ""
+
+
+_LAB_STACK_DIR_CACHE: dict = {}
+
+
 def _detect_lab_tech_stack(source_dir: str, llm_notes: Optional[dict] = None) -> str:
     """Detecta el stack del proyecto para seleccionar el runtime del lab."""
     import pathlib as _pathlib
+    # Esta funcion se llama decenas de veces por investigacion (cache de scaffolds,
+    # reintentos, etc.) sobre el MISMO source_dir -- el resultado para un directorio
+    # real no depende de llm_notes, asi que se cachea por ruta para no repetir el
+    # recorrido de subcarpetas (_find_nested_stack_marker) en cada llamada.
+    if source_dir and source_dir in _LAB_STACK_DIR_CACHE:
+        return _LAB_STACK_DIR_CACHE[source_dir]
     p = _pathlib.Path(str(source_dir)) if source_dir else None
+
+    def _cached(_v: str) -> str:
+        if source_dir:
+            _LAB_STACK_DIR_CACHE[source_dir] = _v
+        return _v
+
     if p and p.is_dir():
-        if (p / "package.json").exists():
-            return "nodejs"
-        if any((p / f).exists() for f in ("requirements.txt", "setup.py", "pyproject.toml")):
-            return "python"
-        if (p / "go.mod").exists():
-            return "go"
-        if (p / "Cargo.toml").exists():
-            return "rust"
-        if (p / "Gemfile").exists():
-            return "ruby"
-        if any((p / f).exists() for f in ("pom.xml", "build.gradle")):
-            return "java"
+        for _stack, _markers in _LAB_STACK_MARKERS:
+            if any((p / m).exists() for m in _markers):
+                return _cached(_stack)
+        # Fallback: los manifiestos de arriba no estan en la raiz -- puede ser un
+        # monorepo/checkout cuyo componente vulnerable vive en una subcarpeta. Busqueda
+        # acotada antes de caer en la deteccion PHP/wordpress (ya recursiva) o en el
+        # default generico, para no perder la deteccion correcta del stack en ese caso.
+        _nested_stack = _find_nested_stack_marker(p)
+        if _nested_stack:
+            return _cached(_nested_stack)
         # PHP/WordPress detection: any .php file at root or composer.json
         _php_files = list(p.glob("*.php")) + list(p.glob("**/*.php"))
         if (p / "composer.json").exists() or _php_files:
@@ -12712,7 +12769,7 @@ def _detect_lab_tech_stack(source_dir: str, llm_notes: Optional[dict] = None) ->
                             break
                     except OSError:
                         pass
-            return "wordpress" if _is_wp else "php"
+            return _cached("wordpress" if _is_wp else "php")
     # No source dir or no recognizable files — infer from llm_notes (dockerfile_body/docker_image)
     if llm_notes:
         _df = (llm_notes.get("dockerfile_body") or "").lower()
@@ -17628,13 +17685,30 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # block still runs — verify_generic_header_bypass with bypass_header=""
                 # sends a plain unauthenticated request and checks for 2xx.
                 if not notes.get("bypass_header") and not notes.get("bypass_url"):
+                    import secrets as _sec_auth
                     notes.setdefault("_bypass_header_candidates",
                                      ["", "X-Forwarded-For: 127.0.0.1",
                                       "X-Original-URL: " + (notes.get("endpoint") or "/"),
                                       "X-Rewrite-URL: " + (notes.get("endpoint") or "/"),
                                       "X-Custom-IP-Authorization: 127.0.0.1",
                                       "X-Forwarded-Host: localhost",
-                                      "X-Host: localhost"])
+                                      "X-Host: localhost",
+                                      # IP-spoofing variantes adicionales -- listas de permitidos
+                                      # basadas en IP se comprueban a menudo con una sola
+                                      # cabecera (X-Forwarded-For) y se olvidan de estas otras.
+                                      "X-Real-IP: 127.0.0.1",
+                                      "X-Originating-IP: 127.0.0.1",
+                                      "CF-Connecting-IP: 127.0.0.1",
+                                      "True-Client-IP: 127.0.0.1",
+                                      # Bypasses de JWT/Authorization -- cubren checks de auth
+                                      # que fallan abierto ante un token vacio/nulo/mal formado
+                                      # o que no verifican la firma (alg=none). Usan el mismo
+                                      # mecanismo probado de comparacion "bloqueado -> 2xx" que
+                                      # el resto de candidatos, sin tocar el metodo HTTP real.
+                                      "Authorization: Bearer null",
+                                      "Authorization: Bearer undefined",
+                                      "Authorization: Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.e30.",
+                                      f"Authorization: Bearer {_sec_auth.token_hex(32)}"])
                 from .genericverify import (verify_generic_header_bypass,
                                              verify_generic_header_bypass_candidates)
                 # BUGFIX: 'params' is read below (scaffold-cache write) but this branch
@@ -17761,6 +17835,33 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             getattr(wr_fb, 'detail', '')).get("category", "")
                         if _lab_should_abort_retries(_auth_err_history, _auth_curr_cat):
                             break
+                # Fallback: si nada de lo anterior (candidatos de cabecera, header
+                # simple o scaffold+feedback) verifico, probar la ruta mas completa
+                # verify_generic_missing_authorization -- cubre tecnicas que el bucle
+                # de candidatos no prueba: HTTP method override, normalizacion de
+                # rutas, bypass de cabecera interna de middleware (estilo
+                # CVE-2025-29927), JSON POST sin auth y enumeracion por paginacion.
+                # Se aplica a TODAS las CVEs de esta rama por igual, sin hardcodear
+                # ningun caso particular; verified sigue dependiendo EXCLUSIVAMENTE
+                # de esta comprobacion dinamica contra el lab Docker real, nunca del LLM.
+                if not wr.verified:
+                    from .genericverify import verify_generic_missing_authorization
+                    step(("sin verificar aun -- probando verificacion extendida "
+                          "(method-override, normalizacion de ruta, bypass de "
+                          "middleware, JSON POST, enumeracion por paginacion)..." if es else
+                          "not yet verified -- trying extended verification "
+                          "(method-override, path-normalization, middleware bypass, "
+                          "JSON POST, pagination enumeration)..."))
+                    wr_ext = verify_generic_missing_authorization(
+                        _auth_local_path_str, _auth_ep,
+                        http_method=notes.get("http_method") or "GET",
+                        confirm_string=_auth_confirm,
+                        on_step=step, budget_s=budget_s,
+                        dockerfile_body=_auth_dockerfile,
+                        extra_files=_auth_extra_files,
+                        setup_commands=_auth_setup_cmds)
+                    if wr_ext.verified:
+                        wr = wr_ext
                 if _scf_auth and wr.verified:
                     _scaffold_cache[(_detect_lab_tech_stack(_auth_local_path_str, notes), inv.vuln_class or "missing-authorization")] = {
                         "dockerfile_body": _auth_dockerfile, "extra_files": _auth_extra_files,
@@ -18174,7 +18275,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             confirm_string=notes.get("confirm_string") or "",
                             auth_required=_gen_auth)
                         _apply_wpverify_result(inv, wr, es, llm)
-                    elif inv.vuln_class == "ssrf":
+                    elif inv.vuln_class in ("ssrf", "k8s-ssrf", "kubernetes-ssrf",
+                                            "imds-ssrf", "cloud-ssrf"):
                         from .genericverify import verify_generic_ssrf, _pick_param
                         from .wpverify import _URL_HINTS
                         _url_p_gen = (_notes_param("url_param", notes, _gen_params,
@@ -18618,7 +18720,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             confirm_string=notes.get("confirm_string") or "",
                             auth_required=_go_gen_auth)
                         _apply_wpverify_result(inv, wr, es, llm)
-                    elif inv.vuln_class == "ssrf":
+                    elif inv.vuln_class in ("ssrf", "k8s-ssrf", "kubernetes-ssrf",
+                                            "imds-ssrf", "cloud-ssrf"):
                         from .genericverify import verify_generic_ssrf, _pick_param
                         from .wpverify import _URL_HINTS
                         _url_p_go = (_notes_param("url_param", notes, _go_gen_params,
@@ -19462,7 +19565,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # docker-compose.yml.
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class == "ssrf" and notes.get("endpoint")):
+                  inv.vuln_class in ("ssrf", "k8s-ssrf", "kubernetes-ssrf", "imds-ssrf",
+                                     "cloud-ssrf") and notes.get("endpoint")):
                 from .genericverify import verify_generic_ssrf, _pick_param
                 from .wpverify import _URL_HINTS
                 params = notes.get("parameters") or []
@@ -21210,7 +21314,16 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("boolean-oracle", "boolean-injection", "data-leak",
                                      "filter-bypass", "information-disclosure",
-                                     "sensitive-info-exposure") and notes.get("endpoint")):
+                                     "sensitive-info-exposure",
+                                     # LDAP/XPath injection no tienen verificador dinamico
+                                     # dedicado -- ambos son clasicamente blind/boolean-based
+                                     # (auth_bypass vía condicion TRUE/FALSE en el filtro), asi
+                                     # que reusan este oracle generico en vez de caer sin
+                                     # verificar al LLM. El esquema LLM de estas dos clases
+                                     # (_CLASS_SPECS) emite true_payload/false_payload en lugar
+                                     # de true_value/false_value -- ver fallback mas abajo.
+                                     "ldap-injection", "ldap", "ldapi",
+                                     "xpath-injection", "xpath") and notes.get("endpoint")):
                 from .genericverify import verify_generic_boolean_oracle
                 bool_ep = notes.get("endpoint") or "/"
                 bool_method = notes.get("http_method") or "GET"
@@ -21223,9 +21336,13 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     else None
                 )
                 true_p = notes.get("true_param") or _first_param or "where[id][$gt]"
-                true_v = notes.get("true_value") or "0"
+                # true_value/false_value son el nombre de campo del esquema boolean-oracle
+                # "clasico"; ldap-injection/xpath-injection (y nosql-injection) usan
+                # true_payload/false_payload en su propio esquema LLM -- aceptar ambos para
+                # no caer a la verificacion LLM-only solo por una diferencia de nombre de campo.
+                true_v = notes.get("true_value") or notes.get("true_payload") or "0"
                 false_p = notes.get("false_param") or _first_param or "where[id][$lt]"
-                false_v = notes.get("false_value") or "0"
+                false_v = notes.get("false_value") or notes.get("false_payload") or "0"
                 confirm_f = notes.get("confirm_field") or notes.get("leak_field") or ""
                 _inject_custom_docker_lab(str(fr.local_path), notes, step)
                 step(("intentando verificacion DINAMICA GENERICA -- boolean oracle "
@@ -21389,13 +21506,79 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # de esos guardias) -- si eso pasa, sacar de la cache el scaffold que se acaba de meter.
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "cors"), None)
+            # --- Clickjacking / UI redressing (CWE-1021): confirmado renderizando el endpoint
+            # dentro de un iframe cross-origin en un Chromium headless real, no solo inferido
+            # de la ausencia de X-Frame-Options/CSP frame-ancestors (ver verify_generic_clickjacking).
+            # Mismo patron que CORS/user-enumeration: fr.local_path puede ser None si el repo no
+            # se descargo, pero con dockerfile_body/docker_image en el JSON se puede arrancar el
+            # lab igual.
+            elif (not plugin_dir and
+                  inv.vuln_class in ("clickjacking", "ui-redressing", "ui-redress",
+                                     "frame-injection", "missing-anti-clickjacking") and
+                  (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image"))):
+                from .genericverify import verify_generic_clickjacking
+                _ck_ep  = notes.get("endpoint") or "/"
+                _ck_df  = _notes_dockerfile(notes)
+                _ck_ext = notes.get("extra_files") or None
+                _ck_sc  = notes.get("setup_cmds") or notes.get("setup_commands") or None
+                _ck_hdrs = notes.get("custom_headers") or None
+                _inject_custom_docker_lab(str(fr.local_path) if fr.local_path else "", notes, step)
+                step(("intentando verificacion DINAMICA GENERICA -- clickjacking "
+                     "(enmarcado cross-origin en navegador real)..." if es else
+                     "attempting GENERIC DYNAMIC verification -- clickjacking "
+                     "(cross-origin framing in a real browser)..."))
+                wr = verify_generic_clickjacking(
+                    str(fr.local_path) if fr.local_path else "",
+                    _ck_ep,
+                    on_step=step, budget_s=budget_s, custom_headers=_ck_hdrs,
+                    dockerfile_body=_ck_df, extra_files=_ck_ext,
+                    docker_image=notes.get("docker_image") or "",
+                    setup_commands=_ck_sc)
+                _apply_wpverify_result(inv, wr, es, llm)
+            # --- Insecure cookie flags (CWE-614/CWE-1004): confirmado leyendo document.cookie
+            # en un Chromium headless real contra las cookies que el propio navegador almaceno
+            # (BrowserContext.cookies(), httpOnly/secure ya parseados por el motor), no solo
+            # inferido de la ausencia textual de 'HttpOnly'/'Secure' en una cabecera cruda (ver
+            # verify_generic_insecure_cookie). Mismo patron que clickjacking/CORS.
+            elif (not plugin_dir and
+                  inv.vuln_class in ("insecure-cookie", "missing-secure-cookie-flag",
+                                     "missing-httponly-flag", "cookie-missing-httponly",
+                                     "cookie-missing-secure", "sensitive-cookie-without-secure",
+                                     "sensitive-cookie-without-httponly") and
+                  (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image"))):
+                from .genericverify import verify_generic_insecure_cookie
+                _ic_ep  = notes.get("endpoint") or "/"
+                _ic_df  = _notes_dockerfile(notes)
+                _ic_ext = notes.get("extra_files") or None
+                _ic_sc  = notes.get("setup_cmds") or notes.get("setup_commands") or None
+                _ic_login_ep = notes.get("login_endpoint") or ""
+                _ic_login_payload = notes.get("login_payload") or None
+                _inject_custom_docker_lab(str(fr.local_path) if fr.local_path else "", notes, step)
+                step(("intentando verificacion DINAMICA GENERICA -- cookie insegura "
+                     "(document.cookie en navegador real)..." if es else
+                     "attempting GENERIC DYNAMIC verification -- insecure cookie "
+                     "(document.cookie in a real browser)..."))
+                wr = verify_generic_insecure_cookie(
+                    str(fr.local_path) if fr.local_path else "",
+                    _ic_ep,
+                    on_step=step, budget_s=budget_s,
+                    login_endpoint=_ic_login_ep, login_payload=_ic_login_payload,
+                    dockerfile_body=_ic_df, extra_files=_ic_ext,
+                    docker_image=notes.get("docker_image") or "",
+                    setup_commands=_ic_sc)
+                _apply_wpverify_result(inv, wr, es, llm)
             # JWT bypass: alg:none + weak secret
             # Mismo patron que CORS: fr.local_path puede ser None si el repo no se descargo,
             # pero con dockerfile_body en el JSON podemos arrancar el lab sin el source dir.
             elif (not plugin_dir and
                   inv.vuln_class in ("jwt-bypass", "jwt", "jwt-weakness", "jwt-vulnerability",
                                      "jwt-none-algorithm", "jwt-weak-secret",
-                                     "token-forgery", "authentication-bypass-via-jwt") and
+                                     "token-forgery", "authentication-bypass-via-jwt",
+                                     # "jwt-attack" es la clave canonica usada por el esquema LLM
+                                     # (_CLASS_SPECS); "broken-jwt"/"weak-jwt" son sus alias segun
+                                     # la normalizacion de _vc_normalized mas arriba -- sin esto
+                                     # caian al veredicto del LLM sin verificacion dinamica.
+                                     "jwt-attack", "broken-jwt", "weak-jwt") and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image"))):
                 from .genericverify import verify_generic_jwt_bypass
                 _jwt_src    = str(fr.local_path) if fr.local_path else ""
@@ -21979,7 +22162,12 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("crlf-injection", "crlf", "http-response-splitting",
-                                     "response-splitting")):
+                                     "response-splitting",
+                                     # email-header-injection es CRLF injection en cabeceras de
+                                     # correo (To/Cc/Bcc/Subject) -- misma primitiva, mismo
+                                     # verificador generico; sin esto caia al LLM sin verificar.
+                                     "email-header-injection", "mail-injection",
+                                     "smtp-injection")):
                 from .genericverify import verify_generic_crlf_injection
                 _crlf_ep     = notes.get("endpoint") or "/redirect"
                 _crlf_method = notes.get("http_method") or "GET"
@@ -22117,7 +22305,13 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("mass-assignment", "mass_assignment",
-                                     "bulk-assignment", "privilege-escalation-mass-assign")):
+                                     "bulk-assignment", "privilege-escalation-mass-assign",
+                                     # rails-mass-assignment es la clave canonica del esquema LLM
+                                     # (_CLASS_SPECS) para mass assignment via strong_params mal
+                                     # configurado en Rails -- misma primitiva de verificacion
+                                     # generica (inyectar campo privilegiado extra en el body).
+                                     "rails-mass-assignment", "rails-params",
+                                     "strong-params-bypass")):
                 from .genericverify import verify_generic_mass_assignment
                 _ma_ep       = notes.get("endpoint") or "/api/auth/local/register"
                 _ma_prof_ep  = notes.get("profile_endpoint") or ""
