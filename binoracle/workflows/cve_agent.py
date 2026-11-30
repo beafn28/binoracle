@@ -6215,6 +6215,9 @@ def _apply_wpverify_result(inv, wr, es: bool, llm=None) -> None:
             _ev.get("command_output"),
             _ev.get("file_read_success"),
             _ev.get("loot"),
+            # Timing-based blind SQLi/RCE: confirm_timing threshold met in request chain
+            any(s.get("timing_verified") for s in
+                (_ev.get("chain_steps") or []) if isinstance(s, dict)),
         ])
         _bool_diff = abs(
             (_ev.get("true_len") or 0) - (_ev.get("false_len") or 0)
@@ -18012,6 +18015,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                      "broken-access-control", "ssti", "rce",
                                      "command-injection", "os-command-injection")
                   and notes.get("endpoint")
+                  # When analyst explicitly provided a request_chain, defer to it (below)
+                  and not (notes.get("analyst_request_chain") and notes.get("request_chain"))
                   # Skip CMS-specific projects that have dedicated verifiers later in the chain
                   and not any(cms in (notes.get("docker_image") or "").lower()
                               for cms in ("directus", "ghost", "strapi"))
