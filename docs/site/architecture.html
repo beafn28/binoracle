@@ -656,6 +656,18 @@ binoracle mcp</code></pre>
   </ul>
   <p>All oracles are <em>lazily imported</em> — they only load when the tool they wrap is actually available. Missing an oracle never crashes binoracle; it degrades gracefully to what is installed.</p>
 
+  <h2 id="rag-layer">Knowledge Base (RAG)</h2>
+  <p><code>rag.py</code> indexes <code>binoracle/kb/**/*.md</code> — curated cheat sheets plus imported CTF pwn/reverse-engineering skills — and retrieves the most relevant fragments for a query or for a binary's verified facts. The LLM (in <code>audit</code>, <code>enrich</code>, <code>primitives</code>) consults this index to reason from real documented technique instead of generating from memory. Retrieval is not truth: snippets are reference material, verification still comes from the oracles.</p>
+  <p>Retrieval runs in hybrid layers, core deterministic and stdlib-only, the rest opt-in with a graceful fallback if the local model doesn't respond:</p>
+  <ul>
+    <li><strong>TF-IDF + cosine similarity</strong> (always on) — with a boost for matches against the cheat sheet's own name.</li>
+    <li><strong>Semantic embeddings</strong> from the local Ollama model, cached on disk — <code>BINORACLE_RAG_EMBED=1</code> (model via <code>BINORACLE_EMBED_MODEL</code>, default <code>nomic-embed-text</code>; any LLM serving <code>/api/embed</code> works).</li>
+    <li><strong>LLM query expansion</strong> (related terms) — <code>BINORACLE_RAG_EXPAND=1</code>.</li>
+    <li><strong>LLM rerank</strong> of candidates — <code>BINORACLE_RAG_RERANK=1</code>.</li>
+    <li><code>BINORACLE_RAG_FULL=1</code> turns all three opt-in layers on at once.</li>
+  </ul>
+  <p>Query it directly from the CLI with <code>binoracle kb &lt;query&gt;</code>, check layer status with <code>binoracle rag</code>, or index a new folder of skills/docs with <code>binoracle learn &lt;dir&gt;</code>.</p>
+
   <h2 id="report-layer">Report Layer</h2>
   <p><code>report/html.py</code> (~2500 lines) generates three kinds of self-contained HTML reports:</p>
   <ul>
