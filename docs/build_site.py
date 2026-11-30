@@ -444,9 +444,12 @@ SEARCH_INDEX = [
 ]
 
 def nav(current="index", lang_other=None):
+    # "Docs" used to point at index-es.html — the exact same home page in Spanish.
+    # That's not a separate section, it's the language switch (already handled by
+    # lang_html below) wearing a confusing label. Removed; Home/Tutorial/Roadmap
+    # are the only real top-level sections.
     links = [
         ("index",    "index.html",    "Home"),
-        ("docs",     "index-es.html", "Docs"),
         ("tutorial", "tutorial.html", "Tutorial"),
         ("roadmap",  "roadmap.html",  "Roadmap"),
     ]
