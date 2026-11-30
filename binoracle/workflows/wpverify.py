@@ -2232,17 +2232,19 @@ mark.hl{{background:#bb8009;color:#fff;padding:1px 3px;border-radius:2px;font-we
             pass
 
 
-def _screenshot_authenticated(base_url: str, session, path: str) -> Optional[str]:
+def _screenshot_authenticated(base_url: str, session, path: str, on_step=None) -> Optional[str]:
     """Reusa las cookies de una requests.Session YA autenticada (via _wp_login) para abrir esa
     misma sesion en un Chromium headless (Playwright) y capturar una foto REAL de la pagina --
     evidencia visual, no solo un codigo HTTP. Mismo patron de degradacion honesta que
     dynamic.browser_observe(): si Playwright no esta instalado o el navegador no arranca, devuelve
     None sin romper la verificacion (la evidencia textual ya probada sigue siendo valida sin
     captura). Devuelve la imagen como PNG codificado en base64, o None."""
+    _log = on_step or (lambda _m: None)
     try:
         from playwright.sync_api import sync_playwright
         from .. import chromium_launch_kwargs
-    except Exception:
+    except Exception as _imp_exc:
+        _log(f"  [screenshot] Playwright import failed: {type(_imp_exc).__name__}: {_imp_exc}")
         return None
     import base64
     import concurrent.futures as _cf
@@ -2282,7 +2284,8 @@ def _screenshot_authenticated(base_url: str, session, path: str) -> Optional[str
         # indefinitely. Running in a thread lets us abandon the Playwright process cleanly.
         with _cf.ThreadPoolExecutor(max_workers=1) as executor:
             return executor.submit(_do).result(timeout=30)
-    except Exception:
+    except Exception as _cap_exc:
+        _log(f"  [screenshot] capture failed ({base_url}{path}): {type(_cap_exc).__name__}: {_cap_exc}")
         return None
     finally:
         try:
@@ -2880,7 +2883,7 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
             sess_.get(ctx["base_url"] + url_path, timeout=20)
         except Exception:
             pass
-        png = _screenshot_authenticated(ctx["base_url"], sess_, url_path)
+        png = _screenshot_authenticated(ctx["base_url"], sess_, url_path, on_step=step)
         if png:
             shots.append({"caption_es": es_caption, "caption_en": en_caption, "png_b64": png,
                          "url": ctx["base_url"] + url_path})
