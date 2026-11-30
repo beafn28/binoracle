@@ -19681,7 +19681,18 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   and not inv.verified
                   and (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image"))
                   and notes.get("confirm_string") and notes.get("endpoint")
-                  and (notes.get("docker_image") or notes.get("dockerfile_body"))):
+                  and (notes.get("docker_image") or notes.get("dockerfile_body"))
+                  # Skip for vuln_classes with their own dedicated, more rigorous verifier
+                  # downstream (e.g. werkzeug-debug's verify_generic_werkzeug_debug_rce,
+                  # which requires REAL code execution, not just a string match). Confirmed
+                  # live: CVE-2024-34069's confirm_string was the exact text of the
+                  # RuntimeError raised to trigger the debug page — it ALWAYS appears on
+                  # Werkzeug's exception traceback regardless of whether RCE was achieved,
+                  # so this generic check set inv.verified=True here, and the real RCE
+                  # attempt's later failure (no else-branch in _apply_wpverify_result) could
+                  # never undo it.
+                  and inv.vuln_class not in ("werkzeug-debug", "debug-console-rce",
+                                             "flask-debug", "debugger-rce")):
                 from .genericverify import verify_generic_http_confirm
                 _hc_local_path_str = str(fr.local_path) if fr.local_path else ""
                 _hc_ep = notes.get("endpoint")
