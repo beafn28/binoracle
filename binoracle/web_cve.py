@@ -3680,7 +3680,7 @@ main {
 
       <!-- Docs section -->
       <!-- Docs section: redirects to the full wiki on GitHub Pages -->
-      <div id="sp-docs" class="sp-section" style="display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px;padding:40px 24px;height:100%">
+      <div id="sp-docs" class="sp-section" style="flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px;padding:40px 24px;height:100%">
         <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="color:var(--dim)"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
         <div style="font-size:13px;font-weight:600;color:var(--text)">Full documentation lives on GitHub Pages</div>
         <div style="font-size:12px;color:var(--dim);max-width:280px;line-height:1.5">Quick Start, CVE Investigation, Engine Architecture, CLI Reference, Web UI Guide, CVE Chains, Kernel Exploits, Firmware Analysis, Fine-tuning and MCP Tools — kept up to date there instead of duplicated here.</div>
