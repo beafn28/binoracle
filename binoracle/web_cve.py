@@ -1017,7 +1017,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _repair_stats(self):
         """Return autonomous repair memory statistics as JSON, merging SQLite memory with batch-report LLM retries."""
-        import glob as _glob, re as _re
+        import glob as _glob
         try:
             from .workflows.repair_memory import RepairMemory
             mem = RepairMemory()
@@ -1209,7 +1209,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body_b)
 
     def _batch_status_api(self):
-        import glob as _glob, time as _time
+        import glob as _glob
         reports_dir = os.path.join(os.getcwd(), "binoracle_batch_reports")
         cves = []
         for fpath in sorted(_glob.glob(os.path.join(reports_dir, "*.json")),
@@ -1374,7 +1374,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(500, {"ok": False, "error": str(e)})
 
     def _batch_launch_api(self, body: dict):
-        import subprocess as _sp, sys as _sys, shlex as _shlex
+        import subprocess as _sp, sys as _sys
         cves = [str(c).strip() for c in body.get("cves", []) if str(c).strip()]
         if not cves:
             self._send_json(400, {"ok": False, "error": "no CVEs provided"}); return
@@ -1518,7 +1518,7 @@ class _Handler(BaseHTTPRequestHandler):
         import glob as _glob
         qs = _pqs(_up(self.path).query)
         q = (qs.get("q", [""])[0] or "").strip().lower()
-        vc_filter = set(v.strip() for v in (qs.get("vuln_class", [""])[0] or "").split(",") if v.strip())
+        vc_filter = {v.strip() for v in (qs.get("vuln_class", [""])[0] or "").split(",") if v.strip()}
         if len(q) < 2 and not vc_filter:
             body = json.dumps([]).encode()
             self.send_response(200)
