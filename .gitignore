@@ -38,9 +38,6 @@ coverage.json
 # docs/site/
 .bak/
 
-# Scripts dependencies
-scripts/node_modules/
-
 # WordPress plugin backup
 unlimited-elements-for-elementor.bak/
 
