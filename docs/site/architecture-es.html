@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arquitectura — documentación binoracle</title>
+<meta name="description" content="binoracle — autonomous CVE exploit research and binary reverse engineering, fully local.">
+<style>
+:root {
+  --bg:    #0d1117;
+  --surf:  #161b22;
+  --surf2: #21262d;
+  --brd:   #30363d;
+  --tx:    #e6edf3;
+  --muted: #8b949e;
+  --acc:   #58a6ff;
+  --acc2:  #1f6feb;
+  --pur:   #bc8cff;
+  --grn:   #3fb950;
+  --yel:   #d29922;
+  --red:   #f85149;
+  --code:  #7ee2b8;
+  --r:     8px;
+  --nav-h: 56px;
+  --sb-w:  240px;
+  font-size: 16px;
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; scroll-padding-top: calc(var(--nav-h) + 16px); }
+body {
+  background: var(--bg);
+  color: var(--tx);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+  line-height: 1.6;
+  min-height: 100vh;
+  padding-top: var(--nav-h);
+}
+
+/* ── Top nav ───────────────────────────────────────────── */
+.nav {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+  height: var(--nav-h);
+  background: rgba(13,17,23,.95); backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--brd);
+  display: flex; align-items: center; gap: 0;
+  padding: 0 20px;
+}
+.nav-brand {
+  display: flex; align-items: center; gap: 10px;
+  font-weight: 700; font-size: 15px; color: var(--tx);
+  text-decoration: none; white-space: nowrap; flex-shrink: 0;
+  margin-right: 20px;
+}
+.nav-brand img { width: 28px; height: 30px; display: block; }
+.nav-brand:hover { color: var(--acc); }
+.nav-links {
+  display: flex; align-items: center; gap: 2px; flex-shrink: 0;
+}
+.nav-links a {
+  color: var(--muted); text-decoration: none; font-size: 14px;
+  padding: 6px 12px; border-radius: 6px;
+  transition: color .15s, background .15s;
+  white-space: nowrap;
+}
+.nav-links a:hover { color: var(--tx); background: var(--surf2); }
+.nav-links a.active { color: var(--acc); }
+
+/* Search */
+.nav-search-wrap {
+  position: relative; display: flex; align-items: center;
+  margin-left: 12px; flex: 1; max-width: 260px;
+}
+.s-ico {
+  position: absolute; left: 10px; color: var(--muted);
+  display: flex; pointer-events: none;
+}
+#nav-search-input {
+  width: 100%; background: var(--surf); border: 1px solid var(--brd);
+  border-radius: 8px; color: var(--tx);
+  font-size: 13px; padding: 6px 68px 6px 34px;
+  outline: none; transition: border-color .15s;
+}
+#nav-search-input:focus { border-color: var(--acc); }
+#nav-search-input::placeholder { color: var(--muted); }
+.s-kbd {
+  position: absolute; right: 8px; display: flex; gap: 2px;
+  pointer-events: none;
+}
+.s-kbd kbd, kbd {
+  background: var(--surf2); border: 1px solid var(--brd);
+  border-radius: 4px; padding: 1px 5px;
+  font-size: 11px; font-family: inherit; color: var(--muted);
+}
+#search-results {
+  display: none; position: absolute; top: calc(100% + 6px); left: 0;
+  width: 340px; background: var(--surf); border: 1px solid var(--brd);
+  border-radius: 10px; overflow: hidden;
+  box-shadow: 0 8px 32px rgba(0,0,0,.5); z-index: 200;
+}
+#search-results.open { display: block; }
+.sr-header {
+  padding: 8px 14px; font-size: 11px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
+  border-bottom: 1px solid var(--brd);
+}
+.sr-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 14px; text-decoration: none; color: var(--tx);
+  transition: background .1s;
+}
+.sr-item:hover, .sr-item.active { background: var(--surf2); }
+.sr-icon { color: var(--muted); flex-shrink: 0; display: flex; }
+.sr-title { font-size: 13px; font-weight: 500; }
+.sr-tags { font-size: 11px; color: var(--muted); margin-top: 1px; }
+.sr-enter { color: var(--muted); font-size: 13px; margin-left: auto; flex-shrink: 0; }
+.sr-footer {
+  display: flex; gap: 16px; padding: 8px 14px;
+  border-top: 1px solid var(--brd); font-size: 11px; color: var(--muted);
+}
+.sr-footer span { display: flex; align-items: center; gap: 4px; }
+.sr-empty { padding: 16px 14px; font-size: 13px; color: var(--muted); }
+mark { background: rgba(88,166,255,.25); color: var(--acc); border-radius: 2px; }
+
+.nav-lang {
+  display: flex; align-items: center; gap: 6px; margin-left: 12px;
+  font-size: 13px; flex-shrink: 0;
+}
+.nav-lang span { color: var(--tx); font-weight: 600; }
+.nav-lang a { color: var(--muted); text-decoration: none; }
+.nav-lang a:hover { color: var(--acc); }
+.nav-gh {
+  display: flex; align-items: center; gap: 7px; margin-left: 12px;
+  color: var(--muted); text-decoration: none; font-size: 14px;
+  padding: 6px 12px; border: 1px solid var(--brd); border-radius: 7px;
+  transition: color .15s, border-color .15s; flex-shrink: 0;
+}
+.nav-gh:hover { color: var(--tx); border-color: var(--muted); }
+
+/* ── Doc layout ────────────────────────────────────────── */
+.doc-layout {
+  display: flex; min-height: calc(100vh - var(--nav-h));
+}
+
+/* ── Sidebar ───────────────────────────────────────────── */
+.doc-sidebar {
+  width: var(--sb-w); flex-shrink: 0;
+  position: sticky; top: var(--nav-h);
+  height: calc(100vh - var(--nav-h)); overflow-y: auto;
+  padding: 24px 0 40px;
+  border-right: 1px solid var(--brd);
+  scrollbar-width: thin; scrollbar-color: var(--brd) transparent;
+}
+.doc-sidebar a {
+  display: block; padding: 5px 20px;
+  font-size: 13.5px; color: var(--muted); text-decoration: none;
+  border-left: 2px solid transparent;
+  transition: color .15s, border-color .15s;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.doc-sidebar a:hover { color: var(--tx); }
+.doc-sidebar a.active {
+  color: var(--acc); border-left-color: var(--acc);
+  background: rgba(88,166,255,.06);
+}
+.sidebar-section {
+  padding: 16px 20px 6px;
+  font-size: 11px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .09em; color: var(--muted);
+}
+/* Sub-heading inside the Navigation block — groups pages (Start here,
+   Reference, Deep dives, Project, Language) instead of one long flat
+   list of 15+ links. Lighter than .sidebar-section since it's a second
+   level, not a new top-level block. */
+.sidebar-group {
+  padding: 10px 20px 4px;
+  font-size: 10px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: .07em; color: var(--muted); opacity: .7;
+}
+.sidebar-sep {
+  border: none; border-top: 1px solid var(--brd);
+  margin: 12px 20px;
+}
+
+/* ── Main content ──────────────────────────────────────── */
+.doc-content {
+  flex: 1; min-width: 0;
+  padding: 40px 48px 80px;
+  max-width: 900px;
+}
+.doc-content h1 {
+  font-size: 2rem; font-weight: 700; line-height: 1.25;
+  color: var(--tx); margin-bottom: 12px;
+  padding-bottom: 14px; border-bottom: 1px solid var(--brd);
+}
+.doc-content h2 {
+  font-size: 1.35rem; font-weight: 600; color: var(--tx);
+  margin: 40px 0 12px; padding-bottom: 8px;
+  border-bottom: 1px solid var(--brd);
+}
+.doc-content h3 {
+  font-size: 1.1rem; font-weight: 600; color: var(--tx);
+  margin: 28px 0 10px;
+}
+.doc-content h4 {
+  font-size: .95rem; font-weight: 600; color: var(--acc);
+  margin: 20px 0 8px; text-transform: uppercase;
+  letter-spacing: .06em; font-size: 11px;
+}
+.doc-content p { margin-bottom: 14px; color: var(--tx); }
+.doc-content ul, .doc-content ol {
+  margin: 0 0 14px 20px;
+}
+.doc-content li { margin-bottom: 6px; }
+.doc-content a { color: var(--acc); text-decoration: none; }
+.doc-content a:hover { text-decoration: underline; }
+.page-lead {
+  font-size: 1.05rem; color: var(--muted);
+  margin-bottom: 28px; line-height: 1.65;
+}
+
+/* ── Metrics ───────────────────────────────────────────── */
+.doc-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 10px; margin: 24px 0;
+}
+.doc-metric {
+  background: var(--surf); border: 1px solid var(--brd);
+  border-radius: var(--r); padding: 16px;
+  text-align: center;
+}
+.metric-value {
+  font-size: 1.75rem; font-weight: 700; color: var(--acc);
+  line-height: 1; font-variant-numeric: tabular-nums;
+}
+.metric-label {
+  font-size: 12px; color: var(--muted); margin-top: 4px;
+}
+
+/* ── Callouts ──────────────────────────────────────────── */
+.doc-callout {
+  border-left: 3px solid var(--brd); border-radius: 0 var(--r) var(--r) 0;
+  background: var(--surf); padding: 14px 18px;
+  margin: 20px 0; font-size: 14px; line-height: 1.6;
+}
+.doc-callout.tip    { border-left-color: var(--grn); background: rgba(63,185,80,.07); }
+.doc-callout.danger { border-left-color: var(--red); background: rgba(248,81,73,.07); }
+.doc-callout.info   { border-left-color: var(--acc); background: rgba(88,166,255,.07); }
+.doc-callout.warning{ border-left-color: var(--yel); background: rgba(210,153,34,.07); }
+.doc-callout strong { color: var(--tx); }
+
+/* ── Code ──────────────────────────────────────────────── */
+pre {
+  background: var(--surf2); border: 1px solid var(--brd);
+  border-radius: var(--r); padding: 16px 18px;
+  overflow-x: auto; margin: 16px 0;
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-size: 13px; line-height: 1.65; color: var(--code);
+}
+pre.doc-pipeline {
+  color: var(--muted); font-size: 12px; line-height: 1.8;
+  border-style: dashed;
+}
+code {
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-size: .875em; color: var(--code);
+  background: var(--surf2); border: 1px solid var(--brd);
+  border-radius: 4px; padding: 1px 6px;
+}
+pre code { background: none; border: none; padding: 0; font-size: inherit; }
+
+/* ── Tables ────────────────────────────────────────────── */
+table {
+  width: 100%; border-collapse: collapse;
+  margin: 16px 0; font-size: 14px;
+  border: 1px solid var(--brd); border-radius: var(--r);
+  overflow: hidden; display: block; overflow-x: auto;
+}
+th {
+  background: var(--surf2); color: var(--muted);
+  font-size: 11px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .07em; padding: 10px 14px; text-align: left;
+  border-bottom: 1px solid var(--brd);
+}
+td {
+  padding: 10px 14px; border-bottom: 1px solid var(--brd);
+  vertical-align: middle;
+}
+tr:last-child td { border-bottom: none; }
+tr:hover td { background: rgba(255,255,255,.025); }
+.cmp-yes  { color: var(--grn); font-weight: 600; }
+.cmp-no   { color: var(--muted); }
+.cmp-partial { color: var(--yel); font-weight: 500; }
+
+/* ── Two-column ────────────────────────────────────────── */
+.doc-two-col {
+  display: grid; grid-template-columns: 1fr 1fr;
+  gap: 24px; margin: 20px 0;
+}
+@media (max-width: 700px) {
+  .doc-two-col { grid-template-columns: 1fr; }
+}
+
+/* ── Details / summary ─────────────────────────────────── */
+details {
+  background: var(--surf); border: 1px solid var(--brd);
+  border-radius: var(--r); margin: 16px 0; overflow: hidden;
+}
+summary {
+  padding: 12px 16px; cursor: pointer; font-weight: 600;
+  font-size: 14px; color: var(--acc); list-style: none;
+  user-select: none;
+}
+summary::-webkit-details-marker { display: none; }
+summary::before {
+  content: '▶'; display: inline-block; margin-right: 8px;
+  font-size: 10px; transition: transform .2s;
+}
+details[open] summary::before { transform: rotate(90deg); }
+details > *:not(summary) { padding: 0 16px 16px; }
+
+/* ── Footer ────────────────────────────────────────────── */
+footer {
+  border-top: 1px solid var(--brd);
+  background: var(--surf);
+  margin-top: 40px;
+}
+.footer {
+  max-width: 1200px; margin: 0 auto;
+  padding: 24px 48px;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 20px; flex-wrap: wrap;
+  font-size: 13px; color: var(--muted);
+}
+.footer-links {
+  display: flex; gap: 20px;
+}
+.footer-links a { color: var(--muted); text-decoration: none; }
+.footer-links a:hover { color: var(--tx); }
+
+/* ── Responsive ────────────────────────────────────────── */
+@media (max-width: 900px) {
+  .doc-sidebar { display: none; }
+  .doc-content { padding: 24px 20px 60px; }
+  .nav-search-wrap { max-width: 180px; }
+}
+@media (max-width: 600px) {
+  .nav-links { display: none; }
+  .nav-gh span { display: none; }
+  .doc-metrics { grid-template-columns: repeat(2, 1fr); }
+  .footer { padding: 20px 16px; }
+}
+</style>
+</head>
+<body>
+
+<nav class="nav">
+  <a class="nav-brand" href="index.html">
+    <img src="assets/logo.svg" alt="binoracle logo">
+    binoracle
+  </a>
+  <div class="nav-links">
+    <a href="index.html">Home</a>
+<a href="tutorial.html">Tutorial</a>
+<a href="roadmap.html">Roadmap</a>
+
+  </div>
+  <div class="nav-search-wrap" id="nav-search-wrap">
+    <span class="s-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
+    <input type="search" id="nav-search-input" placeholder="Search docs..." autocomplete="off" aria-label="Search docs" spellcheck="false">
+    <span class="s-kbd"><kbd>⌘</kbd><kbd>K</kbd></span>
+    <div id="search-results"></div>
+  </div>
+  <div class="nav-lang"><span>ES</span><a href="architecture.html">EN</a></div>
+  <a class="nav-gh" href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg> GitHub
+  </a>
+</nav>
+<script>
+(function(){
+var ICONS={};
+ICONS['zap']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>'
+ICONS['book']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>'
+ICONS['terminal']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>'
+ICONS['layers']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>'
+ICONS['cpu']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>'
+ICONS['shield']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>'
+ICONS['package']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="16.5" y1="9.4" x2="7.5" y2="4.21"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>'
+ICONS['lock']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>'
+ICONS['server']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>'
+ICONS['check']='<svg class="sr-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
+var idx=[
+  {title:"Home",href:"index.html",kw:["cve", "binary", "re", "exploit", "install", "quick start", "pipeline", "overview"],icon:"zap",desc:"Overview, install, quick start"},
+  {title:"Docs (ES)",href:"index-es.html",kw:["instalacion", "motor cve", "binario", "informes", "mcp", "configuracion"],icon:"book",desc:"Inicio, instalación, motor CVE"},
+  {title:"Tutorial (EN)",href:"tutorial.html",kw:["tutorial", "step by step", "configure", "binary re", "reports"],icon:"terminal",desc:"Step-by-step guide — CVE to exploit"},
+  {title:"Tutorial (ES)",href:"tutorial-es.html",kw:["tutorial", "paso a paso", "configurar", "binario", "informes"],icon:"terminal",desc:"Guía paso a paso — CVE al exploit"},
+  {title:"Roadmap",href:"roadmap.html",kw:["roadmap", "v0.2", "v0.3", "v0.4", "v0.5", "features", "planned"],icon:"layers",desc:"v0.2–v0.5 planned features"},
+  {title:"Architecture",href:"architecture.html",kw:["architecture", "components", "cli", "workflows", "oracles", "mcp server", "store", "diagrama"],icon:"cpu",desc:"Components, oracles, MCP, workflows"},
+  {title:"CVE Chains",href:"cve-chains.html",kw:["cve chain", "multi-cve", "cadena", "exploit chain", "rce", "cve-chain"],icon:"shield",desc:"Multi-CVE chaining, exploit chains"},
+  {title:"Firmware Analysis",href:"firmware.html",kw:["firmware", "embedded", "flash", "squashfs", "binwalk", "iot", "layers"],icon:"package",desc:"IoT firmware extraction & analysis"},
+  {title:"Kernel Exploits",href:"kernel-exploits.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "privilege escalation", "lkm"],icon:"lock",desc:"Kernel LPE, ret2usr, SMEP bypass"},
+  {title:"LoRA Fine-tuning",href:"finetune.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "training", "model", "fine-tuning"],icon:"cpu",desc:"LoRA fine-tuning on security data"},
+  {title:"MCP Tools Reference",href:"mcp-tools.html",kw:["mcp", "tools", "claude desktop", "vscode", "server", "api", "tools reference"],icon:"server",desc:"Claude Desktop / VS Code MCP tools"},
+  {title:"Getting Started",href:"getting-started.html",kw:["install", "requirements", "ollama", "first run", "quickstart", "setup"],icon:"terminal",desc:"Requirements, install, first CVE run"},
+  {title:"Reference",href:"reference.html",kw:["environment variables", "env vars", "binoracle_", "config", "flags"],icon:"layers",desc:"All BINORACLE_* environment variables"},
+  {title:"Deployment",href:"deployment.html",kw:["deploy", "ci", "ci/cd", "github actions", "docker", "operations"],icon:"server",desc:"CI, GitHub Pages deploy, running locally"},
+  {title:"Contributing",href:"contributing.html",kw:["contribute", "repo structure", "tests", "pytest", "dev setup"],icon:"check",desc:"Repo structure, dev setup, tests"},
+  {title:"Troubleshooting",href:"troubleshooting.html",kw:["faq", "troubleshooting", "bugs", "false positive", "common issues"],icon:"shield",desc:"FAQ from real issues found in this repo"},
+  {title:"Changelog",href:"changelog.html",kw:["changelog", "history", "recent changes", "commits"],icon:"book",desc:"Recent engine changes, by date"},
+  {title:"Primeros Pasos (ES)",href:"getting-started-es.html",kw:["instalar", "requisitos", "ollama", "primera ejecucion", "configuracion"],icon:"terminal",desc:"Requisitos, instalación, primer CVE"},
+  {title:"Referencia (ES)",href:"reference-es.html",kw:["variables de entorno", "env vars", "binoracle_", "configuracion", "flags"],icon:"layers",desc:"Todas las variables de entorno BINORACLE_*"},
+  {title:"Despliegue (ES)",href:"deployment-es.html",kw:["despliegue", "ci", "ci/cd", "github actions", "docker", "operacion"],icon:"server",desc:"CI, despliegue de GitHub Pages, ejecución local"},
+  {title:"Contribuir (ES)",href:"contributing-es.html",kw:["contribuir", "estructura del repo", "tests", "pytest", "configuracion dev"],icon:"check",desc:"Estructura del repo, configuración dev, tests"},
+  {title:"Solución de Problemas (ES)",href:"troubleshooting-es.html",kw:["faq", "problemas", "bugs", "falso positivo", "problemas comunes"],icon:"shield",desc:"FAQ con problemas reales de este repo"},
+  {title:"Changelog (ES)",href:"changelog-es.html",kw:["changelog", "historial", "cambios recientes", "commits"],icon:"book",desc:"Cambios recientes del motor, por fecha"},
+  {title:"Hoja de Ruta (ES)",href:"roadmap-es.html",kw:["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"],icon:"layers",desc:"Funcionalidades planeadas v0.2-v0.5"},
+  {title:"Arquitectura (ES)",href:"architecture-es.html",kw:["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"],icon:"cpu",desc:"Componentes, oráculos, MCP, workflows"},
+  {title:"Cadenas de CVEs (ES)",href:"cve-chains-es.html",kw:["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"],icon:"shield",desc:"Encadenado de varios CVEs, cadenas de exploit"},
+  {title:"Análisis de Firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
+  {title:"Exploits de Kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
+  {title:"Fine-tuning LoRA (ES)",href:"finetune-es.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"],icon:"cpu",desc:"Fine-tuning LoRA con datos de seguridad"},
+  {title:"Herramientas MCP (ES)",href:"mcp-tools-es.html",kw:["mcp", "herramientas", "claude desktop", "vscode", "servidor", "api"],icon:"server",desc:"Herramientas MCP para Claude Desktop / VS Code"},
+  {title:"Interfaz Web (ES)",href:"web-ui-es.html",kw:["interfaz web", "web ui", "laboratorio de binarios", "exploit dev", "logs en vivo"],icon:"layers",desc:"Exploit Dev + Laboratorio de binarios, logs en vivo"},
+];
+var inp=document.getElementById('nav-search-input');
+var box=document.getElementById('search-results');
+var cur=-1;
+if(!inp)return;
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;')}
+function hi(text,q){
+  if(!q)return esc(text);
+  var i=text.toLowerCase().indexOf(q.toLowerCase());
+  if(i<0)return esc(text);
+  return esc(text.slice(0,i))+'<mark>'+esc(text.slice(i,i+q.length))+'</mark>'+esc(text.slice(i+q.length));
+}
+function render(hits,q){
+  if(!hits.length){
+    box.innerHTML='<div class="sr-empty">No results for <strong>'+esc(q)+'</strong></div>';
+    box.classList.add('open');cur=-1;return;
+  }
+  var html='<div class="sr-header">Pages — '+hits.length+' found</div>';
+  hits.forEach(function(e,i){
+    var icon=ICONS[e.icon]||ICONS['book'];
+    html+='<a class="sr-item" href="'+e.href+'" data-idx="'+i+'">'
+      +'<span class="sr-icon">'+icon+'</span>'
+      +'<span style="flex:1;min-width:0"><div class="sr-title">'+hi(e.title,q)+'</div>'
+      +(e.desc?'<div class="sr-tags">'+esc(e.desc)+'</div>':'')
+      +'</span>'
+      +'<span class="sr-enter">↩</span>'
+      +'</a>';
+  });
+  html+='<div class="sr-footer">'
+    +'<span><kbd>↑</kbd><kbd>↓</kbd> navegar</span>'
+    +'<span><kbd>↩</kbd> abrir</span>'
+    +'<span><kbd>Esc</kbd> cerrar</span>'
+    +'</div>';
+  box.innerHTML=html;
+  box.classList.add('open');
+  cur=-1;
+}
+function setActive(n){
+  var items=box.querySelectorAll('.sr-item');
+  if(!items.length)return;
+  if(cur>=0&&cur<items.length)items[cur].classList.remove('active');
+  cur=(n+items.length)%items.length;
+  items[cur].classList.add('active');
+  items[cur].scrollIntoView({block:'nearest'});
+}
+inp.addEventListener('input',function(){
+  var q=inp.value.trim().toLowerCase();
+  if(!q){box.innerHTML='';box.classList.remove('open');cur=-1;return;}
+  var hits=idx.filter(function(e){
+    return e.title.toLowerCase().includes(q)||e.kw.some(function(k){return k.includes(q);});
+  });
+  render(hits,q);
+});
+inp.addEventListener('focus',function(){
+  if(!inp.value.trim()&&!box.classList.contains('open')){
+    render(idx,'');
+  }
+});
+inp.addEventListener('keydown',function(e){
+  if(!box.classList.contains('open'))return;
+  if(e.key==='ArrowDown'){e.preventDefault();setActive(cur+1);}
+  else if(e.key==='ArrowUp'){e.preventDefault();setActive(cur-1);}
+  else if(e.key==='Enter'){
+    var items=box.querySelectorAll('.sr-item');
+    if(cur>=0&&cur<items.length){e.preventDefault();location.href=items[cur].href;}
+  }
+  else if(e.key==='Escape'){box.classList.remove('open');inp.blur();cur=-1;}
+});
+document.addEventListener('keydown',function(e){
+  if((e.metaKey||e.ctrlKey)&&e.key==='k'){e.preventDefault();inp.focus();inp.select();}
+});
+document.addEventListener('click',function(e){
+  if(!document.getElementById('nav-search-wrap').contains(e.target)){
+    box.classList.remove('open');cur=-1;
+  }
+});
+})();
+</script>
+
+<div class="doc-layout">
+<aside class="doc-sidebar">
+<p class="sidebar-section">En esta página</p>
+<a href="#overview">Visión general</a>
+<a href="#components">Componentes</a>
+<a href="#diagram">Diagrama de Arquitectura</a>
+<a href="#data-flow">Flujo de Datos</a>
+<a href="#cli-layer">Capa CLI</a>
+<a href="#agent-layer">Capa de Agente</a>
+<a href="#oracle-layer">Capa de Oráculos</a>
+<a href="#rag-layer">Base de Conocimiento (RAG)</a>
+<a href="#report-layer">Capa de Informes</a>
+<a href="#store">Almacén de Sesión</a>
+<a href="#mcp-layer">Servidor MCP</a>
+<hr class="sidebar-sep">
+<p class="sidebar-section">Navegación</p>
+<p class="sidebar-group">Empieza aquí</p>
+<a href="index-es.html">Inicio</a>
+<a href="getting-started-es.html">Primeros pasos</a>
+<a href="tutorial-es.html">Tutorial</a>
+<p class="sidebar-group">Referencia</p>
+<a href="architecture-es.html" class="active">Arquitectura</a>
+<a href="reference-es.html">Referencia</a>
+<a href="deployment-es.html">Despliegue</a>
+<a href="contributing-es.html">Contribuir</a>
+<p class="sidebar-group">Profundización</p>
+<a href="cve-chains-es.html">Cadenas de CVEs</a>
+<a href="firmware-es.html">Firmware</a>
+<a href="kernel-exploits-es.html">Exploits de Kernel</a>
+<a href="finetune-es.html">Fine-tuning</a>
+<a href="mcp-tools-es.html">Herramientas MCP</a>
+<a href="web-ui-es.html">Interfaz Web</a>
+<p class="sidebar-group">Proyecto</p>
+<a href="roadmap-es.html">Hoja de ruta</a>
+<a href="troubleshooting-es.html">Solución de problemas</a>
+<a href="changelog-es.html">Changelog</a>
+<p class="sidebar-group">Idioma</p>
+<a href="index.html">Home (EN)</a>
+<hr class="sidebar-sep">
+<p class="sidebar-section">Enlaces</p>
+<a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">GitHub ↗</a>
+<a href="https://github.com/beafn28/binoracle/issues" target="_blank" rel="noopener">Issues ↗</a>
+</aside>
+<main class="doc-content" style="max-width:860px">
+  <h1 id="overview">Arquitectura</h1>
+  <p class="page-lead">binoracle está construido como un paquete Python modular en capas. Cada capa tiene una única responsabilidad — la CLI las conecta entre sí, pero cada componente se puede importar y usar de forma independiente.</p>
+
+  <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
+    <svg viewBox="0 0 820 500" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-height:500px;font-family:system-ui,sans-serif">
+  <defs>
+    <marker id="arres" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L8,3 z" fill="#58a6ff"/>
+    </marker>
+  </defs>
+  <rect x="10" y="10" width="800" height="480" rx="12" fill="#161b22" stroke="#30363d"/>
+  <rect x="30" y="30" width="140" height="60" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
+  <text x="100" y="55" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">CLI</text>
+  <text x="100" y="73" text-anchor="middle" fill="#b3d4ff" font-size="10">binoracle/cli.py</text>
+  <rect x="220" y="30" width="150" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
+  <text x="295" y="55" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Agente CVE</text>
+  <text x="295" y="73" text-anchor="middle" fill="#8b949e" font-size="10">workflows/cve_agent.py</text>
+  <rect x="420" y="30" width="150" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
+  <text x="495" y="55" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">Workflows</text>
+  <text x="495" y="73" text-anchor="middle" fill="#8b949e" font-size="10">workflows/*.py</text>
+  <rect x="620" y="30" width="150" height="60" rx="8" fill="#0d2847" stroke="#3fb950"/>
+  <text x="695" y="55" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">Servidor MCP</text>
+  <text x="695" y="73" text-anchor="middle" fill="#8b949e" font-size="10">mcp_server.py</text>
+  <rect x="30" y="160" width="140" height="60" rx="8" fill="#0d2847" stroke="#d29922"/>
+  <text x="100" y="185" text-anchor="middle" fill="#d29922" font-size="13" font-weight="700">Oráculos</text>
+  <text x="100" y="203" text-anchor="middle" fill="#8b949e" font-size="10">oracles/*.py</text>
+  <rect x="220" y="160" width="150" height="60" rx="8" fill="#0d2847" stroke="#f85149"/>
+  <text x="295" y="185" text-anchor="middle" fill="#f85149" font-size="13" font-weight="700">Informe / HTML</text>
+  <text x="295" y="203" text-anchor="middle" fill="#8b949e" font-size="10">report/html.py</text>
+  <rect x="420" y="160" width="150" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
+  <text x="495" y="185" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Almacén de Sesión</text>
+  <text x="495" y="203" text-anchor="middle" fill="#8b949e" font-size="10">store/session.py</text>
+  <rect x="620" y="160" width="150" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
+  <text x="695" y="185" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">RAG / KB</text>
+  <text x="695" y="203" text-anchor="middle" fill="#8b949e" font-size="10">rag.py + kb/*.md</text>
+  <rect x="230" y="310" width="360" height="60" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="410" y="335" text-anchor="middle" fill="#8b949e" font-size="13" font-weight="700">Backend LLM</text>
+  <text x="410" y="353" text-anchor="middle" fill="#8b949e" font-size="10">Qwen local via Ollama (endpoint compatible con OpenAI)</text>
+  <rect x="230" y="400" width="360" height="60" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="410" y="425" text-anchor="middle" fill="#8b949e" font-size="13" font-weight="700">Sandbox Docker</text>
+  <text x="410" y="443" text-anchor="middle" fill="#8b949e" font-size="10">wpverify · drupalverify · genericverify · autopoc</text>
+  <line x1="170" y1="60" x2="218" y2="60" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arres)"/>
+  <line x1="170" y1="65" x2="418" y2="65" stroke="#bc8cff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arres)"/>
+  <line x1="370" y1="60" x2="418" y2="60" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arres)"/>
+  <line x1="570" y1="60" x2="618" y2="60" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arres)"/>
+  <line x1="295" y1="90" x2="130" y2="158" stroke="#d29922" stroke-width="1.5" marker-end="url(#arres)"/>
+  <line x1="295" y1="90" x2="295" y2="158" stroke="#f85149" stroke-width="1.5" marker-end="url(#arres)"/>
+  <line x1="320" y1="90" x2="460" y2="158" stroke="#58a6ff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arres)"/>
+  <line x1="495" y1="90" x2="695" y2="158" stroke="#bc8cff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arres)"/>
+  <line x1="295" y1="220" x2="350" y2="308" stroke="#30363d" stroke-width="1.5" marker-end="url(#arres)"/>
+  <line x1="495" y1="220" x2="460" y2="308" stroke="#30363d" stroke-width="1.5" marker-end="url(#arres)"/>
+  <line x1="495" y1="220" x2="460" y2="398" stroke="#30363d" stroke-width="1.5" stroke-dasharray="5,2" marker-end="url(#arres)"/>
+</svg>
+  </div>
+  <p style="font-size:.82rem;color:var(--muted);text-align:center;margin-top:.25rem">Figura 1 — Mapa de componentes. Las flechas continuas son rutas de datos principales. Las discontinuas son rutas opcionales/perezosas.</p>
+
+  <h2 id="components">Componentes de un vistazo</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Componente</th><th>Archivo / Paquete</th><th>Responsabilidad</th></tr></thead>
+    <tbody>
+      <tr><td><code>cli.py</code></td><td>binoracle/cli.py</td><td>Parseo de argumentos, despacho de comandos, formato de salida en terminal</td></tr>
+      <tr><td>Agente CVE</td><td>workflows/cve_agent.py</td><td>Investigación de CVE de extremo a extremo: consulta NVD → hipótesis del LLM → laboratorio Docker → verificación</td></tr>
+      <tr><td>Workflows</td><td>workflows/*.py</td><td>Workflows de RE de binarios: autopwn, cveplan, wpverify, drupalverify, firmware, kernel, finetune…</td></tr>
+      <tr><td>Oráculos</td><td>oracles/*.py</td><td>Extracción de datos fundamentada: radare2 (<code>static_r2.py</code>), angr (<code>symbolic_angr.py</code>), fallback de capstone, metadata ELF/PE (<code>elf_meta.py</code>, <code>pe_meta.py</code>), debugger dinámico/Frida</td></tr>
+      <tr><td>Informe</td><td>report/html.py</td><td>Generación de informes HTML autocontenidos (CVE, binario, dataset)</td></tr>
+      <tr><td>Almacén de Sesión</td><td>store/session.py</td><td>Almacén por binario respaldado por SQLite para hechos fundamentados y <code>Finding</code>s verificados, de modo que re-ejecutar binoracle sobre el mismo objetivo sea incremental</td></tr>
+      <tr><td>RAG / KB</td><td>rag.py + kb/</td><td>Generación aumentada por recuperación: busca en la base de conocimiento en markdown contexto de técnica</td></tr>
+      <tr><td>Servidor MCP</td><td>mcp_server.py</td><td>Expone cada herramienta como un endpoint MCP para Claude Desktop / VS Code / Zed</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2 id="diagram">Diagrama de Arquitectura</h2>
+  <p>El diagrama de arriba muestra dos pipelines principales que recorren la arquitectura:</p>
+  <ol>
+    <li><strong>Pipeline de CVE</strong> — CLI → Agente CVE → Oráculos + LLM + Docker → Informe + Almacén</li>
+    <li><strong>Pipeline de RE de Binarios</strong> — CLI → Workflows → Oráculos + LLM → Hallazgos → Informe</li>
+  </ol>
+  <p>Ambos pipelines comparten el mismo backend LLM, el almacén de sesión, el corpus RAG y el generador de informes HTML. El servidor MCP envuelve cada herramienta y la expone a asistentes de IA como Claude.</p>
+
+  <h2 id="data-flow">Flujo de Datos</h2>
+  <p>Cuando ejecutas <code>binoracle cve CVE-2024-1234 -o report.html</code>, sucede lo siguiente:</p>
+  <ol>
+    <li><strong>cli.py</strong> parsea el comando y llama a <code>cmd_cve(args, config)</code>.</li>
+    <li><code>investigate_cve()</code> en <strong>cve_agent.py</strong> arranca. Obtiene el CVE de NVD, extrae la puntuación CVSS, severidad, vector y descripción.</li>
+    <li>Se consulta al backend LLM por una hipótesis: binario objetivo, entrada disparadora, clase de vulnerabilidad, versión afectada, plan de ataque.</li>
+    <li>Si existe un PoC público en GitHub, se descarga y lee. La hipótesis se actualiza con datos reales.</li>
+    <li>Se descarga el código fuente del objetivo (PyPI, npm, GitHub) y se analiza estáticamente con radare2 / grep / análisis AST para <em>fundamentar</em> la hipótesis en nombres de función y números de línea reales.</li>
+    <li>Se construye y arranca un laboratorio Docker Compose. El script PoC se ejecuta dentro del sandbox. Se capturan salida, capturas de pantalla y respuestas HTTP.</li>
+    <li>El dataclass <code>Investigation</code> se rellena con toda la evidencia y se serializa a cache (<code>~/.cache/binoracle/investigations/</code>).</li>
+    <li><code>render_investigation()</code> genera el informe en markdown. <code>render_investigation_page()</code> lo envuelve en la plantilla HTML profesional.</li>
+    <li>El HTML se escribe en la ruta que pasaste con <code>-o</code>. La terminal solo muestra el recuadro de veredicto y la confirmación de la ruta guardada.</li>
+  </ol>
+
+  <h2 id="cli-layer">Capa CLI</h2>
+  <p><code>binoracle/cli.py</code> es el único punto de entrada. Define subcomandos usando subparsers de <code>argparse</code>:</p>
+  <pre><code>binoracle investigate &lt;CVE-ID&gt; [--binary elf] [-o report.html] [--json evidence.json]
+binoracle investigate-batch &lt;CVE-ID&gt; [&lt;CVE-ID&gt; ...] [--parallel 2]
+binoracle cve-chain &lt;CVE-ID&gt; [&lt;CVE-ID&gt; ...] [--out dir]
+binoracle view &lt;binary&gt;
+binoracle analyze &lt;file&gt;
+binoracle triage &lt;binary&gt;
+binoracle hunt &lt;binary&gt;
+binoracle firmware &lt;image&gt; [--out dir]
+binoracle kernel-exploit [&lt;CVE-ID&gt;] [--primitive ret2usr|uaf_driver|...]
+binoracle finetune [--reports-dir dir] [--model id] [--out dir]
+binoracle mcp</code></pre>
+  <p>Cada handler de subcomando (<code>cmd_investigate</code>, <code>cmd_firmware</code>, …) es una función simple que recibe <code>(args, config)</code> y no devuelve nada. El código de salida se fija con <code>sys.exit()</code> solo ante errores explícitos.</p>
+  <p>El objeto <code>config</code> se construye a partir de variables de entorno y <code>~/.config/binoracle/config.toml</code>. No se requiere ningún archivo de configuración — se aplican valores por defecto razonables para todo salvo la URL del backend LLM.</p>
+
+  <h2 id="agent-layer">Capa de Agente</h2>
+  <p><code>workflows/cve_agent.py</code> es, de lejos, el archivo más grande del proyecto (~24.000 líneas). Contiene:</p>
+  <ul>
+    <li>El dataclass <code>Investigation</code> — el modelo de datos central de una investigación de CVE.</li>
+    <li><code>investigate_cve()</code> — el orquestador principal. Es una función simple, no una clase. Todo el estado vive en el objeto <code>Investigation</code> pasado por referencia a través de los helpers.</li>
+    <li>Todas las funciones de paso: <code>fetch_cve()</code>, <code>query_llm_hypothesis()</code>, <code>fetch_public_poc()</code>, <code>ground_in_source()</code>, <code>scaffold_lab()</code>, <code>run_poc()</code>, <code>capture_screenshots()</code>, <code>render_investigation()</code>.</li>
+    <li>La cache de investigaciones (lectura/escritura de JSON en <code>~/.cache/binoracle/investigations/</code>).</li>
+  </ul>
+  <p>El agente nunca llama a la CLI ni al servidor MCP. Solo conoce el dataclass <code>Investigation</code> y las funciones de paso. Esto lo mantiene testeable de forma aislada.</p>
+
+  <h2 id="oracle-layer">Capa de Oráculos</h2>
+  <p>Los oráculos son envoltorios finos sobre herramientas externas que devuelven datos estructurados:</p>
+  <ul>
+    <li><code>oracles/r2session.py</code> — gestiona sesiones r2pipe contra un binario, ejecutando comandos de radare2 y cacheando resultados durante la vida del binario.</li>
+    <li><code>oracles/static_r2.py</code> (<code>R2Oracle</code>) — checksec vía radare2 (<code>r2_checksec</code>: NX, PIE/PIC, canary), símbolos, desensamblado y pistas heurísticas de bypass.</li>
+    <li><code>oracles/symbolic_angr.py</code> (<code>AngrOracle</code>) — ejecución simbólica con angr. Se usa para probar alcanzabilidad y calcular offsets exactos de desbordamiento de pila.</li>
+    <li><code>oracles/capstone_fallback.py</code> — fallback de desensamblado cuando r2 no está instalado.</li>
+    <li><code>oracles/pe_meta.py</code> — análisis de cabecera PE (arquitectura, flags NX/ASLR vía <code>DllCharacteristics</code>, secciones).</li>
+    <li><code>oracles/elf_meta.py</code> (<code>ElfMetaOracle</code>) — análisis ELF (cabeceras, secciones, símbolos).</li>
+  </ul>
+  <p>Todos los oráculos se <em>importan de forma perezosa</em> — solo cargan cuando la herramienta que envuelven está realmente disponible. La falta de un oráculo nunca hace caer a binoracle; degrada con elegancia a lo que esté instalado.</p>
+
+  <h2 id="rag-layer">Base de Conocimiento (RAG)</h2>
+  <p><code>rag.py</code> indexa <code>binoracle/kb/**/*.md</code> — cheat sheets curados más skills de pwn/ingeniería inversa de CTF importadas — y recupera los fragmentos más relevantes para una consulta o para los hechos verificados de un binario. El LLM (en <code>audit</code>, <code>enrich</code>, <code>primitives</code>) consulta este índice para razonar a partir de técnica real documentada en lugar de generar de memoria. La recuperación no es verdad: los fragmentos son material de referencia, la verificación sigue viniendo de los oráculos.</p>
+  <p>La recuperación corre en capas híbridas, el núcleo determinista y solo con stdlib, el resto opcional con fallback elegante si el modelo local no responde:</p>
+  <ul>
+    <li><strong>TF-IDF + similitud coseno</strong> (siempre activo) — con un impulso para coincidencias contra el propio nombre del cheat sheet.</li>
+    <li><strong>Embeddings semánticos</strong> del modelo local de Ollama, cacheados en disco — <code>BINORACLE_RAG_EMBED=1</code> (modelo vía <code>BINORACLE_EMBED_MODEL</code>, por defecto <code>nomic-embed-text</code>; funciona con cualquier LLM que sirva <code>/api/embed</code>).</li>
+    <li><strong>Expansión de consulta con LLM</strong> (términos relacionados) — <code>BINORACLE_RAG_EXPAND=1</code>.</li>
+    <li><strong>Rerank de candidatos con LLM</strong> — <code>BINORACLE_RAG_RERANK=1</code>.</li>
+    <li><code>BINORACLE_RAG_FULL=1</code> activa las tres capas opcionales a la vez.</li>
+  </ul>
+  <p>Consúltala directamente desde la CLI con <code>binoracle kb &lt;consulta&gt;</code>, comprueba el estado de las capas con <code>binoracle rag</code>, o indexa una carpeta nueva de skills/docs con <code>binoracle learn &lt;dir&gt;</code>.</p>
+
+  <h2 id="report-layer">Capa de Informes</h2>
+  <p><code>report/html.py</code> (~6000 líneas) genera tres tipos de informes HTML autocontenidos:</p>
+  <ul>
+    <li><strong>Informe de RE de binarios</strong> — <code>render_html()</code>: dashboard de KPIs, tabla de hallazgos, panel de mitigaciones, funciones decompiladas, superficie de ataque.</li>
+    <li><strong>Informe de investigación de CVE</strong> — <code>render_investigation_page()</code>: cabecera hero del CVE, badges de CVSS/estado, grid de metadatos, evidencia completa en markdown debajo.</li>
+    <li><strong>Informe de dataset SFT</strong> — <code>render_dataset_page()</code>: resumen + botón de descarga del JSONL.</li>
+  </ul>
+  <p>Todos los informes son <em>autocontenidos</em>: las fuentes se cargan desde Google Fonts, todo lo demás va inline o embebido en base64. No se necesita conexión a internet para abrir un informe guardado.</p>
+
+  <h2 id="store">Almacén de Sesión</h2>
+  <p><code>store/session.py</code> provee un almacén por binario respaldado por SQLite (<code>sessions.sqlite</code> bajo <code>.binoracle/</code> por defecto, o <code>BINORACLE_STATE_DIR</code>). Cada <code>Finding</code> es un dataclass con título, severidad, veredicto, evidencia y ubicación, indexado por un hash del contenido del binario, de modo que re-ejecutar binoracle sobre el mismo objetivo sea incremental en vez de empezar de cero.</p>
+
+  <h2 id="mcp-layer">Servidor MCP</h2>
+  <p><code>mcp_server.py</code> (~1500 líneas) expone el análisis fundamentado de binoracle y sus workflows de desarrollo de exploits (autorizados) como herramientas MCP — más de 100 — desde triage de binarios hasta generación de cadenas de exploit de firmware y kernel. Implementa el protocolo MCP JSON-RPC 2.0 directamente sobre stdio <strong>sin dependencia externa del paquete MCP</strong>, acorde al diseño de binoracle con pocas dependencias. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para un listado curado.</p>
+  <p>Arranca el servidor con:</p>
+  <pre><code>binoracle mcp</code></pre>
+
+</main>
+</div>
+
+<footer>
+  <div class="footer">
+    <span>MIT &copy; 2024&ndash;2026 Beatriz Fresno Naumova</span>
+    <div class="footer-links">
+      <a href="index.html">Home</a>
+      <a href="roadmap.html">Roadmap</a>
+      <a href="https://github.com/beafn28/binoracle/issues" target="_blank" rel="noopener">Issues</a>
+      <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

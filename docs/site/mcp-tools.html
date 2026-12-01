@@ -371,7 +371,7 @@ footer {
     <span class="s-kbd"><kbd>⌘</kbd><kbd>K</kbd></span>
     <div id="search-results"></div>
   </div>
-  
+  <div class="nav-lang"><span>EN</span><a href="mcp-tools-es.html">ES</a></div>
   <a class="nav-gh" href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg> GitHub
   </a>
@@ -413,6 +413,14 @@ var idx=[
   {title:"Contribuir (ES)",href:"contributing-es.html",kw:["contribuir", "estructura del repo", "tests", "pytest", "configuracion dev"],icon:"check",desc:"Estructura del repo, configuración dev, tests"},
   {title:"Solución de Problemas (ES)",href:"troubleshooting-es.html",kw:["faq", "problemas", "bugs", "falso positivo", "problemas comunes"],icon:"shield",desc:"FAQ con problemas reales de este repo"},
   {title:"Changelog (ES)",href:"changelog-es.html",kw:["changelog", "historial", "cambios recientes", "commits"],icon:"book",desc:"Cambios recientes del motor, por fecha"},
+  {title:"Hoja de Ruta (ES)",href:"roadmap-es.html",kw:["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"],icon:"layers",desc:"Funcionalidades planeadas v0.2-v0.5"},
+  {title:"Arquitectura (ES)",href:"architecture-es.html",kw:["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"],icon:"cpu",desc:"Componentes, oráculos, MCP, workflows"},
+  {title:"Cadenas de CVEs (ES)",href:"cve-chains-es.html",kw:["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"],icon:"shield",desc:"Encadenado de varios CVEs, cadenas de exploit"},
+  {title:"Análisis de Firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
+  {title:"Exploits de Kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
+  {title:"Fine-tuning LoRA (ES)",href:"finetune-es.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"],icon:"cpu",desc:"Fine-tuning LoRA con datos de seguridad"},
+  {title:"Herramientas MCP (ES)",href:"mcp-tools-es.html",kw:["mcp", "herramientas", "claude desktop", "vscode", "servidor", "api"],icon:"server",desc:"Herramientas MCP para Claude Desktop / VS Code"},
+  {title:"Interfaz Web (ES)",href:"web-ui-es.html",kw:["interfaz web", "web ui", "laboratorio de binarios", "exploit dev", "logs en vivo"],icon:"layers",desc:"Exploit Dev + Laboratorio de binarios, logs en vivo"},
 ];
 var inp=document.getElementById('nav-search-input');
 var box=document.getElementById('search-results');
@@ -577,54 +585,54 @@ document.addEventListener('click',function(e){
   <h2 id="tools-list">Tools Reference</h2>
   <div class="table-wrap"><table>
     <thead><tr><th>Tool</th><th>Parameters</th><th>Description</th></tr></thead>
-    <tbody><tr><td><code>investigate_cve</code></td><td><code style="font-size:.8em">cve_id: str, lang?: str</code></td><td>Full CVE investigation: NVD lookup → LLM hypothesis → Docker lab → HTML report bytes</td></tr>
-<tr><td><code>cve_chain</code></td><td><code style="font-size:.8em">cve_ids: list[str], lang?: str</code></td><td>Multi-CVE chain analysis with pivot condition inference and combined impact</td></tr>
-<tr><td><code>autopwn</code></td><td><code style="font-size:.8em">binary_path: str, techniques?: list[str]</code></td><td>Automated exploit development for a local ELF binary</td></tr>
-<tr><td><code>triage_binary</code></td><td><code style="font-size:.8em">binary_path: str</code></td><td>Checksec + architecture detection + mitigation summary</td></tr>
-<tr><td><code>hunt_binary</code></td><td><code style="font-size:.8em">binary_path: str</code></td><td>Static vulnerability hunt: format strings, dangerous calls, hardcoded secrets</td></tr>
-<tr><td><code>decompile_function</code></td><td><code style="font-size:.8em">binary_path: str, function: str, engine?: str</code></td><td>Decompile a function with Ghidra, r2ghidra or pdc</td></tr>
-<tr><td><code>analyse_firmware</code></td><td><code style="font-size:.8em">image_path: str, focus?: str</code></td><td>Extract and analyse ELF binaries from a firmware image</td></tr>
-<tr><td><code>kernel_exploit</code></td><td><code style="font-size:.8em">module_path: str, kernel?: str</code></td><td>Analyse a Linux kernel module for exploitable vulnerabilities</td></tr>
-<tr><td><code>generate_dataset</code></td><td><code style="font-size:.8em">output_path: str, verified_only?: bool</code></td><td>Generate SFT JSONL dataset from completed investigation sessions</td></tr>
-<tr><td><code>render_report</code></td><td><code style="font-size:.8em">markdown: str, cve?: str, lang?: str</code></td><td>Render a markdown string as a professional CVE HTML report</td></tr>
-<tr><td><code>list_sessions</code></td><td><code style="font-size:.8em"></code></td><td>List all investigation sessions in the local store</td></tr>
-<tr><td><code>get_session</code></td><td><code style="font-size:.8em">session_id: str</code></td><td>Get the full Investigation object for a completed session</td></tr>
-<tr><td><code>fetch_cve</code></td><td><code style="font-size:.8em">cve_id: str</code></td><td>Fetch CVE metadata from NVD (CVSS, vector, description, published date)</td></tr>
+    <tbody><tr><td><code>triage</code></td><td><code style="font-size:.8em">binary: str</code></td><td>Grounded binary facts — architecture, mitigations (NX/PIE/canary/RELRO), symbols, attack surface. Read-only, no model.</td></tr>
+<tr><td><code>hunt</code></td><td><code style="font-size:.8em">binary: str</code></td><td>Searches for vulnerability hypotheses and verifies them against oracles (grounding); returns findings with evidence.</td></tr>
+<tr><td><code>primitives</code></td><td><code style="font-size:.8em">binary: str</code></td><td>Reasons about the likely exploitation primitive (overflow, format string, UAF, write-what-where) from the binary's grounded facts.</td></tr>
+<tr><td><code>analyze_chains</code></td><td><code style="font-size:.8em">binary: str, verify?: bool</code></td><td>Scores viable exploit chains against the binary's actual mitigations; with verify=true, confirms them by sandboxed execution.</td></tr>
+<tr><td><code>rop_arsenal</code></td><td><code style="font-size:.8em">binary: str</code></td><td>Best ROP gadget per argument register, syscall, stack pivot, write-what-where, and one_gadget for a static libc (ELF x86).</td></tr>
+<tr><td><code>autopwn</code></td><td><code style="font-size:.8em">binary: str, run?: bool</code></td><td>Autonomous orchestrator: observes the binary's defenses, picks a technique, builds the exploit, and verifies it by sandboxed execution.</td></tr>
+<tr><td><code>decompile_native</code></td><td><code style="font-size:.8em">binary: str, func?: str</code></td><td>Decompiles a native binary (ELF/PE/Mach-O) to C pseudocode via a caller-supplied Ghidra headless install.</td></tr>
+<tr><td><code>open_binary</code></td><td><code style="font-size:.8em">binary: str, label?: str</code></td><td>Opens a native-analysis session: registers the binary, warms the radare2 cache, returns a session handle for later calls.</td></tr>
+<tr><td><code>identify_artifact</code></td><td><code style="font-size:.8em">binary: str</code></td><td>Detects the format of any file (ELF/core/Mach-O/PE·.NET/WASM/SQLite/APK/HAR/Go) and routes it to the matching reader.</td></tr>
+<tr><td><code>cve_chain</code></td><td><code style="font-size:.8em">cves: list[str], out_dir?: str</code></td><td>Runs a multi-CVE chain (e.g. web RCE → local privesc → persistence), investigating each CVE in sequence and writing per-CVE HTML reports.</td></tr>
+<tr><td><code>kernel_exploit_chain</code></td><td><code style="font-size:.8em">cve_id: str, primitive?: str</code></td><td>Generates a kernel exploit chain (ret2usr, UAF driver, heap spray, ROP, Dirty Pipe, io_uring...) with hypothesis, pre/postconditions and a C skeleton.</td></tr>
+<tr><td><code>firmware_analyze</code></td><td><code style="font-size:.8em">image_path: str, out_dir?: str</code></td><td>Analyses a firmware image (SquashFS/JFFS2, UEFI, uImage/zImage): extracts the filesystem and flags credentials, SUID binaries, exposed services.</td></tr>
+<tr><td><code>finetune_dataset</code></td><td><code style="font-size:.8em">reports_dir?: str, model_id?: str, out_dir?: str</code></td><td>Exports the session's CVE investigations as a ChatML-style JSONL dataset plus a ready-to-run LoRA training script.</td></tr>
+<tr><td><code>kb_search</code></td><td><code style="font-size:.8em">query: str, k?: int</code></td><td>Queries binoracle's exploitation knowledge base (RAG) — cheat sheets, methodology and verified playbooks.</td></tr>
 </tbody>
   </table></div>
 
   <h2 id="examples">Examples</h2>
-  <h3>Ask Claude to investigate a CVE</h3>
+  <h3>Ask Claude to chain two CVEs</h3>
   <p>In Claude Desktop, with binoracle connected:</p>
-  <pre><code>User: Investigate CVE-2024-27956 and tell me if it's exploitable.
-       Save the report to /tmp/report.html
+  <pre><code>User: Investigate CVE-2024-1071 and CVE-2024-27956 as a chain and
+       save the per-CVE reports to /tmp/chain/
 
-Claude: [calls investigate_cve(cve_id="CVE-2024-27956")]
-        [calls render_report(markdown=..., cve="CVE-2024-27956")]
-        The CVE is confirmed exploitable. CVSS 9.8 CRITICAL.
-        Class: sqli (authentication bypass). Affected: WP Automatic <= 3.92.0.
-        Report saved to /tmp/report.html.</code></pre>
+Claude: [calls cve_chain(cves=["CVE-2024-1071", "CVE-2024-27956"], out_dir="/tmp/chain")]
+        CVE-2024-1071 (SQLi, Ultimate Member) gives an authenticated session;
+        CVE-2024-27956 (WP-Automatic RCE) uses that session for admin-level
+        file write. Combined impact: unauthenticated RCE. Reports written to
+        /tmp/chain/CVE-2024-1071.html and /tmp/chain/CVE-2024-27956.html.</code></pre>
 
   <h3>Binary analysis in Claude Desktop</h3>
-  <pre><code">User: There's a binary at /tmp/challenge. Find vulnerabilities and
+  <pre><code>User: There's a binary at /tmp/challenge. Find vulnerabilities and
        give me an exploit strategy.
 
-Claude: [calls triage_binary(binary_path="/tmp/challenge")]
-        [calls hunt_binary(binary_path="/tmp/challenge")]
-        [calls decompile_function(binary_path="/tmp/challenge", function="main")]
-        [calls autopwn(binary_path="/tmp/challenge")]
+Claude: [calls triage(binary="/tmp/challenge")]
+        [calls hunt(binary="/tmp/challenge")]
+        [calls decompile_native(binary="/tmp/challenge", func="main")]
+        [calls autopwn(binary="/tmp/challenge")]
 
         I found a stack-based buffer overflow in main() at offset 0x104.
         No canary, no PIE, NX enabled.
         Strategy: ret2plt → leak libc → ret2libc for shell.
-        Here's the pwntools script: ...</code></pre>
+        autopwn verified it by execution in the sandbox — here's the script: ...</code></pre>
 
   <h3>Firmware analysis via MCP</h3>
   <pre><code>User: Analyse this IoT firmware: /tmp/firmware.bin
-       Focus on network-facing daemons.
 
-Claude: [calls analyse_firmware(image_path="/tmp/firmware.bin", focus="*/httpd")]
-        Found 3 binaries: httpd, utelnetd, miniupnpd
+Claude: [calls firmware_analyze(image_path="/tmp/firmware.bin")]
+        Found 3 binaries of interest: httpd, utelnetd, miniupnpd
         httpd (MIPS32, no NX, no canary):
           - strcpy overflow in CGI parameter handler (HIGH)
           - hardcoded admin:admin credential in .rodata (HIGH)

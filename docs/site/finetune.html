@@ -371,7 +371,7 @@ footer {
     <span class="s-kbd"><kbd>⌘</kbd><kbd>K</kbd></span>
     <div id="search-results"></div>
   </div>
-  
+  <div class="nav-lang"><span>EN</span><a href="finetune-es.html">ES</a></div>
   <a class="nav-gh" href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg> GitHub
   </a>
@@ -413,6 +413,14 @@ var idx=[
   {title:"Contribuir (ES)",href:"contributing-es.html",kw:["contribuir", "estructura del repo", "tests", "pytest", "configuracion dev"],icon:"check",desc:"Estructura del repo, configuración dev, tests"},
   {title:"Solución de Problemas (ES)",href:"troubleshooting-es.html",kw:["faq", "problemas", "bugs", "falso positivo", "problemas comunes"],icon:"shield",desc:"FAQ con problemas reales de este repo"},
   {title:"Changelog (ES)",href:"changelog-es.html",kw:["changelog", "historial", "cambios recientes", "commits"],icon:"book",desc:"Cambios recientes del motor, por fecha"},
+  {title:"Hoja de Ruta (ES)",href:"roadmap-es.html",kw:["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"],icon:"layers",desc:"Funcionalidades planeadas v0.2-v0.5"},
+  {title:"Arquitectura (ES)",href:"architecture-es.html",kw:["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"],icon:"cpu",desc:"Componentes, oráculos, MCP, workflows"},
+  {title:"Cadenas de CVEs (ES)",href:"cve-chains-es.html",kw:["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"],icon:"shield",desc:"Encadenado de varios CVEs, cadenas de exploit"},
+  {title:"Análisis de Firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
+  {title:"Exploits de Kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
+  {title:"Fine-tuning LoRA (ES)",href:"finetune-es.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"],icon:"cpu",desc:"Fine-tuning LoRA con datos de seguridad"},
+  {title:"Herramientas MCP (ES)",href:"mcp-tools-es.html",kw:["mcp", "herramientas", "claude desktop", "vscode", "servidor", "api"],icon:"server",desc:"Herramientas MCP para Claude Desktop / VS Code"},
+  {title:"Interfaz Web (ES)",href:"web-ui-es.html",kw:["interfaz web", "web ui", "laboratorio de binarios", "exploit dev", "logs en vivo"],icon:"layers",desc:"Exploit Dev + Laboratorio de binarios, logs en vivo"},
 ];
 var inp=document.getElementById('nav-search-input');
 var box=document.getElementById('search-results');
@@ -551,7 +559,7 @@ document.addEventListener('click',function(e){
   </table></div>
 
   <h2 id="dataset">Dataset Generation</h2>
-  <p>Every CVE investigation binoracle completes (stored as a JSON report) is a potential training example. The <code>finetune</code> command converts a directory of completed investigation reports into SFT examples in ShareGPT format, plus a ready-to-run LoRA training script:</p>
+  <p>Every CVE investigation binoracle completes (stored as a JSON report) is a potential training example. The <code>finetune</code> command converts a directory of completed investigation reports into ChatML-style SFT examples, plus a ready-to-run LoRA training script:</p>
   <pre><code>binoracle finetune --reports-dir binoracle_batch_reports --model Qwen/Qwen2.5-Coder-7B-Instruct --out ./lora_run</code></pre>
   <p>Each collected session becomes one or more training examples: a <strong>hypothesis example</strong> (system prompt + CVE description → target, trigger, attack plan) and a <strong>verdict example</strong> (system prompt + CVE + lab output → verification verdict).</p>
 
@@ -567,27 +575,28 @@ Options:
   <p>The command writes <code>train.jsonl</code>, <code>val.jsonl</code> and a <code>run_lora.py</code> training script to <code>--out</code>; running that script does the actual LoRA training (it is a generated, standalone script, not something the <code>binoracle</code> CLI itself executes).</p>
 
   <h2 id="jsonl">JSONL Format</h2>
-  <p>The dataset uses ShareGPT format — the same format used by most open-source fine-tuning frameworks (LLaMA-Factory, Axolotl, Unsloth):</p>
-  <pre><code>// sft_dataset.jsonl — one JSON object per line
+  <p><code>_example_to_jsonl()</code> writes a ChatML-style record — the format most fine-tuning frameworks that accept plain <code>messages</code> arrays (Axolotl, Unsloth, and the generated <code>run_lora.py</code> itself) can read directly:</p>
+  <pre><code>// train.jsonl — one JSON object per line
 {
-  "conversations": [
+  "messages": [
     {
-      "from": "system",
-      "value": "You are binoracle, an autonomous CVE exploit researcher..."
+      "role": "system",
+      "content": "You are an expert offensive security researcher. Given a CVE identifier and its NVD description, generate a detailed exploit hypothesis: the vulnerability class, the attack vector, a proof-of-concept outline, and the likely impact. Be specific, technical and accurate. AUTHORIZED USE ONLY..."
     },
     {
-      "from": "human",
-      "value": "CVE-2024-1071: SQL injection in Ultimate Member WordPress plugin via the 'sorting' parameter. CVSS 9.8 CRITICAL. Affected: Ultimate Member &lt;= 2.8.3."
+      "role": "user",
+      "content": "CVE-2024-1071: SQL injection in Ultimate Member WordPress plugin via the 'sorting' parameter.\nVulnerability class: sqli\nCVSS score: 9.8"
     },
     {
-      "from": "gpt",
-      "value": "Target: WordPress with Ultimate Member plugin &lt;= 2.8.3\nTrigger: HTTP GET /wp-json/um/v1/account?sorting=... with SQL injection payload\nClass: sqli (time-based blind)\nAffected table: wp_users\n..."
+      "role": "assistant",
+      "content": "Target: WordPress with Ultimate Member plugin &lt;= 2.8.3\nTrigger: HTTP GET /wp-json/um/v1/account?sorting=... with SQL injection payload\nClass: sqli (time-based blind)\nAffected table: wp_users\n..."
     }
   ],
-  "source": "binoracle-investigation",
-  "cve": "CVE-2024-1071",
-  "cvss": 9.8,
-  "verified": true
+  "metadata": {
+    "cve_id": "CVE-2024-1071",
+    "verified": true,
+    "vuln_class": "sqli"
+  }
 }</code></pre>
 
   <h2 id="workflow">Full Workflow</h2>
@@ -607,10 +616,22 @@ python ./lora_run/run_lora.py
 # This requires: a GPU with >=8 GB VRAM (or CPU with patience)
 # Training takes ~30 min for 500 examples on a 7B model with one RTX 3080
 
-# Step 4: Merge the adapter into the base model
-binoracle finetune --merge --adapter my-lora --output binoracle-custom:latest
+# Step 4: Merge the LoRA adapter into the base model, then convert to GGUF for Ollama.
+# These two steps are library functions in workflows/finetune.py (_merge_lora_to_base,
+# convert_to_gguf) — not yet wired to a `binoracle finetune --merge` CLI flag, so call
+# them from Python for now:
+python -c "
+from binoracle.workflows.finetune import _merge_lora_to_base, convert_to_gguf
+merged_dir, _ = _merge_lora_to_base('./lora_run/lora_output', 'Qwen/Qwen2.5-Coder-7B-Instruct', './lora_run')
+convert_to_gguf(merged_dir, './lora_run')
+"
+# Output: ./lora_run/merged/ (HF checkpoint), then a .gguf file via llama.cpp's
+# convert_hf_to_gguf.py + llama-quantize (requires a local llama.cpp checkout;
+# set LLAMA_CPP_PATH to it)
 
-# Step 5: Use the fine-tuned model
+# Step 5: Write a plain Ollama Modelfile pointing at the .gguf, then use it
+echo 'FROM ./lora_run/merged.gguf' > Modelfile
+ollama create binoracle-custom -f Modelfile
 BINORACLE_MODEL=binoracle-custom:latest binoracle cve CVE-2024-1234 -o report.html</code></pre>
 
   <div class="doc-callout tip">

@@ -371,7 +371,7 @@ footer {
     <span class="s-kbd"><kbd>⌘</kbd><kbd>K</kbd></span>
     <div id="search-results"></div>
   </div>
-  
+  <div class="nav-lang"><span>EN</span><a href="firmware-es.html">ES</a></div>
   <a class="nav-gh" href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg> GitHub
   </a>
@@ -413,6 +413,14 @@ var idx=[
   {title:"Contribuir (ES)",href:"contributing-es.html",kw:["contribuir", "estructura del repo", "tests", "pytest", "configuracion dev"],icon:"check",desc:"Estructura del repo, configuración dev, tests"},
   {title:"Solución de Problemas (ES)",href:"troubleshooting-es.html",kw:["faq", "problemas", "bugs", "falso positivo", "problemas comunes"],icon:"shield",desc:"FAQ con problemas reales de este repo"},
   {title:"Changelog (ES)",href:"changelog-es.html",kw:["changelog", "historial", "cambios recientes", "commits"],icon:"book",desc:"Cambios recientes del motor, por fecha"},
+  {title:"Hoja de Ruta (ES)",href:"roadmap-es.html",kw:["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"],icon:"layers",desc:"Funcionalidades planeadas v0.2-v0.5"},
+  {title:"Arquitectura (ES)",href:"architecture-es.html",kw:["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"],icon:"cpu",desc:"Componentes, oráculos, MCP, workflows"},
+  {title:"Cadenas de CVEs (ES)",href:"cve-chains-es.html",kw:["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"],icon:"shield",desc:"Encadenado de varios CVEs, cadenas de exploit"},
+  {title:"Análisis de Firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
+  {title:"Exploits de Kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
+  {title:"Fine-tuning LoRA (ES)",href:"finetune-es.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"],icon:"cpu",desc:"Fine-tuning LoRA con datos de seguridad"},
+  {title:"Herramientas MCP (ES)",href:"mcp-tools-es.html",kw:["mcp", "herramientas", "claude desktop", "vscode", "servidor", "api"],icon:"server",desc:"Herramientas MCP para Claude Desktop / VS Code"},
+  {title:"Interfaz Web (ES)",href:"web-ui-es.html",kw:["interfaz web", "web ui", "laboratorio de binarios", "exploit dev", "logs en vivo"],icon:"layers",desc:"Exploit Dev + Laboratorio de binarios, logs en vivo"},
 ];
 var inp=document.getElementById('nav-search-input');
 var box=document.getElementById('search-results');
@@ -532,7 +540,7 @@ document.addEventListener('click',function(e){
 </aside>
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Firmware Analysis</h1>
-  <p class="page-lead">binoracle can analyse firmware images from IoT devices, routers, embedded systems and industrial controllers. It extracts the filesystem, identifies binaries with known vulnerability classes, and applies the full radare2 + LLM analysis pipeline to each one.</p>
+  <p class="page-lead">binoracle can analyse firmware images from IoT devices, routers, embedded systems and UEFI-based platforms. It detects the format, extracts the filesystem (or the UEFI volume), and statically scans the result for credentials, SUID binaries, exposed services and risky kernel configuration — before you hand any individual binary it finds to binoracle's regular binary-RE tools.</p>
 
   <h2 id="layers">Firmware Layers</h2>
   <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
@@ -550,66 +558,72 @@ document.addEventListener('click',function(e){
   <text x="250" y="250" text-anchor="middle" fill="#8b949e" font-size="11">Flash / NAND / NOR — physical storage</text>
 </svg>
   </div>
-  <p>A typical firmware image packages several layers: a bootloader, a compressed kernel, and a compressed root filesystem. binoracle works at the <strong>filesystem layer</strong> — it extracts the SquashFS/JFFS2/CRAMFS image and analyses the ELF binaries inside it.</p>
+  <p>A typical embedded Linux firmware image packages several layers: a bootloader, a compressed kernel, and a compressed root filesystem. binoracle's <code>firmware</code> command works at the <strong>filesystem / volume layer</strong> — for Linux images it extracts the SquashFS or JFFS2 rootfs; for UEFI images (<code>.fd</code>/<code>.rom</code>/<code>.efi</code>) it parses the firmware volume directly.</p>
 
   <h2 id="extraction">Extraction</h2>
-  <pre><code>binoracle firmware &lt;image.bin&gt; [options]
+  <pre><code>binoracle firmware &lt;image&gt; [--out DIR]
 
 Options:
+  image                    Path to the firmware file (.fd/.efi/.rom/.bin, squashfs, etc.)
   --out DIR                Directory for extracted contents (default: auto temp dir)</code></pre>
 
-  <p>Extraction is handled by a chain of format detectors:</p>
+  <p><code>analyze_firmware()</code> (<code>workflows/firmware.py</code>) detects the format from magic bytes and dispatches to the matching extractor:</p>
   <ol>
-    <li><strong>File signature detection</strong> — identifies SquashFS, JFFS2, CRAMFS, gzip, lzma, bzip2, 7z, cpio, tar, zip by magic bytes.</li>
-    <li><strong>Binwalk-style carving</strong> (built-in, no binwalk dependency) — scans for embedded archives at any offset within the image.</li>
-    <li><strong>Recursive extraction</strong> — decompresses each layer. For SquashFS it calls <code>unsquashfs</code> (must be installed); for other formats it uses Python's stdlib (<code>tarfile</code>, <code>zipfile</code>, <code>gzip</code>, <code>lzma</code>).</li>
-    <li><strong>ELF enumeration</strong> — walks the extracted tree and collects every file with ELF magic bytes, regardless of extension.</li>
+    <li><strong>UEFI firmware volume</strong> (<code>_FVH</code> magic) / <strong>UEFI module</strong> (PE32+ with an EFI subsystem) — parsed with the <code>uefi_firmware</code> Python package when available, listing modules, protocols and SMM/SMI handlers.</li>
+    <li><strong>SquashFS</strong> — extracted with <code>unsquashfs</code>.</li>
+    <li><strong>JFFS2</strong> — extracted with <code>jefferson</code>.</li>
+    <li><strong>uImage / gzip / xz / raw / Android boot</strong> — carved with <code>binwalk</code>, then any <code>squashfs-root</code>/<code>jffs2-root</code> found inside is scanned.</li>
+    <li><strong>Bare ELF / PE</strong> — recorded as a single binary; binoracle just points you at its own binary-RE commands for that file rather than re-implementing them here.</li>
   </ol>
+  <p>Whichever path extracts a filesystem, the same rootfs scanner then runs over it (see below).</p>
 
   <div class="doc-callout warn">
-    <strong>Requirement:</strong> <code>unsquashfs</code> must be installed to extract SquashFS images (<code>apt install squashfs-tools</code> / <code>brew install squashfs</code>). For other formats only Python stdlib is needed.
+    <strong>Requirement:</strong> extraction is <em>caller-supplied</em> — <code>unsquashfs</code> (squashfs-tools), <code>jefferson</code>, <code>binwalk</code> and the <code>uefi_firmware</code> Python package must be installed for their respective formats. A missing tool degrades that one extraction path rather than crashing the command.
   </div>
 
-  <h2 id="analysis">Binary Analysis</h2>
-  <p>Each extracted ELF is run through the full binoracle RE pipeline:</p>
-  <ol>
-    <li><strong>Triage</strong> — checksec, architecture detection (ARM32, ARM64, MIPS, x86, x64, PowerPC), libc version estimation from embedded strings.</li>
-    <li><strong>Hunt</strong> — static vulnerability hunting: format strings, dangerous function calls (<code>strcpy</code>, <code>gets</code>, <code>system</code>, <code>popen</code>), hardcoded credentials in <code>.rodata</code>, world-writable sockets.</li>
-    <li><strong>LLM analysis</strong> — context-aware analysis of decompiled output for the highest-risk functions identified in the hunt step.</li>
-    <li><strong>Auto-verify</strong> (optional, x86/x64 only) — angr symbolic execution to prove reachability and compute overflow offsets.</li>
-  </ol>
-  <pre><code># Analyse a TP-Link firmware image, focus on the httpd binary
-binoracle firmware tplink_archer_c7.bin --focus '*/httpd' -o firmware-report.html
+  <h2 id="analysis">Rootfs Scan</h2>
+  <p>Once a filesystem is on disk, <code>_scan_rootfs()</code> walks it and reports:</p>
+  <ul>
+    <li><strong>Kernel / BusyBox version</strong> — read from the <code>Linux version</code> / <code>BusyBox v...</code> strings embedded in <code>vmlinuz</code> / <code>busybox</code>.</li>
+    <li><strong>Exposed services</strong> — presence of known network daemons (telnetd, httpd, dropbear, …) by filename.</li>
+    <li><strong>SUID binaries and world-writable files</strong> — by file mode bits.</li>
+    <li><strong>Hardcoded credentials</strong> — pattern matches over small text/config files, and password hashes in <code>etc/passwd</code> / <code>etc/shadow</code>.</li>
+    <li><strong>Debug interfaces</strong> — paths mentioning <code>telnetd</code>, <code>debug</code>, <code>uart</code>, <code>serial</code>, <code>jtag</code>.</li>
+    <li><strong>Risky kernel config flags</strong> — e.g. <code>CONFIG_DEVMEM=y</code>, <code>CONFIG_KGDB=y</code>, a fully exposed <code>CONFIG_KALLSYMS_ALL=y</code> symbol table.</li>
+  </ul>
+  <p>For any individual ELF/PE the scan turns up and you want to go deeper on — checksec, static vulnerability hunting, decompilation, autopwn — hand that extracted path to binoracle's regular binary-RE commands:</p>
+  <pre><code># Scan a router's firmware image
+binoracle firmware tplink_archer_c7.bin --out ./extracted
 
-# List all ELF binaries in a firmware image without analysing
-binoracle firmware openwrt-snapshot.bin --list
+# Then analyse one extracted binary with the regular binary-RE commands
+binoracle triage ./extracted/squashfs-root/usr/sbin/httpd
+binoracle hunt ./extracted/squashfs-root/usr/sbin/httpd
 
-# Full analysis, all binaries, write JSON
-binoracle firmware netgear-r7000.bin --json firmware.json -o firmware.html</code></pre>
+# UEFI firmware volume
+binoracle firmware bios_image.fd --out ./uefi_extracted</code></pre>
 
   <h2 id="mitigations">Mitigations in Embedded Systems</h2>
-  <p>Embedded firmware often lacks modern exploit mitigations. binoracle's triage step reports:</p>
+  <p>Embedded firmware often lacks modern exploit mitigations. <code>binoracle triage</code> on an individual extracted ELF reports:</p>
   <div class="table-wrap"><table>
     <thead><tr><th>Mitigation</th><th>What it means</th><th>Typical embedded status</th></tr></thead>
     <tbody>
       <tr><td>NX / DEP</td><td>Non-executable stack/heap</td><td>Often absent on MIPS/ARM32 without hardware support</td></tr>
-      <tr><td>Stack canary</td><td>Detects stack overflows before return</td><td>Absent in ~60% of embedded binaries (stripped builds)</td></tr>
+      <tr><td>Stack canary</td><td>Detects stack overflows before return</td><td>Frequently absent in stripped embedded builds</td></tr>
       <tr><td>PIE / ASLR</td><td>Randomised base address</td><td>Often absent; fixed addresses make ROP chains reliable</td></tr>
       <tr><td>RELRO</td><td>Read-only GOT after relocation</td><td>Partial RELRO common; Full RELRO rare</td></tr>
-      <tr><td>FORTIFY_SOURCE</td><td>Runtime bounds checks on libc calls</td><td>Rarely present in stripped builds</td></tr>
     </tbody>
   </table></div>
-  <p>When mitigations are absent, binoracle notes this explicitly in the report and adjusts the exploitability assessment — a stack overflow in a binary with no NX, no canary and no ASLR is rated as <em>trivially exploitable</em>.</p>
+  <p>When mitigations are absent, a stack overflow found by <code>hunt</code> in a binary with no NX, no canary and no ASLR is correspondingly easier to verify and exploit with <code>autopwn</code>.</p>
 
   <h2 id="use-cases">Use Cases</h2>
   <h3>Router hardcoded credentials</h3>
-  <p>Many routers embed hardcoded SSH/Telnet/web credentials in <code>.rodata</code>. binoracle's hunt step searches for strings matching <code>admin</code>, <code>password</code>, <code>root</code>, <code>1234</code> adjacent to auth-related function calls and flags them as findings.</p>
+  <p>Many routers embed credentials or password hashes directly in their rootfs config files or <code>etc/passwd</code>/<code>etc/shadow</code>. binoracle's rootfs scan flags these as <code>hardcoded_cred</code> findings without needing to disassemble anything.</p>
 
   <h3>MIPS/ARM buffer overflows in httpd</h3>
-  <p>The most common vulnerability class in embedded web servers is an unchecked <code>strcpy</code> from a URL or CGI parameter into a stack buffer. binoracle identifies these statically and, for x86/x64 test builds, can symbolically verify them with angr.</p>
+  <p>The most common vulnerability class in embedded web servers is an unchecked <code>strcpy</code> from a URL or CGI parameter into a stack buffer. Once <code>firmware</code> has extracted the daemon binary, <code>hunt</code> identifies this statically, and for x86/x64 test builds <code>autopwn</code> can symbolically verify it with angr.</p>
 
-  <h3>Industrial controller (ICS/SCADA) firmware</h3>
-  <p>Many ICS controllers run Linux on ARM with stripped binaries and no ASLR. binoracle can analyse their management daemons, Modbus/DNP3 stacks, and OPC-UA servers for memory corruption and injection flaws.</p>
+  <h3>UEFI firmware</h3>
+  <p>For UEFI images, binoracle surfaces SMM/SMI handlers and DXE/PEI modules so you know where to focus a deeper, manual UEFI-specific review — SMM handler bugs are a well-known high-impact class on these platforms.</p>
 
 </main>
 </div>
