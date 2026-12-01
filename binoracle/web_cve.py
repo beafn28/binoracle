@@ -1983,6 +1983,32 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._send_json(500, {"error": f"PDF generation failed: {exc}"})
 
+    def _load_batch_report(self, cve_id: str):
+        """Load binoracle_batch_reports/<cve_id>.json as an export `result` dict, with
+        markdown_report backfilled from the sibling .md file when present -- that .md is
+        the full, human-written-style report (tables, verdict, evidence) produced by
+        investigate/investigate-batch, far richer than anything a thin live-job proxy has."""
+        import re as _re_safe
+        safe_id = _re_safe.sub(r'[^\w.\-]', '', cve_id or '')
+        if not safe_id:
+            return None
+        json_path = os.path.join(os.getcwd(), "binoracle_batch_reports", f"{safe_id}.json")
+        if not os.path.exists(json_path):
+            return None
+        try:
+            with open(json_path, encoding="utf-8") as fh:
+                result = json.load(fh)
+        except Exception:
+            return None
+        md_path = os.path.join(os.getcwd(), "binoracle_batch_reports", f"{safe_id}.md")
+        if os.path.exists(md_path) and not result.get("markdown_report"):
+            try:
+                with open(md_path, encoding="utf-8") as fh:
+                    result["markdown_report"] = fh.read()
+            except Exception:
+                pass
+        return result
+
     def _export_html(self, job_id: str):
         """Generate a standalone HTML report for the given job and serve as download."""
         try:
@@ -2006,7 +2032,13 @@ class _Handler(BaseHTTPRequestHandler):
                     rec = json.load(fh)
                 result = rec.get("result", rec)
             except Exception:
-                self._send_json(404, {"error": "job not found"}); return
+                # job_id may actually be a CVE id with a rich batch report on disk
+                # (binoracle_batch_reports/<CVE>.json) -- this is the full, real
+                # investigation result (evidence, screenshots, attack chain), not
+                # the thin live-job/history proxy. Use it directly when present.
+                result = self._load_batch_report(job_id)
+                if result is None:
+                    self._send_json(404, {"error": "job not found"}); return
 
         cve_id = (result or {}).get("cve_id", job_id)
 
@@ -2106,7 +2138,9 @@ class _Handler(BaseHTTPRequestHandler):
                     rec = json.load(fh)
                 result = rec.get("result", rec)
             except Exception:
-                self._send_json(404, {"error": "job not found"}); return
+                result = self._load_batch_report(job_id)
+                if result is None:
+                    self._send_json(404, {"error": "job not found"}); return
 
         cve_id = (result or {}).get("cve_id", job_id)
 
@@ -5556,6 +5590,8 @@ main {
       const cveE = escHtml(r.cve_id);
       const btns = [
         r.has_html ? `<button class="rp-btn" data-cve="${cveE}" data-act="html">View HTML</button>` : '',
+        r.has_json ? `<button class="rp-btn" data-cve="${cveE}" data-act="export-html">Export HTML</button>` : '',
+        r.has_json ? `<button class="rp-btn" data-cve="${cveE}" data-act="export-pdf">Export PDF</button>` : '',
         r.has_json ? `<button class="rp-btn" data-cve="${cveE}" data-act="json">View JSON</button>` : '',
         r.has_json ? `<button class="rp-btn edit" data-cve="${cveE}" data-act="edit">Edit</button>` : '',
         `<button class="rp-btn regen" data-cve="${cveE}" data-act="regen">↻ Regen</button>`,
@@ -5575,6 +5611,8 @@ main {
       btn.addEventListener('click', () => {
         const cve = btn.dataset.cve, act = btn.dataset.act;
         if (act === 'html') window.open(`/reports/${encodeURIComponent(cve)}.html`, '_blank');
+        else if (act === 'export-html') window.open(`/api/export-html/${encodeURIComponent(cve)}`, '_blank');
+        else if (act === 'export-pdf') window.open(`/api/export-pdf/${encodeURIComponent(cve)}`, '_blank');
         else if (act === 'json') {
           fetch(`/api/reports/raw?id=${encodeURIComponent(cve)}`)
             .then(r=>r.json()).then(d=>{
