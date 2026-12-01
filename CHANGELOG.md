@@ -6,6 +6,81 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+- **PHP notice-suppression patch broke namespace-first files (composer autoloaders)**:
+  `_php_patch()`'s step 6 (suppress notices in non-main plugin PHP files) matched any file
+  containing the substring `function (`, then inserted `@ini_set(...)` right after `<?php`
+  with no check for what followed. Composer-generated `vendor/composer/autoload_static.php`
+  files almost always contain `function () use ($loader) {` inside their static initializer
+  closure, and start with `<?php` / a comment / `namespace Composer\Autoload;` — so the patch
+  landed between `<?php` and the comment, pushing a real statement before `namespace`, which
+  PHP fatals on ("Namespace declaration statement has to be the very first statement..."). This
+  made plugin activation fail identically across four batches for CVE-2024-12209 (wp-health),
+  CVE-2024-1512 (masterstudy-lms), and likely others sharing the same composer-autoloader
+  shape, all previously misdiagnosed as a generic activation failure. Fixed by skipping the
+  injection (and the analogous `utf8_decode()` helper injection) when a `namespace` declaration
+  appears near the top of the file.
+- **Cross-file parent/child mismatch in the PHP 8 static-method patch**: the same function's
+  step 2a decides whether to make a `public function` static based only on whether *that
+  file's* body references `$this`, with no visibility into other files in the same plugin. A
+  method declared in two files with an inheritance relationship, where only one body happens to
+  use `$this`, ends up static in one file and non-static in the other — PHP 8 fatal ("Cannot
+  make static method X non static in class Y"). Reproduced against the real plugin source for
+  CVE-2024-3605 (wp-hotel-booking 2.1.0): the abstract class's `rest_api_includes()` has no
+  `$this` (got made static), while the subclass's override calls `parent::rest_api_includes()`
+  then uses `$this->version` (stays non-static) — so the plugin's REST routes never registered,
+  and the CVE never got a real shot at verification. The same mixed-`$this`-per-name pattern
+  was confirmed across dozens of method names in LearnPress (CVE-2022-45808), which crashed
+  identically. Fixed with a pre-pass (`_collect_this_usage`) that scans every `.php` file in
+  the plugin before any patching to build a global set of method names that must never be made
+  static (anywhere in the plugin) because at least one file's body needs `$this`.
+- **Two path-traversal false positives from a missing success marker**: `genericverify.py`'s
+  backup-file fallback (used when the canary-based traversal probe fails but static system/
+  framework files might still be readable) had `("etc/hostname", None)`, `("proc/self/
+  environ", None)`, `("config.yml", None)` and `("config.yaml", None)` — a `None` marker meant
+  "any HTTP 200 response over 10 chars counts as success," which is true for almost any request
+  to a live app. This produced two confirmed false positives (CVE-2024-10516, CVE-2024-23340
+  before its real-canary retry; see audit below) across batch21/22, both reset. Fixed: dropped
+  the two framework-config targets entirely (no reliable always-true marker exists for
+  arbitrary YAML), and `etc/hostname` now requires the response to structurally look like a
+  hostname (no HTML tags, matches hostname charset/length) while `proc/self/environ` requires
+  the near-universal `PATH=` substring.
+- **HTML/PDF export served a near-empty report for batch-generated CVEs**: the web UI's
+  `/api/export-html` and `/api/export-pdf` only knew how to load a live in-memory job or
+  `~/.binoracle/history/<job_id>.json` (random hex ids from UI-started runs) — never
+  `binoracle_batch_reports/<CVE>.json`, the real output of `investigate`/`investigate-batch`
+  with actual evidence, screenshots and attack-chain data. Viewing one of those from the
+  reports panel and exporting produced a thin fallback instead of the real report. Added
+  `_load_batch_report()` (backfills `markdown_report` from the sibling `.md` when present) as a
+  fallback source, plus "Export HTML"/"Export PDF" buttons in the reports panel.
+
+### Removed
+- **`charla/` and `reports/`**: demo PoCs from a past presentation and legacy static CVE-report
+  HTML, neither part of the actual tool. `docs/build_reports_gallery.py` and the matching
+  GitHub Pages workflow steps (which read from `reports/`) went with them; the Pages workflow
+  now runs `docs/build_site.py` directly in CI instead of relying on a manually-committed
+  `docs/site/`.
+- **13 orphaned report-generation scripts** (`scripts/gen_*.py`, `scripts/export_pdf.js` +
+  its Puppeteer `package.json`, two one-off data-migration scripts): all built for the
+  static gallery above, referenced by nothing in the CLI, web UI, `Makefile` or CI.
+- **7 loose `docs/*.md` files** (`CVE_PIPELINE.md`, `CVE_QUICKSTART.md`, `CVE_REFERENCE.md`,
+  `CVE_TROUBLESHOOTING.md`, `ENGINE.md`, `USAGE.md`, `TUTORIAL.md`): predated the GitHub Pages
+  wiki and duplicated content already covered there, undermining the wiki as the single source
+  of truth. `docs/README.es.md` is untouched (linked from `README.md` as the Spanish README,
+  not a wiki duplicate).
+
+### Changed
+- **GitHub Pages wiki now has full EN/ES parity** (8 pages previously English-only:
+  architecture, cve-chains, finetune, firmware, kernel-exploits, mcp-tools, roadmap, web-ui),
+  and two passes of fact-checking against the real codebase fixed real drift that predated this
+  session: wrong oracle filenames/classes, a wrong session-store description, an MCP backend
+  description that contradicted the project's local-only constraint, 13 fictional MCP tool
+  names replaced with the real ones (of 93 actual registered tools, not ~14), a fabricated
+  CLI-command/flag reference (`pwn`, `cve-batch`, `--open-report`, `--version`, non-existent
+  `pip install binoracle`, practice-corpus sample names that don't match what `samples/
+  build.sh` outputs), and three contradictory env-var defaults between pages (`BINORACLE_
+  BACKEND`/`_API_KEY`/`_MODEL`).
+
 ### Added
 - **Direct unit tests for `_apply_generic_wp_suggestion`**: `notes.get("parameters")` can be a
   dict (`{name: example_value}`, as several existing investigation notes already use) rather
