@@ -3994,11 +3994,14 @@ def verify_generic_path_traversal(
                                 (".env.local", "DB_"),
                             ]
                         else:
+                            # config.yml/config.yaml have no fixed content and were dropped:
+                            # unlike .env (DB_ is near-universal), there's no reliable always-true
+                            # substring for arbitrary YAML, and a None marker here hit the same
+                            # "any 200 non-empty body counts as success" bug fixed above for
+                            # etc/hostname.
                             _FRAMEWORK_EXTRA_TARGETS = [
                                 (".env", "DB_"),
                                 (".env.local", "DB_"),
-                                ("config.yml", None),
-                                ("config.yaml", None),
                             ]
                         for _ftarget, _fmarker in _FRAMEWORK_EXTRA_TARGETS:
                             if res.verified:
