@@ -996,15 +996,48 @@ def _scan_php_files_field(plugin_source_dir: str) -> Optional[str]:
         if has_wp_native_upload:
             return "async-upload"
         return None
+
+    # PHP strips a trailing [] from the submitted field name when populating $_FILES, so
+    # `$_FILES['images']['name'][$i]` (indexed -- an array upload) means the code expects
+    # $_FILES['images'] itself to be an array of per-file arrays, which only happens if the
+    # HTTP field was actually named `images[]`. Sending the plain name the regex found
+    # ("images") makes PHP populate $_FILES['images']['name'] as a bare string instead, and
+    # a subsequent count($_FILES['images']['name']) fatals (TypeError: Countable|array
+    # expected, string given) -- a silent 500 on every upload attempt, not a vuln signal.
+    # Detect that shape and add the [] suffix back so the request matches what the code reads.
+    def _wants_array_suffix(field: str) -> bool:
+        idx_re = re.compile(
+            re.escape(field).join([
+                r"\$_FILES\s*\[\s*['\"]", r"['\"]\s*\]\s*\[\s*['\"]\w+['\"]\s*\]\s*\[",
+            ])
+        )
+        count_re = re.compile(
+            r"count\s*\(\s*\$_FILES\s*\[\s*['\"]" + re.escape(field) + r"['\"]\s*\]"
+        )
+        for root2, _, filenames2 in os.walk(plugin_source_dir):
+            for fname2 in filenames2:
+                if not fname2.endswith(".php"):
+                    continue
+                try:
+                    content2 = open(os.path.join(root2, fname2), "r", errors="replace").read()
+                except Exception:
+                    continue
+                if idx_re.search(content2) or count_re.search(content2):
+                    return True
+        return False
+
+    def _with_array_suffix(field: str) -> str:
+        return field + "[]" if (not field.endswith("]") and _wants_array_suffix(field)) else field
+
     # Priority: fields seen next to move_uploaded_file first; then by frequency
     if priority:
-        return max(priority, key=lambda f: counts[f])
+        return _with_array_suffix(max(priority, key=lambda f: counts[f]))
     # Filter obvious meta-keys (name, type, size, error, tmp_name) — those are sub-keys, not fields
     _META = {"name", "type", "size", "error", "tmp_name"}
     candidates = {k: v for k, v in counts.items() if k.lower() not in _META}
     if candidates:
-        return max(candidates, key=lambda f: candidates[f])
-    return max(counts, key=lambda f: counts[f])
+        return _with_array_suffix(max(candidates, key=lambda f: candidates[f]))
+    return _with_array_suffix(max(counts, key=lambda f: counts[f]))
 
 
 def _detect_directory_cpt_from_source(plugin_source_dir: str, param_name: str) -> Optional[str]:
