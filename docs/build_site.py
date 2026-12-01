@@ -196,6 +196,14 @@ mark { background: rgba(88,166,255,.25); color: var(--acc); border-radius: 2px; 
   color: var(--acc); border-left-color: var(--acc);
   background: rgba(88,166,255,.06);
 }
+/* Sub-item of a page's in-page TOC (e.g. "How it works" under "CVE Engine") --
+   indentation + a dimmer, smaller label does the job a literal arrow glyph
+   was standing in for. */
+.doc-sidebar a.toc-sub {
+  padding-left: 32px; font-size: 12.5px; color: var(--muted); opacity: .8;
+}
+.doc-sidebar a.toc-sub:hover { opacity: 1; }
+.doc-sidebar a.toc-sub.active { opacity: 1; }
 .sidebar-section {
   padding: 16px 20px 6px;
   font-size: 11px; font-weight: 700; text-transform: uppercase;
@@ -996,7 +1004,11 @@ def wiki_sidebar(current, lang="en"):
     }
 
     sections = section_map.get(current, [])
-    toc_html = "".join(f'<a href="{h}">{l}</a>\n' for h, l in sections)
+    def _toc_link(h, l):
+        if l.startswith("↳ "):
+            return f'<a href="{h}" class="toc-sub">{l[2:]}</a>\n'
+        return f'<a href="{h}">{l}</a>\n'
+    toc_html = "".join(_toc_link(h, l) for h, l in sections)
 
     lang_toggle = ""
 

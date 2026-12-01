@@ -162,6 +162,14 @@ mark { background: rgba(88,166,255,.25); color: var(--acc); border-radius: 2px; 
   color: var(--acc); border-left-color: var(--acc);
   background: rgba(88,166,255,.06);
 }
+/* Sub-item of a page's in-page TOC (e.g. "How it works" under "CVE Engine") --
+   indentation + a dimmer, smaller label does the job a literal arrow glyph
+   was standing in for. */
+.doc-sidebar a.toc-sub {
+  padding-left: 32px; font-size: 12.5px; color: var(--muted); opacity: .8;
+}
+.doc-sidebar a.toc-sub:hover { opacity: 1; }
+.doc-sidebar a.toc-sub.active { opacity: 1; }
 .sidebar-section {
   padding: 16px 20px 6px;
   font-size: 11px; font-weight: 700; text-transform: uppercase;
@@ -507,15 +515,15 @@ document.addEventListener('click',function(e){
 <a href="#instalacion">Instalación</a>
 <a href="#dos-motores">Dos motores</a>
 <a href="#motor-cve">Motor CVE</a>
-<a href="#motor-como">↳ Cómo funciona</a>
-<a href="#motor-vuln-clases">↳ Clases de vuln</a>
-<a href="#motor-comandos">↳ Comandos</a>
-<a href="#benchmark">↳ Benchmark</a>
+<a href="#motor-como" class="toc-sub">Cómo funciona</a>
+<a href="#motor-vuln-clases" class="toc-sub">Clases de vuln</a>
+<a href="#motor-comandos" class="toc-sub">Comandos</a>
+<a href="#benchmark" class="toc-sub">Benchmark</a>
 <a href="#motor-re-binario">Motor RE Binario</a>
-<a href="#motor-re-analisis">↳ Tipos de análisis</a>
-<a href="#motor-re-explotacion">↳ Explotación</a>
-<a href="#motor-re-formatos">↳ Formatos</a>
-<a href="#motor-re-comandos">↳ Comandos</a>
+<a href="#motor-re-analisis" class="toc-sub">Tipos de análisis</a>
+<a href="#motor-re-explotacion" class="toc-sub">Explotación</a>
+<a href="#motor-re-formatos" class="toc-sub">Formatos</a>
+<a href="#motor-re-comandos" class="toc-sub">Comandos</a>
 <a href="#informes">Informes</a>
 <a href="#integracion-mcp">Integración MCP</a>
 <a href="#referencia-comandos">Referencia CLI</a>

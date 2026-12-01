@@ -162,6 +162,14 @@ mark { background: rgba(88,166,255,.25); color: var(--acc); border-radius: 2px; 
   color: var(--acc); border-left-color: var(--acc);
   background: rgba(88,166,255,.06);
 }
+/* Sub-item of a page's in-page TOC (e.g. "How it works" under "CVE Engine") --
+   indentation + a dimmer, smaller label does the job a literal arrow glyph
+   was standing in for. */
+.doc-sidebar a.toc-sub {
+  padding-left: 32px; font-size: 12.5px; color: var(--muted); opacity: .8;
+}
+.doc-sidebar a.toc-sub:hover { opacity: 1; }
+.doc-sidebar a.toc-sub.active { opacity: 1; }
 .sidebar-section {
   padding: 16px 20px 6px;
   font-size: 11px; font-weight: 700; text-transform: uppercase;
@@ -507,15 +515,15 @@ document.addEventListener('click',function(e){
 <a href="#quick-start">Quick Start</a>
 <a href="#two-pipelines">Two Pipelines</a>
 <a href="#cve-engine">CVE Engine</a>
-<a href="#cve-how">↳ How it works</a>
-<a href="#cve-vuln-classes">↳ Vuln classes</a>
-<a href="#cve-commands">↳ Commands</a>
-<a href="#benchmark">↳ Benchmark</a>
+<a href="#cve-how" class="toc-sub">How it works</a>
+<a href="#cve-vuln-classes" class="toc-sub">Vuln classes</a>
+<a href="#cve-commands" class="toc-sub">Commands</a>
+<a href="#benchmark" class="toc-sub">Benchmark</a>
 <a href="#binary-re">Binary RE Engine</a>
-<a href="#re-analysis">↳ Analysis types</a>
-<a href="#re-exploitation">↳ Exploitation</a>
-<a href="#re-formats">↳ Formats</a>
-<a href="#re-commands">↳ Commands</a>
+<a href="#re-analysis" class="toc-sub">Analysis types</a>
+<a href="#re-exploitation" class="toc-sub">Exploitation</a>
+<a href="#re-formats" class="toc-sub">Formats</a>
+<a href="#re-commands" class="toc-sub">Commands</a>
 <a href="#reports">Reports</a>
 <a href="#mcp-server">MCP Integration</a>
 <a href="#cli-reference">CLI Reference</a>
