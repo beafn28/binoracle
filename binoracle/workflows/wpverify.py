@@ -582,7 +582,17 @@ def _wp_run_request_chain(
             if _confirm_timing is not None:
                 return True, (f"wp-chain VERIFICADO (timing): {_elapsed_chain:.2f}s >= "
                               f"{_confirm_timing}s"), final_evidence
-            return True, f"wp-chain[{idx}] HTTP {r.status_code} OK (sin confirm_string)", final_evidence
+            # No confirm_string, no confirm_timing: a bare HTTP status on the final step is
+            # never proof of anything -- the endpoint defaults to "/" when a step is
+            # misconfigured with no real endpoint, and "/" always returns 200 on any live
+            # WordPress install, authenticated or not. Confirmed live: CVE-2024-54239 got
+            # verified=True from exactly this path (step hit "/", no confirm_string set),
+            # with the stored evidence being nothing but the homepage's own boilerplate HTML
+            # -- a false positive with zero relation to missing-authorization. A step this
+            # thin is not a verification; require an explicit signal.
+            return False, (f"wp-chain[{idx}] HTTP {r.status_code} pero sin confirm_string ni "
+                           f"confirm_timing configurados -- una respuesta HTTP exitosa sola no "
+                           f"prueba nada, el paso final necesita una señal de confirmacion real"), final_evidence
     return False, "request_chain vacío", {}
 
 

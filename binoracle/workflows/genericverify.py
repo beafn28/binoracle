@@ -11966,15 +11966,23 @@ def verify_generic_multistep(
                           f"confirm_string {confirm_string!r} presente en la respuesta final")
             step(f"VERIFICADO: multi-step chain ({len(steps)} pasos)")
         elif not confirm_string:
-            # No confirm_string: success = all steps completed without error
-            res.verified = True
+            # No confirm_string: all steps completing without an HTTP error is NOT proof of
+            # anything on its own -- a normal page response is almost never under 30 bytes,
+            # so _apply_wpverify_result's thin-evidence gate (body_len < 30) doesn't reliably
+            # catch this, and verified=True here can reach the report as a confirmed finding
+            # with nothing but "the request didn't error" behind it. Confirmed live: the
+            # identical pattern in wpverify.py's verify_wordpress_request_chain (unconditional
+            # verified=True with no confirm_string) produced a real false positive
+            # (CVE-2024-54239: step hit "/", WordPress homepage returned 200, evidence was
+            # just the homepage's own boilerplate HTML). Report as ok-but-unverified instead.
             res.ok = True
-            res.confidence = "probable"
+            res.confidence = "inconclusive"
             res.evidence["tecnica"] = "multistep-chain-no-confirm"
             res.evidence["steps_executed"] = len(steps)
-            res.detail = (f"MULTI-STEP CHAIN: {len(steps)} pasos completados sin error "
-                          f"(sin confirm_string — resultado no duro)")
-            step(f"COMPLETADO: multi-step chain ({len(steps)} pasos) sin confirm_string")
+            res.detail = (f"multi-step chain: {len(steps)} pasos completados sin error, pero "
+                          f"sin confirm_string configurado — una respuesta HTTP exitosa sola no "
+                          f"prueba nada, no cuenta como verificado")
+            step(f"multi-step chain ({len(steps)} pasos) completado pero sin confirm_string — no verificado")
         else:
             res.ok = True
             res.confidence = "inconclusive"
