@@ -1152,6 +1152,7 @@ def index_page():
 
     cmd_groups = [
         ("CVE investigation", [
+            ("cve &lt;CVE&gt;", "Shortcut: full autonomous investigation with structured real-time logs"),
             ("investigate &lt;CVE&gt;", "Full autonomous pipeline for one CVE"),
             ("investigate-batch &lt;CVE...&gt;", "Parallel pipeline over several CVEs"),
             ("cve-chain &lt;CVE...&gt;", "Multi-CVE exploit chain (pivot analysis)"),
@@ -1232,8 +1233,10 @@ def index_page():
 
     <h2 id="quick-start">Quick Start</h2>
     <p>Prerequisites: Python 3.10+, Docker 20.x+, Ollama 0.3+.</p>
-    <pre><code># 1. Install binoracle
-pip install binoracle
+    <pre><code># 1. Install binoracle (not yet on PyPI — install from source)
+git clone https://github.com/beafn28/binoracle
+cd binoracle
+pip install -r requirements.txt
 
 # 2. Install Ollama and pull the model (Linux / macOS)
 curl -fsSL https://ollama.com/install.sh | sh
@@ -1262,14 +1265,14 @@ binoracle triage ./target_binary</code></pre>
         <p>Takes a CVE identifier. Retrieves the NVD descriptor, passes it to a local LLM which generates exploit hypotheses autonomously. Provisions an ephemeral Docker Compose lab, executes the proof-of-concept, records Playwright screenshots at every verification step, and emits a self-contained HTML report to disk.</p>
         <p>No data is sent to external services. The LLM runs entirely on your machine via Ollama.</p>
         <pre><code>binoracle cve CVE-2025-27516
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334</code></pre>
+binoracle investigate-batch CVE-2025-27516 CVE-2024-23334</code></pre>
       </div>
       <div>
         <h4>Binary RE Pipeline</h4>
         <p>Takes a binary file. Runs static analysis (symbols, imports, sections, mitigations), optionally dynamic tracing, feeds the decompiled output to the LLM which selects an exploit technique and generates a working pwntools script. Outputs a structured HTML report with the full reasoning chain.</p>
         <p>Supports ELF, PE, Mach-O, APK, WASM, Go, Rust, .NET, EVM, and SQLite formats.</p>
-        <pre><code>binoracle triage ./binary
-binoracle pwn    ./binary</code></pre>
+        <pre><code>binoracle triage  ./binary
+binoracle autopwn ./binary</code></pre>
       </div>
     </div>
 
@@ -1336,17 +1339,17 @@ binoracle pwn    ./binary</code></pre>
     <pre><code># Single CVE, default language (Spanish)
 binoracle cve CVE-2025-27516
 
-# Single CVE, English report, open in browser
-binoracle cve CVE-2025-27516 --lang en --open-report
+# Single CVE, English report
+binoracle cve CVE-2025-27516 --lang en
 
 # Single CVE, write HTML report to file
 binoracle cve CVE-2025-27516 --html ./reports/CVE-2025-27516.html
 
-# Batch run, parallelized (3 at a time, 500s budget)
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500
+# Batch run, parallelized (3 at a time, 500s budget per CVE)
+binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500 --chain
 
 # Batch with HTML output directory
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parallel 2</code></pre>
+binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parallel 2</code></pre>
 
     <h2 id="benchmark">Benchmark — CVE Verification Rate</h2>
     <p>binoracle is evaluated on a 79-CVE corpus spanning WordPress plugins, Python frameworks, Node.js / Ruby CMS, and generic Docker targets. Each CVE is verified against concrete evidence (data exfiltration, RCE output, XSS marker) in an isolated Docker lab — not just an HTTP 200.</p>
@@ -1407,15 +1410,15 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parall
     <table>
       <thead><tr><th>Type</th><th>Command</th><th>What it produces</th></tr></thead>
       <tbody>
-        <tr><td><strong>Static triage</strong></td><td><code>binoracle triage</code></td><td>NX, PIE, RELRO, canary, Fortify, CFI status; symbol table; imported functions; section layout; entropy scan for packed/encrypted regions</td></tr>
-        <tr><td><strong>Decompilation</strong></td><td><code>binoracle decompile</code></td><td>Pseudo-C output from Ghidra, radare2, angr and/or pwndbg; LLM-annotated to highlight dangerous patterns (gets, strcpy, printf, malloc/free, memcpy with attacker-controlled size)</td></tr>
-        <tr><td><strong>Vuln hunt</strong></td><td><code>binoracle vuln-hunt</code></td><td>Source-to-sink taint analysis across the decompiled output; flags reachable sinks, controlled buffer sizes, and format-string arguments</td></tr>
-        <tr><td><strong>Dynamic trace</strong></td><td><code>binoracle dynamic</code></td><td>strace (syscall trace), ltrace (library call trace), gdb crash triage with register dump and backtrace; crash offset computation</td></tr>
-        <tr><td><strong>Fuzzing</strong></td><td><code>binoracle fuzz</code></td><td>Dumb fuzzing with mutation engine; AFL integration for coverage-guided fuzzing; crash deduplication</td></tr>
-        <tr><td><strong>Hardening audit</strong></td><td><code>binoracle hardening</code></td><td>Full mitigation inventory with per-mitigation bypass notes (e.g. partial overwrite for PIE, fork brute-force for canary)</td></tr>
+        <tr><td><strong>Static triage</strong></td><td><code>binoracle triage</code></td><td>NX, PIE, RELRO, canary, Fortify, CFI status; symbol table; imported functions; section layout; entropy scan for packed/encrypted regions — no model needed</td></tr>
+        <tr><td><strong>Decompilation</strong></td><td><code>binoracle audit</code> / <code>view</code></td><td>Pseudo-C output from Ghidra, radare2, angr and/or pwndbg as part of the autonomous audit; LLM-annotated to highlight dangerous patterns (gets, strcpy, printf, malloc/free, memcpy with attacker-controlled size)</td></tr>
+        <tr><td><strong>Vuln hunt</strong></td><td><code>binoracle hunt</code></td><td>Finds vulnerability hypotheses and verifies them against the oracle registry (grounding); flags reachable sinks, controlled buffer sizes, and format-string arguments</td></tr>
+        <tr><td><strong>Dynamic trace</strong></td><td><code>binoracle hunt --dynamic</code></td><td>gdb (Linux) / lldb (macOS) crash triage with register dump and backtrace, used by the agent loop and autofuzz to confirm a crashing input; <code>binoracle dynamic</code> is a separate command for adb/Frida/live-browser observation, not local debugger tracing</td></tr>
+        <tr><td><strong>Fuzzing</strong></td><td><code>binoracle fuzz</code></td><td>Template/harness generator by default; <code>--run</code> actually builds and drives afl-fuzz (coverage-guided) and feeds any crash back for confirmation</td></tr>
+        <tr><td><strong>Hardening audit</strong></td><td><code>binoracle triage</code></td><td>The mitigation portion of triage's output: full NX/PIE/RELRO/canary/Fortify/CFI inventory (bypass technique selection is the LLM's job inside <code>autopwn</code>/<code>audit</code>, not a separate command)</td></tr>
         <tr><td><strong>Patch diff / N-day</strong></td><td><code>binoracle diff</code></td><td>Binary diff between two versions; highlights new/removed functions and changed basic blocks; isolates the patched vulnerability for N-day analysis</td></tr>
-        <tr><td><strong>IOC scan</strong></td><td><code>binoracle ioc-scan</code></td><td>YARA rules, embedded IPs/domains, hardcoded credentials, suspicious API call patterns</td></tr>
-        <tr><td><strong>Full audit</strong></td><td><code>binoracle audit</code></td><td>Runs all static oracles in one pass + LLM synthesis report</td></tr>
+        <tr><td><strong>IOC scan</strong></td><td><code>binoracle secrets</code></td><td>Scans any artifact for embedded IOCs/secrets: URLs, credentials, keys, high-entropy tokens</td></tr>
+        <tr><td><strong>Full audit</strong></td><td><code>binoracle audit</code></td><td>Lets the local LLM autonomously audit (and, where applicable, exploit) the binary, combining all static oracles in one pass + LLM synthesis report</td></tr>
       </tbody>
     </table>
 
@@ -1438,21 +1441,19 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parall
 
     <h3 id="re-commands">Commands</h3>
     <pre><code>binoracle triage ./binary        # static triage: mitigations, symbols, imports, sections
-binoracle decompile ./binary     # multi-backend decompile + LLM annotation
-binoracle vuln-hunt ./binary     # taint analysis: sources, sinks, dangerous patterns
-binoracle pwn ./binary           # full exploit chain, technique auto-selected
+binoracle audit ./binary         # decompile + all static oracles + LLM synthesis (and exploitation)
+binoracle hunt ./binary          # find + verify vulnerability hypotheses against oracles
+binoracle autopwn ./binary       # full exploit chain, technique auto-selected, verified by execution
 binoracle rop ./binary           # ROP gadget search + chain synthesis
-binoracle chain ./binary         # gadget enumeration + pwntools script output
-binoracle heap ./binary          # heap exploit: tcache/fastbin/UAF/House-of-X auto-selected
-binoracle fmt ./binary           # format string: %n write, GOT overwrite, canary/PIE leak
-binoracle srop ./binary          # SROP chain generator (sigreturn-oriented programming)
+binoracle arsenal ./binary       # best ROP gadget per register, syscall, pivot, write, ret2csu, one_gadget
+binoracle heap ./binary          # confirm heap corruption (double-free/overflow) by execution
+binoracle fmtstring ./binary     # format string: %n write, GOT overwrite, canary/PIE leak helper
 binoracle shellcode ./binary     # shellcode gen with bad-char filtering
-binoracle fuzz ./binary          # dumb + AFL coverage-guided fuzzer
-binoracle dynamic ./binary       # strace / ltrace / gdb automation + crash triage
-binoracle hardening ./binary     # NX, PIE, RELRO, canary, Fortify, CFI audit
+binoracle fuzz ./binary          # harness template, or --run to drive AFL coverage-guided fuzzing
+binoracle hunt --dynamic ./binary  # enable gdb/lldb crash triage while hunting
 binoracle diff ./v1_binary ./v2_binary  # patch diff + N-day analysis
-binoracle ioc-scan ./binary      # IOC scan: YARA, IPs, credentials, API patterns
-binoracle audit ./binary         # all static oracles + LLM synthesis</code></pre>
+binoracle secrets ./binary       # IOC scan: URLs, credentials, keys, high-entropy tokens
+binoracle verify ./binary --reach 0x401176  # deterministic reachability proof with angr</code></pre>
 
     <h2 id="reports">Reports</h2>
     <p>Every CVE investigation and binary analysis writes a self-contained HTML report to disk. Reports are single-file HTML with embedded CSS — no external dependencies required to view them.</p>
@@ -1467,14 +1468,11 @@ binoracle audit ./binary         # all static oracles + LLM synthesis</code></pr
         <tr><td>Remediation</td><td>Specific fix guidance with before/after code examples</td></tr>
       </tbody>
     </table>
-    <pre><code># Open report immediately after run
-binoracle cve CVE-2025-27516 --open-report
-
-# Write to a specific HTML file
+    <pre><code># Write to a specific HTML file (with embedded Playwright screenshots)
 binoracle cve CVE-2025-27516 --html ./reports/CVE-2025-27516.html
 
 # Batch with output directory
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parallel 2</code></pre>
+binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parallel 2</code></pre>
 
     <h2 id="mcp-server">MCP Integration</h2>
     <p>binoracle exposes its full toolkit as an MCP server, making all analysis capabilities available to any MCP-compatible client: Claude Desktop, Cursor, Zed, and others. The server runs locally and does not require network access.</p>
@@ -1489,9 +1487,10 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parall
   }}
 }}</code></pre>
     <details>
-      <summary>All MCP tools (~100)</summary>
+      <summary>Example MCP tools (93 total — see the full reference)</summary>
       <p style="margin-top:.75rem;line-height:2">
-        <code>triage</code> <code>pwn</code> <code>rop_chain</code> <code>heap_exploit</code> <code>fmt_exploit</code> <code>decompile</code> <code>cve_investigate</code> <code>vuln_hunt</code> <code>iocscan</code> <code>hardening</code> <code>audit</code> <code>reachability</code> <code>diff_patch</code> <code>elf_layout</code> <code>pe_inspect</code> <code>apk_audit</code> <code>dotnet_inspect</code> <code>wasm_inspect</code> <code>sqlite_audit</code> <code>evm_inspect</code> <code>fuzz</code> <code>dynamic_trace</code> <code>coredump</code> <code>shellcode</code> <code>srop_chain</code> <code>got_hijack</code> <code>io_file</code> <code>dlresolve</code> <code>canary_leak</code> <code>pie_leak</code> <code>format_string</code> <code>heap_triage</code> <code>heap_tcache</code> <code>heap_fastbin</code> <code>heap_uaf</code> <code>heap_house</code> <code>stack_pivot</code> <code>ret2csu</code> <code>ret2plt</code> <code>ret2libc</code> <code>ret2win</code> <code>rop_search</code> <code>symbol_recovery</code> <code>import_scan</code> <code>export_scan</code> <code>section_dump</code> <code>string_extract</code> <code>entropy_scan</code> <code>yara_scan</code> <code>cve_batch</code> <code>vuln_classify</code> <code>patch_diff</code> <code>n_day_analysis</code> <code>cwe_map</code> <code>cvss_score</code> <code>exploit_db_search</code> <code>lab_provision</code> <code>lab_teardown</code> <code>lab_exec</code> <code>playwright_capture</code> <code>report_generate</code> <code>report_open</code> <code>web</code>
+        <code>triage</code> <code>hunt</code> <code>primitives</code> <code>analyze_chains</code> <code>rop_arsenal</code> <code>autopwn</code> <code>decompile_native</code> <code>open_binary</code> <code>identify_artifact</code> <code>scan_iocs</code> <code>inspect_elf_layout</code> <code>inspect_pe</code> <code>inspect_apk</code> <code>inspect_macho</code> <code>inspect_dotnet_assembly</code> <code>inspect_wasm_artifact</code> <code>inspect_sqlite_database</code> <code>inspect_evm_bytecode</code> <code>autofuzz_afl</code> <code>dynamic_adb</code> <code>dynamic_frida</code> <code>dynamic_browser</code> <code>inspect_core_dump</code> <code>one_gadget</code> <code>cve_chain</code> <code>kernel_exploit_chain</code> <code>firmware_analyze</code> <code>kb_search</code> <code>finetune_dataset</code> <code>regression_diff</code>
+        … and 63 more covering Java/JAR, HAR, ASAR, plist, Go/Rust binaries, Flutter/Dart AOT, JS/Electron, call graphs, xrefs, and the evidence ledger. See the <a href="mcp-tools.html">MCP Tools Reference</a> for the full, curated table.
       </p>
     </details>
 
@@ -1502,13 +1501,16 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parall
     </table>
 
     <h2 id="installation">Installation</h2>
-    <pre><code>pip install binoracle</code></pre>
-    <p>Optional dependency sets install additional backends:</p>
-    <pre><code>pip install binoracle[elf]         # pyelftools extras
-pip install binoracle[pwn]         # pwntools + ROPgadget
-pip install binoracle[symbolic]    # angr symbolic execution
-pip install binoracle[screenshots] # Playwright for CVE report screenshots
-pip install binoracle[all]         # everything above</code></pre>
+    <p>binoracle is not published on PyPI yet — install from source:</p>
+    <pre><code>git clone https://github.com/beafn28/binoracle
+cd binoracle
+pip install -r requirements.txt</code></pre>
+    <p>Optional dependency sets (declared in <code>pyproject.toml</code>) install additional backends:</p>
+    <pre><code>pip install -e ".[elf]"         # pyelftools extras
+pip install -e ".[pwn]"         # pwntools + capstone (ROP/gadget search, disassembly)
+pip install -e ".[symbolic]"    # angr symbolic execution
+pip install -e ".[screenshots]" # Playwright for CVE report screenshots
+pip install -e ".[all]"         # every optional backend</code></pre>
 
     <table>
       <thead><tr><th></th><th>Minimum</th><th>Recommended</th></tr></thead>
@@ -1526,10 +1528,10 @@ pip install binoracle[all]         # everything above</code></pre>
     <table>
       <thead><tr><th>Variable</th><th>Default</th><th>Description</th></tr></thead>
       <tbody>
-        <tr><td><code>BINORACLE_BACKEND</code></td><td><code>openai</code></td><td>LLM backend protocol (openai-compatible)</td></tr>
+        <tr><td><code>BINORACLE_BACKEND</code></td><td><code>ollama</code></td><td>LLM backend: <code>ollama</code> (default) or <code>openai</code> for any OpenAI-compatible endpoint (incl. Ollama's own compat API)</td></tr>
         <tr><td><code>BINORACLE_BASE_URL</code></td><td><em>none</em></td><td>LLM API base URL (e.g. http://127.0.0.1:11434/v1)</td></tr>
-        <tr><td><code>BINORACLE_MODEL</code></td><td><em>none</em></td><td>Model identifier (e.g. qwen2.5-coder:7b)</td></tr>
-        <tr><td><code>BINORACLE_API_KEY</code></td><td><em>none</em></td><td>API key — only needed for cloud backends</td></tr>
+        <tr><td><code>BINORACLE_MODEL</code></td><td><code>qwen2.5-coder:7b</code></td><td>Model identifier</td></tr>
+        <tr><td><code>BINORACLE_API_KEY</code></td><td><code>local</code></td><td>API key — the placeholder default is accepted by Ollama; set a real key only for cloud backends</td></tr>
         <tr><td><code>BINORACLE_LANG</code></td><td><code>es</code></td><td>Report language: <code>es</code> or <code>en</code></td></tr>
       </tbody>
     </table>
@@ -1555,11 +1557,11 @@ export BINORACLE_LANG=en</code></pre>
 samples/build.sh
 
 # Run the exploit chain against a sample
-binoracle pwn samples/bin/ret2libc
-binoracle pwn samples/bin/tcache_dup
-binoracle pwn samples/bin/house_of_orange
-binoracle pwn samples/bin/format_string
-binoracle pwn samples/bin/srop_x64</code></pre>
+binoracle autopwn samples/bin/ret2libc
+binoracle autopwn samples/bin/fastbindup
+binoracle autopwn samples/bin/hof
+binoracle autopwn samples/bin/fmtstring
+binoracle autopwn samples/bin/srop</code></pre>
     <p>Techniques covered: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, format string GOT overwrite, canary leak, PIE leak, CSU chain, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
 
     <h2 id="roadmap">Roadmap</h2>
@@ -1673,6 +1675,7 @@ def docs_es_page():
 
     cmd_groups_es = [
         ("Investigación de CVEs", [
+            ("cve &lt;CVE&gt;", "Atajo: investigación autónoma completa con logs estructurados en tiempo real"),
             ("investigate &lt;CVE&gt;", "Pipeline autónomo completo para un CVE"),
             ("investigate-batch &lt;CVE...&gt;", "Pipeline en paralelo sobre varios CVEs"),
             ("cve-chain &lt;CVE...&gt;", "Cadena de explotación multi-CVE (análisis de pivotes)"),
@@ -1753,8 +1756,10 @@ def docs_es_page():
 
     <h2 id="instalacion">Instalación</h2>
     <p>Requisitos previos: Python 3.10+, Docker 20.x+, Ollama 0.3+.</p>
-    <pre><code># 1. Instalar binoracle
-pip install binoracle
+    <pre><code># 1. Instalar binoracle (aun no esta en PyPI — instalar desde el codigo fuente)
+git clone https://github.com/beafn28/binoracle
+cd binoracle
+pip install -r requirements.txt
 
 # 2. Instalar Ollama y descargar el modelo (Linux / macOS)
 curl -fsSL https://ollama.com/install.sh | sh
@@ -1783,14 +1788,14 @@ binoracle triage ./binario_objetivo</code></pre>
         <p>Recibe un identificador CVE. Obtiene el descriptor de NVD y se lo pasa a un LLM local que genera hipótesis de exploit de forma autónoma. Levanta un laboratorio Docker Compose efímero, ejecuta el PoC, registra capturas de pantalla Playwright en cada paso de verificación y escribe un informe HTML autocontenido en disco.</p>
         <p>Ningún dato se envía a servicios externos. El LLM se ejecuta íntegramente en tu máquina mediante Ollama.</p>
         <pre><code>binoracle cve CVE-2025-27516
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334</code></pre>
+binoracle investigate-batch CVE-2025-27516 CVE-2024-23334</code></pre>
       </div>
       <div>
         <h4>Motor RE Binario</h4>
         <p>Recibe un fichero binario. Ejecuta análisis estático (símbolos, importaciones, secciones, mitigaciones), opcionalmente trazado dinámico, alimenta el código decompilado al LLM que selecciona la técnica de exploit y genera un script pwntools funcional. Genera un informe HTML con la cadena de razonamiento completa.</p>
         <p>Compatible con ELF, PE, Mach-O, APK, WASM, Go, Rust, .NET, EVM y SQLite.</p>
-        <pre><code>binoracle triage ./binario
-binoracle pwn    ./binario</code></pre>
+        <pre><code>binoracle triage  ./binario
+binoracle autopwn ./binario</code></pre>
       </div>
     </div>
 
@@ -1813,17 +1818,17 @@ binoracle pwn    ./binario</code></pre>
     <pre><code># CVE individual, idioma por defecto (español)
 binoracle cve CVE-2025-27516
 
-# CVE individual, informe en inglés, abrir en navegador
-binoracle cve CVE-2025-27516 --lang en --open-report
+# CVE individual, informe en inglés
+binoracle cve CVE-2025-27516 --lang en
 
 # CVE individual, escribir informe HTML en fichero
 binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html
 
-# Lote paralelizado (3 en paralelo, presupuesto 500 s)
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500
+# Lote paralelizado (3 en paralelo, presupuesto 500 s por CVE)
+binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500 --chain
 
 # Lote con directorio de salida
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
+binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
 
     <h2 id="benchmark">Benchmark — Tasa de verificación CVE</h2>
     <p>binoracle se evalúa sobre un corpus de 79 CVEs que abarca plugins de WordPress, frameworks Python, CMS Node.js / Ruby y objetivos Docker genéricos. Cada CVE se verifica con evidencia concreta (exfiltración de datos, salida RCE, marcador XSS) en un laboratorio Docker aislado — nunca se acepta un HTTP 200 como prueba.</p>
@@ -1886,15 +1891,15 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --paral
 
     <h3>Comandos</h3>
     <pre><code>binoracle triage ./binario        # mitigaciones, símbolos, importaciones, secciones
-binoracle decompile ./binario     # multi-backend: Ghidra, radare2, angr, pwndbg + LLM
-binoracle pwn ./binario           # cadena de exploit completa, técnica seleccionada automáticamente
+binoracle audit ./binario         # decompila + todos los oráculos estáticos + síntesis LLM
+binoracle hunt ./binario          # busca y verifica hipótesis de vulnerabilidad contra los oráculos
+binoracle autopwn ./binario       # cadena de exploit completa, técnica seleccionada y verificada por ejecución
 binoracle rop ./binario           # búsqueda de gadgets ROP + síntesis de cadenas
-binoracle chain ./binario         # enumeración de gadgets + script pwntools
-binoracle heap ./binario          # primitivas de exploit heap
-binoracle fmt ./binario           # explotación de format string
-binoracle srop ./binario          # generación de cadenas SROP
+binoracle arsenal ./binario       # mejor gadget ROP por registro, syscall, pivot, write, ret2csu, one_gadget
+binoracle heap ./binario          # confirma corrupción heap (double-free/overflow) por ejecución
+binoracle fmtstring ./binario     # ayudante de fuga/escritura por format string
 binoracle shellcode ./binario     # shellcode con filtrado de bad-chars
-binoracle hardening ./binario     # auditoría NX, PIE, RELRO, canary, Fortify, CFI</code></pre>
+binoracle hunt --dynamic ./binario  # activa el triaje de crashes con gdb/lldb</code></pre>
 
     <h2 id="informes">Informes</h2>
     <p>Cada investigación CVE y cada análisis binario escribe un informe HTML autocontenido en disco. Los informes son ficheros HTML únicos con CSS embebido — no requieren dependencias externas para visualizarlos.</p>
@@ -1909,14 +1914,11 @@ binoracle hardening ./binario     # auditoría NX, PIE, RELRO, canary, Fortify, 
         <tr><td>Remediación</td><td>Guía de corrección específica con ejemplos de código antes/después</td></tr>
       </tbody>
     </table>
-    <pre><code># Abrir informe inmediatamente tras la ejecución
-binoracle cve CVE-2025-27516 --open-report
-
-# Escribir informe HTML en fichero
+    <pre><code># Escribir informe HTML en fichero (con capturas Playwright embebidas)
 binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html
 
 # Lote con directorio de salida
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
+binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
 
     <h2 id="integracion-mcp">Integración MCP</h2>
     <p>binoracle expone su conjunto completo de herramientas como servidor MCP, poniendo todas las capacidades de análisis a disposición de cualquier cliente compatible: Claude Desktop, Cursor, Zed y otros. El servidor se ejecuta localmente y no requiere acceso a red.</p>
@@ -1931,9 +1933,10 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --paral
   }}
 }}</code></pre>
     <details>
-      <summary>Todas las herramientas MCP (~100)</summary>
+      <summary>Ejemplo de herramientas MCP (93 en total — ver la referencia completa)</summary>
       <p style="margin-top:.75rem;line-height:2">
-        <code>triage</code> <code>pwn</code> <code>rop_chain</code> <code>heap_exploit</code> <code>fmt_exploit</code> <code>decompile</code> <code>cve_investigate</code> <code>vuln_hunt</code> <code>iocscan</code> <code>hardening</code> <code>audit</code> <code>reachability</code> <code>diff_patch</code> <code>elf_layout</code> <code>pe_inspect</code> <code>apk_audit</code> <code>dotnet_inspect</code> <code>wasm_inspect</code> <code>sqlite_audit</code> <code>evm_inspect</code> <code>fuzz</code> <code>dynamic_trace</code> <code>coredump</code> <code>shellcode</code> <code>srop_chain</code> <code>got_hijack</code> <code>io_file</code> <code>dlresolve</code> <code>canary_leak</code> <code>pie_leak</code> <code>format_string</code> <code>heap_triage</code> <code>heap_tcache</code> <code>heap_fastbin</code> <code>heap_uaf</code> <code>heap_house</code> <code>stack_pivot</code> <code>ret2csu</code> <code>ret2plt</code> <code>ret2libc</code> <code>ret2win</code> <code>rop_search</code> <code>symbol_recovery</code> <code>import_scan</code> <code>export_scan</code> <code>section_dump</code> <code>string_extract</code> <code>entropy_scan</code> <code>yara_scan</code> <code>cve_batch</code> <code>vuln_classify</code> <code>patch_diff</code> <code>n_day_analysis</code> <code>cwe_map</code> <code>cvss_score</code> <code>exploit_db_search</code> <code>lab_provision</code> <code>lab_teardown</code> <code>lab_exec</code> <code>playwright_capture</code> <code>report_generate</code> <code>report_open</code> <code>web</code>
+        <code>triage</code> <code>hunt</code> <code>primitives</code> <code>analyze_chains</code> <code>rop_arsenal</code> <code>autopwn</code> <code>decompile_native</code> <code>open_binary</code> <code>identify_artifact</code> <code>scan_iocs</code> <code>inspect_elf_layout</code> <code>inspect_pe</code> <code>inspect_apk</code> <code>inspect_macho</code> <code>inspect_dotnet_assembly</code> <code>inspect_wasm_artifact</code> <code>inspect_sqlite_database</code> <code>inspect_evm_bytecode</code> <code>autofuzz_afl</code> <code>dynamic_adb</code> <code>dynamic_frida</code> <code>dynamic_browser</code> <code>inspect_core_dump</code> <code>one_gadget</code> <code>cve_chain</code> <code>kernel_exploit_chain</code> <code>firmware_analyze</code> <code>kb_search</code> <code>finetune_dataset</code> <code>regression_diff</code>
+        … y 63 más que cubren Java/JAR, HAR, ASAR, plist, binarios Go/Rust, Flutter/Dart AOT, JS/Electron, grafos de llamadas, xrefs y el ledger de evidencia. Ver la <a href="mcp-tools-es.html">Referencia de herramientas MCP</a> para la tabla completa curada.
       </p>
     </details>
 
@@ -1952,11 +1955,11 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --paral
 samples/build.sh
 
 # Ejecutar la cadena de exploit contra una muestra
-binoracle pwn samples/bin/ret2libc
-binoracle pwn samples/bin/tcache_dup
-binoracle pwn samples/bin/house_of_orange
-binoracle pwn samples/bin/format_string
-binoracle pwn samples/bin/srop_x64</code></pre>
+binoracle autopwn samples/bin/ret2libc
+binoracle autopwn samples/bin/fastbindup
+binoracle autopwn samples/bin/hof
+binoracle autopwn samples/bin/fmtstring
+binoracle autopwn samples/bin/srop</code></pre>
     <p>Técnicas cubiertas: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, sobrescritura GOT por format string, fuga de canary, fuga de PIE, cadena CSU, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
 
     <h2 id="configuracion">Configuración</h2>
@@ -1964,10 +1967,10 @@ binoracle pwn samples/bin/srop_x64</code></pre>
     <table>
       <thead><tr><th>Variable</th><th>Por defecto</th><th>Descripción</th></tr></thead>
       <tbody>
-        <tr><td><code>BINORACLE_BACKEND</code></td><td><code>openai</code></td><td>Protocolo del backend LLM (compatible con openai)</td></tr>
+        <tr><td><code>BINORACLE_BACKEND</code></td><td><code>ollama</code></td><td>Backend LLM: <code>ollama</code> (por defecto) o <code>openai</code> para cualquier endpoint compatible con OpenAI (incl. la API compatible del propio Ollama)</td></tr>
         <tr><td><code>BINORACLE_BASE_URL</code></td><td><em>ninguno</em></td><td>URL base de la API LLM (p.ej. http://127.0.0.1:11434/v1)</td></tr>
-        <tr><td><code>BINORACLE_MODEL</code></td><td><em>ninguno</em></td><td>Identificador del modelo (p.ej. qwen2.5-coder:7b)</td></tr>
-        <tr><td><code>BINORACLE_API_KEY</code></td><td><em>ninguno</em></td><td>Clave API — solo necesaria para backends en la nube</td></tr>
+        <tr><td><code>BINORACLE_MODEL</code></td><td><code>qwen2.5-coder:7b</code></td><td>Identificador del modelo</td></tr>
+        <tr><td><code>BINORACLE_API_KEY</code></td><td><code>local</code></td><td>Clave API — el valor por defecto lo acepta Ollama; usa una clave real solo para backends en la nube</td></tr>
         <tr><td><code>BINORACLE_LANG</code></td><td><code>es</code></td><td>Idioma del informe: <code>es</code> o <code>en</code></td></tr>
       </tbody>
     </table>
@@ -2243,16 +2246,18 @@ def tutorial_page():
     </blockquote>
 
     <h2 id="install">1. Installation</h2>
-    <p>binoracle requires Python 3.10 or later and Docker 20+. Install via pip:</p>
-    <pre><code>pip install binoracle</code></pre>
-    <p>Install optional extras to unlock additional analysis backends:</p>
-    <pre><code>pip install binoracle[pwn]        # pwntools + ROPgadget
-pip install binoracle[symbolic]   # angr symbolic execution
-pip install binoracle[screenshots] # Playwright screenshots in CVE reports
-pip install binoracle[all]        # all of the above</code></pre>
+    <p>binoracle requires Python 3.10 or later and Docker 20+. It is not yet published on PyPI — install from source:</p>
+    <pre><code>git clone https://github.com/beafn28/binoracle
+cd binoracle
+pip install -r requirements.txt</code></pre>
+    <p>Install optional extras (declared in <code>pyproject.toml</code>) to unlock additional analysis backends:</p>
+    <pre><code>pip install -e ".[pwn]"        # pwntools + capstone (ROP/gadget search, disassembly)
+pip install -e ".[symbolic]"   # angr symbolic execution
+pip install -e ".[screenshots]" # Playwright screenshots in CVE reports
+pip install -e ".[all]"        # every optional backend</code></pre>
 
     <p>Verify the installation:</p>
-    <pre><code>binoracle --version</code></pre>
+    <pre><code>binoracle doctor</code></pre>
 
     <h2 id="configure">2. Configuration</h2>
     <p>binoracle needs a local LLM to generate exploit hypotheses. The recommended setup is <strong>Qwen 2.5 Coder 7B</strong> running via <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>.</p>
@@ -2289,17 +2294,14 @@ export BINORACLE_LANG=en    # report language: en or es</code></pre>
     <pre><code># Investigate a single CVE
 binoracle cve CVE-2025-27516
 
-# Batch, parallelized (3 at a time, 500 s budget)
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500
+# Batch, parallelized (3 at a time, 500 s budget per CVE)
+binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500 --chain
 
 # Force English report
 binoracle cve CVE-2025-27516 --lang en
 
-# Write HTML report to file
-binoracle cve CVE-2025-27516 --html ./reports/CVE-2025-27516.html
-
-# Open report automatically when finished
-binoracle cve CVE-2025-27516 --open-report</code></pre>
+# Write HTML report to file (with embedded Playwright screenshots)
+binoracle cve CVE-2025-27516 --html ./reports/CVE-2025-27516.html</code></pre>
 
     <h3>What the engine does, step by step</h3>
     <table>
@@ -2341,20 +2343,20 @@ binoracle cve CVE-2025-27516 --open-report</code></pre>
     <p>The binary engine provides automated exploit generation, static analysis, decompilation, and ROP chain synthesis across a wide range of binary formats.</p>
 
     <h3>Automated exploit chain</h3>
-    <pre><code># Full exploit chain — technique is auto-selected
-binoracle pwn ./binary
+    <pre><code># Full exploit chain — technique is auto-selected, verified by execution
+binoracle autopwn ./binary
 
 # Static analysis: mitigations, symbols, imports, sections
 binoracle triage ./binary
 
-# Multi-backend decompilation
-binoracle decompile ./binary
+# Multi-backend decompilation + LLM synthesis (as part of the full audit)
+binoracle audit ./binary
 
 # ROP gadget search and chain synthesis
 binoracle rop ./binary
 
-# Hardening assessment with bypass notes
-binoracle hardening ./binary</code></pre>
+# Best-gadget-per-register ROP arsenal (syscall, pivot, ret2csu, one_gadget)
+binoracle arsenal ./binary</code></pre>
 
     <h3>Exploit families</h3>
     <table>
@@ -2378,9 +2380,9 @@ samples/build.sh
 binoracle triage samples/bin/ret2win
 
 # Generate a full exploit chain
-binoracle pwn samples/bin/ret2libc
-binoracle pwn samples/bin/format_string
-binoracle pwn samples/bin/tcache_dup</code></pre>
+binoracle autopwn samples/bin/ret2libc
+binoracle autopwn samples/bin/fmtstring
+binoracle autopwn samples/bin/fastbindup</code></pre>
 
     <p>Techniques covered: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, format string GOT overwrite, canary leak, PIE leak, CSU chain, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
 
@@ -2399,7 +2401,7 @@ binoracle pwn samples/bin/tcache_dup</code></pre>
   }}
 }}</code></pre>
 
-    <p>Key MCP tools: <code>triage</code>, <code>pwn</code>, <code>rop_chain</code>, <code>heap_exploit</code>, <code>fmt_exploit</code>, <code>decompile</code>, <code>cve_investigate</code>, <code>vuln_hunt</code>, <code>hardening</code>, <code>audit</code>, <code>reachability</code>, <code>diff_patch</code>, <code>elf_layout</code>, <code>pe_inspect</code>, <code>apk_audit</code>, <code>dotnet_inspect</code>, <code>wasm_inspect</code>, <code>sqlite_audit</code>, <code>evm_inspect</code>, <code>fuzz</code>, <code>dynamic_trace</code>, <code>coredump</code>.</p>
+    <p>Key MCP tools: <code>triage</code>, <code>hunt</code>, <code>primitives</code>, <code>analyze_chains</code>, <code>rop_arsenal</code>, <code>autopwn</code>, <code>decompile_native</code>, <code>identify_artifact</code>, <code>scan_iocs</code>, <code>inspect_elf_layout</code>, <code>inspect_pe</code>, <code>inspect_apk</code>, <code>inspect_dotnet_assembly</code>, <code>inspect_wasm_artifact</code>, <code>inspect_sqlite_database</code>, <code>inspect_evm_bytecode</code>, <code>autofuzz_afl</code>, <code>dynamic_adb</code>, <code>cve_chain</code>, <code>kernel_exploit_chain</code>, <code>firmware_analyze</code> — see the <a href="mcp-tools.html">MCP Tools Reference</a> for the full table.</p>
 
     <h2 id="reports">6. Reports</h2>
     <p>Each CVE investigation produces a structured HTML report containing:</p>
@@ -2411,10 +2413,7 @@ binoracle pwn samples/bin/tcache_dup</code></pre>
       <li>Complete PoC code (curl, Python, pwntools)</li>
       <li>Remediation recommendations with specific fix guidance</li>
     </ul>
-    <pre><code># Open the report immediately after the run
-binoracle cve CVE-2025-27516 --open-report
-
-# Write report to a specific HTML file
+    <pre><code># Write report to a specific HTML file
 binoracle cve CVE-2025-27516 --html ./reports/my-research/CVE-2025-27516.html</code></pre>
 
     <h2 id="corpus">7. Practice Corpus</h2>
@@ -2431,12 +2430,12 @@ samples/build.sh</code></pre>
       <tbody>
         <tr><td><code>ret2win</code></td><td>Simple return address overwrite</td><td>Beginner</td></tr>
         <tr><td><code>ret2libc</code></td><td>Ret-to-libc with ROP stub</td><td>Beginner</td></tr>
-        <tr><td><code>format_string</code></td><td>GOT overwrite via %n</td><td>Intermediate</td></tr>
-        <tr><td><code>canary_leak</code></td><td>Stack canary leak + reuse</td><td>Intermediate</td></tr>
-        <tr><td><code>tcache_dup</code></td><td>tcache double-free primitive</td><td>Intermediate</td></tr>
-        <tr><td><code>house_of_orange</code></td><td>House-of-Orange heap exploitation</td><td>Advanced</td></tr>
-        <tr><td><code>srop_chain</code></td><td>Sigreturn-oriented programming</td><td>Advanced</td></tr>
-        <tr><td><code>io_file</code></td><td>IO_FILE structure hijack</td><td>Advanced</td></tr>
+        <tr><td><code>fmtstring</code></td><td>GOT overwrite via %n</td><td>Intermediate</td></tr>
+        <tr><td><code>canleak</code></td><td>Stack canary leak + reuse</td><td>Intermediate</td></tr>
+        <tr><td><code>fastbindup</code></td><td>fastbin/tcache double-free primitive</td><td>Intermediate</td></tr>
+        <tr><td><code>hof</code></td><td>House-of-Force heap exploitation</td><td>Advanced</td></tr>
+        <tr><td><code>srop</code></td><td>Sigreturn-oriented programming</td><td>Advanced</td></tr>
+        <tr><td><code>iofile</code></td><td>IO_FILE structure hijack</td><td>Advanced</td></tr>
       </tbody>
     </table>
 
@@ -2463,15 +2462,17 @@ def tutorial_es_page():
     </blockquote>
 
     <h2 id="instalacion">1. Instalación</h2>
-    <p>binoracle requiere Python 3.10 o superior y Docker 20+. Instala con pip:</p>
-    <pre><code>pip install binoracle</code></pre>
-    <p>Instala extras opcionales para desbloquear backends de análisis adicionales:</p>
-    <pre><code>pip install binoracle[pwn]        # pwntools + ROPgadget
-pip install binoracle[symbolic]   # ejecución simbólica angr
-pip install binoracle[screenshots] # capturas Playwright en informes CVE
-pip install binoracle[all]        # todo lo anterior</code></pre>
+    <p>binoracle requiere Python 3.10 o superior y Docker 20+. Aún no está publicado en PyPI — instálalo desde el código fuente:</p>
+    <pre><code>git clone https://github.com/beafn28/binoracle
+cd binoracle
+pip install -r requirements.txt</code></pre>
+    <p>Instala extras opcionales (declarados en <code>pyproject.toml</code>) para desbloquear backends de análisis adicionales:</p>
+    <pre><code>pip install -e ".[pwn]"        # pwntools + capstone (búsqueda de gadgets ROP, desensamblado)
+pip install -e ".[symbolic]"   # ejecución simbólica angr
+pip install -e ".[screenshots]" # capturas Playwright en informes CVE
+pip install -e ".[all]"        # todos los backends opcionales</code></pre>
     <p>Verifica la instalación:</p>
-    <pre><code>binoracle --version</code></pre>
+    <pre><code>binoracle doctor</code></pre>
 
     <h2 id="configuracion">2. Configuración</h2>
     <p>binoracle necesita un LLM local para generar hipótesis de exploit. La configuración recomendada es <strong>Qwen 2.5 Coder 7B</strong> ejecutándose mediante <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>.</p>
@@ -2508,17 +2509,14 @@ export BINORACLE_LANG=es    # idioma del informe: es o en</code></pre>
     <pre><code># Investigar un CVE individual
 binoracle cve CVE-2025-27516
 
-# Lote, paralelizado (3 en paralelo, presupuesto 500 s)
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500
+# Lote, paralelizado (3 en paralelo, presupuesto 500 s por CVE)
+binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500 --chain
 
 # Informe en inglés
 binoracle cve CVE-2025-27516 --lang en
 
-# Escribir informe HTML en fichero
-binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html
-
-# Abrir el informe al terminar
-binoracle cve CVE-2025-27516 --open-report</code></pre>
+# Escribir informe HTML en fichero (con capturas Playwright embebidas)
+binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html</code></pre>
 
     <h3>Pasos del motor, en detalle</h3>
     <table>
@@ -2560,20 +2558,20 @@ binoracle cve CVE-2025-27516 --open-report</code></pre>
     <p>El motor binario proporciona generación de exploits automatizada, análisis estático, decompilación y síntesis de cadenas ROP para una amplia variedad de formatos binarios.</p>
 
     <h3>Uso básico</h3>
-    <pre><code># Cadena de exploit completa — técnica seleccionada automáticamente
-binoracle pwn ./binario
+    <pre><code># Cadena de exploit completa — técnica seleccionada y verificada por ejecución
+binoracle autopwn ./binario
 
 # Análisis estático: mitigaciones, símbolos, importaciones, secciones
 binoracle triage ./binario
 
-# Decompilación multi-motor
-binoracle decompile ./binario
+# Decompilación multi-motor + síntesis LLM (dentro de la auditoría completa)
+binoracle audit ./binario
 
 # Búsqueda de gadgets ROP y síntesis de cadena
 binoracle rop ./binario
 
-# Evaluación de hardening con notas de bypass
-binoracle hardening ./binario</code></pre>
+# Mejor gadget ROP por registro (syscall, pivot, ret2csu, one_gadget)
+binoracle arsenal ./binario</code></pre>
 
     <h3>Familias de exploit</h3>
     <table>
@@ -2596,21 +2594,21 @@ samples/build.sh --docker
 binoracle triage samples/bin/ret2win
 
 # Generar cadena de exploit
-binoracle pwn samples/bin/ret2libc
-binoracle pwn samples/bin/format_string
-binoracle pwn samples/bin/tcache_dup</code></pre>
+binoracle autopwn samples/bin/ret2libc
+binoracle autopwn samples/bin/fmtstring
+binoracle autopwn samples/bin/fastbindup</code></pre>
 
     <table>
       <thead><tr><th>Binario</th><th>Técnica</th><th>Dificultad</th></tr></thead>
       <tbody>
         <tr><td><code>ret2win</code></td><td>Sobrescritura de dirección de retorno</td><td>Principiante</td></tr>
         <tr><td><code>ret2libc</code></td><td>Ret-to-libc con stub ROP</td><td>Principiante</td></tr>
-        <tr><td><code>format_string</code></td><td>Sobrescritura GOT con %n</td><td>Intermedio</td></tr>
-        <tr><td><code>canary_leak</code></td><td>Fuga de canary de pila + reutilización</td><td>Intermedio</td></tr>
-        <tr><td><code>tcache_dup</code></td><td>Primitiva double-free tcache</td><td>Intermedio</td></tr>
-        <tr><td><code>house_of_orange</code></td><td>Explotación heap House-of-Orange</td><td>Avanzado</td></tr>
-        <tr><td><code>srop_chain</code></td><td>Programación orientada a Sigreturn</td><td>Avanzado</td></tr>
-        <tr><td><code>io_file</code></td><td>Secuestro de estructura IO_FILE</td><td>Avanzado</td></tr>
+        <tr><td><code>fmtstring</code></td><td>Sobrescritura GOT con %n</td><td>Intermedio</td></tr>
+        <tr><td><code>canleak</code></td><td>Fuga de canary de pila + reutilización</td><td>Intermedio</td></tr>
+        <tr><td><code>fastbindup</code></td><td>Primitiva double-free fastbin/tcache</td><td>Intermedio</td></tr>
+        <tr><td><code>hof</code></td><td>Explotación heap House-of-Force</td><td>Avanzado</td></tr>
+        <tr><td><code>srop</code></td><td>Programación orientada a Sigreturn</td><td>Avanzado</td></tr>
+        <tr><td><code>iofile</code></td><td>Secuestro de estructura IO_FILE</td><td>Avanzado</td></tr>
       </tbody>
     </table>
 

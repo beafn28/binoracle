@@ -552,15 +552,17 @@ document.addEventListener('click',function(e){
     </blockquote>
 
     <h2 id="instalacion">1. Instalación</h2>
-    <p>binoracle requiere Python 3.10 o superior y Docker 20+. Instala con pip:</p>
-    <pre><code>pip install binoracle</code></pre>
-    <p>Instala extras opcionales para desbloquear backends de análisis adicionales:</p>
-    <pre><code>pip install binoracle[pwn]        # pwntools + ROPgadget
-pip install binoracle[symbolic]   # ejecución simbólica angr
-pip install binoracle[screenshots] # capturas Playwright en informes CVE
-pip install binoracle[all]        # todo lo anterior</code></pre>
+    <p>binoracle requiere Python 3.10 o superior y Docker 20+. Aún no está publicado en PyPI — instálalo desde el código fuente:</p>
+    <pre><code>git clone https://github.com/beafn28/binoracle
+cd binoracle
+pip install -r requirements.txt</code></pre>
+    <p>Instala extras opcionales (declarados en <code>pyproject.toml</code>) para desbloquear backends de análisis adicionales:</p>
+    <pre><code>pip install -e ".[pwn]"        # pwntools + capstone (búsqueda de gadgets ROP, desensamblado)
+pip install -e ".[symbolic]"   # ejecución simbólica angr
+pip install -e ".[screenshots]" # capturas Playwright en informes CVE
+pip install -e ".[all]"        # todos los backends opcionales</code></pre>
     <p>Verifica la instalación:</p>
-    <pre><code>binoracle --version</code></pre>
+    <pre><code>binoracle doctor</code></pre>
 
     <h2 id="configuracion">2. Configuración</h2>
     <p>binoracle necesita un LLM local para generar hipótesis de exploit. La configuración recomendada es <strong>Qwen 2.5 Coder 7B</strong> ejecutándose mediante <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>.</p>
@@ -597,17 +599,14 @@ export BINORACLE_LANG=es    # idioma del informe: es o en</code></pre>
     <pre><code># Investigar un CVE individual
 binoracle cve CVE-2025-27516
 
-# Lote, paralelizado (3 en paralelo, presupuesto 500 s)
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500
+# Lote, paralelizado (3 en paralelo, presupuesto 500 s por CVE)
+binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --parallel 3 --budget 500 --chain
 
 # Informe en inglés
 binoracle cve CVE-2025-27516 --lang en
 
-# Escribir informe HTML en fichero
-binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html
-
-# Abrir el informe al terminar
-binoracle cve CVE-2025-27516 --open-report</code></pre>
+# Escribir informe HTML en fichero (con capturas Playwright embebidas)
+binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html</code></pre>
 
     <h3>Pasos del motor, en detalle</h3>
     <table>
@@ -649,20 +648,20 @@ binoracle cve CVE-2025-27516 --open-report</code></pre>
     <p>El motor binario proporciona generación de exploits automatizada, análisis estático, decompilación y síntesis de cadenas ROP para una amplia variedad de formatos binarios.</p>
 
     <h3>Uso básico</h3>
-    <pre><code># Cadena de exploit completa — técnica seleccionada automáticamente
-binoracle pwn ./binario
+    <pre><code># Cadena de exploit completa — técnica seleccionada y verificada por ejecución
+binoracle autopwn ./binario
 
 # Análisis estático: mitigaciones, símbolos, importaciones, secciones
 binoracle triage ./binario
 
-# Decompilación multi-motor
-binoracle decompile ./binario
+# Decompilación multi-motor + síntesis LLM (dentro de la auditoría completa)
+binoracle audit ./binario
 
 # Búsqueda de gadgets ROP y síntesis de cadena
 binoracle rop ./binario
 
-# Evaluación de hardening con notas de bypass
-binoracle hardening ./binario</code></pre>
+# Mejor gadget ROP por registro (syscall, pivot, ret2csu, one_gadget)
+binoracle arsenal ./binario</code></pre>
 
     <h3>Familias de exploit</h3>
     <table>
@@ -685,21 +684,21 @@ samples/build.sh --docker
 binoracle triage samples/bin/ret2win
 
 # Generar cadena de exploit
-binoracle pwn samples/bin/ret2libc
-binoracle pwn samples/bin/format_string
-binoracle pwn samples/bin/tcache_dup</code></pre>
+binoracle autopwn samples/bin/ret2libc
+binoracle autopwn samples/bin/fmtstring
+binoracle autopwn samples/bin/fastbindup</code></pre>
 
     <table>
       <thead><tr><th>Binario</th><th>Técnica</th><th>Dificultad</th></tr></thead>
       <tbody>
         <tr><td><code>ret2win</code></td><td>Sobrescritura de dirección de retorno</td><td>Principiante</td></tr>
         <tr><td><code>ret2libc</code></td><td>Ret-to-libc con stub ROP</td><td>Principiante</td></tr>
-        <tr><td><code>format_string</code></td><td>Sobrescritura GOT con %n</td><td>Intermedio</td></tr>
-        <tr><td><code>canary_leak</code></td><td>Fuga de canary de pila + reutilización</td><td>Intermedio</td></tr>
-        <tr><td><code>tcache_dup</code></td><td>Primitiva double-free tcache</td><td>Intermedio</td></tr>
-        <tr><td><code>house_of_orange</code></td><td>Explotación heap House-of-Orange</td><td>Avanzado</td></tr>
-        <tr><td><code>srop_chain</code></td><td>Programación orientada a Sigreturn</td><td>Avanzado</td></tr>
-        <tr><td><code>io_file</code></td><td>Secuestro de estructura IO_FILE</td><td>Avanzado</td></tr>
+        <tr><td><code>fmtstring</code></td><td>Sobrescritura GOT con %n</td><td>Intermedio</td></tr>
+        <tr><td><code>canleak</code></td><td>Fuga de canary de pila + reutilización</td><td>Intermedio</td></tr>
+        <tr><td><code>fastbindup</code></td><td>Primitiva double-free fastbin/tcache</td><td>Intermedio</td></tr>
+        <tr><td><code>hof</code></td><td>Explotación heap House-of-Force</td><td>Avanzado</td></tr>
+        <tr><td><code>srop</code></td><td>Programación orientada a Sigreturn</td><td>Avanzado</td></tr>
+        <tr><td><code>iofile</code></td><td>Secuestro de estructura IO_FILE</td><td>Avanzado</td></tr>
       </tbody>
     </table>
 
