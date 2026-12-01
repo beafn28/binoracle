@@ -3919,11 +3919,19 @@ def verify_generic_path_traversal(
                     import re as _re_bk
                     _depth_m2 = _re_bk.match(r'^((?:\.\./?|%2e%2e/?|%2E%2E/?|\.%2e/?)+)', _best_payload)
                     _depth2 = _depth_m2.group(1) if _depth_m2 else "../" * 5
+                    # Every target needs a real, structural way to tell "we read this file"
+                    # apart from "the app returned some unrelated 200 page" -- a bare
+                    # "status==200 and body is non-empty" check is true for almost any
+                    # request to a live app and was producing false positives (etc/hostname
+                    # and proc/self/environ had no marker at all). etc/hostname has no fixed
+                    # substring, so it gets a structural regex instead of a marker string.
+                    import re as _re_bk_target
+                    _HOSTNAME_RE = _re_bk_target.compile(r'^[a-z0-9]([a-z0-9.-]{0,62}[a-z0-9])?\s*$', _re_bk_target.IGNORECASE)
                     _BACKUP_TARGETS = [
                         ("etc/hostname", None),
                         ("proc/version", "Linux version"),
                         ("etc/os-release", "NAME="),
-                        ("proc/self/environ", None),
+                        ("proc/self/environ", "PATH="),
                     ]
                     for _btarget, _bmarker in _BACKUP_TARGETS:
                         if res.verified:
@@ -3943,8 +3951,12 @@ def verify_generic_path_traversal(
                                     data={win_pp: _bpayload} if (http_method or "GET").upper() != "GET" else None,
                                     headers=dict(custom_headers or {}), timeout=10, allow_redirects=True)
                             _bb = _bk_resp.text if hasattr(_bk_resp, "text") else ""
-                            _ok = (_bk_resp.status_code == 200 and len(_bb.strip()) > 10 and
-                                   (_bmarker is None or _bmarker in _bb))
+                            if _btarget == "etc/hostname":
+                                _ok = (_bk_resp.status_code == 200 and "<" not in _bb and
+                                       _HOSTNAME_RE.match(_bb.strip()) is not None)
+                            else:
+                                _ok = (_bk_resp.status_code == 200 and len(_bb.strip()) > 10 and
+                                       _bmarker in _bb)
                             if _ok:
                                 res.verified = True
                                 res.ok = True
