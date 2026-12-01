@@ -1917,9 +1917,18 @@ class _Lab:
             #    hasn't loaded yet (e.g. autoloaded class files, included partials).
             elif ('<?php' in patched
                     and 'error_reporting(' not in patched[:200]
+                    and not _HAS_NAMESPACE_RE.search(patched[:400])
                     and ('Deprecated:' in patched or 'Notice:' in patched
                          or 'function (' in patched)):
-                # Light-touch: only suppress if file contains notice-prone patterns
+                # Light-touch: only suppress if file contains notice-prone patterns.
+                # Skip files whose `namespace` declaration is near the top (vendor/
+                # autoloaded library code, e.g. composer's autoload_static.php) --
+                # inserting a statement right after `<?php` pushed it before `namespace`,
+                # which PHP fatals on ("Namespace declaration statement has to be the
+                # very first statement..."). Composer's generated loaders routinely
+                # contain `function () use ($loader) {`, matching the 'function (' check
+                # above, so this hit real plugins (wp-health, masterstudy-lms, wp-hotel-
+                # booking) and made every one of them fail to activate.
                 _php_open2 = patched.find('<?php')
                 if _php_open2 != -1:
                     _nl2 = patched.find('\n', _php_open2)
@@ -1942,7 +1951,8 @@ class _Lab:
                     r'mb_convert_encoding\(([^,)]+)\)',
                     r'mb_convert_encoding(\1,"UTF-8","ISO-8859-1")',
                     patched)
-            if 'utf8_decode(' in patched:
+            if ('utf8_decode(' in patched
+                    and not _HAS_NAMESPACE_RE.search(patched[:400])):
                 patched = patched.replace('utf8_decode(', '_binoracle_utf8_decode(')
                 if '_binoracle_utf8_decode' not in patched[:100]:
                     _php_open3 = patched.find('<?php')
