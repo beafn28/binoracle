@@ -1673,7 +1673,13 @@ class _Handler(BaseHTTPRequestHandler):
                 cvss_buckets[bkt]["total"] += 1
                 if is_verified is True: cvss_buckets[bkt]["verified"] += 1
             cves.append({"cve_id": cve_id, "verdict": verdict, "vuln_class": vc, "cms": cms,
-                         "cvss_score": score, "ts": ts, "has_html": has_html})
+                         "cvss_score": score, "ts": ts, "has_html": has_html,
+                         # Every CVE here came from a binoracle_batch_reports/<CVE>.json file,
+                         # which /api/export-html and /api/export-pdf can render on demand via
+                         # _load_batch_report() -- unlike has_html (a static reports/<cve>.html
+                         # file, mostly absent since that directory was removed), this reflects
+                         # real report availability, not whether one happens to be pre-baked.
+                         "exportable": True})
         total = verified + failed + pending
         rate = round(verified * 100 / total, 1) if total else 0
         # Investigation quality metrics
@@ -5772,8 +5778,8 @@ main {
       const vcSorted=Object.entries(vc).sort((a,b)=>b[1].total-a[1].total);
       const cmsSorted=Object.entries(cms).filter(([k])=>k).sort((a,b)=>b[1].total-a[1].total).slice(0,5);
       const failedCves=cves.filter(c=>c.verdict==='NOT_VERIFIED').map(c=>c.cve_id);
-      const verifiedWithHtml=cves.filter(c=>c.verdict==='VERIFIED'&&c.has_html).length;
-      const verifiedNoHtml=cves.filter(c=>c.verdict==='VERIFIED'&&!c.has_html).length;
+      const verifiedWithHtml=cves.filter(c=>c.verdict==='VERIFIED'&&c.exportable).length;
+      const verifiedNoHtml=cves.filter(c=>c.verdict==='VERIFIED'&&!c.exportable).length;
       const recent=[...cves].sort((a,b)=>b.ts-a.ts).slice(0,12);
       const topCvss=[...cves].filter(c=>c.cvss_score>0).sort((a,b)=>b.cvss_score-a.cvss_score).slice(0,10);
       const pct=d.rate||0;
@@ -5811,7 +5817,7 @@ main {
           <div class="dash-kpi" style="border-color:rgba(52,211,153,.3)">
             <div class="dash-kpi-val" style="color:#34d399">${d.verified}</div>
             <div class="dash-kpi-lbl">Verified</div>
-            <div class="dash-kpi-sub">${verifiedWithHtml} with HTML report</div>
+            <div class="dash-kpi-sub">${verifiedWithHtml} exportable (HTML/PDF on demand)</div>
           </div>
           <div class="dash-kpi" style="border-color:rgba(248,113,113,.3)">
             <div class="dash-kpi-val" style="color:#f87171">${d.failed}</div>
@@ -5921,8 +5927,8 @@ main {
         <div class="dash-section" style="border-top:1px solid var(--border);padding-bottom:14px">
           <div class="dash-sh">Report coverage</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-            <div class="dash-cov-pill ok">${verifiedWithHtml} verified + HTML</div>
-            <div class="dash-cov-pill warn">${verifiedNoHtml} verified, no report</div>
+            <div class="dash-cov-pill ok">${verifiedWithHtml} verified, exportable</div>
+            <div class="dash-cov-pill warn">${verifiedNoHtml} verified, not exportable</div>
             <div class="dash-cov-pill err">${d.failed} failed</div>
           </div>
           <div style="height:6px;border-radius:3px;background:rgba(255,255,255,.06);overflow:hidden;display:flex">
