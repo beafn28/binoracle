@@ -507,7 +507,15 @@ document.addEventListener('click',function(e){
 <a href="#instalacion">Instalación</a>
 <a href="#dos-motores">Dos motores</a>
 <a href="#motor-cve">Motor CVE</a>
+<a href="#motor-como">↳ Cómo funciona</a>
+<a href="#motor-vuln-clases">↳ Clases de vuln</a>
+<a href="#motor-comandos">↳ Comandos</a>
+<a href="#benchmark">↳ Benchmark</a>
 <a href="#motor-re-binario">Motor RE Binario</a>
+<a href="#motor-re-analisis">↳ Tipos de análisis</a>
+<a href="#motor-re-explotacion">↳ Explotación</a>
+<a href="#motor-re-formatos">↳ Formatos</a>
+<a href="#motor-re-comandos">↳ Comandos</a>
 <a href="#informes">Informes</a>
 <a href="#integracion-mcp">Integración MCP</a>
 <a href="#referencia-comandos">Referencia CLI</a>
@@ -515,7 +523,6 @@ document.addEventListener('click',function(e){
 <a href="#corpus">Corpus</a>
 <a href="#configuracion">Configuración</a>
 <a href="#comparacion">Comparación</a>
-<a href="#benchmark">Benchmark</a>
 <a href="#hoja-ruta">Hoja de ruta</a>
 <hr class="sidebar-sep">
 <p class="sidebar-section">Navegación</p>
@@ -610,15 +617,59 @@ binoracle autopwn ./binario</code></pre>
     </div>
 
     <h2 id="motor-cve">Motor CVE</h2>
-    <p>El motor CVE es completamente autónomo. El LLM local recibe únicamente la descripción cruda de NVD — sin pistas del analista, sin prompts guiados, sin plantillas precargadas. Las hipótesis se generan exclusivamente a partir de esa descripción.</p>
+    <p>El motor CVE es un pipeline de desarrollo de exploits completamente autónomo. Recibe un identificador CVE y, sin ninguna pista aportada por el analista, deriva una prueba de concepto funcional, la verifica en un laboratorio Docker aislado, y emite un informe HTML autocontenido con capturas Playwright.</p>
 
-    <pre class="doc-pipeline"> NVD / NIST          LLM local           Lab Docker         Playwright          Informe HTML
- Descriptor CVE  --&gt;  Qwen 2.5 Coder  --&gt;  entorno efímero  --&gt;  capturas       --&gt;  solo en disco
-                      sin pistas           Docker Compose      cada paso           HTML+CSS</pre>
+    <pre class="doc-pipeline"> NVD / NIST          LLM local           Código fuente       Lab Docker         Playwright          Informe HTML
+ Descriptor CVE  --&gt;  Qwen 2.5 Coder  --&gt;  scanner estático --&gt;  entorno efímero  --&gt;  capturas       --&gt;  solo en disco
+                      sin pistas           determinista         Docker Compose      cada paso           HTML+CSS</pre>
 
-    <p>Cada ejecución CVE levanta un entorno Docker Compose nuevo exclusivo para ese CVE. El entorno se elimina automáticamente al terminar la ejecución. No se conserva estado de laboratorio entre ejecuciones.</p>
+    <h3 id="motor-como">Cómo funciona — 7 etapas</h3>
+    <table>
+      <thead><tr><th>Etapa</th><th>Qué ocurre</th><th>Componente</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>1 · Consulta NVD</strong></td>
+          <td>Obtiene el registro del CVE (puntuación CVSS, versión afectada, descripción en lenguaje natural) de NIST/NVD, además de cualquier advisory de GitHub o entrada de Exploit-DB encontrada públicamente.</td>
+          <td><code>cve_agent.py</code></td>
+        </tr>
+        <tr>
+          <td><strong>2 · Hipótesis del LLM</strong></td>
+          <td>El LLM local lee la descripción en crudo y propone un plan de explotación estructurado: clase de vulnerabilidad (SSTI, SQLi, XSS, RCE…), endpoint o parámetro afectado, estrategia de payload, y qué scaffolder Docker aprovisionar. Ningún prompt humano guía este paso.</td>
+          <td><code>cve_agent.py</code></td>
+        </tr>
+        <tr>
+          <td><strong>3 · Descarga del código fuente</strong></td>
+          <td>El motor descarga la versión exacta vulnerable del paquete (plugin de WordPress, paquete PyPI/npm/Composer/RubyGems, o CMS) desde su registro público y lo cachea localmente.</td>
+          <td><code>cve_agent.py</code></td>
+        </tr>
+        <tr>
+          <td><strong>4 · Scanner determinista</strong></td>
+          <td>Un scanner estático lee el código fuente — sin LLM en este paso — y traza la ruta de inyección de forma determinista: localiza el endpoint REST/AJAX, la escritura en BD, el contexto de renderizado (href, html, js_innerHTML, url, js_string), y deriva la transformación exacta del payload necesaria (p.ej. codificar en base64 para la API REST de WP). Esta capa detecta contextos de renderizado que el LLM podría pasar por alto.</td>
+          <td><code>websource.py</code></td>
+        </tr>
+        <tr>
+          <td><strong>5 · Laboratorio Docker</strong></td>
+          <td>Levanta un entorno Docker Compose efímero específico del CVE: la versión correcta del CMS, la BD correcta, el plugin o paquete correcto. Scaffolders dedicados cubren WordPress (100+ plugins), Ghost, Directus y Strapi. Para CVEs de WordPress: instalación de wp-cli, activación del plugin, creación de usuario admin/subscriber; cuando un plugin rompe el flujo de autenticación HTTP, un fallback por cookie de WP-CLI genera cookies de sesión directamente; los endpoints AJAX que devuelven <code>0</code> disparan generación automática de nonce y reintento. El laboratorio se desmonta automáticamente al terminar.</td>
+          <td><code>wpverify.py</code></td>
+        </tr>
+        <tr>
+          <td><strong>6 · Verificación con navegador headless</strong></td>
+          <td>Playwright controla una instancia real de Chromium para ejecutar el exploit: inyecta payloads vía el endpoint REST/AJAX como usuario de bajo privilegio, luego carga la vista de admin y comprueba si el XSS se dispara (marcador en document.title), si el SQLi filtra datos, o si el SSRF alcanza el host interno. Captura una pantalla en cada paso de verificación.</td>
+          <td><code>wpverify.py</code></td>
+        </tr>
+        <tr>
+          <td><strong>7 · Informe</strong></td>
+          <td>Emite un informe HTML autocontenido a disco: resumen ejecutivo, puntuación CVSS, cadena completa de razonamiento del LLM, payload ganador, capturas Playwright paso a paso, PoC completo en curl / Python, y guía de remediación.</td>
+          <td><code>report.py</code></td>
+        </tr>
+      </tbody>
+    </table>
 
-    <h3>Clases de vulnerabilidad soportadas</h3>
+    <div class="doc-callout tip">
+      <strong>Scanner determinista vs. LLM.</strong> Las dos capas se complementan. El LLM identifica la clase de vulnerabilidad y la superficie de ataque aproximada. El scanner determinista lee el código fuente real para encontrar el endpoint exacto, la tabla de BD, el nombre de columna, la transformación del payload, y el contexto de renderizado — sin alucinar. Solo la salida del scanner se usa para el intento de explotación real.
+    </div>
+
+    <h3 id="motor-vuln-clases">Clases de vulnerabilidad soportadas</h3>
     <table>
       <thead><tr><th>Clase</th><th>Ecosistemas</th><th>Auto PoC</th></tr></thead>
       <tbody><tr><td>SSTI</td><td><code>Jinja2, Twig, Smarty</code></td><td class="cmp-yes">sí</td></tr>
@@ -646,7 +697,7 @@ binoracle autopwn ./binario</code></pre>
 <tr><td>Strapi (headless CMS)</td><td><code>Strapi Docker</code></td><td class="cmp-yes">sí</td></tr></tbody>
     </table>
 
-    <h3>Comandos</h3>
+    <h3 id="motor-comandos">Comandos</h3>
     <pre><code># CVE individual, idioma por defecto (español)
 binoracle cve CVE-2025-27516
 
@@ -667,8 +718,8 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
 
     <div class="doc-metrics">
       <div class="doc-metric"><div class="metric-value">79</div><div class="metric-label">CVEs en corpus</div></div>
-      <div class="doc-metric"><div class="metric-value">51+</div><div class="metric-label">Verificados</div></div>
-      <div class="doc-metric"><div class="metric-value">64,6%</div><div class="metric-label">Tasa de verificación</div></div>
+      <div class="doc-metric"><div class="metric-value">49+</div><div class="metric-label">Verificados</div></div>
+      <div class="doc-metric"><div class="metric-value">62%</div><div class="metric-label">Tasa de verificación</div></div>
       <div class="doc-metric"><div class="metric-value">$0</div><div class="metric-label">Coste por CVE</div></div>
     </div>
 
@@ -696,20 +747,45 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
       <strong>Metodología.</strong> Cada resultado CVE exige un artefacto concreto: datos extraídos para SQLi, código ejecutado para RCE, marcador disparado para XSS, recurso interno recuperado para SSRF. Los códigos de estado HTTP y los mensajes de error nunca se aceptan como prueba de explotación.
     </div>
 
-    <h2 id="motor-re-binario">Motor RE Binario</h2>
-    <p>Pipeline de análisis estático y dinámico para ficheros binarios. Cubre 50+ familias de exploit en las categorías stack, heap, format string y bajo nivel. Todo el análisis se ejecuta localmente sin subir el binario.</p>
+    <h2 id="motor-re-binario">Motor RE Binario — Reversing y Explotación</h2>
+    <p>El motor RE binario toma un fichero binario y produce autónomamente una cadena de exploit, salida decompilada con anotaciones del LLM, y un informe HTML estructurado. Cubre 50+ técnicas de exploit en todos los formatos binarios principales. Todo el análisis se ejecuta localmente — el binario nunca se sube a ningún sitio.</p>
 
     <pre class="doc-pipeline"> Binario de entrada
-     |
-     +-- Análisis estático  -- símbolos, importaciones, secciones, mitigaciones (NX/PIE/RELRO/canary)
-     |
-     +-- Análisis LLM ------  revisión de código decompilado, patrones de vuln, selección de técnica
-     |
-     +-- Dinámica (opc.) ---  strace / ltrace / automatización gdb
-     |
-     +-- Generación exploit - script pwntools + informe HTML estructurado</pre>
+     │
+     ├── 1 · Triaje estático ── checksec, símbolos, importaciones, layout de secciones, escaneo de entropía
+     │
+     ├── 2 · Decompilación multi-backend ── Ghidra / radare2 / angr / pwndbg (auto-seleccionado)
+     │                                        + anotación LLM del pseudocódigo decompilado
+     │
+     ├── 3 · Detección de patrones de vuln ── análisis de taint, sinks peligrosos, llamadas format-string,
+     │                                         overflows de enteros, patrones UAF, pistas de stack smashing
+     │
+     ├── 4 · Selección de técnica ── el LLM elige la primitiva correcta según las mitigaciones
+     │                                (NX/PIE/RELRO/canary) y los gadgets disponibles
+     │
+     ├── 5 · Dinámico (opcional) ── automatización strace / ltrace / gdb, triaje de crashes
+     │
+     └── 6 · Generación de exploit ── script pwntools, cadenas de gadgets, shellcode (filtrado de bad-chars)
+                                        + informe HTML autocontenido</pre>
 
-    <h3>Familias de exploit</h3>
+    <h3 id="motor-re-analisis">Tipos de análisis</h3>
+    <table>
+      <thead><tr><th>Tipo</th><th>Comando</th><th>Qué produce</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Triaje estático</strong></td><td><code>binoracle triage</code></td><td>Estado de NX, PIE, RELRO, canary, Fortify, CFI; tabla de símbolos; funciones importadas; layout de secciones; escaneo de entropía para regiones empaquetadas/cifradas — sin necesitar modelo</td></tr>
+        <tr><td><strong>Decompilación</strong></td><td><code>binoracle audit</code> / <code>view</code></td><td>Salida pseudo-C de Ghidra, radare2, angr y/o pwndbg como parte de la auditoría autónoma; anotada por el LLM para resaltar patrones peligrosos (gets, strcpy, printf, malloc/free, memcpy con tamaño controlado por el atacante)</td></tr>
+        <tr><td><strong>Búsqueda de vulns</strong></td><td><code>binoracle hunt</code></td><td>Encuentra hipótesis de vulnerabilidad y las verifica contra el registro de oráculos (grounding); señala sinks alcanzables, tamaños de buffer controlados, y argumentos de format-string</td></tr>
+        <tr><td><strong>Traza dinámica</strong></td><td><code>binoracle hunt --dynamic</code></td><td>Triaje de crashes con gdb (Linux) / lldb (macOS), volcado de registros y backtrace, usado por el bucle del agente y autofuzz para confirmar un input que crashea; <code>binoracle dynamic</code> es un comando separado para observación adb/Frida/navegador en vivo, no traza con debugger local</td></tr>
+        <tr><td><strong>Fuzzing</strong></td><td><code>binoracle fuzz</code></td><td>Generador de plantilla/harness por defecto; <code>--run</code> construye y ejecuta afl-fuzz (guiado por cobertura) y retroalimenta cualquier crash para su confirmación</td></tr>
+        <tr><td><strong>Auditoría de hardening</strong></td><td><code>binoracle triage</code></td><td>La parte de mitigaciones de la salida de triage: inventario completo de NX/PIE/RELRO/canary/Fortify/CFI (la selección de técnica de bypass es tarea del LLM dentro de <code>autopwn</code>/<code>audit</code>, no un comando separado)</td></tr>
+        <tr><td><strong>Patch diff / N-day</strong></td><td><code>binoracle diff</code></td><td>Diff binario entre dos versiones; resalta funciones nuevas/eliminadas y bloques básicos modificados; aísla la vulnerabilidad parcheada para análisis N-day</td></tr>
+        <tr><td><strong>Escaneo IOC</strong></td><td><code>binoracle secrets</code></td><td>Escanea cualquier artefacto en busca de IOCs/secretos embebidos: URLs, credenciales, claves, tokens de alta entropía</td></tr>
+        <tr><td><strong>Auditoría completa</strong></td><td><code>binoracle audit</code></td><td>Deja que el LLM local audite (y, cuando aplica, explote) el binario de forma autónoma, combinando todos los oráculos estáticos en una pasada + informe de síntesis del LLM</td></tr>
+      </tbody>
+    </table>
+
+    <h3 id="motor-re-explotacion">Generación de cadena de exploit</h3>
+    <p>El motor selecciona una primitiva de explotación según las mitigaciones detectadas y los gadgets disponibles, y genera un script pwntools completo.</p>
     <table>
       <thead><tr><th>Familia</th><th>Técnicas</th></tr></thead>
       <tbody><tr><td><strong>Stack</strong></td><td>ret2win, ret2libc, ret2plt, ret2csu, SROP (x86-64/x86-32/aarch64), stack pivot, cadenas ROP</td></tr>
@@ -720,7 +796,11 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
 <tr><td><strong>Bypass de PIE</strong></td><td>sobrescritura parcial, cadena de fugas</td></tr></tbody>
     </table>
 
-    <h3>Formatos soportados</h3>
+    <div class="doc-callout tip">
+      <strong>Lógica de selección de técnica.</strong> El LLM lee el informe de mitigaciones y la salida decompilada juntos. Si NX está activo usa ROP; si PIE está activo añade primero un gadget de leak; si hay canary busca una fuga por format-string o fuerza bruta por fork; si el allocator de heap es ptmalloc selecciona la variante House-of-X correcta según la versión de libc. El script pwntools se emite con comentarios inline que explican cada paso.
+    </div>
+
+    <h3 id="motor-re-formatos">Formatos soportados</h3>
     <table>
       <thead><tr><th>Formato</th><th>Backends de análisis</th></tr></thead>
       <tbody><tr><td>ELF (x86-64 / x86 / ARM / MIPS / RISC-V)</td><td>radare2, pyelftools, pwntools, angr, pwndbg</td></tr>
@@ -735,17 +815,21 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
 <tr><td>Bases de datos SQLite</td><td>sqlite3 schema + volcado de datos</td></tr></tbody>
     </table>
 
-    <h3>Comandos</h3>
-    <pre><code>binoracle triage ./binario        # mitigaciones, símbolos, importaciones, secciones
-binoracle audit ./binario         # decompila + todos los oráculos estáticos + síntesis LLM
+    <h3 id="motor-re-comandos">Comandos</h3>
+    <pre><code>binoracle triage ./binario        # triaje estático: mitigaciones, símbolos, importaciones, secciones
+binoracle audit ./binario         # decompila + todos los oráculos estáticos + síntesis LLM (y explotación)
 binoracle hunt ./binario          # busca y verifica hipótesis de vulnerabilidad contra los oráculos
-binoracle autopwn ./binario       # cadena de exploit completa, técnica seleccionada y verificada por ejecución
+binoracle autopwn ./binario       # cadena de exploit completa, técnica auto-seleccionada, verificada por ejecución
 binoracle rop ./binario           # búsqueda de gadgets ROP + síntesis de cadenas
 binoracle arsenal ./binario       # mejor gadget ROP por registro, syscall, pivot, write, ret2csu, one_gadget
 binoracle heap ./binario          # confirma corrupción heap (double-free/overflow) por ejecución
-binoracle fmtstring ./binario     # ayudante de fuga/escritura por format string
-binoracle shellcode ./binario     # shellcode con filtrado de bad-chars
-binoracle hunt --dynamic ./binario  # activa el triaje de crashes con gdb/lldb</code></pre>
+binoracle fmtstring ./binario     # format string: escritura %n, sobrescritura GOT, ayudante de fuga canary/PIE
+binoracle shellcode ./binario     # generación de shellcode con filtrado de bad-chars
+binoracle fuzz ./binario          # plantilla de harness, o --run para ejecutar fuzzing guiado por cobertura con AFL
+binoracle hunt --dynamic ./binario  # activa el triaje de crashes con gdb/lldb durante la búsqueda
+binoracle diff ./v1_binario ./v2_binario  # patch diff + análisis N-day
+binoracle secrets ./binario       # escaneo IOC: URLs, credenciales, claves, tokens de alta entropía
+binoracle verify ./binario --reach 0x401176  # prueba determinista de alcanzabilidad con angr</code></pre>
 
     <h2 id="informes">Informes</h2>
     <p>Cada investigación CVE y cada análisis binario escribe un informe HTML autocontenido en disco. Los informes son ficheros HTML únicos con CSS embebido — no requieren dependencias externas para visualizarlos.</p>
