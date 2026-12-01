@@ -559,13 +559,13 @@ document.addEventListener('click',function(e){
   <p>pytest está configurado con un timeout de 300 segundos por test (<code>pytest-timeout</code>, basado en hilos en vez de señales — este código lanza subprocesos e hilos reales propios, como Docker y r2, que un watchdog basado en señales no puede interrumpir de forma fiable en mitad de una syscall) tras un incidente real donde un test colgado corrió más de 4 horas sin red de seguridad.</p>
 
   <h2 id="pages">Despliegue de GitHub Pages</h2>
-  <p><code>.github/workflows/pages.yml</code> se dispara en pushes a <code>main</code>/<code>master</code> que toquen <code>docs/site/**</code>, <code>docs/build_site.py</code>, <code>reports/**</code>, o <code>README.md</code>, más disparo manual. Hace:</p>
+  <p><code>.github/workflows/pages.yml</code> se dispara en pushes a <code>main</code>/<code>master</code> que toquen <code>docs/site/**</code>, <code>docs/build_site.py</code>, o <code>README.md</code>, más disparo manual <code>workflow_dispatch</code>. Hace:</p>
   <ol>
-    <li>Ejecuta <code>docs/build_reports_gallery.py</code> — un script separado de <code>build_site.py</code> que construye una galería de informes reales de investigación de CVEs</li>
-    <li>Copia los ficheros HTML de informes sin evidencia (<code>reports/CVE-*.html</code>, excluyendo las variantes grandes <code>*_evidence.html</code> con base64 embebido) a <code>docs/site/reports/</code></li>
+    <li>Instala la dependencia de build de la documentación (<code>requirements-docs.txt</code> — solo el paquete <code>markdown</code>)</li>
+    <li>Ejecuta <code>python3 docs/build_site.py</code> directamente, regenerando cada página bajo <code>docs/site/</code> a partir del fuente Python</li>
     <li>Sube <code>docs/site</code> como artefacto de Pages y lo despliega</li>
   </ol>
-  <p>Esto significa que el sitio en vivo es una combinación de las páginas escritas a mano por <code>build_site.py</code> y una galería de informes auto-generada — regenerar una no regenera la otra. Para actualizar las páginas escritas a mano, edita <code>docs/build_site.py</code> y ejecútalo localmente (<code>python3 docs/build_site.py</code>, escribiendo a <code>docs/site/</code>) antes de hacer commit y push; el propio workflow no ejecuta <code>build_site.py</code>, solo el script de la galería de informes.</p>
+  <p>Así que el sitio en vivo siempre se reconstruye desde cero con <code>docs/build_site.py</code> en cada push que cumpla el filtro — no hay script de galería de informes separado ni paso de copia manual. Para previsualizar un cambio antes de hacer push, ejecuta <code>docs/build_site.py</code> localmente con un Python que tenga <code>markdown</code> instalado (el <code>python3</code> normal a menudo no lo tiene; usa el intérprete donde esté instalado <code>requirements-docs.txt</code>) y revisa los ficheros regenerados bajo <code>docs/site/</code>.</p>
 
 </main>
 </div>

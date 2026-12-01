@@ -676,7 +676,7 @@ binoracle arsenal ./binario</code></pre>
       <thead><tr><th>Familia</th><th>Técnicas</th></tr></thead>
       <tbody>
         <tr><td><strong>Stack</strong></td><td>ret2win, ret2libc, ret2plt, ret2csu, SROP (x86-64/x86-32/aarch64), stack pivot, cadenas ROP</td></tr>
-        <tr><td><strong>Heap</strong></td><td>tcache dup, fastbin dup, UAF, double-free, House-of-Force/Spirit/Orange/Mind, large-bin attack, Botcake</td></tr>
+        <tr><td><strong>Heap</strong></td><td>tcache dup, fastbin dup, UAF, double-free, House-of-Force/Spirit/Orange/Mind, large-bin attack, unsafe-unlink, Botcake</td></tr>
         <tr><td><strong>Format String</strong></td><td>escritura arbitraria con %n, sobrescritura GOT, fuga de canary, fuga de PIE</td></tr>
         <tr><td><strong>Bajo nivel</strong></td><td>shellcode (NX off), limpieza de bad-chars, exploit IO_FILE, DL-resolve, secuestro GOT</td></tr>
         <tr><td><strong>Canary</strong></td><td>fuga + reutilización, fuerza bruta en fork</td></tr>
@@ -685,8 +685,9 @@ binoracle arsenal ./binario</code></pre>
     </table>
 
     <h3>Corpus de práctica</h3>
+    <p>binoracle incluye 40+ binarios intencionalmente vulnerables para práctica local.</p>
     <pre><code># Compilar el corpus (requiere Docker o gcc)
-samples/build.sh --docker
+samples/build.sh
 
 # Análisis del binario más sencillo
 binoracle triage samples/bin/ret2win
@@ -696,19 +697,7 @@ binoracle autopwn samples/bin/ret2libc
 binoracle autopwn samples/bin/fmtstring
 binoracle autopwn samples/bin/fastbindup</code></pre>
 
-    <table>
-      <thead><tr><th>Binario</th><th>Técnica</th><th>Dificultad</th></tr></thead>
-      <tbody>
-        <tr><td><code>ret2win</code></td><td>Sobrescritura de dirección de retorno</td><td>Principiante</td></tr>
-        <tr><td><code>ret2libc</code></td><td>Ret-to-libc con stub ROP</td><td>Principiante</td></tr>
-        <tr><td><code>fmtstring</code></td><td>Sobrescritura GOT con %n</td><td>Intermedio</td></tr>
-        <tr><td><code>canleak</code></td><td>Fuga de canary de pila + reutilización</td><td>Intermedio</td></tr>
-        <tr><td><code>fastbindup</code></td><td>Primitiva double-free fastbin/tcache</td><td>Intermedio</td></tr>
-        <tr><td><code>hof</code></td><td>Explotación heap House-of-Force</td><td>Avanzado</td></tr>
-        <tr><td><code>srop</code></td><td>Programación orientada a Sigreturn</td><td>Avanzado</td></tr>
-        <tr><td><code>iofile</code></td><td>Secuestro de estructura IO_FILE</td><td>Avanzado</td></tr>
-      </tbody>
-    </table>
+    <p>Técnicas cubiertas: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, format string GOT overwrite, canary leak, PIE leak, CSU chain, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
 
     <h2 id="mcp">5. Servidor MCP</h2>
     <p>Inicia el servidor MCP para exponer todas las capacidades de binoracle como ~100 herramientas a clientes compatibles con MCP como Claude Desktop, Cursor o Zed.</p>
@@ -735,9 +724,26 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
     </ul>
 
     <h2 id="corpus">7. Corpus de práctica</h2>
-    <p>binoracle incluye más de 40 binarios intencionalmente vulnerables para práctica local. Compílalos con Docker o gcc nativo:</p>
-    <pre><code>samples/build.sh</code></pre>
-    <p>Técnicas cubiertas: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, format string GOT overwrite, canary leak, PIE leak, CSU chain, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
+    <p>El corpus de práctica es un conjunto de binarios intencionalmente vulnerables diseñado para cubrir todas las técnicas de exploit que soporta binoracle. Compílalos con Docker o gcc nativo:</p>
+    <pre><code># Compilar el corpus -- el script detecta Docker automáticamente (prefiere una
+# imagen gcc:13 ya descargada) y usa el gcc del host en Linux si no está disponible;
+# no necesita flags.
+samples/build.sh</code></pre>
+
+    <p>Tras compilar, los binarios están en <code>samples/bin/</code>. Trabaja con ellos en orden de dificultad creciente:</p>
+    <table>
+      <thead><tr><th>Binario</th><th>Técnica</th><th>Dificultad</th></tr></thead>
+      <tbody>
+        <tr><td><code>ret2win</code></td><td>Sobrescritura de dirección de retorno</td><td>Principiante</td></tr>
+        <tr><td><code>ret2libc</code></td><td>Ret-to-libc con stub ROP</td><td>Principiante</td></tr>
+        <tr><td><code>fmtstring</code></td><td>Sobrescritura GOT con %n</td><td>Intermedio</td></tr>
+        <tr><td><code>canleak</code></td><td>Fuga de canary de pila + reutilización</td><td>Intermedio</td></tr>
+        <tr><td><code>fastbindup</code></td><td>Primitiva double-free fastbin/tcache</td><td>Intermedio</td></tr>
+        <tr><td><code>hof</code></td><td>Explotación heap House-of-Force</td><td>Avanzado</td></tr>
+        <tr><td><code>srop</code></td><td>Programación orientada a Sigreturn</td><td>Avanzado</td></tr>
+        <tr><td><code>iofile</code></td><td>Secuestro de estructura IO_FILE</td><td>Avanzado</td></tr>
+      </tbody>
+    </table>
 
   </main>
 </div>

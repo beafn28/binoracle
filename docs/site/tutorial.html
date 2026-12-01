@@ -732,10 +732,8 @@ binoracle cve CVE-2025-27516 --html ./reports/my-research/CVE-2025-27516.html</c
 
     <h2 id="corpus">7. Practice Corpus</h2>
     <p>The practice corpus is a set of intentionally vulnerable binaries designed to cover every exploit technique binoracle supports. Compile them with Docker or native gcc:</p>
-    <pre><code># Build with Docker (no local toolchain needed)
-samples/build.sh --docker
-
-# Build with the system toolchain
+    <pre><code># Build the corpus -- the script auto-detects Docker (prefers an already-pulled
+# gcc:13 image) and falls back to the host gcc on Linux; it takes no flags.
 samples/build.sh</code></pre>
 
     <p>After building, the binaries are in <code>samples/bin/</code>. Work through them in order of increasing difficulty:</p>

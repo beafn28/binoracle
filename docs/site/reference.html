@@ -514,6 +514,7 @@ document.addEventListener('click',function(e){
 <a href="#overview">Overview</a>
 <a href="#llm-backend">LLM Backend</a>
 <a href="#docker-lab">Docker / Lab</a>
+<a href="#augmented">Augmented Reversing</a>
 <a href="#budgets">Budgets &amp; Limits</a>
 <a href="#rag">RAG</a>
 <a href="#reporting">Reporting &amp; Submission</a>
@@ -550,7 +551,7 @@ document.addEventListener('click',function(e){
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Reference</h1>
   <p class="page-lead">Every <code>BINORACLE_*</code> environment variable, grouped by purpose. All configuration is via environment variables — no config file is required.</p>
-  <p>For CLI commands and flags, see the <a href="#cli-reference">CLI Reference</a> on the Home page.</p>
+  <p>For CLI commands and flags, see the <a href="index.html#cli-reference">CLI Reference</a> on the Home page.</p>
 
   <h2 id="llm-backend">LLM Backend</h2>
   <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Effect</th></tr></thead><tbody>
@@ -579,6 +580,19 @@ document.addEventListener('click',function(e){
 <tr><td><code>BINORACLE_MAX_CONTAINERS</code></td><td>Cap on concurrent lab containers</td></tr>
 <tr><td><code>BINORACLE_EXTRA_SOURCES</code></td><td>Additional source directories to search when grounding a CVE in real code</td></tr>
 <tr><td><code>BINORACLE_SCOPE_FILE</code></td><td>Path to a bug-bounty scope file (see <code>workflows/ywh_scope.py</code>)</td></tr>
+  </tbody></table></div>
+
+  <h2 id="augmented">Augmented Reversing (Ghidra / decai / r2)</h2>
+  <p>These configure the optional, caller-installed tools <code>binoracle doctor</code> reports under "augmented reversing chain" — none is required; each oracle degrades gracefully when its tool isn't found.</p>
+  <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Effect</th></tr></thead><tbody>
+<tr><td><code>BINORACLE_GHIDRA_URL</code></td><td>URL of a running Ghidra/GhidraMCP server for decompilation (default: <code>http://127.0.0.1:8089</code>)</td></tr>
+<tr><td><code>BINORACLE_GHIDRA_AUTOSTART</code></td><td>Set to <code>1</code> to let <code>binoracle audit</code> auto-start a local Ghidra server when the install, plugin, and JDK are all found</td></tr>
+<tr><td><code>BINORACLE_GHIDRA_INSTALL_DIR</code></td><td>Path to the Ghidra install directory, for autostart</td></tr>
+<tr><td><code>BINORACLE_GHIDRA_JDK</code></td><td>Path to a JDK 21+ home, for autostart (falls back to <code>JAVA_HOME</code>)</td></tr>
+<tr><td><code>BINORACLE_GHIDRA_PORT</code></td><td>Port for an auto-started Ghidra server (default: <code>8089</code>)</td></tr>
+<tr><td><code>BINORACLE_DECAI</code></td><td>Set to <code>1</code> to force-enable the <code>decai</code> (r2ai) decompiler oracle, or <code>0</code> to disable it (default: auto-enabled only when a local LLM is reachable)</td></tr>
+<tr><td><code>BINORACLE_DECAI_MODEL</code></td><td>Model name <code>decai</code> uses for decompilation (defaults to the main configured model)</td></tr>
+<tr><td><code>BINORACLE_R2_DEEP</code></td><td>Set to <code>1</code> for a slower, deeper radare2 static-analysis pass (helps on stripped binaries)</td></tr>
   </tbody></table></div>
 
   <h2 id="budgets">Budgets &amp; Limits</h2>

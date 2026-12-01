@@ -559,13 +559,13 @@ document.addEventListener('click',function(e){
   <p>pytest is configured with a 300-second per-test timeout (<code>pytest-timeout</code>, thread-based rather than signal-based — this codebase spawns real subprocesses and threads of its own, like Docker and r2, which a signal-based watchdog can't reliably interrupt mid-syscall) after a real incident where a hung test ran for 4+ hours with no safety net.</p>
 
   <h2 id="pages">GitHub Pages Deploy</h2>
-  <p><code>.github/workflows/pages.yml</code> triggers on pushes to <code>main</code>/<code>master</code> that touch <code>docs/site/**</code>, <code>docs/build_site.py</code>, <code>reports/**</code>, or <code>README.md</code>, plus manual dispatch. It:</p>
+  <p><code>.github/workflows/pages.yml</code> triggers on pushes to <code>main</code>/<code>master</code> that touch <code>docs/site/**</code>, <code>docs/build_site.py</code>, or <code>README.md</code>, plus manual <code>workflow_dispatch</code>. It:</p>
   <ol>
-    <li>Runs <code>docs/build_reports_gallery.py</code> — a separate script from <code>build_site.py</code> that builds a gallery of real CVE investigation reports</li>
-    <li>Copies non-evidence report HTML files (<code>reports/CVE-*.html</code>, excluding the large base64-embedded <code>*_evidence.html</code> variants) into <code>docs/site/reports/</code></li>
+    <li>Installs the docs build dependency (<code>requirements-docs.txt</code> — just the <code>markdown</code> package)</li>
+    <li>Runs <code>python3 docs/build_site.py</code> itself, regenerating every page under <code>docs/site/</code> from the Python source</li>
     <li>Uploads <code>docs/site</code> as a Pages artifact and deploys it</li>
   </ol>
-  <p>This means the live site is a combination of <code>build_site.py</code>'s hand-written pages and an auto-generated reports gallery — regenerating one doesn't regenerate the other. To update the hand-written pages, edit <code>docs/build_site.py</code> and run it locally (<code>python3 docs/build_site.py</code>, writing to <code>docs/site/</code>) before committing and pushing; the workflow itself does not run <code>build_site.py</code>, only the reports gallery script.</p>
+  <p>So the live site is always rebuilt fresh from <code>docs/build_site.py</code> on every qualifying push — there's no separate reports-gallery script or manual copy step. To preview a change before pushing, run <code>docs/build_site.py</code> locally with a Python that has <code>markdown</code> installed (plain <code>python3</code> often lacks it; use whichever interpreter has <code>requirements-docs.txt</code> installed) and check the regenerated files under <code>docs/site/</code>.</p>
 
 </main>
 </div>

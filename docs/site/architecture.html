@@ -730,7 +730,7 @@ binoracle mcp</code></pre>
   <p><code>store/session.py</code> provides a SQLite-backed per-binary store (<code>sessions.sqlite</code> under <code>.binoracle/</code> by default, or <code>BINORACLE_STATE_DIR</code>). Each <code>Finding</code> is a dataclass with title, severity, verdict, evidence, and location, keyed to a hash of the binary's contents so re-running binoracle on the same target is incremental instead of starting over.</p>
 
   <h2 id="mcp-layer">MCP Server</h2>
-  <p><code>mcp_server.py</code> (~1500 lines) exposes binoracle's grounded analysis and (authorized) exploit-development workflows as MCP tools — over 100 of them, from binary triage to firmware and kernel-exploit chain generation. It implements the MCP JSON-RPC 2.0 protocol directly over stdio with <strong>no external MCP package dependency</strong>, matching binoracle's dependency-light design. See the <a href="mcp-tools.html">MCP Tools Reference</a> for a curated tool list.</p>
+  <p><code>mcp_server.py</code> (~1500 lines) exposes binoracle's grounded analysis and (authorized) exploit-development workflows as MCP tools — 93 of them, from binary triage to firmware and kernel-exploit chain generation. It implements the MCP JSON-RPC 2.0 protocol directly over stdio with <strong>no external MCP package dependency</strong>, matching binoracle's dependency-light design. See the <a href="mcp-tools.html">MCP Tools Reference</a> for a curated tool list.</p>
   <p>Start the server with:</p>
   <pre><code>binoracle mcp</code></pre>
 

@@ -708,7 +708,7 @@ binoracle mcp</code></pre>
   <p><code>store/session.py</code> provee un almacén por binario respaldado por SQLite (<code>sessions.sqlite</code> bajo <code>.binoracle/</code> por defecto, o <code>BINORACLE_STATE_DIR</code>). Cada <code>Finding</code> es un dataclass con título, severidad, veredicto, evidencia y ubicación, indexado por un hash del contenido del binario, de modo que re-ejecutar binoracle sobre el mismo objetivo sea incremental en vez de empezar de cero.</p>
 
   <h2 id="mcp-layer">Servidor MCP</h2>
-  <p><code>mcp_server.py</code> (~1500 líneas) expone el análisis fundamentado de binoracle y sus workflows de desarrollo de exploits (autorizados) como herramientas MCP — más de 100 — desde triage de binarios hasta generación de cadenas de exploit de firmware y kernel. Implementa el protocolo MCP JSON-RPC 2.0 directamente sobre stdio <strong>sin dependencia externa del paquete MCP</strong>, acorde al diseño de binoracle con pocas dependencias. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para un listado curado.</p>
+  <p><code>mcp_server.py</code> (~1500 líneas) expone el análisis fundamentado de binoracle y sus workflows de desarrollo de exploits (autorizados) como herramientas MCP — 93 de ellas — desde triage de binarios hasta generación de cadenas de exploit de firmware y kernel. Implementa el protocolo MCP JSON-RPC 2.0 directamente sobre stdio <strong>sin dependencia externa del paquete MCP</strong>, acorde al diseño de binoracle con pocas dependencias. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para un listado curado.</p>
   <p>Arranca el servidor con:</p>
   <pre><code>binoracle mcp</code></pre>
 

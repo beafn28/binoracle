@@ -730,7 +730,8 @@ def wiki_sidebar(current, lang="en"):
             ("#cli-reference",    "CLI Reference"),
             ("#installation",     "Installation"),
             ("#configuration",    "Configuration"),
-            ("#comparison",       "Comparison"),
+            ("#architecture",     "Architecture"),
+            ("#corpus",           "Practice Corpus"),
             ("#roadmap",          "Roadmap"),
         ],
         "docs": [
@@ -753,7 +754,6 @@ def wiki_sidebar(current, lang="en"):
             ("#arquitectura",   "Arquitectura"),
             ("#corpus",         "Corpus"),
             ("#configuracion",  "Configuración"),
-            ("#comparacion",    "Comparación"),
             ("#hoja-ruta",      "Hoja de ruta"),
         ],
         "tutorial": (
@@ -843,6 +843,7 @@ def wiki_sidebar(current, lang="en"):
                 ("#overview",       "Overview"),
                 ("#llm-backend",    "LLM Backend"),
                 ("#docker-lab",     "Docker / Lab"),
+                ("#augmented",      "Augmented Reversing"),
                 ("#budgets",        "Budgets &amp; Limits"),
                 ("#rag",            "RAG"),
                 ("#reporting",      "Reporting &amp; Submission"),
@@ -851,6 +852,7 @@ def wiki_sidebar(current, lang="en"):
                 ("#overview",       "Visión general"),
                 ("#llm-backend",    "Backend LLM"),
                 ("#docker-lab",     "Docker / Laboratorio"),
+                ("#augmented",      "Reversing Aumentado"),
                 ("#budgets",        "Presupuestos y Límites"),
                 ("#rag",            "RAG"),
                 ("#reporting",      "Informes y Envío"),
@@ -940,15 +942,13 @@ def wiki_sidebar(current, lang="en"):
         "kernel-exploits": (
             [
                 ("#overview",     "Overview"),
-                ("#techniques",   "Techniques"),
-                ("#radare2",      "Radare2 Workflow"),
-                ("#smep-bypass",  "SMEP Bypass"),
+                ("#techniques",   "Primitive Catalogue"),
+                ("#command",      "Command Reference"),
                 ("#examples",     "Examples"),
             ] if lang == "en" else [
                 ("#overview",     "Visión general"),
-                ("#techniques",   "Técnicas"),
-                ("#radare2",      "Flujo con Radare2"),
-                ("#smep-bypass",  "Bypass de SMEP"),
+                ("#techniques",   "Catálogo de Primitivas"),
+                ("#command",      "Referencia de Comandos"),
                 ("#examples",     "Ejemplos"),
             ]
         ),
@@ -2514,10 +2514,8 @@ binoracle cve CVE-2025-27516 --html ./reports/my-research/CVE-2025-27516.html</c
 
     <h2 id="corpus">7. Practice Corpus</h2>
     <p>The practice corpus is a set of intentionally vulnerable binaries designed to cover every exploit technique binoracle supports. Compile them with Docker or native gcc:</p>
-    <pre><code># Build with Docker (no local toolchain needed)
-samples/build.sh --docker
-
-# Build with the system toolchain
+    <pre><code># Build the corpus -- the script auto-detects Docker (prefers an already-pulled
+# gcc:13 image) and falls back to the host gcc on Linux; it takes no flags.
 samples/build.sh</code></pre>
 
     <p>After building, the binaries are in <code>samples/bin/</code>. Work through them in order of increasing difficulty:</p>
@@ -2674,7 +2672,7 @@ binoracle arsenal ./binario</code></pre>
       <thead><tr><th>Familia</th><th>Técnicas</th></tr></thead>
       <tbody>
         <tr><td><strong>Stack</strong></td><td>ret2win, ret2libc, ret2plt, ret2csu, SROP (x86-64/x86-32/aarch64), stack pivot, cadenas ROP</td></tr>
-        <tr><td><strong>Heap</strong></td><td>tcache dup, fastbin dup, UAF, double-free, House-of-Force/Spirit/Orange/Mind, large-bin attack, Botcake</td></tr>
+        <tr><td><strong>Heap</strong></td><td>tcache dup, fastbin dup, UAF, double-free, House-of-Force/Spirit/Orange/Mind, large-bin attack, unsafe-unlink, Botcake</td></tr>
         <tr><td><strong>Format String</strong></td><td>escritura arbitraria con %n, sobrescritura GOT, fuga de canary, fuga de PIE</td></tr>
         <tr><td><strong>Bajo nivel</strong></td><td>shellcode (NX off), limpieza de bad-chars, exploit IO_FILE, DL-resolve, secuestro GOT</td></tr>
         <tr><td><strong>Canary</strong></td><td>fuga + reutilización, fuerza bruta en fork</td></tr>
@@ -2683,8 +2681,9 @@ binoracle arsenal ./binario</code></pre>
     </table>
 
     <h3>Corpus de práctica</h3>
+    <p>binoracle incluye 40+ binarios intencionalmente vulnerables para práctica local.</p>
     <pre><code># Compilar el corpus (requiere Docker o gcc)
-samples/build.sh --docker
+samples/build.sh
 
 # Análisis del binario más sencillo
 binoracle triage samples/bin/ret2win
@@ -2694,19 +2693,7 @@ binoracle autopwn samples/bin/ret2libc
 binoracle autopwn samples/bin/fmtstring
 binoracle autopwn samples/bin/fastbindup</code></pre>
 
-    <table>
-      <thead><tr><th>Binario</th><th>Técnica</th><th>Dificultad</th></tr></thead>
-      <tbody>
-        <tr><td><code>ret2win</code></td><td>Sobrescritura de dirección de retorno</td><td>Principiante</td></tr>
-        <tr><td><code>ret2libc</code></td><td>Ret-to-libc con stub ROP</td><td>Principiante</td></tr>
-        <tr><td><code>fmtstring</code></td><td>Sobrescritura GOT con %n</td><td>Intermedio</td></tr>
-        <tr><td><code>canleak</code></td><td>Fuga de canary de pila + reutilización</td><td>Intermedio</td></tr>
-        <tr><td><code>fastbindup</code></td><td>Primitiva double-free fastbin/tcache</td><td>Intermedio</td></tr>
-        <tr><td><code>hof</code></td><td>Explotación heap House-of-Force</td><td>Avanzado</td></tr>
-        <tr><td><code>srop</code></td><td>Programación orientada a Sigreturn</td><td>Avanzado</td></tr>
-        <tr><td><code>iofile</code></td><td>Secuestro de estructura IO_FILE</td><td>Avanzado</td></tr>
-      </tbody>
-    </table>
+    <p>Técnicas cubiertas: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, format string GOT overwrite, canary leak, PIE leak, CSU chain, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
 
     <h2 id="mcp">5. Servidor MCP</h2>
     <p>Inicia el servidor MCP para exponer todas las capacidades de binoracle como ~100 herramientas a clientes compatibles con MCP como Claude Desktop, Cursor o Zed.</p>
@@ -2733,9 +2720,26 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
     </ul>
 
     <h2 id="corpus">7. Corpus de práctica</h2>
-    <p>binoracle incluye más de 40 binarios intencionalmente vulnerables para práctica local. Compílalos con Docker o gcc nativo:</p>
-    <pre><code>samples/build.sh</code></pre>
-    <p>Técnicas cubiertas: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, format string GOT overwrite, canary leak, PIE leak, CSU chain, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
+    <p>El corpus de práctica es un conjunto de binarios intencionalmente vulnerables diseñado para cubrir todas las técnicas de exploit que soporta binoracle. Compílalos con Docker o gcc nativo:</p>
+    <pre><code># Compilar el corpus -- el script detecta Docker automáticamente (prefiere una
+# imagen gcc:13 ya descargada) y usa el gcc del host en Linux si no está disponible;
+# no necesita flags.
+samples/build.sh</code></pre>
+
+    <p>Tras compilar, los binarios están en <code>samples/bin/</code>. Trabaja con ellos en orden de dificultad creciente:</p>
+    <table>
+      <thead><tr><th>Binario</th><th>Técnica</th><th>Dificultad</th></tr></thead>
+      <tbody>
+        <tr><td><code>ret2win</code></td><td>Sobrescritura de dirección de retorno</td><td>Principiante</td></tr>
+        <tr><td><code>ret2libc</code></td><td>Ret-to-libc con stub ROP</td><td>Principiante</td></tr>
+        <tr><td><code>fmtstring</code></td><td>Sobrescritura GOT con %n</td><td>Intermedio</td></tr>
+        <tr><td><code>canleak</code></td><td>Fuga de canary de pila + reutilización</td><td>Intermedio</td></tr>
+        <tr><td><code>fastbindup</code></td><td>Primitiva double-free fastbin/tcache</td><td>Intermedio</td></tr>
+        <tr><td><code>hof</code></td><td>Explotación heap House-of-Force</td><td>Avanzado</td></tr>
+        <tr><td><code>srop</code></td><td>Programación orientada a Sigreturn</td><td>Avanzado</td></tr>
+        <tr><td><code>iofile</code></td><td>Secuestro de estructura IO_FILE</td><td>Avanzado</td></tr>
+      </tbody>
+    </table>
 
   </main>
 </div>"""
@@ -2929,7 +2933,7 @@ binoracle mcp</code></pre>
   <p><code>store/session.py</code> provides a SQLite-backed per-binary store (<code>sessions.sqlite</code> under <code>.binoracle/</code> by default, or <code>BINORACLE_STATE_DIR</code>). Each <code>Finding</code> is a dataclass with title, severity, verdict, evidence, and location, keyed to a hash of the binary's contents so re-running binoracle on the same target is incremental instead of starting over.</p>
 
   <h2 id="mcp-layer">MCP Server</h2>
-  <p><code>mcp_server.py</code> (~1500 lines) exposes binoracle's grounded analysis and (authorized) exploit-development workflows as MCP tools — over 100 of them, from binary triage to firmware and kernel-exploit chain generation. It implements the MCP JSON-RPC 2.0 protocol directly over stdio with <strong>no external MCP package dependency</strong>, matching binoracle's dependency-light design. See the <a href="mcp-tools.html">MCP Tools Reference</a> for a curated tool list.</p>
+  <p><code>mcp_server.py</code> (~1500 lines) exposes binoracle's grounded analysis and (authorized) exploit-development workflows as MCP tools — 93 of them, from binary triage to firmware and kernel-exploit chain generation. It implements the MCP JSON-RPC 2.0 protocol directly over stdio with <strong>no external MCP package dependency</strong>, matching binoracle's dependency-light design. See the <a href="mcp-tools.html">MCP Tools Reference</a> for a curated tool list.</p>
   <p>Start the server with:</p>
   <pre><code>binoracle mcp</code></pre>
 
@@ -3101,7 +3105,7 @@ binoracle mcp</code></pre>
   <p><code>store/session.py</code> provee un almacén por binario respaldado por SQLite (<code>sessions.sqlite</code> bajo <code>.binoracle/</code> por defecto, o <code>BINORACLE_STATE_DIR</code>). Cada <code>Finding</code> es un dataclass con título, severidad, veredicto, evidencia y ubicación, indexado por un hash del contenido del binario, de modo que re-ejecutar binoracle sobre el mismo objetivo sea incremental en vez de empezar de cero.</p>
 
   <h2 id="mcp-layer">Servidor MCP</h2>
-  <p><code>mcp_server.py</code> (~1500 líneas) expone el análisis fundamentado de binoracle y sus workflows de desarrollo de exploits (autorizados) como herramientas MCP — más de 100 — desde triage de binarios hasta generación de cadenas de exploit de firmware y kernel. Implementa el protocolo MCP JSON-RPC 2.0 directamente sobre stdio <strong>sin dependencia externa del paquete MCP</strong>, acorde al diseño de binoracle con pocas dependencias. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para un listado curado.</p>
+  <p><code>mcp_server.py</code> (~1500 líneas) expone el análisis fundamentado de binoracle y sus workflows de desarrollo de exploits (autorizados) como herramientas MCP — 93 de ellas — desde triage de binarios hasta generación de cadenas de exploit de firmware y kernel. Implementa el protocolo MCP JSON-RPC 2.0 directamente sobre stdio <strong>sin dependencia externa del paquete MCP</strong>, acorde al diseño de binoracle con pocas dependencias. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para un listado curado.</p>
   <p>Arranca el servidor con:</p>
   <pre><code>binoracle mcp</code></pre>
 
@@ -3153,7 +3157,7 @@ export BINORACLE_MODEL=qwen2.5-coder:7b</code></pre>
 
   <h2 id="next-steps">Next steps</h2>
   <ul>
-    <li><a href="#cli-reference">CLI Reference</a> (on the Home page) — the full command set, grouped by category</li>
+    <li><a href="index.html#cli-reference">CLI Reference</a> (on the Home page) — the full command set, grouped by category</li>
     <li><a href="architecture.html">Architecture</a> — how the pipeline is built, module by module</li>
     <li><a href="reference.html">Reference</a> — every <code>BINORACLE_*</code> environment variable</li>
     <li><a href="troubleshooting.html">Troubleshooting</a> — real issues found and fixed in this project's own history</li>
@@ -3249,6 +3253,17 @@ def reference_page():
         row("BINORACLE_SCOPE_FILE", "Path to a bug-bounty scope file (see <code>workflows/ywh_scope.py</code>)"),
     ])
 
+    augmented_rows = "\n".join([
+        row("BINORACLE_GHIDRA_URL", "URL of a running Ghidra/GhidraMCP server for decompilation (default: <code>http://127.0.0.1:8089</code>)"),
+        row("BINORACLE_GHIDRA_AUTOSTART", "Set to <code>1</code> to let <code>binoracle audit</code> auto-start a local Ghidra server when the install, plugin, and JDK are all found"),
+        row("BINORACLE_GHIDRA_INSTALL_DIR", "Path to the Ghidra install directory, for autostart"),
+        row("BINORACLE_GHIDRA_JDK", "Path to a JDK 21+ home, for autostart (falls back to <code>JAVA_HOME</code>)"),
+        row("BINORACLE_GHIDRA_PORT", "Port for an auto-started Ghidra server (default: <code>8089</code>)"),
+        row("BINORACLE_DECAI", "Set to <code>1</code> to force-enable the <code>decai</code> (r2ai) decompiler oracle, or <code>0</code> to disable it (default: auto-enabled only when a local LLM is reachable)"),
+        row("BINORACLE_DECAI_MODEL", "Model name <code>decai</code> uses for decompilation (defaults to the main configured model)"),
+        row("BINORACLE_R2_DEEP", "Set to <code>1</code> for a slower, deeper radare2 static-analysis pass (helps on stripped binaries)"),
+    ])
+
     budget_rows = "\n".join([
         row("BINORACLE_MAX_ATTEMPTS", "Max PoC attempts per investigation before giving up"),
         row("BINORACLE_MAX_ITERS", "Max LLM reasoning iterations"),
@@ -3313,7 +3328,7 @@ def reference_page():
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Reference</h1>
   <p class="page-lead">Every <code>BINORACLE_*</code> environment variable, grouped by purpose. All configuration is via environment variables — no config file is required.</p>
-  <p>For CLI commands and flags, see the <a href="#cli-reference">CLI Reference</a> on the Home page.</p>
+  <p>For CLI commands and flags, see the <a href="index.html#cli-reference">CLI Reference</a> on the Home page.</p>
 
   <h2 id="llm-backend">LLM Backend</h2>
   <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Effect</th></tr></thead><tbody>
@@ -3323,6 +3338,12 @@ def reference_page():
   <h2 id="docker-lab">Docker / Lab</h2>
   <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Effect</th></tr></thead><tbody>
 {docker_rows}
+  </tbody></table></div>
+
+  <h2 id="augmented">Augmented Reversing (Ghidra / decai / r2)</h2>
+  <p>These configure the optional, caller-installed tools <code>binoracle doctor</code> reports under "augmented reversing chain" — none is required; each oracle degrades gracefully when its tool isn't found.</p>
+  <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Effect</th></tr></thead><tbody>
+{augmented_rows}
   </tbody></table></div>
 
   <h2 id="budgets">Budgets &amp; Limits</h2>
@@ -3381,6 +3402,17 @@ def reference_es_page():
         row("BINORACLE_MAX_CONTAINERS", "Tope de contenedores de laboratorio concurrentes"),
         row("BINORACLE_EXTRA_SOURCES", "Directorios de fuente adicionales a buscar al fundamentar un CVE en código real"),
         row("BINORACLE_SCOPE_FILE", "Ruta a un fichero de scope de bug-bounty (ver <code>workflows/ywh_scope.py</code>)"),
+    ])
+
+    augmented_rows = "\n".join([
+        row("BINORACLE_GHIDRA_URL", "URL de un servidor Ghidra/GhidraMCP en marcha para decompilación (por defecto: <code>http://127.0.0.1:8089</code>)"),
+        row("BINORACLE_GHIDRA_AUTOSTART", "Pon <code>1</code> para que <code>binoracle audit</code> arranque solo un servidor Ghidra local cuando encuentre la instalación, el plugin y el JDK"),
+        row("BINORACLE_GHIDRA_INSTALL_DIR", "Ruta al directorio de instalación de Ghidra, para el auto-arranque"),
+        row("BINORACLE_GHIDRA_JDK", "Ruta a un JDK 21+ home, para el auto-arranque (si no, usa <code>JAVA_HOME</code>)"),
+        row("BINORACLE_GHIDRA_PORT", "Puerto para un servidor Ghidra auto-arrancado (por defecto: <code>8089</code>)"),
+        row("BINORACLE_DECAI", "Pon <code>1</code> para forzar el oráculo decompilador <code>decai</code> (r2ai), o <code>0</code> para desactivarlo (por defecto: activado solo si hay un LLM local accesible)"),
+        row("BINORACLE_DECAI_MODEL", "Nombre del modelo que usa <code>decai</code> para decompilar (por defecto, el modelo principal configurado)"),
+        row("BINORACLE_R2_DEEP", "Pon <code>1</code> para un análisis estático con radare2 más lento y profundo (ayuda en binarios stripped)"),
     ])
 
     budget_rows = "\n".join([
@@ -3459,6 +3491,12 @@ def reference_es_page():
 {docker_rows}
   </tbody></table></div>
 
+  <h2 id="augmented">Reversing Aumentado (Ghidra / decai / r2)</h2>
+  <p>Estas configuran las herramientas opcionales, instaladas por quien llama, que <code>binoracle doctor</code> reporta bajo la "cadena de reversing aumentada" — ninguna es obligatoria; cada oráculo degrada con elegancia cuando no encuentra su herramienta.</p>
+  <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Efecto</th></tr></thead><tbody>
+{augmented_rows}
+  </tbody></table></div>
+
   <h2 id="budgets">Presupuestos y Límites</h2>
   <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Efecto</th></tr></thead><tbody>
 {budget_rows}
@@ -3508,13 +3546,13 @@ def deployment_page():
   <p>pytest is configured with a 300-second per-test timeout (<code>pytest-timeout</code>, thread-based rather than signal-based — this codebase spawns real subprocesses and threads of its own, like Docker and r2, which a signal-based watchdog can't reliably interrupt mid-syscall) after a real incident where a hung test ran for 4+ hours with no safety net.</p>
 
   <h2 id="pages">GitHub Pages Deploy</h2>
-  <p><code>.github/workflows/pages.yml</code> triggers on pushes to <code>main</code>/<code>master</code> that touch <code>docs/site/**</code>, <code>docs/build_site.py</code>, <code>reports/**</code>, or <code>README.md</code>, plus manual dispatch. It:</p>
+  <p><code>.github/workflows/pages.yml</code> triggers on pushes to <code>main</code>/<code>master</code> that touch <code>docs/site/**</code>, <code>docs/build_site.py</code>, or <code>README.md</code>, plus manual <code>workflow_dispatch</code>. It:</p>
   <ol>
-    <li>Runs <code>docs/build_reports_gallery.py</code> — a separate script from <code>build_site.py</code> that builds a gallery of real CVE investigation reports</li>
-    <li>Copies non-evidence report HTML files (<code>reports/CVE-*.html</code>, excluding the large base64-embedded <code>*_evidence.html</code> variants) into <code>docs/site/reports/</code></li>
+    <li>Installs the docs build dependency (<code>requirements-docs.txt</code> — just the <code>markdown</code> package)</li>
+    <li>Runs <code>python3 docs/build_site.py</code> itself, regenerating every page under <code>docs/site/</code> from the Python source</li>
     <li>Uploads <code>docs/site</code> as a Pages artifact and deploys it</li>
   </ol>
-  <p>This means the live site is a combination of <code>build_site.py</code>'s hand-written pages and an auto-generated reports gallery — regenerating one doesn't regenerate the other. To update the hand-written pages, edit <code>docs/build_site.py</code> and run it locally (<code>python3 docs/build_site.py</code>, writing to <code>docs/site/</code>) before committing and pushing; the workflow itself does not run <code>build_site.py</code>, only the reports gallery script.</p>
+  <p>So the live site is always rebuilt fresh from <code>docs/build_site.py</code> on every qualifying push — there's no separate reports-gallery script or manual copy step. To preview a change before pushing, run <code>docs/build_site.py</code> locally with a Python that has <code>markdown</code> installed (plain <code>python3</code> often lacks it; use whichever interpreter has <code>requirements-docs.txt</code> installed) and check the regenerated files under <code>docs/site/</code>.</p>
 
 </main>
 </div>"""
@@ -3540,13 +3578,13 @@ def deployment_es_page():
   <p>pytest está configurado con un timeout de 300 segundos por test (<code>pytest-timeout</code>, basado en hilos en vez de señales — este código lanza subprocesos e hilos reales propios, como Docker y r2, que un watchdog basado en señales no puede interrumpir de forma fiable en mitad de una syscall) tras un incidente real donde un test colgado corrió más de 4 horas sin red de seguridad.</p>
 
   <h2 id="pages">Despliegue de GitHub Pages</h2>
-  <p><code>.github/workflows/pages.yml</code> se dispara en pushes a <code>main</code>/<code>master</code> que toquen <code>docs/site/**</code>, <code>docs/build_site.py</code>, <code>reports/**</code>, o <code>README.md</code>, más disparo manual. Hace:</p>
+  <p><code>.github/workflows/pages.yml</code> se dispara en pushes a <code>main</code>/<code>master</code> que toquen <code>docs/site/**</code>, <code>docs/build_site.py</code>, o <code>README.md</code>, más disparo manual <code>workflow_dispatch</code>. Hace:</p>
   <ol>
-    <li>Ejecuta <code>docs/build_reports_gallery.py</code> — un script separado de <code>build_site.py</code> que construye una galería de informes reales de investigación de CVEs</li>
-    <li>Copia los ficheros HTML de informes sin evidencia (<code>reports/CVE-*.html</code>, excluyendo las variantes grandes <code>*_evidence.html</code> con base64 embebido) a <code>docs/site/reports/</code></li>
+    <li>Instala la dependencia de build de la documentación (<code>requirements-docs.txt</code> — solo el paquete <code>markdown</code>)</li>
+    <li>Ejecuta <code>python3 docs/build_site.py</code> directamente, regenerando cada página bajo <code>docs/site/</code> a partir del fuente Python</li>
     <li>Sube <code>docs/site</code> como artefacto de Pages y lo despliega</li>
   </ol>
-  <p>Esto significa que el sitio en vivo es una combinación de las páginas escritas a mano por <code>build_site.py</code> y una galería de informes auto-generada — regenerar una no regenera la otra. Para actualizar las páginas escritas a mano, edita <code>docs/build_site.py</code> y ejecútalo localmente (<code>python3 docs/build_site.py</code>, escribiendo a <code>docs/site/</code>) antes de hacer commit y push; el propio workflow no ejecuta <code>build_site.py</code>, solo el script de la galería de informes.</p>
+  <p>Así que el sitio en vivo siempre se reconstruye desde cero con <code>docs/build_site.py</code> en cada push que cumpla el filtro — no hay script de galería de informes separado ni paso de copia manual. Para previsualizar un cambio antes de hacer push, ejecuta <code>docs/build_site.py</code> localmente con un Python que tenga <code>markdown</code> instalado (el <code>python3</code> normal a menudo no lo tiene; usa el intérprete donde esté instalado <code>requirements-docs.txt</code>) y revisa los ficheros regenerados bajo <code>docs/site/</code>.</p>
 
 </main>
 </div>"""
@@ -3571,7 +3609,7 @@ def contributing_page():
     <li><code>binoracle/oracles/</code> — thin wrappers around external analysis tools (radare2, angr, pefile, pyelftools, ...) that return structured data; each lazily imports its dependency and degrades gracefully if it's missing</li>
     <li><code>binoracle/rag.py</code> + <code>binoracle/kb/</code> — the local knowledge-base retrieval system (see <a href="architecture.html#rag-layer">Architecture</a>)</li>
     <li><code>binoracle/report/</code>, <code>binoracle/store/</code> — HTML report rendering, session persistence</li>
-    <li><code>tests/</code> — the test suite (currently 8 top-level test files plus <code>conftest.py</code>)</li>
+    <li><code>tests/</code> — the test suite (currently 7 top-level test files plus <code>conftest.py</code>)</li>
     <li><code>docs/build_site.py</code> — generates this wiki (<code>docs/site/</code>)</li>
   </ul>
 
@@ -3612,7 +3650,7 @@ def contributing_es_page():
     <li><code>binoracle/oracles/</code> — envoltorios ligeros alrededor de herramientas de análisis externas (radare2, angr, pefile, pyelftools, ...) que devuelven datos estructurados; cada uno importa su dependencia de forma perezosa y degrada con elegancia si falta</li>
     <li><code>binoracle/rag.py</code> + <code>binoracle/kb/</code> — el sistema local de recuperación de base de conocimiento (ver <a href="architecture.html#rag-layer">Arquitectura</a>)</li>
     <li><code>binoracle/report/</code>, <code>binoracle/store/</code> — renderizado de informes HTML, persistencia de sesión</li>
-    <li><code>tests/</code> — la suite de tests (actualmente 8 ficheros de test de nivel superior más <code>conftest.py</code>)</li>
+    <li><code>tests/</code> — la suite de tests (actualmente 7 ficheros de test de nivel superior más <code>conftest.py</code>)</li>
     <li><code>docs/build_site.py</code> — genera esta wiki (<code>docs/site/</code>)</li>
   </ul>
 
@@ -3859,7 +3897,7 @@ def cve_chains_page():
   </ol>
   <p>Each CVE alone might be rated MEDIUM. The chain is effectively CRITICAL. binoracle classifies each CVE's role in the chain and tracks the precondition/postcondition hand-off between consecutive stages across the full sequence.</p>
 
-  <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
+  <div id="diagram" style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
     {chain_svg}
   </div>
   <p style="font-size:.82rem;color:var(--muted);text-align:center;margin-top:.25rem">Figure 1 — A three-CVE attack chain: initial access → privilege escalation → lateral movement → full compromise.</p>
@@ -3985,7 +4023,7 @@ def cve_chains_es_page():
   </ol>
   <p>Cada CVE por separado podría clasificarse como MEDIO. La cadena es, en la práctica, CRÍTICA. binoracle clasifica el rol de cada CVE en la cadena y rastrea el traspaso de precondición/postcondición entre etapas consecutivas a lo largo de toda la secuencia.</p>
 
-  <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
+  <div id="diagram" style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
     {chain_svg}
   </div>
   <p style="font-size:.82rem;color:var(--muted);text-align:center;margin-top:.25rem">Figura 1 — Una cadena de ataque de tres CVEs: acceso inicial → escalada de privilegios → movimiento lateral → compromiso total.</p>

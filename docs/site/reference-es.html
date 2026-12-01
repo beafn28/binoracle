@@ -514,6 +514,7 @@ document.addEventListener('click',function(e){
 <a href="#overview">Visión general</a>
 <a href="#llm-backend">Backend LLM</a>
 <a href="#docker-lab">Docker / Laboratorio</a>
+<a href="#augmented">Reversing Aumentado</a>
 <a href="#budgets">Presupuestos y Límites</a>
 <a href="#rag">RAG</a>
 <a href="#reporting">Informes y Envío</a>
@@ -579,6 +580,19 @@ document.addEventListener('click',function(e){
 <tr><td><code>BINORACLE_MAX_CONTAINERS</code></td><td>Tope de contenedores de laboratorio concurrentes</td></tr>
 <tr><td><code>BINORACLE_EXTRA_SOURCES</code></td><td>Directorios de fuente adicionales a buscar al fundamentar un CVE en código real</td></tr>
 <tr><td><code>BINORACLE_SCOPE_FILE</code></td><td>Ruta a un fichero de scope de bug-bounty (ver <code>workflows/ywh_scope.py</code>)</td></tr>
+  </tbody></table></div>
+
+  <h2 id="augmented">Reversing Aumentado (Ghidra / decai / r2)</h2>
+  <p>Estas configuran las herramientas opcionales, instaladas por quien llama, que <code>binoracle doctor</code> reporta bajo la "cadena de reversing aumentada" — ninguna es obligatoria; cada oráculo degrada con elegancia cuando no encuentra su herramienta.</p>
+  <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Efecto</th></tr></thead><tbody>
+<tr><td><code>BINORACLE_GHIDRA_URL</code></td><td>URL de un servidor Ghidra/GhidraMCP en marcha para decompilación (por defecto: <code>http://127.0.0.1:8089</code>)</td></tr>
+<tr><td><code>BINORACLE_GHIDRA_AUTOSTART</code></td><td>Pon <code>1</code> para que <code>binoracle audit</code> arranque solo un servidor Ghidra local cuando encuentre la instalación, el plugin y el JDK</td></tr>
+<tr><td><code>BINORACLE_GHIDRA_INSTALL_DIR</code></td><td>Ruta al directorio de instalación de Ghidra, para el auto-arranque</td></tr>
+<tr><td><code>BINORACLE_GHIDRA_JDK</code></td><td>Ruta a un JDK 21+ home, para el auto-arranque (si no, usa <code>JAVA_HOME</code>)</td></tr>
+<tr><td><code>BINORACLE_GHIDRA_PORT</code></td><td>Puerto para un servidor Ghidra auto-arrancado (por defecto: <code>8089</code>)</td></tr>
+<tr><td><code>BINORACLE_DECAI</code></td><td>Pon <code>1</code> para forzar el oráculo decompilador <code>decai</code> (r2ai), o <code>0</code> para desactivarlo (por defecto: activado solo si hay un LLM local accesible)</td></tr>
+<tr><td><code>BINORACLE_DECAI_MODEL</code></td><td>Nombre del modelo que usa <code>decai</code> para decompilar (por defecto, el modelo principal configurado)</td></tr>
+<tr><td><code>BINORACLE_R2_DEEP</code></td><td>Pon <code>1</code> para un análisis estático con radare2 más lento y profundo (ayuda en binarios stripped)</td></tr>
   </tbody></table></div>
 
   <h2 id="budgets">Presupuestos y Límites</h2>
