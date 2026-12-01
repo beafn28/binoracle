@@ -1797,6 +1797,35 @@ class _Lab:
             r'(\$(\w+)\s*=\s*file_get_contents\(\s*\$_POST\s*\[\s*["\'](\w+)["\']\s*\]\s*\))',
         )
 
+        # Cross-file guard for 2a below: a method name is unsafe to make static ANYWHERE
+        # in the plugin if ANY of its declarations (e.g. a child class's override, in a
+        # different file) references $this. Per-file patching can't see that a sibling
+        # file's same-named method needs $this -- found live: wp-hotel-booking's abstract
+        # rest_api_includes() has no $this (got turned static), but the subclass's
+        # override calls parent::rest_api_includes() and uses $this->version (stays
+        # non-static) -- PHP 8 fatals on "Cannot make static method ... non static in
+        # class ...". Populated by a pre-pass over every .php file before the real patch
+        # pass below.
+        _unsafe_static_names: set = set()
+
+        def _collect_this_usage(text: str, names: set) -> None:
+            for m in _PUB_FUNC_RE.finditer(text):
+                method_name = m.group(2)
+                if method_name in _PHP_MAGIC_METHODS:
+                    continue
+                brace_pos = m.end() - 1
+                depth = 1
+                i = brace_pos + 1
+                while i < len(text) and depth > 0:
+                    if text[i] == '{':
+                        depth += 1
+                    elif text[i] == '}':
+                        depth -= 1
+                    i += 1
+                body = text[brace_pos + 1 : i - 1]
+                if '$this' in body:
+                    names.add(method_name)
+
         def _php_patch(src_bytes: bytes) -> bytes:
             try:
                 text = src_bytes.decode("utf-8", errors="replace")
@@ -1838,6 +1867,10 @@ class _Lab:
                     # Skip if inside a WP interface class body (PHP 8 forbids making
                     # an overriding method static when parent declared it non-static)
                     if any(s <= m.start() < e for s, e in _protected_spans):
+                        continue
+                    # Skip if this method name needs $this in ANY file in the plugin
+                    # (cross-file parent/child consistency -- see _unsafe_static_names).
+                    if method_name in _unsafe_static_names:
                         continue
                     brace_pos = m.end() - 1   # the '{' is at m.end()-1
                     depth = 1
@@ -1990,6 +2023,19 @@ class _Lab:
         # so plugin files land at wp-content/plugins/<slug>/*.php, not in a trunk/ subdirectory.
         _trunk_path = os.path.join(plugin_path, "trunk")
         _effective_path = _trunk_path if os.path.isdir(_trunk_path) else plugin_path
+        # Pre-pass: populate _unsafe_static_names across every .php file before any
+        # patching happens, so step 2a's static-conversion decision for a method in
+        # file A can account for a same-named override needing $this in file B.
+        for _root0, _dirs0, _files0 in os.walk(_effective_path):
+            for _fname0 in _files0:
+                if not _fname0.endswith(".php"):
+                    continue
+                try:
+                    with open(os.path.join(_root0, _fname0), "rb") as _fh0:
+                        _text0 = _fh0.read().decode("utf-8", errors="replace")
+                    _collect_this_usage(_text0, _unsafe_static_names)
+                except Exception:
+                    pass
         with tarfile.open(fileobj=buf, mode="w") as tf:
             for root, dirs, files in os.walk(_effective_path):
                 dirs.sort()
