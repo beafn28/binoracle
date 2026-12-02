@@ -2329,10 +2329,10 @@ def roadmap_es_page():
          ("M", "Calidad del modelo")])
     cards_html += card("cve-engine-status", "ongoing", "en curso",
         "Motor de verificación CVE (en curso)",
-        "Rama separada de la hoja de ruta de explotación binaria de arriba: verificación "
-        "autónoma de extremo a extremo de CVEs publicados contra laboratorios Docker "
-        "efímeros reales. 52/79 CVEs del conjunto actual verificados con evidencia dinámica "
-        "dura.",
+        "Rama separada de la hoja de ruta de explotación binaria de arriba: 52/79 CVEs "
+        "(sobre todo plugins de WordPress) verificados de extremo a extremo contra "
+        "laboratorios Docker efímeros reales -- se exige evidencia dinámica dura, nunca "
+        "una afirmación sin ella.",
         [("S-M", "Barridos de falsos positivos con tolerancia cero (en curso)"),
          ("M", "Verificador de RCE de consola de depuración Werkzeug/Flask, arreglado de "
                "extremo a extremo"),

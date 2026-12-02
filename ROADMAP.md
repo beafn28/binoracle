@@ -786,14 +786,7 @@ The flagship direction: prove impact end to end.
 
 ## CVE verification engine (ongoing)
 
-Separate track from the binary-exploitation roadmap above: autonomous end-to-end
-verification of published CVEs against real, ephemeral Docker labs (CMS plugins today,
-mostly WordPress; generalizing to other CMSs is the next direction below). Status as of
-2026-12-02: 52/79 CVEs in the current working set independently verified with hard dynamic
-evidence (a real confirm_string/confirm_timing signal, a canary written to disk through
-actual code execution, or equivalent) -- the other 27 are HUECO (no public exploit/insufficient
-public info to build one) or genuinely not reproducible against the available lab, never a
-false "verified".
+Separate track from the binary-exploitation roadmap above: 52/79 CVEs (mostly WordPress plugins) verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it.
 
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
