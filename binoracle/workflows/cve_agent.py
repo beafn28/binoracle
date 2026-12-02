@@ -15140,7 +15140,21 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     # other params from LLM are kept unless source provides them too.
                     _src_params = _ep_derived.get("parameters") or {}
                     if _src_params:
-                        _existing = dict(inv.llm_notes.get("parameters") or {})
+                        # inv.llm_notes["parameters"] is supposed to be a dict, but some
+                        # upstream paths (e.g. an LLM hypothesis that lists bare parameter
+                        # names instead of name:value pairs) have stored a list of strings
+                        # here instead -- dict() on a list of non-pair strings raises
+                        # ValueError ("dictionary update sequence element #0 has length N")
+                        # instead of the intended fallback to {}. Confirmed live: crashed the
+                        # whole investigation for CVE-2026-2413 (Ally plugin) with exactly
+                        # this error, 117s into a real run.
+                        _existing_raw = inv.llm_notes.get("parameters")
+                        if isinstance(_existing_raw, dict):
+                            _existing = dict(_existing_raw)
+                        elif isinstance(_existing_raw, (list, tuple, set)):
+                            _existing = {str(_k): "" for _k in _existing_raw}
+                        else:
+                            _existing = {}
                         # Source-derived action is always authoritative
                         if "action" in _src_params:
                             _existing["action"] = _src_params["action"]
