@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, fields
@@ -11732,7 +11733,7 @@ def _scaffold_npm_lab(target: str, version: str, vuln_class: str,
                    "angular.js": "angular", "angularjs": "angular"}
     pkg = _JS_ALIASES.get(pkg, pkg)
 
-    lab_dir = f"/tmp/{re.sub(r'[^a-z0-9]', '_', pkg)}_autonomous_lab"
+    lab_dir = os.path.join(tempfile.gettempdir(), f"{re.sub(r'[^a-z0-9]', '_', pkg)}_autonomous_lab")
     # Limpiar el directorio si ya existe para evitar que ficheros de versiones anteriores
     # (p.ej. package.json con next@12.3.0 de una run previa) contaminen el nuevo lab.
     import shutil as _shutil
@@ -12067,7 +12068,7 @@ def _scaffold_httpd_lab(version: str, notes: dict, on_step) -> Optional[str]:
     # Verificar que la version parece valida para httpd
     if not re.match(r'^\d+\.\d+\.\d+', ver):
         ver = "2.4.49"
-    lab_dir = f"/tmp/apache_httpd_lab_{ver.replace('.', '_')}"
+    lab_dir = os.path.join(tempfile.gettempdir(), f"apache_httpd_lab_{ver.replace('.', '_')}")
     _os.makedirs(lab_dir, exist_ok=True)
     # Dockerfile: FROM httpd:<ver>, cambia Require all denied a granted (entorno vulnerable real),
     # crea Alias /uploads/ con acceso concedido para que .%2e/ pueda traversar desde ahi.
@@ -12108,7 +12109,7 @@ def _scaffold_maven_lab(target: str, version: str, vuln_class: str,
         return None
 
     lab_name = re.sub(r'[^a-z0-9]', '_', pkg)
-    lab_dir = f"/tmp/{lab_name}_autonomous_lab"
+    lab_dir = os.path.join(tempfile.gettempdir(), f"{lab_name}_autonomous_lab")
     _os.makedirs(lab_dir, exist_ok=True)
 
     # Mapear nombres de paquete a coordenadas Maven reales
@@ -12303,7 +12304,7 @@ def _scaffold_php_lab(target: str, version: str, vuln_class: str,
         return None
 
     lab_name = re.sub(r'[^a-z0-9]', '_', pkg)
-    lab_dir = f"/tmp/{lab_name}_autonomous_lab"
+    lab_dir = os.path.join(tempfile.gettempdir(), f"{lab_name}_autonomous_lab")
     _os.makedirs(lab_dir, exist_ok=True)
 
     endpoint_base = ((notes.get("endpoint") or "").lstrip("/").split("?")[0] or "exploit")

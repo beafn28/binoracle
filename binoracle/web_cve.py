@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import queue
+import tempfile
 import threading
 import time
 import uuid
@@ -1381,7 +1382,12 @@ class _Handler(BaseHTTPRequestHandler):
         parallel = max(1, min(5, int(body.get("parallel", 3))))
         budget = max(100, min(2000, int(body.get("budget", 500))))
         no_cache = bool(body.get("no_cache", True))
-        log_path = "/tmp/binoracle_batch_ui.log"
+        # os.path.join with tempfile.gettempdir() instead of a hardcoded "/tmp" -- this
+        # path is opened directly by THIS process (the host running the web dashboard),
+        # unlike every other /tmp path in this codebase, which is written inside a Docker
+        # target/container (always Linux regardless of host OS). On Windows there is no
+        # /tmp at all, so the hardcoded form would fail outright.
+        log_path = os.path.join(tempfile.gettempdir(), "binoracle_batch_ui.log")
         cmd = [_sys.executable, "-m", "binoracle", "investigate-batch"] + cves + [
             "--parallel", str(parallel), "--budget", str(budget),
             "--out-dir", "binoracle_batch_reports"
