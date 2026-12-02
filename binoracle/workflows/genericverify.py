@@ -11294,7 +11294,7 @@ def verify_generic_csrf(
         return res
     lab, base_url, container = boot
     try:
-        params = dict(parameters or {})
+        params = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
         body_data = "&".join(f"{k}={v}" for k, v in params.items()) if params else ""
         # Cross-origin request: Origin from a different domain, no CSRF token
         evil_origin = "https://evil.example.com"
@@ -11382,7 +11382,7 @@ def verify_generic_crlf_injection(
         return res
     lab, base_url, container = boot
     try:
-        params = dict(parameters or {})
+        params = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
         param = inject_param or _pick_param(params, ["url", "redirect", "next", "return",
                                                        "location", "path", "goto"]) or "url"
         canary_header = "X-Injected-By"
@@ -11534,7 +11534,7 @@ def verify_generic_business_logic(
         return res
     lab, base_url, container = boot
     try:
-        base_params = dict(parameters or {})
+        base_params = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
         hdrs_json = {"Content-Type": "application/json"}
         hdrs_form = {"Content-Type": "application/x-www-form-urlencoded"}
 

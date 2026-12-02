@@ -308,11 +308,15 @@ def verify_craft_web_cve(
                         "payload reflejado en la respuesta no es prueba de ejecucion ni de explotacion -- muchos endpoints benignos reflejan el input del atacante (mensajes de error, formularios re-renderizados, busquedas, logs) sin que eso implique que el payload se ejecuto o que la vulnerabilidad es real")
                     res.detail = "LEAD (no confirmado): payload reflejado"
                 elif _had_nonce and "mkdir" in body_text.lower():
-                    res.verified = True
+                    # NOT a verification: "mkdir" is a loose substring, not an execution
+                    # signal. The register_argc_argv RCE technique can legitimately
+                    # produce "mkdir" in a FAILED attempt too (e.g. a PHP warning like
+                    # "Warning: mkdir(): Permission denied") -- same false-positive shape
+                    # already found and fixed today in wpverify.py's "admin" substring
+                    # check (CVE-2024-52380). Falls through to the unconfirmed branch.
                     res.ok = True
-                    res.confidence = "confirmed"
-                    res.detail = "VERIFICADO: mkdir() en respuesta Craft (register_argc_argv)"
-                    step("  craftverify: VERIFICADO (mkdir fallback)")
+                    res.detail = ("LEAD (no confirmado): 'mkdir' en respuesta -- substring "
+                                  "suelto, no prueba de ejecucion real")
                 else:
                     res.ok = True
                     res.detail = "HTTP %d — confirm_string no encontrado" % r.status_code
@@ -498,11 +502,15 @@ def verify_craft_web_cve(
                         "payload reflejado en la respuesta no es prueba de ejecucion ni de explotacion -- muchos endpoints benignos reflejan el input del atacante (mensajes de error, formularios re-renderizados, busquedas, logs) sin que eso implique que el payload se ejecuto o que la vulnerabilidad es real")
                     res.detail = "LEAD (no confirmado): payload reflejado"
                 elif _had_nonce and "mkdir" in body_text.lower():
-                    res.verified = True
+                    # NOT a verification: "mkdir" is a loose substring, not an execution
+                    # signal. The register_argc_argv RCE technique can legitimately
+                    # produce "mkdir" in a FAILED attempt too (e.g. a PHP warning like
+                    # "Warning: mkdir(): Permission denied") -- same false-positive shape
+                    # already found and fixed today in wpverify.py's "admin" substring
+                    # check (CVE-2024-52380). Falls through to the unconfirmed branch.
                     res.ok = True
-                    res.confidence = "confirmed"
-                    res.detail = "VERIFICADO: mkdir() en respuesta Craft (register_argc_argv)"
-                    step("  craftverify: VERIFICADO (mkdir fallback)")
+                    res.detail = ("LEAD (no confirmado): 'mkdir' en respuesta -- substring "
+                                  "suelto, no prueba de ejecucion real")
                 else:
                     res.ok = True
                     res.detail = "HTTP %d — confirm_string no encontrado" % r.status_code
