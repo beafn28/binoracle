@@ -104,14 +104,25 @@ def _build_http_params(
 
 
 def _build_json_params(
-    parameters, payload: str, http_method: str, target_url: str, headers: dict
+    parameters, payload: str, http_method: str, target_url: str, headers: dict,
+    injectable_param: str = "",
 ) -> tuple:
     """Normalize parameters (dict or list) into (json_body, url, headers).
 
     For a dict: json.dumps(parameters) as body.
-    For a list: json.dumps({first_param: payload}) as body.
-    GET/query params handled via URL encoding.
-    Returns (body_or_None, target_url, headers).
+    For a list: json.dumps({target_param: payload}) as body, where target_param is
+    `injectable_param` when given and present in the list, else the list's first
+    element. GET/query params handled via URL encoding.
+
+    Blindly using the first parameter name is wrong whenever the vulnerable/attacker-
+    controlled parameter isn't listed first -- confirmed live against CVE-2026-26980
+    (Ghost Content API SQLi): the real PoC's parameter order is ['key', 'filter',
+    'limit'], where 'key' is a credential (the Content API key) and 'filter' carries
+    the injection, but this function used to always pick parameters[0] ('key'),
+    stuffing the SQLi payload into the credential slot and dropping the real
+    injectable parameter entirely -- so every request 403'd before the injection was
+    even attempted. Callers that know which parameter is actually attacker-controlled
+    (e.g. an analyst's sqli_param/xss_param hint) should pass it as `injectable_param`.
     """
     import json as _json
     from urllib.parse import urlencode as _ue
@@ -125,7 +136,11 @@ def _build_json_params(
             sep = "&" if "?" in target_url else "?"
             target_url = target_url + sep + _ue(parameters)
     else:
-        param = (parameters or [None])[0] if parameters else None
+        _param_list = list(parameters) if parameters else []
+        if injectable_param and injectable_param in _param_list:
+            param = injectable_param
+        else:
+            param = _param_list[0] if _param_list else None
         if http_method.upper() in ("POST", "PUT", "PATCH") and param:
             body = _json.dumps({param: payload})
             headers = dict(headers)

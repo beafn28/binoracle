@@ -18581,6 +18581,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     confirm_string=notes.get("confirm_string") or "",
                     auth_required=_notes_auth_required(notes),
                     docker_image=_ghost_docker_img,
+                    injectable_param=(notes.get("sqli_param") or notes.get("xss_param")
+                                      or notes.get("injectable_param") or ""),
                     on_step=step,
                     budget_s=budget_s,
                 )

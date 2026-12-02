@@ -465,6 +465,7 @@ def verify_ghost_cve(
     auth_required: bool = True,
     docker_image: str = "",
     request_chain: Optional[list] = None,
+    injectable_param: str = "",
     on_step: Optional[Callable] = None,
     budget_s: float = 240.0,
 ) -> WpVerifyResult:
@@ -642,8 +643,29 @@ def verify_ghost_cve(
             headers["Cookie"] = auth_cookie
         headers["Origin"] = base_url
 
+        # The Content API (/ghost/api/content/...) always requires a real ?key=<secret>
+        # -- it's not attacker-controlled, it's a credential every request needs
+        # regardless of auth_required (Ghost's Content API is meant to be publicly
+        # readable WITH a key, unlike the Admin API). Confirmed live against
+        # CVE-2026-26980: without this, every Content API request 403'd before the
+        # actual SQLi payload (carried by a different parameter, e.g. 'filter') was
+        # ever attempted. Fetch it via a throwaway admin session even when
+        # auth_required is False, and bake it into the URL so _build_json_params only
+        # has to pick the real injectable parameter from what's left.
+        _param_names = list(parameters) if parameters else []
+        if "/content/" in endpoint and "key" in _param_names:
+            _content_cookie = auth_cookie or _ghost_get_token(base_url, step)
+            _content_key = _ghost_get_content_api_key(base_url, _content_cookie, step)
+            if _content_key:
+                sep = "&" if "?" in target_url else "?"
+                target_url = target_url + sep + f"key={_content_key}"
+                _param_names = [p for p in _param_names if p != "key"]
+            else:
+                step("  ghost: no se pudo obtener Content API key — la peticion probablemente 403")
+
         body, target_url, headers = _build_json_params(
-            parameters, payload, http_method, target_url, headers)
+            _param_names, payload, http_method, target_url, headers,
+            injectable_param=injectable_param)
 
         step(f"  ghost: {http_method} {target_url}")
         r = _http_request(http_method.upper(), target_url,
