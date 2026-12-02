@@ -14081,8 +14081,13 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
         _src_low  = (getattr(inv, "source", None) or "").lower()
         _full_low = _desc_low + " " + _src_low
         _KNOWN_IMAGE_HINTS: list[tuple[tuple[str, ...], str]] = [
-            # Strapi headless CMS (Node.js)
-            (("strapi",),                   "strapi/strapi:5.19.0"),
+            # Strapi headless CMS: deliberately NOT in this table. Strapi 5 publishes no
+            # official single-image build on Docker Hub at all (confirmed: hub.docker.com
+            # has no strapi/strapi repository) -- any tag here would always 404 on pull.
+            # Verifiers that need a Strapi target build their own minimal Node.js stub
+            # instead (see strapiverify.py / the analyst's own dockerfile_body), which is
+            # also why this entry being wrong went unnoticed: it was never on the only
+            # path that actually works.
             # Paperless-ngx document manager
             (("paperless-ngx", "paperless"), "ghcr.io/paperless-ngx/paperless-ngx:2.8.5"),
             # Ghost blogging platform
@@ -14104,8 +14109,11 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # "10.3.4", only "10.3", "10.3-apache", etc.) -- a patch-level tag here always
             # 404s on pull ("manifest unknown"), confirmed live investigating CVE-2026-9082.
             (("drupal",),                    "drupal:10.3"),
-            # Craft CMS
-            (("craft cms", "craftcms", "craft"), "craftcms/craft:5.4.6"),
+            # Craft CMS: also deliberately NOT in this table, same reason as Strapi above.
+            # "craftcms/craft" has never existed on Docker Hub -- the official images are
+            # split into craftcms/php-fpm + craftcms/nginx + craftcms/cli (multi-container,
+            # and that repo was archived/read-only as of 2025-05-21), not a single
+            # all-in-one image this table's "FROM one image" model can represent.
             # Gradio ML UI
             (("gradio",),                    "python:3.11-slim"),
             # Django (Python web framework)
