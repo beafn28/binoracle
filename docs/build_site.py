@@ -751,9 +751,10 @@ def wiki_sidebar(current, lang="en"):
             ("#informes",       "Informes"),
             ("#integracion-mcp","Integración MCP"),
             ("#referencia-comandos","Referencia CLI"),
+            ("#instalacion-paquete","Instalación"),
+            ("#configuracion",  "Configuración"),
             ("#arquitectura",   "Arquitectura"),
             ("#corpus",         "Corpus"),
-            ("#configuracion",  "Configuración"),
             ("#hoja-ruta",      "Hoja de ruta"),
         ],
         "tutorial": (
@@ -2042,21 +2043,28 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
       <tbody>{cmd_trs}</tbody>
     </table>
 
-    <h2 id="arquitectura">Arquitectura</h2>
-    <img src="assets/architecture.svg" alt="Arquitectura de binoracle" style="width:100%;border-radius:var(--r);border:1px solid var(--brd);margin:1rem 0;">
+    <h2 id="instalacion-paquete">Instalación</h2>
+    <p>binoracle todavía no está publicado en PyPI — instálalo desde el código fuente:</p>
+    <pre><code>git clone https://github.com/beafn28/binoracle
+cd binoracle
+pip install -r requirements.txt</code></pre>
+    <p>Conjuntos de dependencias opcionales (declarados en <code>pyproject.toml</code>) instalan backends adicionales:</p>
+    <pre><code>pip install -e ".[elf]"         # extras de pyelftools
+pip install -e ".[pwn]"         # pwntools + capstone (búsqueda de gadgets ROP, desensamblado)
+pip install -e ".[symbolic]"    # ejecución simbólica con angr
+pip install -e ".[screenshots]" # Playwright para capturas en informes CVE
+pip install -e ".[all]"         # todos los backends opcionales</code></pre>
 
-    <h2 id="corpus">Corpus de práctica</h2>
-    <p>El repositorio incluye 40+ binarios vulnerables intencionalmente para practicar explotación local. Cada binario está compilado con una vulnerabilidad específica y un conjunto de mitigaciones para ejercitar una técnica concreta.</p>
-    <pre><code># Compilar todas las muestras (requiere Docker o gcc)
-samples/build.sh
-
-# Ejecutar la cadena de exploit contra una muestra
-binoracle autopwn samples/bin/ret2libc
-binoracle autopwn samples/bin/fastbindup
-binoracle autopwn samples/bin/hof
-binoracle autopwn samples/bin/fmtstring
-binoracle autopwn samples/bin/srop</code></pre>
-    <p>Técnicas cubiertas: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, sobrescritura GOT por format string, fuga de canary, fuga de PIE, cadena CSU, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
+    <table>
+      <thead><tr><th></th><th>Mínimo</th><th>Recomendado</th></tr></thead>
+      <tbody>
+        <tr><td>Python</td><td>3.10</td><td>3.12</td></tr>
+        <tr><td>RAM</td><td>8 GB</td><td>16 GB</td></tr>
+        <tr><td>Docker</td><td>20.x</td><td>25.x</td></tr>
+        <tr><td>Ollama</td><td>0.3</td><td>latest</td></tr>
+        <tr><td>GPU</td><td>&mdash;</td><td>8 GB VRAM (Qwen 7B cuantizado)</td></tr>
+      </tbody>
+    </table>
 
     <h2 id="configuracion">Configuración</h2>
     <p>Toda la configuración se realiza mediante variables de entorno. No se requiere fichero de configuración.</p>
@@ -2082,6 +2090,22 @@ export BINORACLE_MODEL=gpt-4o-mini
 
 # Informes en inglés
 export BINORACLE_LANG=en</code></pre>
+
+    <h2 id="arquitectura">Arquitectura</h2>
+    <img src="assets/architecture.svg" alt="Arquitectura de binoracle" style="width:100%;border-radius:var(--r);border:1px solid var(--brd);margin:1rem 0;">
+
+    <h2 id="corpus">Corpus de práctica</h2>
+    <p>El repositorio incluye 40+ binarios vulnerables intencionalmente para practicar explotación local. Cada binario está compilado con una vulnerabilidad específica y un conjunto de mitigaciones para ejercitar una técnica concreta.</p>
+    <pre><code># Compilar todas las muestras (requiere Docker o gcc)
+samples/build.sh
+
+# Ejecutar la cadena de exploit contra una muestra
+binoracle autopwn samples/bin/ret2libc
+binoracle autopwn samples/bin/fastbindup
+binoracle autopwn samples/bin/hof
+binoracle autopwn samples/bin/fmtstring
+binoracle autopwn samples/bin/srop</code></pre>
+    <p>Técnicas cubiertas: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, sobrescritura GOT por format string, fuga de canary, fuga de PIE, cadena CSU, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
 
     <h2 id="hoja-ruta">Hoja de ruta</h2>
     <p>Varias de estas capacidades (cadenas de exploit de kernel, análisis de firmware, cadenas multi-CVE, CVSS v4, puente Burp Suite MCP, decompilador JEB) ya están implementadas como comandos reales del CLI — ver la <a href="#referencia-comandos">Referencia CLI</a>. Para el estado detallado, versión planeada y esfuerzo estimado de cada elemento, consulta la <a href="roadmap.html">Hoja de ruta completa</a> (se genera directamente desde <code>ROADMAP.md</code>, la fuente real del proyecto).</p>
