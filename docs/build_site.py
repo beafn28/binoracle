@@ -784,6 +784,7 @@ def wiki_sidebar(current, lang="en"):
                 ("#v03",          "v0.3"),
                 ("#v04",          "v0.4"),
                 ("#v05",          "v0.5"),
+                ("#cve-engine-status","CVE verification engine"),
                 ("#cross-cutting","Cross-cutting quality"),
                 ("#out-of-scope", "Out of scope"),
             ] if lang == "en" else [
@@ -791,6 +792,7 @@ def wiki_sidebar(current, lang="en"):
                 ("#v03",          "v0.3"),
                 ("#v04",          "v0.4"),
                 ("#v05",          "v0.5"),
+                ("#cve-engine-status","Motor de verificación CVE"),
                 ("#cross-cutting","Calidad transversal"),
                 ("#out-of-scope", "Fuera de alcance"),
             ]
@@ -2192,6 +2194,8 @@ def roadmap_page():
         # Derive a stable anchor ID from the version/heading
         if ver.startswith('v'):
             card_id = ver.replace('.', '')
+        elif 'cve verification' in h_lower:
+            card_id = 'cve-engine-status'
         elif 'quality' in h_lower or 'ongoing' in h_lower:
             card_id = 'cross-cutting'
         else:
@@ -2323,6 +2327,16 @@ def roadmap_es_page():
          ("M", "Acción de CI"),
          ("L", "Base de conocimiento entre engagements"),
          ("M", "Calidad del modelo")])
+    cards_html += card("cve-engine-status", "ongoing", "en curso",
+        "Motor de verificación CVE (en curso)",
+        "Rama separada de la hoja de ruta de explotación binaria de arriba: verificación "
+        "autónoma de extremo a extremo de CVEs publicados contra laboratorios Docker "
+        "efímeros reales. 52/79 CVEs del conjunto actual verificados con evidencia dinámica "
+        "dura.",
+        [("S-M", "Barridos de falsos positivos con tolerancia cero (en curso)"),
+         ("M", "Verificador de RCE de consola de depuración Werkzeug/Flask, arreglado de "
+               "extremo a extremo"),
+         ("M", "Más allá de WordPress")])
     cards_html += card("cross-cutting", "ongoing", "en curso",
         "Calidad transversal (en curso)", "", [])
     cards_html += card("out-of-scope", "scope", "fuera de alcance",

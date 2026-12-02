@@ -784,6 +784,56 @@ The flagship direction: prove impact end to end.
     `chat()` predates this feature entirely keeps working unchanged. 7 tests added to
     `tests/test_smoke.py` covering all of the above.
 
+## CVE verification engine (ongoing)
+
+Separate track from the binary-exploitation roadmap above: autonomous end-to-end
+verification of published CVEs against real, ephemeral Docker labs (CMS plugins today,
+mostly WordPress; generalizing to other CMSs is the next direction below). Status as of
+2026-12-02: 52/79 CVEs in the current working set independently verified with hard dynamic
+evidence (a real confirm_string/confirm_timing signal, a canary written to disk through
+actual code execution, or equivalent) -- the other 27 are HUECO (no public exploit/insufficient
+public info to build one) or genuinely not reproducible against the available lab, never a
+false "verified".
+
+- **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
+  CVE track is the same one stated at the top of this document: no false positives by
+  construction. Two real false-positive patterns were found and fixed this sprint, both by the
+  same root cause -- a verifier treating "the HTTP request succeeded" or "a loose substring
+  matched" as proof instead of requiring a real confirm_string/confirm_timing/canary signal:
+  `verify_wordpress_request_chain` (wpverify.py) and the generic multi-step chain executor
+  (genericverify.py) both used to return `verified=True` on a bare HTTP 200 with no
+  confirm_string configured -- this is what let CVE-2024-54239 verify against nothing more than
+  WordPress's own homepage HTML (now correctly `verified=False`, `confidence="none"`). A second,
+  narrower instance: the login-bypass verifier's REST-API fallback path confirmed an admin
+  session if the substring "admin" appeared anywhere in the first 300 bytes of a non-JSON
+  response -- also fixed (falls through to the dashboard-marker check instead, which has real
+  evidence requirements). Both patterns were found by directly auditing suspiciously-thin
+  evidence on a specific result, then systematically re-auditing every other `verified = True`
+  site in both files for the same shape.
+- **[M] Werkzeug/Flask debug-console RCE verifier, fixed end to end.** CVE-2024-34069-class
+  targets (an exposed `/__debugger__` with `WERKZEUG_DEBUG_PIN` either off or guessable) were
+  going through three separate wrong assumptions, each one found by building a real throwaway
+  Flask/Werkzeug instance and testing against it rather than trusting the werkzeug source read
+  alone: (1) the PIN algorithm itself was structurally wrong (missing the
+  username/modname/appname/filepath inputs werkzeug actually hashes first) -- fixed and verified
+  byte-for-byte against a real `pip install werkzeug` reference computation; (2) code execution
+  was attempted via a fabricated `/__debugger__/console` POST endpoint that doesn't exist in real
+  werkzeug (always 404s) -- the real mechanism is a GET with `__debugger__`/`cmd`/`frm`/`s` as
+  query params on the SAME url that rendered the exception page; (3) the `frm` parameter was
+  hardcoded to `"0"`, which only coincidentally worked in an isolated single-exception test --
+  it is actually CPython's `id()` of the live traceback frame object, freshly generated per
+  exception, so it silently never matched once more than one exception had fired against the
+  target process (which is exactly what happens for real: the engine's own endpoint-discovery
+  probe fires an exception before the real exec attempt does). Now extracts the real frame id
+  from the exception page's own `id="frame-<id>"` markup. Confirmed working end-to-end against
+  CVE-2024-34069 with a real `os.system()` call and a canary file written to disk.
+- **[M] Beyond WordPress.** The verification engine's dynamic-lab machinery (ephemeral Docker
+  targets, confirm_string/confirm_timing oracles, the generic multi-step chain executor) is
+  already CMS-agnostic by construction -- the near-term direction is pointing it at CVEs from
+  actively-maintained non-WordPress CMSs on GitHub (Drupal, Ghost, Strapi, Directus and similar)
+  to find and fix the engine's blind spots on unfamiliar auth/routing/plugin-install shapes,
+  rather than continuing to deepen WordPress-specific coverage alone.
+
 ## Cross-cutting quality (ongoing)
 
 - ~~Type hints + mypy, `ruff` lint, and a coverage gate in CI.~~ First increment shipped.
