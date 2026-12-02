@@ -41,6 +41,14 @@ from .wpverify import (WpVerifyResult, _docker_daemon_ok, _http_request, _lab_ho
 from .payload_kb import load_xss_payloads
 
 _MYSQL_IMAGE = "mysql:5.7"
+# PostgreSQL backend: some real Drupal CVEs only exist in the PostgreSQL-specific query path
+# (e.g. CVE-2026-9082, Drupal core SQLi -- "a specially crafted request can trigger arbitrary
+# SQL injection on sites using PostgreSQL"). Against MySQL that vulnerable code path is never
+# reached at all, so verification can never succeed no matter how good the payload is --
+# confirmed existing as a known, documented gap (see verify_drupal_sqli's own docstring) before
+# this was added. drupal:10-apache already ships pdo_pgsql (confirmed: `php -m` lists it), so no
+# custom image build is needed for the Drupal side -- only a postgres container to talk to.
+_POSTGRES_IMAGE = "postgres:16-alpine"
 _DRUPAL_DRUSH_IMAGE = "binoracle-drupal-drush:10"
 _DRUPAL_DOCKERFILE_DIR = os.path.join(os.path.dirname(__file__), "drupal_lab")
 
@@ -74,6 +82,7 @@ class _Lab:
         self.tag = tag
         self.net = f"binoracle-drupalverify-{tag}"
         self.mysql = f"binoracle-drupalverify-{tag}-db"
+        self.postgres = f"binoracle-drupalverify-{tag}-pgdb"
         self.drupal = f"binoracle-drupalverify-{tag}-cms"
         self._created: List[tuple] = []
 
@@ -120,6 +129,22 @@ class _Lab:
         for _ in range(tries):
             r = self.sh("exec", self.mysql, "mysqladmin", "ping", "-udrupal",
                        f"-p{db_pw}", "-h", "127.0.0.1", timeout=10)
+            if r.returncode == 0:
+                return True
+            time.sleep(delay)
+        return False
+
+    def start_postgres(self, db_pw: str):
+        self.sh("run", "-d", "--name", self.postgres, "--network", self.net,
+               "--platform", "linux/amd64",
+               "-e", "POSTGRES_DB=drupal", "-e", "POSTGRES_USER=drupal",
+               "-e", f"POSTGRES_PASSWORD={db_pw}", _POSTGRES_IMAGE,
+               timeout=90)
+        self._created.append(("container", self.postgres))
+
+    def postgres_ready(self, tries: int = 150, delay: float = 3.0) -> bool:
+        for _ in range(tries):
+            r = self.sh("exec", self.postgres, "pg_isready", "-U", "drupal", timeout=10)
             if r.returncode == 0:
                 return True
             time.sleep(delay)
@@ -357,26 +382,42 @@ class _DrupalLabSession:
 
 def _bootstrap_drupal_lab(lab: "_Lab", module_source_dir: str, slug: str, step,
                           res: WpVerifyResult, t0: float,
-                          budget_s: float) -> Optional[_DrupalLabSession]:
+                          budget_s: float,
+                          db_backend: str = "mysql") -> Optional[_DrupalLabSession]:
     """Pasos 1-4 compartidos, analogos a _bootstrap_lab() en wpverify.py: Drupal instalado, modulo
     activo, usuario de bajo privilegio creado y logueado. Devuelve None si algo falla, con `res`
-    ya relleno."""
+    ya relleno.
+
+    `db_backend`: "mysql" (por defecto) o "postgres". Algunos CVEs reales de Drupal solo existen
+    en el camino de consulta especifico de PostgreSQL (p.ej. CVE-2026-9082) -- contra MySQL ese
+    codigo vulnerable nunca se alcanza, asi que la verificacion nunca puede tener exito sin
+    importar que tan bueno sea el payload."""
     root_pw, db_pw = secrets.token_urlsafe(16), secrets.token_urlsafe(16)
     admin_user, admin_pass = "binoracle_admin", secrets.token_urlsafe(12)
     sub_user, sub_pass = "binoracle_subscriber", secrets.token_urlsafe(12)
+    _use_pg = (db_backend or "mysql").lower() in ("postgres", "postgresql", "pgsql")
 
     if not lab.ensure_drush_image(step):
         res.detail = "no se pudo construir/encontrar la imagen de Drupal+Drush"
         return None
 
-    step("levantando laboratorio Drupal+MySQL aislado en Docker (red propia)...")
+    step(f"levantando laboratorio Drupal+{'PostgreSQL' if _use_pg else 'MySQL'} "
+         f"aislado en Docker (red propia)...")
     lab.setup_network()
-    lab.start_mysql(root_pw, db_pw)
-    if not lab.mysql_ready(db_pw):
-        res.detail = "MySQL no respondio a tiempo"
-        res.logs.append("docker logs (mysql):\n" + lab.logs_tail(lab.mysql))
-        return None
-    step("MySQL listo; arrancando Drupal...")
+    if _use_pg:
+        lab.start_postgres(db_pw)
+        if not lab.postgres_ready():
+            res.detail = "PostgreSQL no respondio a tiempo"
+            res.logs.append("docker logs (postgres):\n" + lab.logs_tail(lab.postgres))
+            return None
+        step("PostgreSQL listo; arrancando Drupal...")
+    else:
+        lab.start_mysql(root_pw, db_pw)
+        if not lab.mysql_ready(db_pw):
+            res.detail = "MySQL no respondio a tiempo"
+            res.logs.append("docker logs (mysql):\n" + lab.logs_tail(lab.mysql))
+            return None
+        step("MySQL listo; arrancando Drupal...")
     port = lab.start_drupal()
     if not port:
         res.detail = "no se pudo publicar el puerto de Drupal"
@@ -389,8 +430,10 @@ def _bootstrap_drupal_lab(lab: "_Lab", module_source_dir: str, slug: str, step,
     base_url = f"http://{_lab_host()}:{port}"
     step(f"Drupal listo en {base_url}; instalando el sitio via Drush (site:install)...")
 
+    _db_url = (f"pgsql://drupal:{db_pw}@{lab.postgres}/drupal" if _use_pg
+              else f"mysql://drupal:{db_pw}@{lab.mysql}/drupal")
     r = lab.drush("site:install", "standard",
-                 f"--db-url=mysql://drupal:{db_pw}@{lab.mysql}/drupal",
+                 f"--db-url={_db_url}",
                  f"--account-name={admin_user}", f"--account-pass={admin_pass}",
                  "--site-name=binoracle-lab", "-y", timeout=180)
     if r.returncode != 0:
@@ -1022,6 +1065,7 @@ def verify_drupal_sqli(
     parameters, sqli_param_hint: str = "",
     on_step: Optional[Callable[[str], None]] = None, budget_s: float = 1200.0,
     json_key_envelope: str = "", extra_setup_script: str = "",
+    db_backend: str = "mysql",
 ) -> WpVerifyResult:
     """Cuarta clase de Drupal ("poco a poco"): equivalente a verify_wordpress_sqli. Mismas TRES
     tecnicas, de mas a menos dura (ver la version de WordPress para el razonamiento completo):
@@ -1097,7 +1141,8 @@ def verify_drupal_sqli(
 
     lab = _Lab(_token())
     try:
-        boot = _bootstrap_drupal_lab(lab, module_source_dir, slug, step, res, t0, budget_s)
+        boot = _bootstrap_drupal_lab(lab, module_source_dir, slug, step, res, t0, budget_s,
+                                     db_backend=db_backend)
         if boot is None:
             return res
 

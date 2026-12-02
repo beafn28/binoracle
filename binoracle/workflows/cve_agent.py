@@ -18848,18 +18848,32 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 from .wpverify import _SQLI_HINTS
                 params = notes.get("parameters") or []
                 sqli_p = _notes_param("sqli_param", notes, params, _pick_param, _SQLI_HINTS)
+                # Some Drupal SQLi CVEs only exist in the PostgreSQL-specific query path (the
+                # advisory text says so explicitly, e.g. CVE-2026-9082: "a specially crafted
+                # request can trigger arbitrary SQL injection on sites using PostgreSQL") --
+                # against the default MySQL lab that code path is never reached, so no payload
+                # could ever succeed. Detect this from the CVE's own description/notes rather
+                # than defaulting blind.
+                _drupal_db_backend = ("postgres"
+                    if ("postgresql" in (inv.description or "").lower()
+                        or "postgres" in (notes.get("db_backend") or "").lower())
+                    else "mysql")
                 step(("intentando verificacion DINAMICA -- UNION-based/boolean-blind "
-                     "(Drupal+MySQL efimero en Docker)..." if es else
+                     f"(Drupal+{'PostgreSQL' if _drupal_db_backend == 'postgres' else 'MySQL'} "
+                     "efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- UNION-based/boolean-blind "
-                     "(ephemeral Drupal+MySQL in Docker)..."))
+                     f"(ephemeral Drupal+{'PostgreSQL' if _drupal_db_backend == 'postgres' else 'MySQL'} "
+                     "in Docker)..."))
                 wr = verify_drupal_sqli(
                     fr.local_path, plugin_dir, notes.get("endpoint"),
                     notes.get("http_method") or "GET", params,
-                    sqli_param_hint=sqli_p or "", on_step=step, budget_s=budget_s)
+                    sqli_param_hint=sqli_p or "", on_step=step, budget_s=budget_s,
+                    db_backend=_drupal_db_backend)
                 def _attempt_sqli_drupal(ep, pr):
                     return verify_drupal_sqli(
                         fr.local_path, plugin_dir, ep, notes.get("http_method") or "GET", params,
-                        sqli_param_hint=pr or "", on_step=step, budget_s=budget_s)
+                        sqli_param_hint=pr or "", on_step=step, budget_s=budget_s,
+                        db_backend=_drupal_db_backend)
                 wr = _run_evidence_retry_loop(
                     llm, step, es, _SQLI_RETRY_SYS, _SQLI_RETRY_EVIDENCE_KEYS,
                     _attempt_sqli_drupal, wr, notes.get("endpoint"), sqli_p,
