@@ -16505,7 +16505,28 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 _di_target = (notes.get("target_binary") or "").lower()
                 _di_desc = (inv.description or "").lower()
                 _di_inferred = ""
-                if (_di_cms == "wordpress"
+                # The analyst/LLM may have already pinned a specific base image via an
+                # explicit `FROM <image>` in dockerfile_body (e.g. wordpress:php7.4-apache,
+                # chosen after reading the plugin's own source for PHP8-incompatible syntax).
+                # That is a more grounded decision than any CMS-name heuristic below -- respect
+                # it instead of silently overwriting it with a generic default. Without this,
+                # an analyst-selected php7.4-apache got clobbered back to the hardcoded
+                # php8.2-apache default below, which then made every single request to that
+                # (incompatible) plugin return a PHP fatal / "critical error" 500, including the
+                # SQLi "control" request -- so no technique could ever produce a differential
+                # signal (confirmed live: CVE-2026-94259's batch32 run auto-inferred
+                # 'wordpress:php8.2-apache' despite dockerfile_body explicitly starting with
+                # `FROM wordpress:php7.4-apache`).
+                _di_dockerfile = notes.get("dockerfile_body") or ""
+                _m_from = re.search(r'^\s*FROM\s+(\S+)', _di_dockerfile,
+                                    re.IGNORECASE | re.MULTILINE)
+                if _m_from:
+                    _di_inferred = _m_from.group(1).strip()
+                    step(f"[docker] usando imagen base del Dockerfile del analista: "
+                         f"{_di_inferred!r} (en vez de inferir una por defecto)")
+                if _di_inferred:
+                    pass
+                elif (_di_cms == "wordpress"
                         or "wordpress.org" in _di_src
                         or "plugins.svn.wordpress" in _di_src
                         or "wordpress" in _di_src):
