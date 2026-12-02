@@ -257,6 +257,7 @@ def verify_go_web_cve(source_path: str, endpoint: str,
                       confirm_string: str = "",
                       auth_required: bool = False,
                       pkg_version: str = "",
+                      injectable_param: str = "",
                       on_step: Optional[Callable] = None,
                       budget_s: float = 180.0) -> WpVerifyResult:
     """Verifier for Go and Rust web CVEs.
@@ -328,7 +329,8 @@ def verify_go_web_cve(source_path: str, endpoint: str,
         target_url = base_url.rstrip("/") + endpoint
         headers = {"Content-Type": "application/json", **auth_headers}
         body, target_url, headers = _build_json_params(
-            parameters, payload, http_method, target_url, headers)
+            parameters, payload, http_method, target_url, headers,
+            injectable_param=injectable_param)
 
         step(f"  goverify: {http_method} {target_url}")
         r = _http_request(http_method.upper(), target_url,

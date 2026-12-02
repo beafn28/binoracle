@@ -97,6 +97,7 @@ def verify_payload_web_cve(
     confirm_string: str = "",
     auth_required: bool = False,
     pkg_version: str = "",
+    injectable_param: str = "",
     on_step: Optional[Callable] = None,
     budget_s: float = 240.0,
 ) -> WpVerifyResult:
@@ -134,7 +135,8 @@ def verify_payload_web_cve(
 
         from .genericverify import _build_json_params
         body_data, target_url, headers = _build_json_params(
-            parameters, payload, http_method, target_url, headers)
+            parameters, payload, http_method, target_url, headers,
+            injectable_param=injectable_param)
 
         step(f"  payloadverify: {http_method} {target_url}")
         r = _http_request(http_method.upper(), target_url,

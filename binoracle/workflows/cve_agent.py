@@ -18226,6 +18226,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         confirm_string=notes.get("confirm_string") or "",
                         auth_required=_notes_auth_required(notes),
                         pkg_version=inv.llm_notes.get("vulnerable_version") or "",
+                        injectable_param=(notes.get("sqli_param") or notes.get("xss_param")
+                                          or notes.get("injectable_param") or ""),
                         on_step=step,
                         budget_s=budget_s,
                     )
@@ -18425,6 +18427,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         confirm_string=notes.get("confirm_string") or "",
                         auth_required=_notes_auth_required(notes),
                         pkg_version=inv.llm_notes.get("vulnerable_version") or "",
+                        injectable_param=(notes.get("sqli_param") or notes.get("xss_param")
+                                          or notes.get("injectable_param") or ""),
                         on_step=step,
                         budget_s=budget_s,
                     )
@@ -18491,6 +18495,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         confirm_string=notes.get("confirm_string") or "",
                         auth_required=_notes_auth_required(notes),
                         pkg_version=inv.llm_notes.get("vulnerable_version") or "",
+                        injectable_param=(notes.get("sqli_param") or notes.get("xss_param")
+                                          or notes.get("injectable_param") or ""),
                         on_step=step,
                         budget_s=budget_s,
                     )
@@ -18558,6 +18564,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         pkg_version=_directus_ver,
                         docker_image=notes.get("docker_image") or "",
                         request_chain=notes.get("request_chain") or None,
+                        injectable_param=(notes.get("sqli_param") or notes.get("xss_param")
+                                          or notes.get("injectable_param") or ""),
                         on_step=step,
                         budget_s=budget_s,
                     )
@@ -18741,6 +18749,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         confirm_string=notes.get("confirm_string") or "",
                         auth_required=_notes_auth_required(notes),
                         pkg_version=inv.llm_notes.get("vulnerable_version") or "",
+                        injectable_param=(notes.get("sqli_param") or notes.get("xss_param")
+                                          or notes.get("injectable_param") or ""),
                         on_step=step,
                         budget_s=budget_s,
                     )

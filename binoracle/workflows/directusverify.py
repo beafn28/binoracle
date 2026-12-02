@@ -192,6 +192,7 @@ def verify_directus_web_cve(
     pkg_version: str = "",
     docker_image: str = "",
     request_chain: Optional[list] = None,
+    injectable_param: str = "",
     on_step: Optional[Callable] = None,
     budget_s: float = 240.0,
 ) -> WpVerifyResult:
@@ -391,7 +392,8 @@ def verify_directus_web_cve(
             headers["Authorization"] = bearer
 
         body, target_url, headers = _build_json_params(
-            parameters, payload, http_method, target_url, headers)
+            parameters, payload, http_method, target_url, headers,
+            injectable_param=injectable_param)
 
         step(f"  directus: {http_method} {target_url}")
         r = _http_request(http_method.upper(), target_url,

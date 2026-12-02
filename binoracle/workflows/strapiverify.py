@@ -131,6 +131,7 @@ def verify_strapi_web_cve(
     auth_required: bool,
     pkg_version: str = "",
     request_chain: Optional[list] = None,
+    injectable_param: str = "",
     on_step: Optional[Callable[[str], None]] = None,
     budget_s: float = 600.0,
 ) -> WpVerifyResult:
@@ -242,7 +243,8 @@ def verify_strapi_web_cve(
             headers["Authorization"] = bearer
 
         body_data, target_url, headers = _build_json_params(
-            parameters, payload, http_method, target_url, headers)
+            parameters, payload, http_method, target_url, headers,
+            injectable_param=injectable_param)
 
         step(f"  strapiverify: {http_method.upper()} {target_url}")
         try:
