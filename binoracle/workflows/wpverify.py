@@ -5147,9 +5147,14 @@ def verify_wordpress_url_param_login(
                                 _confirmed_detail_local = (f"login bypass confirmado: sesion de usuario "
                                                     f"id={jdata.get('id')} roles={jdata.get('roles')}")
                         except Exception:
-                            if "administrator" in r2.text.lower() or "admin" in r2.text[:300].lower():
-                                _confirmed_detail_local = (f"login bypass: sesion con cookie {_wp_cookie}, "
-                                                    f"respuesta de /users/me contiene 'admin'")
+                            # Sin JSON parseable, /users/me no devolvio una respuesta de API real
+                            # (probablemente una pagina de error) -- no hay base aqui para
+                            # confirmar nada; cae a la Estrategia 2, que si tiene marcadores
+                            # reales de dashboard admin. Un simple "admin" como substring (incluso
+                            # limitado a los primeros 300 bytes) aparece en paginas anonimas por
+                            # clases CSS, metadatos, etc. -- el mismo patron que ya causo el falso
+                            # positivo documentado de CVE-2024-52380 mas arriba en esta funcion.
+                            pass
                     # Estrategia 2: acceder a /wp-admin/ (sin redirect a login = acceso real de admin)
                     if not _confirmed_detail_local:
                         r3 = sess.get(f"{base}/wp-admin/", timeout=15, allow_redirects=True)
