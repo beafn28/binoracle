@@ -4185,6 +4185,50 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
             res.detail = _sub_fail_detail
             res.evidence["screenshots"] = shots
             return None
+    if _user_has_fatal:
+        # --skip-plugins only works around WP-CLI's own bootstrap crashing -- it says
+        # nothing about whether normal HTTP requests (served by Apache/PHP, which always
+        # loads the plugin) also crash. Confirmed live: CVE-2026-2413 (Ally/pojo-
+        # accessibility on wordpress:php8.2-apache) created the subscriber fine via this
+        # workaround, then every single HTTP request afterward -- including the SQLi
+        # verifier's own "control" request -- returned a 500 "critical error" page, so no
+        # technique could ever find a differential signal. The php7.4-retry machinery this
+        # file already has for the ACTIVATION-time fatal (see above) was never reached
+        # because activation itself hadn't failed here -- only the WP-CLI user-create
+        # bootstrap had. Health-check the live site now and, if it's genuinely broken,
+        # restart with php7.4-apache before handing the lab to the exploit/verification step.
+        try:
+            _hc = _http_request("GET", f"{base_url}/wp-login.php", timeout=10)
+            _site_healthy = _hc.status_code < 500
+        except Exception:
+            _site_healthy = False
+        if not _site_healthy:
+            _cur_img_uc = _get_active_wp_image()
+            if "php8" in _cur_img_uc.lower():
+                _wp74_uc = "wordpress:php7.4-apache"
+                step(f"sitio devuelve 500 tras crear el usuario (plugin fatal en PHP 8.x) — "
+                     f"reiniciando con {_wp74_uc}...")
+                try:
+                    lab.sh("stop", lab.wp, timeout=10)
+                    lab.sh("rm", "-f", lab.wp, timeout=10)
+                    lab._created = [(k, v) for (k, v) in getattr(lab, "_created", [])
+                                    if not (k == "container" and v == lab.wp)]
+                    _prev_img_uc = _cur_img_uc
+                    _wp_image_ctx.image = _wp74_uc
+                    _port_uc = lab.start_wordpress(db_pw)
+                    if _port_uc and lab.http_ready(_port_uc):
+                        if _port_uc != port:
+                            port = _port_uc
+                            base_url = f"http://{_lab_host()}:{_port_uc}"
+                            ctx["base_url"] = base_url
+                        step(f"WordPress {_wp74_uc} listo; el resto del laboratorio "
+                             f"continua con esta imagen.")
+                    else:
+                        _wp_image_ctx.image = _prev_img_uc
+                        step(f"reinicio con {_wp74_uc} tampoco respondio — continuando con "
+                             f"la imagen original (el crash puede persistir)")
+                except Exception as _e_uc:
+                    step(f"error al reintentar con {_wp74_uc}: {_e_uc}")
     step("capturando pantalla: usuario de bajo privilegio creado de verdad (lista de "
          "usuarios, vista admin)...")
     if admin_sess is not None:
