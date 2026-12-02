@@ -14099,8 +14099,11 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             (("mattermost",),                "mattermost/mattermost-team-edition:9.4.1"),
             # Etherpad collaborative editor
             (("etherpad",),                  "etherpad/etherpad:2.2.6"),
-            # Drupal CMS
-            (("drupal",),                    "drupal:10.3.4"),
+            # Drupal CMS -- unlike every other entry in this table, Drupal's official
+            # Docker Hub image never publishes exact patch-level tags (confirmed: no
+            # "10.3.4", only "10.3", "10.3-apache", etc.) -- a patch-level tag here always
+            # 404s on pull ("manifest unknown"), confirmed live investigating CVE-2026-9082.
+            (("drupal",),                    "drupal:10.3"),
             # Craft CMS
             (("craft cms", "craftcms", "craft"), "craftcms/craft:5.4.6"),
             # Gradio ML UI
