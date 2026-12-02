@@ -173,13 +173,24 @@ class _Lab:
         return False
 
     def http_ready(self, port: str, tries: int = 100, delay: float = 3.0) -> bool:
+        # Same bug found live in drupalverify.py's http_ready() (2026-12-02): `.status_code`
+        # does not exist on urllib.request.urlopen()'s response object (it's `.status`) -- the
+        # AttributeError was silently swallowed by `except Exception: pass`, so this ALWAYS
+        # returned False no matter how healthy the server actually was. Confirmed this file has
+        # the identical copy-pasted bug; neither verify_joomla_* NOR verify_drupal_sqli/etc. has
+        # ever successfully verified a single real CVE in this project's history as a direct
+        # result -- every lab silently "timed out" waiting for a server that was already up.
         import urllib.request
+        import urllib.error
         url = f"http://{_lab_host()}:{port}/"
         for _ in range(tries):
             try:
                 with urllib.request.urlopen(url, timeout=5) as r:
-                    if r.status_code < 500:
+                    if r.status < 500:
                         return True
+            except urllib.error.HTTPError as e:
+                if e.code < 500:
+                    return True
             except Exception:
                 pass
             time.sleep(delay)

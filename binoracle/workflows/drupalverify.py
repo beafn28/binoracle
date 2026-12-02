@@ -97,7 +97,17 @@ class _Lab:
             return True
         step(f"construyendo '{_DRUPAL_DRUSH_IMAGE}' (drupal:10-apache + Drush via Composer) -- "
              f"solo la primera vez, necesita internet; quedara cacheada para las siguientes...")
-        r = self.sh("build", "-t", _DRUPAL_DRUSH_IMAGE, _DRUPAL_DOCKERFILE_DIR, timeout=timeout)
+        # --platform linux/amd64 here MUST match the --platform start_drupal() uses to run
+        # this exact tag. Without it, `docker build` defaults to the host's native arch (arm64
+        # on Apple Silicon); a locally-built, single-platform arm64 image is invisible to a
+        # later `docker run --platform linux/amd64 <same tag>` (Docker doesn't emulate a local
+        # image under a mismatched platform -- it looks for a registry to pull from instead,
+        # and fails with "pull access denied" since this tag was never pushed anywhere).
+        # Confirmed live: this broke every Drupal verification the very first time this image
+        # needed building from scratch on a fresh machine/cache -- any run before that worked
+        # only because an old image (built some other way) happened to already be amd64.
+        r = self.sh("build", "--platform", "linux/amd64", "-t", _DRUPAL_DRUSH_IMAGE,
+                   _DRUPAL_DOCKERFILE_DIR, timeout=timeout)
         if r.returncode != 0:
             step(f"fallo construyendo la imagen de Drush: {(r.stderr or r.stdout or '')[-800:]}")
             return False
@@ -161,13 +171,29 @@ class _Lab:
         return m.group(1) if m else None
 
     def http_ready(self, port: str, tries: int = 150, delay: float = 3.0) -> bool:
+        # BUG FOUND LIVE (2026-12-02): this checked `r.status_code`, which does not exist on
+        # the response object urllib.request.urlopen() returns (it's `.status`, like
+        # http.client.HTTPResponse -- `.status_code` is a requests-library-ism). That
+        # AttributeError was silently swallowed by the bare `except Exception: pass` below, so
+        # this ALWAYS returned False after exhausting every retry, no matter how healthy the
+        # real server was -- confirmed live: the container's own access log showed consistent
+        # "GET /user/login HTTP/1.1" 302 (a perfectly healthy response) on every single poll,
+        # while this function kept reporting "not ready" the entire time. Drupal's own 302
+        # redirect away from /user/login (to the installer, or to the dashboard once logged in)
+        # also means a plain urlopen() would raise urllib.error.HTTPError for some redirect
+        # targets depending on scheme/host handling -- caught explicitly below so a redirect
+        # itself counts as "the server is alive and answering", not a failure.
         import urllib.request
+        import urllib.error
         url = f"http://{_lab_host()}:{port}/user/login"
         for _ in range(tries):
             try:
                 with urllib.request.urlopen(url, timeout=5) as r:
-                    if r.status_code < 500:
+                    if r.status < 500:
                         return True
+            except urllib.error.HTTPError as e:
+                if e.code < 500:
+                    return True
             except Exception:
                 pass
             time.sleep(delay)
