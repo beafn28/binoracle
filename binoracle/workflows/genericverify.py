@@ -10995,17 +10995,26 @@ def verify_generic_jwt_bypass(
                          "supersecret", "your-256-bit-secret", "binoracle", ""]
         if weak_secret and weak_secret not in _weak_secrets:
             _weak_secrets.insert(0, weak_secret)
+        # NB: "" (blank HMAC secret, a common real-world misconfiguration) must NOT be
+        # filtered out here -- hmac.new(b"", ...) signs fine, so excluding it silently
+        # skipped a whole class of genuine bypasses. _make_jwt_weak() handles s="" like
+        # any other secret.
         _weak_attempts = [(f"weak-secret ({s!r})", _make_jwt_weak(payload_data, s))
-                          for s in _weak_secrets if s != ""]
+                          for s in _weak_secrets]
 
         # Build a sample base token to feed into load_jwt_attack_payloads for kid/jku variants
         _base_token = _make_jwt_none(payload_data)
         try:
             from .payload_kb import load_jwt_attack_payloads as _ljap
             _kb_variants = _ljap(_base_token)
-            # Only take kid injection variants from KB (alg:none already covered above)
+            # kid injection + jku/x5u SSRF header variants from the KB (alg:none and
+            # RS256 confusion are already covered above via the dedicated helpers, so
+            # only pull the techniques not otherwise tested here).
             _kid_attacks = [(f"kid-inject ({v['technique']})", v["token"])
                             for v in _kb_variants if "kid" in v.get("technique", "")]
+            _jku_attacks = [(f"jku-ssrf ({v['technique']})", v["token"])
+                            for v in _kb_variants if "jku" in v.get("technique", "")]
+            _kid_attacks = _kid_attacks + _jku_attacks
         except Exception:
             _kid_attacks = []
 
