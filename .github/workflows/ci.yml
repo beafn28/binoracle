@@ -60,15 +60,26 @@ jobs:
         # while passing locally 18+/18+: a binarily different win_chall.exe, built without
         # anyone noticing. Installing it here flips samples/build.sh's (now host-first) branch
         # to use the SAME toolchain already verified repeatedly, instead of Docker's.
+        # Real failure confirmed in vivo (run 47204367163, 2026-12-03): apt-get install hung
+        # mid-download on libwine (206 MB) for 17+ minutes with zero progress -- a stalled
+        # mirror connection, not a failed command, so it never returned non-zero and the
+        # retry loop above never got a chance to retry. The job's own 60-minute timeout was
+        # what finally killed it ("The operation was canceled"), eating the ENTIRE budget
+        # before pytest ever ran. `timeout 480` below bounds each attempt so a stall is
+        # treated as a failure the retry loop can actually act on, and the apt Acquire
+        # options give normal (non-stalled) transient mirror hiccups their own short retry/
+        # timeout instead of hanging indefinitely on a single slow peer.
         run: |
+          APT_OPTS="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
           for attempt in 1 2 3; do
-            sudo apt-get update && sudo apt-get install -y radare2 build-essential gdb wine gcc-mingw-w64-x86-64 && break
-            echo "apt attempt $attempt failed, retrying in 15s..."
+            timeout 480 sudo apt-get update $APT_OPTS && \
+              timeout 480 sudo apt-get install -y $APT_OPTS radare2 build-essential gdb wine gcc-mingw-w64-x86-64 && break
+            echo "apt attempt $attempt failed or stalled (timed out), retrying in 15s..."
             sleep 15
           done
           # Last-resort partial install: if transient mirror failures block all 3 retries,
           # allow apt to skip unfetchable packages rather than failing the whole CI run.
-          dpkg -l radare2 &>/dev/null || sudo apt-get install -y --fix-missing radare2 build-essential gdb wine gcc-mingw-w64-x86-64 || true
+          dpkg -l radare2 &>/dev/null || timeout 480 sudo apt-get install -y --fix-missing $APT_OPTS radare2 build-essential gdb wine gcc-mingw-w64-x86-64 || true
       - name: Install binoracle (+ optional oracles, dev tools)
         # pwntools (the 'pwn' extra) was missing here -- real gap, not local noise: confirmed
         # live by reproducing this exact install command and test run outside CI. Several

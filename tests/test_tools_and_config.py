@@ -15424,3 +15424,56 @@ def test_genericverify_path_traversal_setup_command_failure_aborts_honestly(monk
     assert res.verified is False
     assert "comando no encontrado" in (res.detail or "")
     assert fake_lab.torn_down is True
+
+
+def test_genericverify_http_confirm_content_type_retry_actually_counts(monkeypatch, tmp_path):
+    # Bug real: el reintento de Content-Type (JSON <-> form-urlencoded, para APIs que
+    # devuelven 400 con el Content-Type "equivocado") actualizaba body/_searchable con la
+    # respuesta del reintento pero JAMAS marcaba res.verified=True ni retornaba -- caia
+    # directo al bloque de variantes de endpoint (que reenvia con el Content-Type ORIGINAL,
+    # no el que funciono) y de ahi al "NO encontrado" final. Un confirm_string que solo
+    # aparecia tras el reintento de Content-Type se descartaba en silencio: falso negativo
+    # puro, no por el payload sino por el cableado del propio verificador.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    class _Resp:
+        def __init__(self, status_code, text, headers=None):
+            self.status_code = status_code
+            self.text = text
+            self.headers = headers or {}
+
+    calls = {"n": 0}
+
+    def fake_http_request(method, url, **kwargs):
+        calls["n"] += 1
+        headers = kwargs.get("headers") or {}
+        ct = (headers.get("Content-Type") or headers.get("content-type") or "").lower()
+        if calls["n"] == 1:
+            # Primer intento: Content-Type original (JSON) -> la API lo rechaza con 400
+            assert "application/json" in ct
+            return _Resp(400, "")
+        # Reintento con form-urlencoded -> AHORA la API lo acepta y devuelve el confirm_string
+        assert "application/x-www-form-urlencoded" in ct
+        return _Resp(200, "admin_token_leaked")
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    res = gv.verify_generic_http_confirm(
+        str(tmp_path), "/api/login", "POST",
+        confirm_string="admin_token_leaked",
+        custom_headers={"Content-Type": "application/json"},
+        post_data={"user": "admin", "pass": "x"},
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is True, res.detail
+    assert res.evidence.get("confirm_string") == "admin_token_leaked"
+    assert res.evidence.get("content_type_retry") == "form-encoded"

@@ -10390,6 +10390,46 @@ def verify_generic_http_confirm(
                         resp = _ct_resp
                         body = _ct_body
                         _searchable = _ct_searchable
+                        # Bug fix: previously this block updated body/_searchable but
+                        # never actually marked the result as verified or returned --
+                        # it just fell through to the endpoint-variant retry (which
+                        # re-sends the ORIGINAL content type) and then to the final
+                        # "not found" branch, silently discarding a genuine hit found
+                        # here. Mirror the main success path above so the Content-Type
+                        # retry's own confirm actually counts.
+                        res.verified = True
+                        _ct_label = "form-encoded" if _ct_is_json else "JSON"
+                        res.detail = (f"confirm_string {confirm_string!r} encontrado en la "
+                                      f"respuesta de {m} {endpoint} tras reintento con "
+                                      f"Content-Type {_ct_label} -- vulnerabilidad confirmada")
+                        _ct_in_headers = (confirm_string.lower() not in _ct_body.lower() and
+                                          confirm_string.lower() in _ct_headers_str.lower())
+                        res.evidence = {
+                            "respuesta_cuerpo_recorte": _ct_body[:800],
+                            "confirm_string": confirm_string,
+                            "confirm_found_in": "headers" if _ct_in_headers else "body",
+                            "response_headers_snippet": _ct_headers_str[:400] if _ct_in_headers else "",
+                            "status_code": _ct_resp.status_code if hasattr(_ct_resp, "status_code") else 200,
+                            "url": url, "metodo": m, "content_type_retry": _ct_label,
+                        }
+                        _add_exploit_evidence(
+                            res=res, method=m, url=url, resp_or_body=_ct_resp,
+                            highlight=confirm_string,
+                            caption_es=(f"VULNERABILIDAD CONFIRMADA: '{confirm_string}' encontrado "
+                                        f"tras reintento Content-Type {_ct_label} en {m} {endpoint}."),
+                            caption_en=(f"VULNERABILITY CONFIRMED: '{confirm_string}' found after "
+                                        f"Content-Type {_ct_label} retry on {m} {endpoint}."),
+                        )
+                        if vuln_class:
+                            _wep = _try_weaponize_generic(
+                                base_url=base_url, endpoint=endpoint, method=m,
+                                query_params=query_params, post_data=post_data,
+                                hdrs=_retry_kwargs["headers"], confirm_string=confirm_string,
+                                vuln_class=vuln_class, step=step,
+                            )
+                            if _wep.get("impact"):
+                                res.evidence["weaponization"] = _wep
+                        return res
                 except Exception:
                     pass
 
