@@ -5412,6 +5412,16 @@ def test_identify_routes_real_rust_binary_to_elf_rust():
         subprocess.run(["rustc", "-O", "-o", binp, src], capture_output=True, timeout=120)
         if not os.path.exists(binp):
             pytest.skip("no se pudo compilar el fixture Rust en este entorno")
+        # Fix: en un host no-Linux (confirmado en vivo: macOS), el `rustc` local del sistema
+        # compila para la plataforma NATIVA del host en su formato nativo (Mach-O en macOS), no
+        # ELF -- esta prueba es especificamente sobre el routing "elf-rust" (ver el docstring:
+        # "antes de caer al layout ELF generico"), que no aplica a Mach-O. No es un bug de
+        # identify() (que de hecho enruta correctamente a "macho" en ese caso, confirmado en
+        # vivo) -- se detecta por el magic header real en vez de asumir la plataforma.
+        with open(binp, "rb") as _f:
+            if _f.read(4) != b"\x7fELF":
+                pytest.skip("el rustc de este host no genera ELF (no es Linux) -- el routing "
+                           "elf-rust no aplica a este formato")
         subprocess.run(["strip", binp], capture_output=True, timeout=30)
         r = identify(binp)
         assert r["ok"] and r["routed"] == "elf-rust"
