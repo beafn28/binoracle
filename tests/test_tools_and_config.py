@@ -16380,3 +16380,36 @@ def test_run_chain_investigates_each_stage_and_writes_a_real_report(monkeypatch,
         assert (tmp_path / f"{s.cve_id}.html").exists()
         assert "EXPLOIT VERIFICADO" in (tmp_path / f"{s.cve_id}.html").read_text(encoding="utf-8") or \
                s.cve_id in (tmp_path / f"{s.cve_id}.html").read_text(encoding="utf-8")
+
+
+def test_dockerlab_find_in_webroot_searches_and_returns_the_match():
+    # Bug real: verify_generic_python_deserialization() llamaba a lab.find_in_webroot(), que
+    # nunca existio en _DockerLab -- AttributeError en el primer payload que SI obtuvo
+    # respuesta HTTP, tragado por el except generico de la funcion (que lo devolvia como "error
+    # inesperado"), abortando la verificacion antes de comprobar siquiera el canario. Ningun
+    # CVE de deserializacion Python via el verificador generico se confirmo nunca por esto.
+    from binoracle.workflows.genericverify import _DockerLab
+
+    class _FakeLabFound:
+        def sh(self, *a, timeout=30):
+            class R:
+                returncode = 0
+                stdout = "/var/www/html/uploads/shell.php\n"
+            return R()
+
+    lab = _DockerLab.__new__(_DockerLab)
+    lab._lab = _FakeLabFound()
+    lab._container = "app"
+    assert lab.find_in_webroot("CANARY1234") == "/var/www/html/uploads/shell.php"
+
+    class _FakeLabEmpty:
+        def sh(self, *a, timeout=30):
+            class R:
+                returncode = 1
+                stdout = ""
+            return R()
+
+    lab2 = _DockerLab.__new__(_DockerLab)
+    lab2._lab = _FakeLabEmpty()
+    lab2._container = "app"
+    assert lab2.find_in_webroot("CANARY1234") is None

@@ -2682,6 +2682,26 @@ class _DockerLab:
         except Exception:
             return None
 
+    def find_in_webroot(self, canary: str) -> Optional[str]:
+        """Search the container's filesystem for a file containing `canary` (e.g. a
+        deserialization-RCE write-file-to-disk canary). Returns the first matching file
+        path, or None if not found.
+
+        Bug real: verify_generic_python_deserialization() llamaba a este metodo, que nunca
+        existio en _DockerLab -- AttributeError en el primer intento de payload exitoso,
+        tragado por el except generico de la funcion y devuelto como "error inesperado",
+        abortando toda la verificacion antes incluso de comprobar el canario. Ningun CVE de
+        deserializacion Python via el verificador generico se ha confirmado nunca por esto.
+        Reusa el mismo patron grep -rl ya usado en otro verificador de este mismo fichero
+        (linea ~4558) en vez de inventar uno nuevo.
+        """
+        out = self.exec_in_container(
+            f"grep -rl {canary} / 2>/dev/null | grep -v '^/proc' | head -1")
+        if out:
+            hit = out.strip().splitlines()[0] if out.strip() else ""
+            return hit or None
+        return None
+
 
 def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
                            budget_s: float, setup_commands: Optional[List[str]] = None,
