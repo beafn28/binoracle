@@ -1507,6 +1507,56 @@ def test_native_query_static_tools():
     assert any((f["name"] or "").endswith("win") for f in tf["functions"])
 
 
+def test_native_query_survives_real_r2_610_offset_to_addr_rename(tmp_path):
+    # Bug real encontrado en vivo (no un mock): contra radare2 6.1.0 real, `aflj`/`afij` ya NO
+    # exponen el campo `offset` de una funcion -- lo renombraron a `addr`, y `aflj` (a diferencia
+    # de `afllj`) tambien deja de traer `callrefs` por completo. Antes del fix, esto rompia
+    # SILENCIOSAMENTE: `analyze_function` nunca resolvia el nombre de la funcion (`_resolve`
+    # dependia de `info[0]["offset"]`), y aunque se resolviera por otra via, `calls` salia
+    # siempre `[]` y los nodos/aristas de `get_call_graph` salian siempre con `addr=None`/
+    # `edges=[]` -- sin que ningun test lo notara porque el UNICO test con r2 REAL de este modulo
+    # (`test_native_query_static_tools`) siempre se salta en este tipo de entorno (sin el sample
+    # `samples/bin/ret2win` ya compilado). Compila un binario real minimo aqui mismo para que la
+    # regresion se detecte sin depender de ese sample.
+    import os
+    import shutil
+    import subprocess
+    import pytest
+    binp = str(tmp_path / "helper_call")
+    src = binp + ".c"
+    with open(src, "w") as f:
+        f.write(
+            "#include <stdio.h>\n"
+            "__attribute__((noinline)) int helper(int x) { return x + 1; }\n"
+            "int main(int argc, char **argv) { int r = helper(argc); printf(\"%d\\n\", r); "
+            "return 0; }\n"
+        )
+    if not shutil.which("gcc"):
+        pytest.skip("gcc no disponible")
+    r = subprocess.run(["gcc", "-w", "-o", binp, src], capture_output=True, timeout=30)
+    if r.returncode != 0 or not os.path.exists(binp):
+        pytest.skip("no se pudo compilar el fixture minimo en este entorno")
+    from binoracle.oracles import r2session
+    if r2session.get(binp) is None:
+        pytest.skip("radare2/r2pipe no disponible")
+    from binoracle.workflows.nativequery import analyze_function, get_call_graph
+
+    af = analyze_function(binp, "main")
+    assert af["ok"], af
+    assert af["addr"] is not None, "func_addr debe resolverse (bug real: 'offset' ya no existe)"
+    assert af["calls"], "main llama a helper() de verdad -- 'calls' no debe salir vacio"
+    assert any(isinstance(c, int) for c in af["calls"]), af["calls"]
+
+    g = get_call_graph(binp)
+    assert g["ok"]
+    assert all(n["addr"] is not None for n in g["nodes"]), (
+        "nodos con addr=None: la funcion sigue leyendo 'offset' de un dict que ya no lo tiene"
+    )
+    assert g["edges"], "main->helper es una arista real, get_call_graph no debe devolver []"
+    main_addr = next(n["addr"] for n in g["nodes"] if n["name"] == "main")
+    assert any(e["from"] == main_addr for e in g["edges"])
+
+
 def test_web_bundle_imports_and_webmcp(tmp_path):
     # analyze_web_bundle (bundler + module estimate), trace_web_module_imports (external/relative/
     # dynamic edges), discover_webmcp_tools (WebMCP signals + candidate tool names). All static.
