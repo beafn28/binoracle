@@ -1064,12 +1064,19 @@ def _run_binary_stage(cve_id: str, binary_path: str,
     try:
         t3 = _t()
         step("  buscando gadgets ROP...")
-        from .rop import build_rop_chain, render_rop
-        rc  = build_rop_chain(binary_path)
-        if rc.chains:
-            step(f"  ROP: {len(rc.chains)} cadenas generadas")
-            parts.append(render_rop(rc))
-            result.add_step("rop_chain", "ok", f"{len(rc.chains)} chains", elapsed=t3())
+        # Bug real: `render_rop` nunca existio en rop.py (ImportError inmediato, tragado
+        # por el except de abajo) y, aunque existiera, build_rop_chain() devuelve un string
+        # ya renderizado (markdown + snippet pwntools), no un objeto con `.chains` -- este
+        # paso de generacion de cadenas ROP en el pipeline de binarios nativos nunca
+        # funciono. build_rop_chain() ya es el render final; se usa el marcador de fallo
+        # real que la propia funcion emite ("Could not build a chain automatically") para
+        # distinguir exito de "no se encontro nada".
+        from .rop import build_rop_chain
+        rc = build_rop_chain(binary_path)
+        if rc and "Could not build a chain automatically" not in rc:
+            step("  ROP: cadena generada")
+            parts.append(rc)
+            result.add_step("rop_chain", "ok", "chain built", elapsed=t3())
         else:
             result.add_step("rop_chain", "skip", "no chains found")
     except Exception:
@@ -4470,7 +4477,12 @@ def run_full_chain(
             from .cvelookup import search_cves_by_product
             _g31_inv = result.inv
             _g31_desc = result.description or ""
-            _g31_product = (cve_info.get("product") if cve_info else "") or ""
+            # Bug real: cve_info es un CVEInfo (dataclass), nunca un dict -- .get("product")
+            # no existe en ese tipo y revienta con AttributeError en cuanto result.verified
+            # es True, tragado en silencio por el except de mas abajo. "product" tampoco es
+            # un concepto de CVEInfo; el nombre de paquete/componente real vive en
+            # llm_notes, mismo patron ya usado en este archivo (lineas ~1100, ~3560, ~4233).
+            _g31_product = (llm_notes.get("package_name") or llm_notes.get("component") or "")
             _g31_vc = str(getattr(_g31_inv, "vuln_class", "") or "")
             # Only look for chains when the current CVE is NOT already RCE/privesc
             _chain_targets = ["rce", "command injection", "privilege escalation", "privesc"]
@@ -5558,18 +5570,24 @@ def process_never_attempted_cves(
                             # Also persist investigation steps, blockers, llm_notes and
                             # static_analysis so failed CVEs are not hollow — the analyst and
                             # cheerleader need this context for diagnosis and retry.
+                            # Bug real: blockers/llm_notes/static_analysis no existen en
+                            # ChainResult (solo en el Investigation real, r.inv) -- getattr(r,
+                            # "blockers", None) con el default silencioso siempre devolvia None,
+                            # asi que estos 3 bloques nunca se ejecutaban (solo "steps", que SI
+                            # existe en ChainResult, se persistia de verdad).
                             if getattr(r, "steps", None):
                                 _existing["steps"] = r.steps
-                            if getattr(r, "blockers", None):
-                                _existing["blockers"] = r.blockers
-                            if getattr(r, "llm_notes", None):
+                            _r_inv = getattr(r, "inv", None)
+                            if getattr(_r_inv, "blockers", None):
+                                _existing["blockers"] = _r_inv.blockers
+                            if getattr(_r_inv, "llm_notes", None):
                                 _merged_notes = dict(_existing.get("llm_notes") or {})
-                                for _k, _v in r.llm_notes.items():
+                                for _k, _v in _r_inv.llm_notes.items():
                                     if _v is not None:
                                         _merged_notes[_k] = _v
                                 _existing["llm_notes"] = _merged_notes
-                            if getattr(r, "static_analysis", None):
-                                _existing["static_analysis"] = r.static_analysis
+                            if getattr(_r_inv, "static_analysis", None):
+                                _existing["static_analysis"] = _r_inv.static_analysis
                             # Persist execution logs for historial replay (web UI)
                             if _exec_logs:
                                 _existing["execution_logs"] = _exec_logs[-800:]
