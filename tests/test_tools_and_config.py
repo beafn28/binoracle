@@ -4457,8 +4457,10 @@ def test_heap_verify_tcache_poison_confirms_real_malloc_hijack():
     from binoracle.oracles.heap_dynamic import HeapDynamicOracle
     from binoracle.oracles.exploit_helpers import tcache_poison_payload
     b = "samples/bin/heapexp"
-    if not os.path.exists(b) or not shutil.which("gdb"):
-        return
+    import platform
+    if (not os.path.exists(b) or not shutil.which("gdb")
+            or platform.system() != "Linux"):
+        return  # corpus/gdb no disponibles, o gdb de este host no puede ejecutar un ELF Linux
 
     # gdb desactiva ASLR por defecto -- confirmado en vivo: el binario es no-PIE y la secuencia
     # new(0);new(1);free(0);free(1) siempre libera las mismas dos direcciones fijas.
@@ -6183,7 +6185,7 @@ def test_cli_argv_survives_pwntools_import_mutation():
     out = subprocess.run(
         [sys.executable, "-c",
          "import sys; sys.argv=['binoracle','investigate','CVE-2099-54321','--method','POST',"
-         "'--endpoint','/x?a=1']; from binoracle.cli import main; sys.exit(main())"],
+         "'--endpoint','/x?a=1','--no-chain']; from binoracle.cli import main; sys.exit(main())"],
         cwd=".", capture_output=True, text=True, timeout=30)
     assert "http_method=POST" in out.stdout, (out.stdout, out.stderr)
     assert "expected one argument" not in out.stderr
@@ -8639,14 +8641,23 @@ def test_cve_agent_wordpress_path_traversal_retries_with_llm_suggestion(monkeypa
                                            local_path=str(tmp_path), plugin_dir="some-plugin")
     monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
 
+    # Desde "Autonomous exploit dev loop: replaces _run_evidence_retry_loop for SQLi/
+    # path-traversal" (binoracle/workflows/exploit_dev.py), cuando el LLM esta disponible
+    # (como aqui) el reintento pasa por AutonomousExploitDev/run_wp_exploit_dev, NO por el
+    # _run_evidence_retry_loop/schema viejo -- su esquema JSON es distinto (analysis/
+    # hypothesis/action/next_params, no tiene_sugerencia/endpoint_alternativo).
     class _FakeLLM:
         def available(self):
             return True
         def chat(self, messages, json_mode=True):
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": "File is not moved en la respuesta de control",
-                "endpoint_alternativo": "/wp-admin/admin-ajax.php?action=otra_accion",
+                "analysis": "File is not moved en la respuesta de control",
+                "hypothesis": "El endpoint real es otra accion del admin-ajax",
+                "action": "retry",
+                "next_params": {
+                    "endpoint": "/wp-admin/admin-ajax.php?action=otra_accion",
+                    "reasoning": "File is not moved en la respuesta de control",
+                },
             })
 
     calls = []
@@ -8672,7 +8683,7 @@ def test_cve_agent_wordpress_path_traversal_retries_with_llm_suggestion(monkeypa
     assert calls == ["/wp-admin/admin-ajax.php?action=x",
                      "/wp-admin/admin-ajax.php?action=otra_accion"]
     assert inv.verified is True
-    assert "sugerido por el LLM" in inv.verified_detail
+    assert "PATH TRAVERSAL confirmado tras el reintento" in inv.verified_detail
 
 
 def test_genericverify_lfi_rce_blocked_without_param(monkeypatch, tmp_path):
@@ -12948,6 +12959,12 @@ def test_fetch_git_source_disables_interactive_credential_prompt(monkeypatch):
         return _FakeCompletedProcess()
     monkeypatch.setattr(websource.subprocess, "run", fake_run)
     monkeypatch.setattr(websource.shutil, "which", lambda name: "/usr/bin/git")
+    # fetch_git_source hace una comprobacion real de existencia contra la API de GitHub ANTES
+    # de llegar a git clone (evita el timeout de 90s en URLs inventadas por el LLM que no son
+    # un repo real, import local de urllib.request dentro de la funcion) -- se mockea como
+    # "existe" para poder llegar al subprocess.run bajo prueba.
+    import urllib.request as _ureq_mod
+    monkeypatch.setattr(_ureq_mod, "urlopen", lambda *a, **kw: None)
 
     websource.fetch_git_source("https://github.com/someorg/somerepo")
     assert captured["env"] is not None
@@ -15592,7 +15609,7 @@ def test_genericverify_path_traversal_setup_command_failure_aborts_honestly(monk
             return ["app"]
         def published_ports(self, container):
             return ["8000"]
-        def discover_http(self, tries=60, delay=3.0):
+        def discover_http(self, tries=60, delay=3.0, **kw):
             return ("app", "8000")
         def logs_tail(self, name, lines=40):
             return ""
@@ -15609,7 +15626,7 @@ def test_genericverify_path_traversal_setup_command_failure_aborts_honestly(monk
     monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
     monkeypatch.setattr(gv, "_GenericLab", lambda tag: fake_lab)
     monkeypatch.setattr(gv, "_find_build_target",
-                        lambda source_dir: {"kind": "dockerfile", "path": "Dockerfile",
+                        lambda source_dir, pkg_version=None: {"kind": "dockerfile", "path": "Dockerfile",
                                              "context": source_dir})
 
     res = gv.verify_generic_path_traversal(

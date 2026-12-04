@@ -36,15 +36,19 @@ _SYSCALL_MNEMONICS = {"syscall", "sysenter", "int", "svc", "trap", "swi"}
 
 _ARCH_CANDIDATES: List[tuple] = []
 if _HAVE_CAPSTONE:
+    # capstone 6.x renombro CS_ARCH_ARM64 -> CS_ARCH_AARCH64 (confirmado en vivo: pwntools
+    # arrastra capstone==6.0.0 sin tope superior en este host, y el nombre viejo ya no existe)
+    _CS_ARCH_ARM64 = getattr(capstone, "CS_ARCH_ARM64", None) or getattr(capstone, "CS_ARCH_AARCH64", None)
     _ARCH_CANDIDATES = [
         ("x86-64", capstone.CS_ARCH_X86, capstone.CS_MODE_64),
         ("x86-32", capstone.CS_ARCH_X86, capstone.CS_MODE_32),
         ("arm", capstone.CS_ARCH_ARM, capstone.CS_MODE_ARM),
         ("thumb", capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB),
-        ("arm64", capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM),
         ("mips32-le", capstone.CS_ARCH_MIPS, capstone.CS_MODE_MIPS32),
         ("mips32-be", capstone.CS_ARCH_MIPS, capstone.CS_MODE_MIPS32 + capstone.CS_MODE_BIG_ENDIAN),
     ]
+    if _CS_ARCH_ARM64 is not None:
+        _ARCH_CANDIDATES.append(("arm64", _CS_ARCH_ARM64, capstone.CS_MODE_ARM))
 
 _MAX_BYTES = 4096
 _MAX_INSNS = 300
