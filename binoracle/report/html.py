@@ -3528,6 +3528,25 @@ def render_investigation_page(markdown: str, script: str = "", cve: str = "targe
     if verified and blockers:
         blockers = [b for b in blockers
                     if not any(m in b.lower() for m in _pre_check_markers)]
+    # Bug real: distintos reintentos del mismo bucle (wpverify/cve_agent) anaden a
+    # inv.blockers el mismo aviso varias veces -- a veces byte-a-byte identico, a veces
+    # con un sufijo distinto o truncado (p.ej. "...wp-chain[0] timing 0.02s < 4.0s
+    # threshold [INCONCLUSIVO...]" y la misma frase sin el sufijo entre corchetes), nunca
+    # deduplicado antes de renderizar. Confirmado en vivo en el informe de CVE-2024-12404:
+    # el mismo bloqueo salia 2-3 veces. Se agrupa por un prefijo normalizado y se queda
+    # solo la variante mas larga (mas completa) de cada grupo, preservando el orden.
+    if blockers:
+        _seen_prefixes: list = []
+        _deduped: list = []
+        for _b in blockers:
+            _norm = " ".join(str(_b).lower().split())[:80]
+            _dup_idx = next((i for i, p in enumerate(_seen_prefixes) if p == _norm), None)
+            if _dup_idx is None:
+                _seen_prefixes.append(_norm)
+                _deduped.append(_b)
+            elif len(str(_b)) > len(str(_deduped[_dup_idx])):
+                _deduped[_dup_idx] = _b
+        blockers = _deduped
     blockers_section = ""
     if blockers:
         items = "".join(f'<div class="blocker-item">&#9888; {_md_rich(b)}</div>'
