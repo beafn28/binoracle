@@ -1246,13 +1246,13 @@ def wiki_sidebar(current, lang="en"):
                 ("#start",        "Starting the UI"),
                 ("#exploit-dev",  "Exploit Dev"),
                 ("#binary-lab",   "Binary Lab"),
-                ("#all-tools",    "All Tools"),
+                ("#all-tools",    "Tabs Reference"),
             ] if lang == "en" else [
                 ("#overview",     "Visión general"),
                 ("#start",        "Arrancar la Interfaz"),
                 ("#exploit-dev",  "Exploit Dev"),
                 ("#binary-lab",   "Laboratorio de Binarios"),
-                ("#all-tools",    "Todas las Pestañas"),
+                ("#all-tools",    "Referencia de Pestañas"),
             ]
         ),
     }
@@ -2429,11 +2429,28 @@ def roadmap_page():
             if p and not p.startswith('-') and not p.startswith('#'):
                 desc = p.split('\n')[0].strip()
                 break
-        if len(desc) > 220:
-            desc = desc[:220].rsplit(' ', 1)[0] + '…'
 
         # Items: "- **[Effort] Name.**"
         items = re.findall(r'^- \*\*\[([^\]]+)\] (.+?)\.\*\*', content, re.MULTILINE)
+
+        if not desc and not items:
+            # Sections written as a running log of plain "- " prose bullets, with no lead
+            # paragraph AND no "- **[Effort] Name.**" items either (e.g. "Cross-cutting
+            # quality" and "Explicitly out of scope"), fall through both extractors above
+            # empty -- so without this fallback the rendered card has no description and
+            # no item grid, just an empty-looking header. Use the first bullet's own text
+            # instead. Gated on `not items` too so this never fires for a v0.x section
+            # whose body opens straight into its first "- **[Effort] Name.**" item (no
+            # separate lead-in paragraph) -- those already have a real item grid; pulling
+            # that same first bullet's full text into `desc` as well would just duplicate
+            # it right above the grid.
+            m = re.search(r'^- +(.+?)(?=\n- |\Z)', content.strip(), re.DOTALL)
+            if m:
+                desc = re.sub(r'\s+', ' ', m.group(1)).strip()
+                desc = re.sub(r'~~(.+?)~~', r'\1', desc)
+                desc = re.sub(r'\*\*(.+?)\*\*', r'\1', desc)
+        if len(desc) > 220:
+            desc = desc[:220].rsplit(' ', 1)[0] + '…'
 
         h_lower = heading.lower()
         if ver.startswith('v'):
@@ -2607,9 +2624,17 @@ def roadmap_es_page():
                "extremo a extremo"),
          ("M", "Más allá de WordPress")])
     cards_html += card("cross-cutting", "ongoing", "en curso",
-        "Calidad transversal (en curso)", "", [])
+        "Calidad transversal (en curso)",
+        "Type hints + mypy, lint con ruff y una puerta de cobertura en CI. Primer "
+        "incremento ya lanzado: la puerta de ruff es deliberadamente estrecha "
+        "(solo pyflakes: imports sin usar, nombres no definidos, variables sin usar), "
+        "confirmada en cero en todo el código base.",
+        [])
     cards_html += card("out-of-scope", "scope", "fuera de alcance",
-        "Explícitamente fuera de alcance", "", [])
+        "Explícitamente fuera de alcance",
+        "Armamentización contra sistemas reales de terceros. Todo se mantiene para "
+        "software autorizado, retos CTF, malware de laboratorio y engagements autorizados.",
+        [])
 
     body = f"""
 <div class="doc-layout">
@@ -4519,11 +4544,11 @@ def firmware_es_page():
   <rect x="30" y="30" width="440" height="40" rx="6" fill="#0d2847" stroke="#58a6ff"/>
   <text x="250" y="56" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Capa de Aplicación (busybox, httpd, openvpn, daemons)</text>
   <rect x="30" y="80" width="440" height="40" rx="6" fill="#0d2847" stroke="#bc8cff"/>
-  <text x="250" y="106" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">Sistema de Archivos (SquashFS / JFFS2)</text>
+  <text x="250" y="106" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">Sistema de Archivos (SquashFS / JFFS2 / CRAMFS)</text>
   <rect x="30" y="130" width="440" height="40" rx="6" fill="#0d2847" stroke="#d29922"/>
   <text x="250" y="156" text-anchor="middle" fill="#d29922" font-size="13" font-weight="700">Kernel (Linux uImage / zImage / vmlinuz)</text>
   <rect x="30" y="180" width="440" height="40" rx="6" fill="#0d2847" stroke="#3fb950"/>
-  <text x="250" y="206" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">Bootloader (U-Boot / RedBoot / CFE / UEFI)</text>
+  <text x="250" y="206" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">Bootloader (U-Boot / RedBoot / CFE)</text>
   <rect x="30" y="230" width="440" height="30" rx="6" fill="#161b22" stroke="#30363d"/>
   <text x="250" y="250" text-anchor="middle" fill="#8b949e" font-size="11">Flash / NAND / NOR: almacenamiento físico</text>
 </svg>"""
