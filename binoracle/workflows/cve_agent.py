@@ -5364,6 +5364,20 @@ def _run_evidence_retry_loop(llm, step, es: bool, system_prompt: str, evidence_k
     _alt_eps = list(alt_endpoints) if alt_endpoints else []
     # Fix 3: detectar bucles LLM — registrar (endpoint, param) ya probados
     _tried_pairs: set = {(retry_endpoint or "", retry_param or "")}
+    # Bug real: el guard de abajo solo miraba (endpoint, param) -- una sugerencia que SOLO trae
+    # un campo "extra" propio del system_prompt a medida (p.ej. 'pagina_extra_para_nonce' de
+    # _SQLI_RETRY_SYS, aplicado via on_suggestion a extra_nonce_pages/extra_setup_trigger_paths
+    # ANTES de este chequeo) sin cambiar endpoint/param de por si, se trataba como "nada nuevo,
+    # abortar" -- aunque on_suggestion ya hubiera mutado info real que SI cambia el proximo
+    # intento (una pagina nueva donde rascar el nonce, por ejemplo). Confirmado en vivo cazando
+    # test_cve_agent_account_takeover_retry_loop_forwards_llm_suggestions: el primer reintento
+    # con una pista de nonce/setup nueva abortaba antes de siquiera intentarse. Se registra aqui
+    # cualquier valor "extra" (fuera de endpoint_alternativo/parametro_alternativo/tiene_
+    # sugerencia/razon) que la sugerencia traiga, para no confundir "mismo endpoint+param" con
+    # "nada nuevo que probar".
+    _extra_signals_seen: set = set()
+    _KNOWN_EP_PARAM_KEYS = {"tiene_sugerencia", "razon", "endpoint_alternativo",
+                            "parametro_alternativo"}
     for attempt_n in range(1, max_attempts):
         if wr.verified or not wr.available:
             break
@@ -5533,13 +5547,25 @@ def _run_evidence_retry_loop(llm, step, es: bool, system_prompt: str, evidence_k
         if not lock_param:
             _new_param = suggestion.get("parametro_alternativo") or retry_param
 
-        # Fix 3: detectar bucle LLM — si el par ya fue probado, abortar
-        if (_new_ep or "", _new_param or "") in _tried_pairs:
+        # Cualquier campo "extra" (fuera de los 4 conocidos de arriba) con valor nuevo cuenta
+        # como progreso real, aunque endpoint/param no cambien -- ver el comentario de
+        # _extra_signals_seen al inicio de esta funcion.
+        _new_extra_signal = any(
+            v and (k, str(v)) not in _extra_signals_seen
+            for k, v in suggestion.items() if k not in _KNOWN_EP_PARAM_KEYS
+        )
+        # Fix 3: detectar bucle LLM — si el par ya fue probado Y no hay ninguna señal extra
+        # nueva, abortar (si SI hay una señal extra nueva, dejar que el intento siga: el
+        # proximo attempt_fn vera el efecto real de esa señal, aunque endpoint/param repitan).
+        if (_new_ep or "", _new_param or "") in _tried_pairs and not _new_extra_signal:
             step(("LLM repite combinacion (endpoint, param) ya probada — "
                   "abortando reintentos para evitar bucle") if es else
                  ("LLM repeats (endpoint, param) pair already tried — "
                   "aborting retries to avoid loop"))
             break
+        for _k, _v in suggestion.items():
+            if _k not in _KNOWN_EP_PARAM_KEYS and _v:
+                _extra_signals_seen.add((_k, str(_v)))
         _tried_pairs.add((_new_ep or "", _new_param or ""))
         retry_endpoint, retry_param = _new_ep, _new_param
 
@@ -17678,6 +17704,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                 extra_setup_trigger_paths=pt_extra_setup_trigger_paths,
                                 lock_endpoint=_pt_ep_lock,
                                 max_attempts=_RETRY_MAX_ATTEMPTS,
+                                initial_wr=wr,
+                                extra_params_dict=params,
                             )
                         except Exception:
                             pass
@@ -20023,6 +20051,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                 alt_endpoints=list(notes.get("alt_endpoints") or []),
                                 max_attempts=_SQLI_RETRY_MAX_ATTEMPTS,
                                 inv=inv,
+                                initial_wr=wr,
+                                extra_params_dict=params,
                             )
                         except Exception:
                             pass  # fall through to legacy loop on import/runtime error

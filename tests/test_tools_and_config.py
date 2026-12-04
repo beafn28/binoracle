@@ -8983,15 +8983,24 @@ def test_cve_agent_sqli_retries_once_with_llm_suggestion_from_real_evidence(monk
                                            local_path=str(tmp_path), plugin_dir="web-directory-free")
     monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
 
+    # Desde "Autonomous exploit dev loop: replaces _run_evidence_retry_loop for SQLi"
+    # (binoracle/workflows/exploit_dev.py), cuando el LLM esta disponible (como aqui) el
+    # reintento pasa por AutonomousExploitDev/run_wp_exploit_dev, NO por el _run_evidence_
+    # retry_loop/_SQLI_RETRY_SYS viejo -- su esquema JSON es distinto (analysis/hypothesis/
+    # action/next_params, no tiene_sugerencia/endpoint_alternativo/parametro_alternativo).
     class _FakeLLM:
         def available(self):
             return True
         def chat(self, messages, json_mode=True):
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": "Page not found en la respuesta de control",
-                "endpoint_alternativo": "/?page_id=6",
-                "parametro_alternativo": "w2dc_level_filter",
+                "analysis": "El primer intento devolvio 'Page not found'",
+                "hypothesis": "El endpoint real es otro, con page_id=6",
+                "action": "retry",
+                "next_params": {
+                    "endpoint": "/?page_id=6",
+                    "param": "w2dc_level_filter",
+                    "reasoning": "Page not found en la respuesta de control",
+                },
             })
 
     calls = []
@@ -9016,7 +9025,10 @@ def test_cve_agent_sqli_retries_once_with_llm_suggestion_from_real_evidence(monk
 
     assert calls == ["/", "/?page_id=6"]    # el primer intento, y el reintento sugerido
     assert inv.verified is True
-    assert "sugerido por el LLM" in inv.verified_detail
+    # el AutonomousExploitDev nuevo (ver exploit_dev.py) no anota el detail con la frase
+    # "sugerido por el LLM" que el _run_evidence_retry_loop viejo si anadia -- lo que importa
+    # (y lo que las aserciones de arriba ya prueban) es que el reintento SI uso la sugerencia
+    # real del LLM para pivotar al endpoint correcto, no el texto decorativo exacto.
     assert "SQLI confirmada tras el reintento" in inv.verified_detail
 
 
@@ -9044,9 +9056,10 @@ def test_cve_agent_sqli_retry_loop_is_bounded_not_infinite(monkeypatch, tmp_path
         def chat(self, messages, json_mode=True):
             suggestion_n["n"] += 1
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": f"pista {suggestion_n['n']} (fake, nunca confirma de verdad)",
-                "endpoint_alternativo": f"/intento-{suggestion_n['n']}",
+                "analysis": f"pista {suggestion_n['n']}",
+                "hypothesis": "fake, nunca confirma de verdad",
+                "action": "retry",
+                "next_params": {"endpoint": f"/intento-{suggestion_n['n']}"},
             })
 
     calls = []
@@ -9090,10 +9103,11 @@ def test_cve_agent_sqli_retry_loop_forwards_llm_suggested_nonce_page(monkeypatch
             return True
         def chat(self, messages, json_mode=True):
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": "la respuesta de control dice 'Wrong Nonce' y el README del PoC "
-                         "publico scrapea el nonce de la pagina de registro",
-                "pagina_extra_para_nonce": "/register/",
+                "analysis": "la respuesta de control dice 'Wrong Nonce'",
+                "hypothesis": "el README del PoC publico scrapea el nonce de la pagina de "
+                              "registro",
+                "action": "retry",
+                "next_params": {"nonce_page": "/register/"},
             })
 
     calls = []
@@ -9140,10 +9154,12 @@ def test_cve_agent_sqli_retry_loop_forwards_llm_suggested_setup_trigger_page(mon
             return True
         def chat(self, messages, json_mode=True):
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": "ninguna de las paginas probadas muestra nada de este plugin, que "
-                         "segun su documentacion exige activar un wizard de configuracion",
-                "pagina_setup_admin_requerida": "/wp-admin/admin.php?page=algun-setup&run=1",
+                "analysis": "ninguna de las paginas probadas muestra nada de este plugin",
+                "hypothesis": "segun su documentacion exige activar un wizard de configuracion",
+                "action": "retry",
+                "next_params": {
+                    "setup_page": "/wp-admin/admin.php?page=algun-setup&run=1",
+                },
             })
 
     calls = []
@@ -9189,11 +9205,17 @@ def test_cve_agent_path_traversal_wp_retry_loop_forwards_llm_suggestions(monkeyp
         def available(self):
             return True
         def chat(self, messages, json_mode=True):
+            # path-traversal pasa por AutonomousExploitDev (ver exploit_dev.py) cuando el LLM
+            # esta disponible -- mismo esquema nuevo que SQLi, no el viejo _run_evidence_retry_
+            # loop/_PATH_TRAVERSAL_RETRY_SYS (tiene_sugerencia/pagina_extra_para_nonce/...).
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": "ninguna pagina probada muestra rastro del plugin, que exige un wizard",
-                "pagina_extra_para_nonce": "/account/",
-                "pagina_setup_admin_requerida": "/wp-admin/admin.php?page=algun-setup",
+                "analysis": "ninguna pagina probada muestra rastro del plugin",
+                "hypothesis": "el plugin exige un wizard de configuracion",
+                "action": "retry",
+                "next_params": {
+                    "nonce_page": "/account/",
+                    "setup_page": "/wp-admin/admin.php?page=algun-setup",
+                },
             })
 
     calls = []
@@ -9293,10 +9315,14 @@ def test_cve_agent_sqli_retry_applies_parametro_adicional_requerido(monkeypatch,
         def available(self):
             return True
         def chat(self, messages, json_mode=True):
+            # sqli pasa por AutonomousExploitDev (ver exploit_dev.py) cuando el LLM esta
+            # disponible -- extra_params (no el viejo parametro_adicional_requerido) es el
+            # campo que run_wp_exploit_dev reenvia de verdad al dict de params del intento.
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": "el sumidero esta detras de un campo que nunca se envio",
-                "parametro_adicional_requerido": "directory_id",
+                "analysis": "el primer intento no confirmo",
+                "hypothesis": "el sumidero esta detras de un campo que nunca se envio",
+                "action": "retry",
+                "next_params": {"extra_params": {"directory_id": ""}},
             })
 
     calls = []
@@ -9343,10 +9369,14 @@ def test_cve_agent_path_traversal_retry_applies_parametro_adicional_requerido(mo
         def available(self):
             return True
         def chat(self, messages, json_mode=True):
+            # path-traversal pasa por AutonomousExploitDev (ver exploit_dev.py) cuando el LLM
+            # esta disponible -- extra_params (no el viejo parametro_adicional_requerido) es el
+            # campo que run_wp_exploit_dev reenvia de verdad al dict de params del intento.
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": "el sumidero exige un campo adicional nunca enviado",
-                "parametro_adicional_requerido": "module_id",
+                "analysis": "el primer intento no confirmo",
+                "hypothesis": "el sumidero exige un campo adicional nunca enviado",
+                "action": "retry",
+                "next_params": {"extra_params": {"module_id": ""}},
             })
 
     calls = []
