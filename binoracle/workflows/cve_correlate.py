@@ -17,6 +17,7 @@ import os
 import re
 import time
 import urllib.request
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import List, Optional
 
@@ -143,7 +144,7 @@ def _nvd_search_by_cpe(keyword: str, limit: int = 20) -> List[dict]:
     cached = _cache_load(f"nvd_kw_{keyword}_{limit}")
     if cached:
         return cached
-    data = _get(f"{_NVD_API}?keywordSearch={urllib.request.quote(keyword)}&resultsPerPage={limit}")
+    data = _get(f"{_NVD_API}?keywordSearch={urllib.parse.quote(keyword)}&resultsPerPage={limit}")
     items = []
     if data:
         items = data.get("vulnerabilities", [])

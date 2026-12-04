@@ -18,6 +18,7 @@ import re
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import List, Optional
 
@@ -603,7 +604,7 @@ def search_nvd_by_scope(
         # results per keyword (paginating in batches of 100) and apply date and
         # CVSS score filters client-side.  Results are sorted by CVE ID (oldest
         # first), so we reverse-paginate: fetch the LAST pages first.
-        base_params = [f"keywordSearch={urllib.request.quote(kw)}"]
+        base_params = [f"keywordSearch={urllib.parse.quote(kw)}"]
         if severity_filter:
             base_params.append(f"cvssV3Severity={severity_filter}")
 
@@ -1220,7 +1221,7 @@ def search_cves_by_product(product: str, keywords: Optional[List[str]] = None,
     keyword_q = re.sub(r"[^a-zA-Z0-9 .-]", " ", keyword_q).strip()[:100]
     try:
         _base = "https://services.nvd.nist.gov/rest/json/cves/2.0"
-        _url = f"{_base}?keywordSearch={urllib.request.quote(keyword_q)}&resultsPerPage={limit * 2}"
+        _url = f"{_base}?keywordSearch={urllib.parse.quote(keyword_q)}&resultsPerPage={limit * 2}"
         req = urllib.request.Request(_url, headers={"User-Agent": "binoracle/cvesearch"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read())
