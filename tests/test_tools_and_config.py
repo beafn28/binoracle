@@ -6914,6 +6914,7 @@ def test_deserialize_gadgets_build_serialized_object_matches_php_format():
     from binoracle.workflows.deserialize_gadgets import (DeserializationGadget,
                                                           build_php_serialized_object)
     g = DeserializationGadget(class_name="CacheWriter", namespace="", magic_method="__destruct",
+                              gadget_type="file_write",
                               path_prop="cacheFile", content_prop="cacheData", file="x", line=1)
     s = build_php_serialized_object(g, "/tmp/x.txt", "SECRET")
     assert s == ('O:11:"CacheWriter":2:{s:9:"cacheFile";s:10:"/tmp/x.txt";'
@@ -14145,11 +14146,17 @@ def test_parse_raw_http_poc_request_handles_get_with_no_body():
 
 
 def test_parse_raw_http_poc_request_does_not_misparse_json_body_as_form_params():
+    # Desde 1372cf10 ("JSON body POST for REST SQLi") un cuerpo JSON SI se parsea -- de verdad,
+    # con json.loads(), nunca con el parser de form-urlencoded (que produciria valores
+    # corruptos/erroneos para JSON). "no misparsear como form" significa eso: el dict resultante
+    # viene de un parseo JSON real (is_json_body=True), no de una lectura ciega tipo
+    # parse_qsl() que trataria '{"a": 1}' como un blob opaco o lo trocearia mal.
     from binoracle.workflows.cve_agent import parse_raw_http_poc_request
     text = 'POST /api/x HTTP/1.1\nHost: t\nContent-Type: application/json\n\n{"a": 1}\n'
     r = parse_raw_http_poc_request(text)
     assert r["method"] == "POST"
-    assert r["body_params"] is None   # JSON, no form-urlencoded -- no se inventa nada
+    assert r["body_params"] == {"a": 1}
+    assert r["is_json_body"] is True
 
 
 def test_parse_raw_http_poc_request_returns_none_without_a_request_block():
@@ -14514,6 +14521,17 @@ def test_investigate_cve_reuses_cached_result_on_second_call(monkeypatch, tmp_pa
     # bug real a evitar (confirmado por diseno, igual que la cache de plugins): reinvestigar la
     # MISMA CVE desde cero cada vez repite pasos que no cambian -- sobre todo molesto con
     # investigate-batch reintentando un lote entero por una sola CVE que fallo.
+    #
+    # save_investigation_to_cache (ver cve_agent.py) solo guarda cuando
+    # `inv.verified or inv.dynamic_verify.get("attempted", False)` -- una proteccion añadida
+    # despues de que este test se escribiera para que una corrida que termino temprano (crash,
+    # sin fuente, descripcion generica sin pistas) nunca contamine la cache. Una CVE de
+    # descripcion generica como la de antes ("desc") nunca llega a intentar la verificacion
+    # dinamica real (no hay vuln_class ni endpoint que inferir de ahi), asi que nunca se
+    # guardaba -- el round-trip de cache en si nunca llegaba a ejercitarse. Se mockea aqui
+    # _run_web_investigation directamente (la parte cara/real de la investigacion, ya cubierta
+    # por sus propios tests) para que marque un intento real, y asi probar el mecanismo de
+    # cache en aislamiento, como pide el nombre de este test.
     from binoracle.workflows import cve_agent, cvelookup
 
     monkeypatch.setattr(cve_agent, "_INVESTIGATION_CACHE_DIR", str(tmp_path))
@@ -14522,8 +14540,21 @@ def test_investigate_cve_reuses_cached_result_on_second_call(monkeypatch, tmp_pa
     calls = {"n": 0}
     def fake_fetch_cve(cve_id, timeout=20.0, enrich=True):
         calls["n"] += 1
-        return cvelookup.CVEInfo(cve_id=cve_id, ok=True, description="desc", has_public_exploit=False)
+        # Una descripcion generica ("desc") nunca se clasifica como "web" y ni siquiera llega a
+        # llamar _run_web_investigation (termina antes, en la rama de "sin binario: esquema +
+        # plantilla" -- confirmado trazando este mismo test) -- se necesita una descripcion con
+        # señal real (de verdad clasificable) para ejercitar el camino que SI puede marcar un
+        # intento real.
+        return cvelookup.CVEInfo(
+            cve_id=cve_id, ok=True, has_public_exploit=False,
+            description="SQL injection in the Example Plugin plugin for WordPress <= 1.0 "
+                        "via the id parameter")
     monkeypatch.setattr(cvelookup, "fetch_cve", fake_fetch_cve)
+
+    def fake_run_web_investigation(inv, lang="es", step=None, llm=None, **kw):
+        inv.dynamic_verify = {"attempted": True, "available": True, "ok": True,
+                              "verified": False, "detail": "no confirmado (fake)"}
+    monkeypatch.setattr(cve_agent, "_run_web_investigation", fake_run_web_investigation)
 
     inv1 = cve_agent.investigate_cve("CVE-2099-0003", config=object(), llm=None,
                                      on_step=lambda m: None, lang="es")

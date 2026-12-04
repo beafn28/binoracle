@@ -24316,6 +24316,15 @@ def investigate_cve(cve_id: str, binary: str = "", config=None, llm=None, fast_l
                                skip_source_download=skip_source_download,
                                fast_llm=fast_llm)
         inv.steps = []
+        # Bug real encontrado cazando test_investigate_cve_reuses_cached_result_on_second_call:
+        # esta rama (vuln_class web, con mucho el caso mas comun en este proyecto) retornaba
+        # directamente SIN llamar nunca a save_investigation_to_cache -- esa llamada solo
+        # existia mas abajo, en la cola compartida de las ramas de binario nativo. Cualquier
+        # llamador directo de investigate_cve() para una CVE web (no via run_full_chain/CLI, que
+        # tiene su propio checkpoint independiente en auto_chain.py) repetia la investigacion
+        # entera desde cero cada vez, exactamente el problema que save_investigation_to_cache
+        # dice evitar en su propio docstring.
+        save_investigation_to_cache(inv)
         return inv
 
     # 4-DOCKER) CVE en BINARIO NATIVO con imagen Docker conocida O Dockerfile personalizado.
