@@ -3305,7 +3305,22 @@ def run_full_chain(
     _f27_installed = False
     try:
         import signal as _sig
+        _old_handler = None
         def _f27_handler(signum, frame):
+            # La funcion no envuelve TODO su cuerpo (~1400 lineas) en try/finally -- un timeout
+            # real aqui se propaga hasta el caller y salta tanto el cancelado del handler como
+            # _save_chain_to_history() de mas abajo. Reindentar todo el cuerpo es demasiado
+            # riesgoso para un fix quirurgico (confirmado/diferido en una sesion anterior); lo
+            # que SI es seguro y de bajo riesgo es que el propio handler se desinstale a si
+            # mismo ANTES de lanzar la excepcion, en vez de depender solo de que la siguiente
+            # llamada a signal.alarm() cancele la pendiente (funciona por las semanticas POSIX,
+            # pero deja la senal SIGALRM apuntando a este handler hasta esa siguiente llamada).
+            try:
+                _sig.alarm(0)
+                if _old_handler is not None:
+                    _sig.signal(_sig.SIGALRM, _old_handler)
+            except Exception:
+                pass
             raise TimeoutError(f"[F27] run_full_chain exceeded {_f27_max_s}s — aborting")
         _old_handler = _sig.signal(_sig.SIGALRM, _f27_handler)
         _sig.alarm(_f27_max_s)
