@@ -845,7 +845,7 @@ def footer():
     return """
 <footer>
   <div class="footer">
-    <span>MIT &copy; 2024&ndash;2026 Beatriz Fresno Naumova</span>
+    <span>MIT &copy; 2026 Beatriz Fresno Naumova</span>
     <div class="footer-links">
       <a href="index.html">Home</a>
       <a href="roadmap.html">Roadmap</a>
@@ -1219,9 +1219,6 @@ def wiki_sidebar(current, lang="en"):
                 ("troubleshooting","troubleshooting.html","Troubleshooting"),
                 ("changelog",      "changelog.html",      "Changelog"),
             ]),
-            ("Language", [
-                ("docs",           "index-es.html",       "Docs (ES)"),
-            ]),
         ]
     else:
         nav_groups = [
@@ -1248,9 +1245,6 @@ def wiki_sidebar(current, lang="en"):
                 ("roadmap",          "roadmap-es.html",           "Hoja de ruta"),
                 ("troubleshooting",  "troubleshooting-es.html",   "Solución de problemas"),
                 ("changelog",        "changelog-es.html",         "Changelog"),
-            ]),
-            ("Idioma", [
-                ("index",            "index.html",                "Home (EN)"),
             ]),
         ]
 
