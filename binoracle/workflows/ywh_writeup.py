@@ -456,20 +456,30 @@ def score_report_quality(writeup: "YwhWriteup") -> dict:
     score = 0
     total = 7
 
+    # Bug real: estos 3 chequeos leian writeup.poc_steps/.http_request/.http_response, que
+    # no existen en el dataclass YwhWriteup -- build_writeup_from_chain() vuelca todo en un
+    # unico campo .poc (markdown combinado con secciones "**Response body**"/"**HTTP
+    # request**"/"**Confirmed callback URL**"). Cada llamada reventaba con AttributeError
+    # ANTES del resto de chequeos, tragado en silencio por el except Exception: pass que
+    # envuelve esta llamada en auto_chain.py -- ready_to_submit nunca podia superar ese
+    # punto, bloqueando el auto-envio E25 incluso con el fix de submit_to_ywh ya aplicado.
+    _poc = writeup.poc or ""
+    _poc_parts_n = len([p for p in _poc.split("\n\n") if p.strip()])
+
     # 1. Has a complete PoC with HTTP capture
-    if writeup.poc_steps and len(writeup.poc_steps) >= 2:
+    if _poc_parts_n >= 2:
         score += 1
     else:
         warnings.append("PoC incompleto: se necesitan ≥2 pasos con petición HTTP completa")
 
     # 2. HTTP request capture present
-    if writeup.http_request:
+    if "**HTTP request" in _poc:
         score += 1
     else:
         warnings.append("Falta captura HTTP de la petición de explotación")
 
     # 3. HTTP response capture present
-    if writeup.http_response:
+    if "**Response body" in _poc:
         score += 1
     else:
         warnings.append("Falta captura HTTP de la respuesta que confirma la vuln")

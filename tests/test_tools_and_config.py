@@ -16215,3 +16215,37 @@ def test_hueco_code_analysis_python_eval_file_data_builds_real_payload(monkeypat
     assert "1.2.0" in captured["prompt"]
     assert inv.llm_notes.get("dockerfile_body")
     assert inv.llm_notes.get("poc_cmd") == "python poc.py"
+
+
+def test_score_report_quality_scores_real_writeup_without_crashing():
+    # Bug real: score_report_quality() leia writeup.poc_steps/.http_request/.http_response,
+    # ninguno de los cuales existe en el dataclass YwhWriteup (build_writeup_from_chain()
+    # vuelca todo en un unico campo .poc con secciones markdown "**Response body**"/"**HTTP
+    # request**"). Cada llamada reventaba con AttributeError ANTES de evaluar el resto de
+    # chequeos -- auto_chain.py la llama envuelta en un except Exception: pass (E24, justo
+    # antes del gate de auto-envio E25), asi que result.evidence["ywh_quality"] nunca se
+    # poblaba y _qual_ok quedaba en False siempre, bloqueando el auto-envio incluso despues
+    # de arreglar el bug de asset_url en submit_to_ywh.
+    from binoracle.workflows.ywh_writeup import YwhWriteup, score_report_quality
+
+    wu = YwhWriteup(
+        title="SQLi in /login endpoint via username parameter",
+        impact="Attacker extracted the full wp_users table including the admin password "
+               "hash during dynamic lab verification.",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        remediation="Replace the raw string concatenation in UserRepo.findByName() with a "
+                    "parameterized $wpdb->prepare() call.",
+    )
+    wu.poc = ("**Response body (truncated):**\n```\nadmin:$P$Bxxxx\n```\n\n"
+             "**HTTP request (from patch diff analysis):**\n```http\n"
+             "GET /login?username=admin' OR 1=1--\n```")
+
+    res = score_report_quality(wu)
+    assert res["score"] == res["total"] == 7
+    assert res["ready_to_submit"] is True
+    assert res["warnings"] == []
+
+    # An empty writeup must score low, not crash
+    res_empty = score_report_quality(YwhWriteup())
+    assert res_empty["ready_to_submit"] is False
+    assert len(res_empty["warnings"]) > 0
