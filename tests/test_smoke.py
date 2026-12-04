@@ -483,6 +483,29 @@ def test_autoregress_generates_and_runs_real_regression_test():
     assert t.passed is True
 
 
+def _skip_if_cannot_exec_natively(binp):
+    # Fix compartido: `samples/bin/ret2win` es un ELF x86-64 real (ver samples/build.sh) --
+    # en un host que no sea Linux/x86-64 (confirmado en vivo: macOS arm64) el kernel no puede
+    # ejecutarlo en absoluto (ENOEXEC), asi que cualquier tecnica que necesite correrlo de
+    # verdad (autopwn buscando el offset de overflow, coredump real) nunca puede verificar
+    # nada -- no por un bug de autopwn/regress/ci_gate, sino porque la premisa del test (poder
+    # ejecutar el binario) no se cumple en este host. Se prueba una ejecucion minima real y se
+    # salta honestamente con ENOEXEC especificamente, sin esconder ningun otro fallo real.
+    import errno
+    import subprocess
+    import pytest
+    try:
+        subprocess.run([binp], input=b"", stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=5)
+    except OSError as e:
+        if getattr(e, "errno", None) == errno.ENOEXEC:
+            pytest.skip(f"{binp} es ELF x86-64; este host no puede ejecutarlo nativamente "
+                       "(no es Linux/x86-64)")
+        raise
+    except subprocess.TimeoutExpired:
+        pass  # corrio de verdad (colgado esperando input) -- host SI puede ejecutarlo
+
+
 def test_autoregress_catches_a_fix_that_did_not_actually_fix_anything():
     # Control: si el "NEW" es el MISMO binario vulnerable (el fix no hizo nada, o se revirtio
     # en silencio), el test de regresion debe FALLAR -- nunca reportar passed=True solo porque
@@ -493,6 +516,7 @@ def test_autoregress_catches_a_fix_that_did_not_actually_fix_anything():
     b = "samples/bin/ret2win"
     if not os.path.exists(b):
         pytest.skip("sample ret2win no compilado")
+    _skip_if_cannot_exec_natively(b)
     tests = autoregress_test(b, b, techniques=["ret2win"])
     assert tests
     t = tests[0]
@@ -530,6 +554,7 @@ def test_ci_gate_fails_on_a_real_exploit_regression():
     b = "samples/bin/ret2win"
     if not os.path.exists(b):
         pytest.skip("sample ret2win no compilado")
+    _skip_if_cannot_exec_natively(b)
     r = run_ci_gate(b, b, Config(), gen_test=True, techniques=["ret2win"])
     assert r.ok, r.note
     assert r.passed is False
