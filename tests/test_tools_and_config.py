@@ -8810,6 +8810,34 @@ def test_render_investigation_shows_screenshots_from_a_blocked_attempt():
     assert "ZmFrZXBuZw==" in md and "ZmFrZXBuZzI=" in md   # ambas imagenes embebidas, no solo una
 
 
+def test_render_investigation_dedupes_repeated_blockers():
+    # bug real encontrado auditando binoracle_batch_reports/ (p.ej. CVE-2024-3605,
+    # CVE-2026-39732, CVE-2024-12404): distintos reintentos del mismo bucle anaden a
+    # inv.blockers el mismo aviso varias veces -- a veces identico, a veces con un sufijo
+    # distinto. report/html.py::render_investigation_page ya deduplicaba esto para el
+    # export HTML/PDF (commit bb695cdc), pero este renderer de .md (el que usa
+    # investigate-batch para escribir binoracle_batch_reports/*.md) seguia mostrando cada
+    # copia -- 14 informes ya en disco tenian bloqueos duplicados visibles.
+    from binoracle.workflows.cve_agent import Investigation, render_investigation
+
+    inv = Investigation(cve_id="CVE-2099-00027")
+    inv.vuln_class = "sqli"
+    inv.verified = False
+    inv.dynamic_verify = {"attempted": True}
+    inv.blockers = [
+        "contenedor WordPress crasheo durante la prueba (binoracle-wpverify-aaa) -- probable OOM",
+        "contenedor WordPress crasheo durante la prueba (binoracle-wpverify-aaa) -- probable OOM "
+        "o crash de Apache/PHP; reintento puede ayudar",  # mismo aviso, sufijo mas largo
+        "falta un bloqueo distinto, no debe deduplicarse",
+    ]
+
+    md = render_investigation(inv, lang="es", embed_images=True)
+    assert md.count("contenedor WordPress crasheo durante la prueba") == 1
+    # se queda la variante MAS LARGA (mas completa), no la primera que llego
+    assert "reintento puede ayudar" in md
+    assert "falta un bloqueo distinto, no debe deduplicarse" in md
+
+
 def test_render_investigation_includes_executive_summary_and_recommendations():
     # el informe debe poder entregarse a un cliente sin retocarlo: resumen ejecutivo con la
     # severidad REAL (CVSS de NVD si consta, no solo nuestra tabla por clase) arriba de todo, y
