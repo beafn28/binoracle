@@ -7,6 +7,51 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **Duplicate blockers/limitations shown 2-4x in reports**: ~20 different retry-loop call
+  sites across `cve_agent.py` append to `inv.blockers` on every attempt, so the same
+  warning (e.g. a timing-threshold notice or a `[cheerleader]` failure) commonly got listed
+  2-4 times in a single report, sometimes byte-identical, sometimes with a different
+  trailing note or truncation. Never deduped before rendering, in either the HTML/PDF
+  export (`report/html.py`) or the `.md` renderer used by `investigate-batch`
+  (`cve_agent.py::render_investigation`). Now deduped in both renderers and again at save
+  time (`save_investigation_to_cache`), grouping by a normalized prefix and keeping the
+  longest variant. A retroactive pass applied the same fix to ~90 already-saved reports.
+- **`confidence`/`verified_detail` left at their default for most verification paths**: only
+  2 of ~20 verification code paths ever set `inv.confidence` directly, and only 5 set
+  `inv.verified_detail` — the rest left both at their default (`"none"`/empty) even though
+  `dynamic_verify` already had the real, consistent value. The top-level `confidence` field
+  drives the Confidence badge in the live web UI, so this was a user-visible gap, not just
+  JSON tidiness. Now backfilled at save time whenever the top-level field is still at its
+  default and `dynamic_verify` agrees with `inv.verified`, never overriding a value a more
+  specific path already set. The report page now also shows a CONFIANZA/CONFIDENCE card in
+  the executive summary, which never existed before despite the field being in the data.
+- **A verified native-binary Docker exploit still got "missing binary" blockers appended**:
+  in `investigate_cve()`, once the native-binary-via-Docker path (no local binary file, just
+  a `docker_image`/`dockerfile_body` + `poc_cmd`) confirmed an exploit and set
+  `inv.verified=True`, execution still fell through unconditionally into the generic
+  "no binary" fallback below it, appending blockers that directly contradicted the
+  "EXPLOIT VERIFICADO" paragraph shown just above them, and overwriting the real verified
+  repro command with a generic unverified template. Changed the unconditional `else` to
+  `elif not inv.verified`.
+- **Reports audit surfaced 6 reports with a dangerous overclaim and 3 with an underclaim**:
+  a deep audit of `binoracle_batch_reports/` found 6 `.md` files still showing "EXPLOIT
+  VERIFICADO" after their matching `.json` had already been corrected to `verified=false`
+  by an earlier false-positive cleanup, and 3 showing "no verificado" despite their `.json`
+  already having real `verified=true` evidence — both caused by the `.md` going stale
+  relative to later `.json` updates. All 9 reconciled to match their `.json` (verdicts only
+  ever downgraded/upgraded to the source of truth, never invented or upgraded on guesswork).
+- **`capstone` 6.x alpha mis-decodes real x86 instructions**: installing `pwntools` (now a
+  declared dependency, needed for SROP payload construction with no fallback) pulled in
+  `capstone==6.0.0a11` with no upper bound pinned, since no stable 5.x wheel resolves for
+  this project's Python version. Confirmed live: capstone 6.x renamed `CS_ARCH_ARM64` to
+  `CS_ARCH_AARCH64` and its x86 decoder drops `endbr64` in some real ELF entry points,
+  which looked like 2 test bugs but was actually a disassembler regression. Pinned
+  `capstone<6`; `rawshellcode.py`'s arch detection now also accepts either constant name.
+- **F27 global timeout watchdog left `SIGALRM` pointed at its own handler after firing**:
+  `run_full_chain()`'s SIGALRM-based watchdog relied only on the *next* `signal.alarm()`
+  call to supersede a pending alarm (correct per POSIX, but left the signal still wired to
+  the timeout handler until that next call). The handler now calls `signal.alarm(0)` and
+  restores the previous handler itself before raising `TimeoutError`.
 - **PHP notice-suppression patch broke namespace-first files (composer autoloaders)**:
   `_php_patch()`'s step 6 (suppress notices in non-main plugin PHP files) matched any file
   containing the substring `function (`, then inserted `@ini_set(...)` right after `<?php`
