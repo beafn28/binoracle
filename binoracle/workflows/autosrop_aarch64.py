@@ -81,6 +81,20 @@ def autosrop_aarch64(binary: str) -> dict:
     """SROP aarch64 verificado por ejecucion DONDE hay runtime aarch64 (host ARM64 o qemu-aarch64).
     En un x86-64 sin emulacion degrada honestamente a no-verificado: no afirma shell que no obtuvo.
     No aplica a binarios no-aarch64."""
+    # Fix: el chequeo real de "no aplica" vivia SOLO dentro del driver que corre en el sandbox
+    # Docker (`elf.arch != "aarch64"` en _DRIVER, via pwntools) -- si el sandbox ni siquiera
+    # arrancaba (falta la imagen `binoracle-pwn`, o sin runner nativo), `run_driver` devolvia
+    # `ok=False` ANTES de llegar a ese chequeo, asi que un binario claramente no-aarch64 (p.ej.
+    # x86-64) nunca se reportaba "no aplica" -- en vez de eso, se reportaba el motivo de
+    # infraestructura (imagen faltante), confundiendo "no se pudo comprobar" con "no aplica".
+    # Comprobar la arquitectura real es gratis y local (cabecera ELF via elflayout.py, sin
+    # Docker/pwntools) -- se hace ANTES de intentar el sandbox, para que un binario no-aarch64
+    # siempre degrade a "no aplica" sin importar si el entorno tiene la imagen o no.
+    from .elflayout import inspect_elf
+    hdr = inspect_elf(binary)
+    if hdr.get("ok") and hdr.get("header", {}).get("machine") not in (None, "EM_AARCH64"):
+        return {"ok": True, "verified": False,
+               "note": "SROP aarch64: no aplica (el binario no es aarch64)"}
     res = run_driver(binary, _DRIVER, ".binoracle_sroparm.py")
     if not res.get("ok"):
         return res
