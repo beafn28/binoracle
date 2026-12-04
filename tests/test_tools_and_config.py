@@ -8832,7 +8832,7 @@ def test_cve_agent_escalates_path_traversal_to_lfi_rce_when_available(monkeypatc
 
     called = {}
     def fake_lfi_rce(local_path, endpoint, method, params, path_param_hint="", on_step=None,
-                     budget_s=900.0):
+                     budget_s=900.0, **kw):
         called["ran"] = True
         return WpVerifyResult(ok=True, available=True, verified=True,
                               detail="LFI-A-RCE confirmado (fake)")
@@ -8840,6 +8840,10 @@ def test_cve_agent_escalates_path_traversal_to_lfi_rce_when_available(monkeypatc
 
     inv = Investigation(cve_id="CVE-2099-00011")
     inv.vuln_class = "path-traversal"
+    # La escalada LFI-a-RCE (envenenamiento de log) solo tiene sentido en stacks PHP -- un
+    # guardia real exige evidencia POSITIVA de PHP (inv.tech/descripcion) antes de intentarla,
+    # para no asumir PHP en runtimes donde el intento siempre falla y solo ensucia el informe.
+    inv.tech = "php"
     inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/view", "http_method": "GET", "parameters": {"page": "x"},
                      "vulnerable_functions": []}
@@ -10211,7 +10215,8 @@ def test_genericverify_discover_http_accepts_4xx_status(monkeypatch):
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
 
     result = lab.discover_http(tries=1, delay=0)
-    assert result == ("c1", "1234")
+    # discover_http ahora devuelve tambien el host resuelto (3-tupla), no solo contenedor+puerto.
+    assert result == ("c1", "1234", "127.0.0.1")
 
 
 def test_genericverify_discover_http_rejects_5xx_status(monkeypatch):
