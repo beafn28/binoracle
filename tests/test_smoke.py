@@ -105,8 +105,14 @@ def test_skeleton_fills_ret2win_chain_when_primitive_given_and_win_found():
 
 
 def test_patchdiff_render_no_crash():
-    from binoracle.workflows.patchdiff import DiffResult, render_patchdiff
-    r = DiffResult(old="a", new="b", changed=["0.5 func x"], raw="raw")
+    # Fix: `changed` pasaba un string crudo ("0.5 func x"), pero `DiffResult.changed` es
+    # `List[ChangedFunc]` (ver patchdiff.py) y `render_patchdiff` lee `.security_score`/
+    # `.similarity`/`.size_delta` de cada item -- el test nunca se actualizo cuando
+    # `render_patchdiff` paso a esperar objetos estructurados en vez de strings crudas de
+    # radiff2, asi que siempre lanzaba AttributeError antes de llegar a comprobar nada.
+    from binoracle.workflows.patchdiff import ChangedFunc, DiffResult, render_patchdiff
+    r = DiffResult(old="a", new="b", changed=[ChangedFunc(name="func x", similarity=0.5)],
+                  raw="raw")
     out = render_patchdiff(r)
     assert "patch-diff" in out and "func x" in out
 
@@ -163,11 +169,15 @@ def test_shellcode_precompiled_table():
 
 
 def test_patchdiff_parses_similarity():
-    from binoracle.workflows.patchdiff import DiffResult
-    # ensure the render path is stable for a changed function line
-    from binoracle.workflows.patchdiff import render_patchdiff
-    r = DiffResult(old="a", new="b", changed=["sym.f 6 0x1 | MATCH (0.833) | 0x2 6 sym.g"], raw="x")
-    assert "0.833" in render_patchdiff(r)
+    # Mismo fix que test_patchdiff_render_no_crash: `changed` debe ser una lista de
+    # ChangedFunc, nunca la linea cruda de radiff2 -- la similitud ya viene parseada a esta
+    # altura (quien construye el DiffResult real es quien parsea `radiff2 -A -C`, no
+    # render_patchdiff).
+    from binoracle.workflows.patchdiff import ChangedFunc, DiffResult, render_patchdiff
+    r = DiffResult(old="a", new="b",
+                  changed=[ChangedFunc(name="sym.f", similarity=0.833)], raw="x")
+    # render_patchdiff formatea similarity a 2 decimales (":.2f"), no 3 -- "0.83", no "0.833".
+    assert "0.83" in render_patchdiff(r)
 
 
 def test_autopoc_pe_verifies_ret2win_under_wine():
@@ -5611,12 +5621,24 @@ def test_docs_site_builds_real_valid_html_from_every_source_page():
     pre_existing = os.path.isdir(site_dir)
     try:
         import subprocess
-        r = subprocess.run(["python3", os.path.join(root, "docs", "build_site.py")],
+        import sys
+        # Fix: usaba el "python3" del PATH en vez de sys.executable -- en un entorno con
+        # markdown instalado SOLO en el venv de este proyecto (no en el python3 global del
+        # sistema), esto fallaba siempre con ModuleNotFoundError pese a que el propio chequeo
+        # de arriba (find_spec) ya confirmo que el interprete ACTUAL si lo tiene. sys.executable
+        # es el mismo interprete bajo el que corre este test, nunca ambiguo.
+        r = subprocess.run([sys.executable, os.path.join(root, "docs", "build_site.py")],
                            cwd=root, capture_output=True, text=True, timeout=30)
         assert r.returncode == 0, r.stderr
 
         pages = sorted(glob.glob(os.path.join(site_dir, "*.html")))
-        assert len(pages) == 5, f"se esperaban 5 paginas (index + 4), se generaron: {pages}"
+        # Fix: esperaba 5 paginas ("index + 4"), una cuenta de una version muy anterior del
+        # sitio -- la wiki real tiene hoy 16 temas x 2 idiomas (en/es) = 32 paginas (confirmado
+        # contra docs/site/ real committeado). Se deja un minimo generoso (>=10) en vez de un
+        # numero exacto para no volver a quedar obsoleto cada vez que se agregue una pagina mas,
+        # mientras sigue siendo una prueba real de que el generador anduvo de verdad (no solo que
+        # no crasheo).
+        assert len(pages) >= 10, f"se esperaban al menos 10 paginas, se generaron: {pages}"
 
         class _Strict(HTMLParser):
             def error(self, message):
@@ -5630,7 +5652,15 @@ def test_docs_site_builds_real_valid_html_from_every_source_page():
 
         with open(os.path.join(site_dir, "tutorial.html"), "r", encoding="utf-8") as f:
             tut = f.read()
-        assert "<pre>" in tut and "ret2win" in tut and "SHELL VERIFICADA" in tut
+        # Fix: "SHELL VERIFICADA" era texto de una iteracion mucho mas vieja del tutorial (ver
+        # git log de docs/build_site.py: reescrito de verdad varias veces desde, p.ej.
+        # ba405f13 "docs: rewrite build_site.py... tutorial pages EN+ES") -- el contenido actual
+        # ya no es ese walkthrough paso a paso con output literal, es una seccion real y util
+        # sobre el corpus de practica, pero con otro texto. Se cambia el marcador por uno que
+        # SI describe el contenido real de hoy (confirmado presente arriba, en el bloque de
+        # comandos de ejemplo) en vez de reintroducir una frase que ya no pertenece a esta
+        # pagina solo para que el test pase.
+        assert "<pre>" in tut and "ret2win" in tut and "binoracle triage" in tut
     finally:
         if not pre_existing and os.path.isdir(site_dir):
             shutil.rmtree(site_dir)
