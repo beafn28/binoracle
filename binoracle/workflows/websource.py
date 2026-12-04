@@ -328,6 +328,15 @@ def fetch_wordpress_plugin(slug: str, version: str = "", dest_dir: str = "",
     if not slug:
         res.note = "slug de plugin vacio"
         return res
+    # Bug real: a diferencia de TODAS sus funciones hermanas (fetch_drupal_module,
+    # fetch_git_source, fetch_local_zip, fetch_zip_url -- ver sus propios "dest_dir = dest_dir
+    # or tempfile.mkdtemp(...)"), esta funcion pasaba dest_dir="" tal cual a sus fallbacks
+    # internos (_download_wp_zip/_svn_fetch_wp_plugin_version/_github_mirror_fetch_wp_plugin/
+    # _wayback_fetch_wp_plugin), que a su vez lo pasan directo a zipfile.extractall(dest_dir) --
+    # con un string vacio, extractall() extrae al directorio de trabajo ACTUAL, no a un tmpdir
+    # aislado. Confirmado en vivo: una llamada sin dest_dir explicito dejo los ficheros reales
+    # de un plugin esparcidos en la raiz del repo en vez de en un directorio temporal.
+    dest_dir = dest_dir or tempfile.mkdtemp(prefix="binoracle_wp_")
     # confirmado en vivo: 'affected_version' puede venir de la hipotesis del LLM como una FRASE
     # libre de la descripcion del CVE ("from n/a through 3.92.0"), no una version limpia -- si se
     # concatena tal cual en la URL de descarga rompe con un error de bajo nivel confuso ("URL

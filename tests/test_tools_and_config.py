@@ -6366,6 +6366,20 @@ def test_websource_wp_plugin_404_with_version_tries_direct_download_fallback(mon
             raise Exception("HTTP Error 404: Not Found")
         raise Exception("tampoco hay red real en el test; solo nos interesa que lo intento")
     monkeypatch.setattr(ws, "_urlopen", fake_urlopen)
+    # Bug real de higiene de test encontrado cazando este fallo: _svn_fetch_wp_plugin_version/
+    # _github_mirror_fetch_wp_plugin/_wayback_fetch_wp_plugin (los 3 ultimos recursos tras el
+    # fallo del zip directo) hacen peticiones de red REALES via urllib.request directo, sin pasar
+    # por ws._urlopen -- este test, sin mockearlos, terminaba haciendo red real de verdad (a
+    # veces encontrando el plugin real en Wayback Machine y extrayendolo), lento y fragil. Ademas
+    # el `dest_dir` por defecto de fetch_wordpress_plugin no caia a un tmpdir propio (arreglado
+    # por separado en websource.py), asi que esos ficheros reales terminaban esparcidos en la
+    # raiz del repo. Se mockean aqui los 3 para que este test se quede, como dice su propio
+    # nombre, en el fallback de descarga DIRECTA unicamente.
+    def _fail_fallback(*a, **kw):
+        return ws.SourceFetchResult(kind="wordpress-plugin", source="login-as-users")
+    monkeypatch.setattr(ws, "_svn_fetch_wp_plugin_version", _fail_fallback)
+    monkeypatch.setattr(ws, "_github_mirror_fetch_wp_plugin", _fail_fallback)
+    monkeypatch.setattr(ws, "_wayback_fetch_wp_plugin", _fail_fallback)
     r = ws.fetch_wordpress_plugin("login-as-users", version="1.4.3")
     assert any("downloads.wordpress.org" in c and "1.4.3" in c for c in calls), calls
     assert r.ok is False   # en el test no hay red real para completar la descarga
