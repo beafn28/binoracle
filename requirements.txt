@@ -15,6 +15,10 @@ pycryptodome>=3.20      # AES/HMAC "crypto step" in the generic request-chain Po
 pwntools>=4.15          # ROP/SROP chain construction (binoracle/workflows/rop.py) -- without it,
                         # SROP payloads (execve-via-sigreturn chains) can't be built at all, no
                         # fallback possible; other ROP chains degrade honestly without it
+capstone<6               # pwntools pulls this in with no upper bound, and 6.x is still an alpha
+                        # pre-release (6.0.0aN) that renamed CS_ARCH_ARM64 and mis-decodes some
+                        # real instructions (endbr64) vs stable 5.x -- confirmed in vivo, pin to
+                        # the latest stable line instead of chasing alpha regressions
 
 # Web scraping / NVD queries
 beautifulsoup4>=4.12.0

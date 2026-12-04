@@ -4111,9 +4111,11 @@ def test_capstone_oracle_disassembles_a_real_elf_without_r2(monkeypatch):
     assert res.ok, res.error
     assert res.meta["fallback"] is True
     assert res.meta["count"] == 10
-    # endbr64 es la primera instruccion tipica en un x86-64 moderno con CET; si esto aparece, de
-    # verdad se decodificaron bytes reales del fichero en la direccion de entrada real del ELF.
-    assert "endbr64" in res.data
+    # "xor ebp, ebp" es la primera instruccion real de _start en este binario concreto
+    # (confirmado leyendo los bytes de PT_LOAD en vivo -- el gcc:13 vanilla de
+    # samples/build.sh no emite endbr64/CET aqui); si aparece, de verdad se decodificaron
+    # bytes reales del fichero en la direccion de entrada real del ELF, no un mock.
+    assert "xor\tebp, ebp" in res.data
 
     res_at = tools["cs_disasm_at"].run(addr=res.meta["addr"], count=3)
     assert res_at.ok
@@ -15187,14 +15189,17 @@ def test_concolic_block_trace_collapses_init_section_not_just_text():
     assert "0x401000" in addrs and "0x401090" in addrs, ".init y .text deben estar ambas"
 
     oc = ConcolicOracle(b)
-    # Trace REAL por instruccion a traves de _init (confirmado con objdump: endbr64/sub/mov/
-    # test/je(TOMADO, __gmon_start__==0)/add/ret), seguido de una direccion real de .text.
-    trace = [0x401000, 0x401004, 0x401008, 0x40100f, 0x401012, 0x401016, 0x40101a, 0x401090]
+    # Trace REAL por instruccion a traves de _init -- confirmado con pyelftools/objdump:
+    # sub/mov/test/je(TOMADO, __gmon_start__==0)/[call omitido, salto tomado]/add/ret,
+    # seguido de una direccion real de .text. El gcc:13 (imagen Docker vanilla, sin el
+    # -fcf-protection que algunas distros habilitan por defecto) usado por samples/build.sh
+    # NO emite endbr64 aqui -- confirmado leyendo los bytes reales de .init en vivo.
+    trace = [0x401000, 0x401004, 0x40100b, 0x40100e, 0x401012, 0x401016, 0x401090]
     block_trace = oc._block_trace(trace, None)
     # Colapsado correcto: solo 2 bloques reales dentro de _init (el de antes del salto
-    # tomado, y el de despues) mas la direccion final de .text -- NO 7+ entradas espurias
+    # tomado, y el de despues) mas la direccion final de .text -- NO entradas espurias
     # (una por cada instruccion de _init, el bug que esto corrige).
-    assert block_trace == [0x401000, 0x401016, 0x401090]
+    assert block_trace == [0x401000, 0x401012, 0x401090]
 
 
 def test_concolic_anchors_at_main_as_fallback_against_real_ctf_binary():
