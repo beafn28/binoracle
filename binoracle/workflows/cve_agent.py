@@ -13214,6 +13214,11 @@ _SCAFFOLD_SYS_FOR_CLASS = {
     "algorithmic-complexity":            "_LAB_SCAFFOLD_REDOS_SYS",
     "regular-expression-denial-of-service": "_LAB_SCAFFOLD_REDOS_SYS",
     "catastrophic-backtracking":         "_LAB_SCAFFOLD_REDOS_SYS",
+    "dos":                                "_LAB_SCAFFOLD_REDOS_SYS",
+    "denial-of-service":                  "_LAB_SCAFFOLD_REDOS_SYS",
+    "denial of service":                  "_LAB_SCAFFOLD_REDOS_SYS",
+    "resource-exhaustion":                "_LAB_SCAFFOLD_REDOS_SYS",
+    "uncontrolled-resource-consumption":   "_LAB_SCAFFOLD_REDOS_SYS",
     # Werkzeug/Flask debug console RCE — dedicated scaffold that generates a Flask app in debug mode
     "werkzeug-debug":                    "_LAB_SCAFFOLD_WERKZEUG_DEBUG_SYS",
     "flask-debug":                       "_LAB_SCAFFOLD_WERKZEUG_DEBUG_SYS",
@@ -21706,12 +21711,22 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # de esos guardias) -- si eso pasa, sacar de la cache el scaffold que se acaba de meter.
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "nosql-injection"), None)
-            # ReDoS / algorithmic complexity — timing-based verification
+            # ReDoS / algorithmic complexity / generic DoS — timing-based verification.
+            # CWE-400 y CWE-770 (recursos sin limite) mapean a vuln_class "dos" /
+            # "denial-of-service" en CWE_TO_VULN_CLASS pero NO estaban en esta tupla:
+            # caian directo al fallback debil de confirm_string (o, sin confirm_string,
+            # quedaban sin verificar dinamicamente -- el LLM fijaba el veredicto sin
+            # ningun lab real). El mismo probe de diferencial de tiempo sirve de prueba
+            # dinamica real tambien para DoS generico (payload grande/repetitivo vs
+            # input benigno), asi que se reusa el mismo verificador sin hardcodear nada
+            # especifico de una vuln en particular.
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("redos", "regex-dos", "algorithmic-complexity",
                                      "regular-expression-denial-of-service",
-                                     "catastrophic-backtracking")):
+                                     "catastrophic-backtracking",
+                                     "dos", "denial-of-service", "denial of service",
+                                     "resource-exhaustion", "uncontrolled-resource-consumption")):
                 from .genericverify import verify_generic_redos
                 _rdos_ep      = notes.get("endpoint") or "/"
                 _rdos_method  = notes.get("http_method") or "POST"
