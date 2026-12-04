@@ -2802,7 +2802,7 @@ def render_investigation_page(markdown: str, script: str = "", cve: str = "targe
         _st  = verified_ev.get("status_code_respuesta")
         _rb  = str(verified_ev.get("respuesta_cuerpo_recorte") or "")
         _bu  = str(verified_ev.get("base_url") or "")
-        if _ep and (_pl or _rb or inv.verified):
+        if _ep and (_pl or _rb or getattr(inv, "verified", False)):
             import urllib.parse as _up
             _url = _bu + _ep
             _param = (verified_ev.get("sqli_param") or verified_ev.get("path_param")
@@ -3108,7 +3108,7 @@ def render_investigation_page(markdown: str, script: str = "", cve: str = "targe
     # Bloque adicional con los datos extraídos/prueba clave: siempre visible
     # aunque los screenshots no muestren el exploit claramente.
     extraction_section = ""
-    if inv.verified and verified_ev:
+    if getattr(inv, "verified", False) and verified_ev:
         _vclass = str(getattr(inv, "vuln_class", "") or "").lower()
         _proof_rows = []
         def _prow(label_es, label_en, val, highlight=False):
@@ -3200,7 +3200,7 @@ def render_investigation_page(markdown: str, script: str = "", cve: str = "targe
     # ── Synthetic confirmation screenshot for verified CVEs with no confirmation shot ──
     # If verified but no shot caption matches a confirmation keyword, generate one
     # from verified_evidence fields — covers ALL classes (command-injection, SSRF, SSTI, etc.)
-    if inv.verified and verified_ev:
+    if getattr(inv, "verified", False) and verified_ev:
         _has_confirm = any(
             any(x in (s.get("caption_es") or "").lower() + " " + (s.get("caption_en") or "").lower()
                 for x in ("confirmada", "confirmed", "verificado", "verified",
@@ -3540,7 +3540,7 @@ def render_investigation_page(markdown: str, script: str = "", cve: str = "targe
 
     # ── Sección de pasos de reproducción (curl + docker verify) ─────────────
     repro_section = ""
-    if inv.verified and verified_ev:
+    if getattr(inv, "verified", False) and verified_ev:
         import shlex as _shlex
         _vc_r  = str(getattr(inv, "vuln_class", "") or "").lower()
         _ep_r  = str(verified_ev.get("endpoint") or "")
