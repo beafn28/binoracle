@@ -28,7 +28,14 @@ def make_backend(config) -> LLMBackend:
         name = "none"
         def available(self):
             return False
-        def chat(self, messages, *, json_mode: bool = False):
+        def chat(self, messages, *, json_mode: bool = False, tools=None,
+                temperature=None, max_tokens=None):
+            # Fix real encontrado por code-review (2026-12-04): esta firma se habia quedado
+            # atras cuando se agregaron tools/temperature/max_tokens a LLMBackend.chat() y a
+            # los 3 backends reales -- cualquier caller que ya pasara esos kwargs (varios en
+            # cve_agent.py) lanzaba TypeError en vez de la LLMUnavailable documentada y
+            # esperada cuando no hay backend configurado, rompiendo el contrato para quien
+            # especificamente atrapa LLMUnavailable (no TypeError) para ese caso.
             raise LLMUnavailable("no LLM backend configured")
         def info(self):
             return "none (no local model configured)"

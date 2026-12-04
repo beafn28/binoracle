@@ -92,7 +92,15 @@ def autosrop_aarch64(binary: str) -> dict:
     # siempre degrade a "no aplica" sin importar si el entorno tiene la imagen o no.
     from .elflayout import inspect_elf
     hdr = inspect_elf(binary)
-    if hdr.get("ok") and hdr.get("header", {}).get("machine") not in (None, "EM_AARCH64"):
+    # Fix real encontrado por code-review (2026-12-04): para un binario que NO es ELF en
+    # absoluto (PE, Mach-O), inspect_elf() devuelve {"ok": True, "is_elf": False} SIN la clave
+    # "header" -- `hdr.get("header", {}).get("machine")` daba `None`, y `None not in (None,
+    # "EM_AARCH64")` es `False`, asi que la condicion completa no disparaba y el binario
+    # (obviamente no-aarch64-ELF) seguia cayendo al sandbox Docker, reproduciendo exactamente
+    # la confusion infra-vs-applicability que este mismo fix buscaba eliminar. Se chequea
+    # `is_elf is False` explicitamente ademas de la maquina real.
+    if hdr.get("ok") and (hdr.get("is_elf") is False
+                          or hdr.get("header", {}).get("machine") not in (None, "EM_AARCH64")):
         return {"ok": True, "verified": False,
                "note": "SROP aarch64: no aplica (el binario no es aarch64)"}
     res = run_driver(binary, _DRIVER, ".binoracle_sroparm.py")

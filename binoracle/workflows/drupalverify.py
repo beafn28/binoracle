@@ -597,9 +597,22 @@ def verify_drupal_account_takeover(
         step(f"enviando la peticion -- sesion de '{boot.sub_user}' (bajo privilegio) contra "
              f"{m} {endpoint}, apuntando al uid={admin_uid}...")
         try:
+            # Fix real encontrado por code-review (2026-12-04): el bearer OAuth
+            # client_credentials que _bootstrap_drupal_lab puede adjuntar como header por
+            # defecto de sub_sess (ver su comentario) se asumio seguro por no estar ligado a
+            # ningun USUARIO -- pero SI puede estar ligado a un SCOPE elevado si el sitio real
+            # configuro ese cliente OAuth con privilegios de servicio (un patron real de Simple
+            # OAuth). Para ESTA prueba en particular, cuya premisa ENTERA es que la sesion
+            # ataca con privilegio BAJO, un bearer asi contaminaria el resultado: el ataque
+            # "funcionaria" por tener de hecho un token con privilegio real, no por la
+            # vulnerabilidad de autorizacion que se esta verificando -- un falso positivo real,
+            # no solo teorico. Se excluye explicitamente el header Authorization de ESTA
+            # peticion en concreto (headers=None lo quita para esta llamada sin tocar el resto
+            # de usos de sub_sess, que si pueden necesitarlo para alcanzar el endpoint).
             resp = boot.sub_sess.request(m, boot.base_url + endpoint,
                                data=payload if m != "GET" else None,
-                               params=payload if m == "GET" else None, timeout=20)
+                               params=payload if m == "GET" else None, timeout=20,
+                               headers={"Authorization": None})
             res.evidence["status_code_respuesta"] = resp.status_code
             step("capturando pantalla: petición atacante enviada al endpoint...")
             _atk_png = _screenshot_response(boot.base_url + endpoint, m, resp.status_code, (resp.text or "")[:2000])

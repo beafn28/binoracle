@@ -6251,7 +6251,16 @@ def _segunda_opinion_verify(llm, fast_llm, inv, wr, es: bool) -> dict:
                  f"{json.dumps(context, ensure_ascii=False)[:3500]}")
         raw = fast_llm.chat([Message("system", _SEGUNDA_OPINION_SYS), Message("user", prompt)],
                             json_mode=True, temperature=0.0)
-        data = json.loads(raw)
+        # Fix real encontrado por code-review (2026-12-04): parseaba con json.loads(raw) crudo
+        # en vez de pasar por _strip_json_fences() (que si usa el otro juez con el mismo patron
+        # fast_llm, mas abajo en este fichero) -- fast_llm es justo un modelo local chico
+        # (p.ej. qwen2.5:3b), que es exactamente el perfil que puede envolver su JSON en
+        # ```json fences o agregar texto antes/despues aunque json_mode=True este activo (el
+        # motivo real por el que _strip_json_fences existe). Sin esto, esa salida rompia
+        # json.loads, el `except Exception: return {}` lo tragaba en silencio, y el mecanismo
+        # entero de segunda opinion recien agregado en este mismo diff quedaba de no-op sin
+        # ningun error visible.
+        data = json.loads(_strip_json_fences(raw))
         if not isinstance(data, dict) or "de_acuerdo" not in data:
             return {}
         return data
