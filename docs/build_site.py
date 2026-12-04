@@ -497,6 +497,13 @@ tr:hover td { background: rgba(0,194,224,.03); }
 .doc-two-col > div {
   background: var(--surf); border: 1px solid var(--brd);
   border-radius: var(--r-lg); padding: 20px 22px;
+  /* Grid items default to min-width:auto, which uses the content's intrinsic
+     (max-content) width as a floor -- so a long unbroken <pre> line inside
+     (e.g. index.html's "Binary RE Pipeline" column) was pushing this column
+     wider than its 1fr track and overflowing the page horizontally at
+     narrower viewports, even though the <pre> itself has overflow-x:auto.
+     min-width:0 lets the track (and this box) actually shrink to it. */
+  min-width: 0;
 }
 .doc-two-col > div > h4:first-child { margin-top: 0; }
 @media (max-width: 700px) {
@@ -3008,6 +3015,8 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
   }}
 }}</code></pre>
 
+    <p>Herramientas MCP clave: <code>triage</code>, <code>hunt</code>, <code>primitives</code>, <code>analyze_chains</code>, <code>rop_arsenal</code>, <code>autopwn</code>, <code>decompile_native</code>, <code>identify_artifact</code>, <code>scan_iocs</code>, <code>inspect_elf_layout</code>, <code>inspect_pe</code>, <code>inspect_apk</code>, <code>inspect_dotnet_assembly</code>, <code>inspect_wasm_artifact</code>, <code>inspect_sqlite_database</code>, <code>inspect_evm_bytecode</code>, <code>autofuzz_afl</code>, <code>dynamic_adb</code>, <code>cve_chain</code>, <code>kernel_exploit_chain</code>, <code>firmware_analyze</code>. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para la tabla completa.</p>
+
     <h2 id="informes">6. Informes</h2>
     <p>Cada investigación CVE genera un informe HTML con:</p>
     <ul>
@@ -3018,6 +3027,8 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
       <li>Código PoC completo (curl, Python, pwntools)</li>
       <li>Recomendaciones de remediación con orientación específica</li>
     </ul>
+    <pre><code># Escribir el informe en un fichero HTML específico
+binoracle cve CVE-2025-27516 --html ./informes/mi-investigacion/CVE-2025-27516.html</code></pre>
 
     <h2 id="corpus">7. Corpus de práctica</h2>
     <p>El corpus de práctica es un conjunto de binarios intencionalmente vulnerables diseñado para cubrir todas las técnicas de exploit que soporta binoracle. Compílalos con Docker o gcc nativo:</p>
