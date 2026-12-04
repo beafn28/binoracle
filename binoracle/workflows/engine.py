@@ -2283,7 +2283,14 @@ class CveIntelligence:
 
         elif vc == "sqli":
             # Detect ORDER BY context: parameter name suggests sorting, not filtering.
-            _sqli_param = (profile.parameters or [""])[0] if profile.parameters else ""
+            # Bug real: CveProfile no tiene (ni ha tenido nunca) un campo "parameters" --
+            # acceso directo revienta con AttributeError en cuanto full_analysis() procesa
+            # un perfil sqli, confirmado en vivo (binoracle scan <dir>, sin try/except
+            # alrededor). Degrada honestamente con getattr en vez de asumir un campo que
+            # nunca se poblo; no hay otro campo existente de CveProfile que represente
+            # "nombres de parametros" para rellenar esto correctamente sin inventar datos.
+            _sqli_params = getattr(profile, "parameters", None) or [""]
+            _sqli_param = _sqli_params[0] if _sqli_params else ""
             _orderby_ctx = any(kw in _sqli_param.lower() for kw in
                                ("sort", "order", "orderby", "dir", "asc", "desc"))
             if _orderby_ctx:

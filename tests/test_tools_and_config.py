@@ -16413,3 +16413,20 @@ def test_dockerlab_find_in_webroot_searches_and_returns_the_match():
     lab2._lab = _FakeLabEmpty()
     lab2._container = "app"
     assert lab2.find_in_webroot("CANARY1234") is None
+
+
+def test_suggest_test_strategy_sqli_does_not_crash_on_missing_parameters():
+    # Bug real: CveProfile nunca ha tenido un campo "parameters" (ni como campo declarado ni
+    # asignado dinamicamente en ningun sitio del proyecto) -- suggest_test_strategy() leia
+    # profile.parameters directamente para la deteccion de contexto ORDER BY en CVEs sqli,
+    # reventando con AttributeError en cuanto `binoracle scan <dir>` (full_analysis(), sin
+    # try/except alrededor) procesaba cualquier perfil clasificado como sqli. Confirmado en
+    # vivo antes del fix.
+    from binoracle.workflows.engine import CveProfile, UniversalEngine
+    profile = CveProfile(cve_id="CVE-2099-0001", vuln_class="sqli",
+                         affected_component="x", version_hint="", auth_required=False,
+                         endpoint_hint="/api", exploit_method="", confidence=0.8,
+                         raw_description="SQLi via sort param")
+    eng = UniversalEngine()
+    steps = eng.cve_intel.suggest_test_strategy(profile, base_url="http://target")
+    assert len(steps) > 0
