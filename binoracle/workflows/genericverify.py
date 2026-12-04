@@ -6978,6 +6978,131 @@ def verify_generic_open_redirect(
             lab.teardown()
 
 
+# Cabeceras que una app puede usar en vez de (o ademas de) `Host` para construir URLs
+# absolutas (links de reset de password, canonical, redirecciones, cache key...). Probar
+# las 4 cubre tanto el caso "confia en Host" como "detras de un proxy confia en X-Forwarded-*
+# sin validar" -- las dos variantes reales de host-header injection.
+_HOST_HEADER_VARIANTS = ("Host", "X-Forwarded-Host", "X-Forwarded-Server", "X-Host")
+
+
+def verify_generic_host_header_injection(
+    source_dir: str, endpoint: str, http_method: str, parameters,
+    on_step: Optional[Callable[[str], None]] = None,
+    budget_s: float = 900.0, custom_headers: Optional[dict] = None,
+    dockerfile_body: str = "", extra_files: Optional[dict] = None,
+    setup_commands: Optional[List[str]] = None,
+) -> WpVerifyResult:
+    """Verifica Host Header Injection: manda la misma peticion con `Host`/`X-Forwarded-Host`/
+    `X-Forwarded-Server`/`X-Host` envenenados a un dominio atacante controlado, y solo marca
+    verificado si ese dominio aparece REFLEJADO en el cuerpo o en una cabecera de la respuesta
+    (link de password-reset, URL absoluta, canonical, Location de redirect, cache key...) Y NO
+    aparecia ya en la respuesta baseline (misma peticion sin cabecera envenenada) -- el
+    mecanismo de prueba (diff baseline vs. envenenado, dominio exacto reflejado de vuelta) no
+    depende del stack ni de que endpoint concreto construya la URL."""
+    step = on_step or (lambda _m: None)
+    res = WpVerifyResult()
+    if not _docker_daemon_ok():
+        res.available = False
+        res.detail = "sin daemon Docker alcanzable"
+        res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
+        return res
+
+    boot = _bootstrap_generic_lab(source_dir, step, res, budget_s,
+                                  dockerfile_body=dockerfile_body, extra_files=extra_files,
+                                  setup_commands=setup_commands)
+    if boot is None:
+        return res
+    lab, base_url, container = boot
+    try:
+        token = _token()
+        evil_host = f"binoracle-lab-hostheader-{token}.invalid"
+        m = (http_method or "GET").upper().split("/")[0].split("|")[0].strip() or "GET"
+        payload = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
+
+        def _fire(headers):
+            return _http_request(m, base_url + endpoint, timeout=15,
+                                  data=payload if m != "GET" else None,
+                                  params=payload if m == "GET" else None,
+                                  allow_redirects=False, headers=headers or None)
+
+        base_headers = dict(custom_headers or {})
+        try:
+            baseline = _fire(base_headers)
+            baseline_body = getattr(baseline, "text", "") or ""
+            baseline_headers_str = " ".join(f"{k}:{v}" for k, v in
+                                            dict(getattr(baseline, "headers", {}) or {}).items())
+        except Exception as e:
+            res.detail = _diagnose_infra_error(e, source_dir, base_url)
+            return res
+
+        tried = []
+        confirmed_entry = None
+        for hname in _HOST_HEADER_VARIANTS:
+            poisoned_headers = dict(base_headers)
+            poisoned_headers[hname] = evil_host
+            try:
+                resp = _fire(poisoned_headers)
+            except Exception as e:
+                tried.append({"header": hname, "error": str(e)})
+                continue
+            body = getattr(resp, "text", "") or ""
+            resp_headers = dict(getattr(resp, "headers", {}) or {})
+            headers_str = " ".join(f"{k}:{v}" for k, v in resp_headers.items())
+            body_reflects = evil_host in body and evil_host not in baseline_body
+            header_reflects = evil_host in headers_str and evil_host not in baseline_headers_str
+            confirmed = body_reflects or header_reflects
+            tried.append({"header": hname, "status": resp.status_code,
+                         "body_refleja": body_reflects, "cabecera_refleja": header_reflects,
+                         "confirmado": confirmed})
+            if confirmed:
+                confirmed_entry = tried[-1]
+                confirmed_entry["_resp"] = resp
+                confirmed_entry["_where"] = ("Location/cabecera" if header_reflects else "cuerpo")
+                break
+
+        res.evidence.update({"base_url": base_url, "contenedor": container, "endpoint": endpoint,
+                             "dominio_atacante_esperado": evil_host, "metodo": m,
+                             "intentos": [{k: v for k, v in t.items() if not k.startswith("_")}
+                                         for t in tried]})
+
+        if confirmed_entry:
+            resp = confirmed_entry.pop("_resp")
+            where = confirmed_entry.pop("_where")
+            res.verified = True
+            res.ok = True
+            res.evidence["cabecera_ganadora"] = confirmed_entry["header"]
+            res.detail = (f"HOST HEADER INJECTION confirmado: enviando {confirmed_entry['header']}="
+                          f"{evil_host!r} el dominio atacante aparece reflejado en el {where} de la "
+                          f"respuesta y NO aparecia en la peticion baseline sin esa cabecera -- la "
+                          f"app confia en una cabecera controlada por el cliente para construir URLs")
+            step(f"VERIFICADO: {confirmed_entry['header']}={evil_host!r} reflejado en {where}.")
+            _add_exploit_evidence(
+                res=res, method=m, url=base_url + (endpoint or "/"), resp_or_body=resp,
+                highlight=evil_host,
+                caption_es=(f"HOST HEADER INJECTION CONFIRMADO: {confirmed_entry['header']}="
+                            f"{evil_host!r} reflejado en {where}"),
+                caption_en=(f"HOST HEADER INJECTION CONFIRMED: {confirmed_entry['header']}="
+                            f"{evil_host!r} reflected in {where}"),
+            )
+        else:
+            res.ok = True
+            res.detail = (f"se probaron {len(_HOST_HEADER_VARIANTS)} cabeceras "
+                          f"({', '.join(_HOST_HEADER_VARIANTS)}) envenenadas con un dominio "
+                          f"atacante y ninguna se reflejo en el cuerpo o cabeceras de la respuesta "
+                          f"sin aparecer ya en el baseline -- el host header injection no se confirmo")
+        return res
+    except subprocess.TimeoutExpired as e:
+        res.detail = _diagnose_infra_error(e, source_dir)
+        return res
+    except Exception as e:
+        res.detail = _diagnose_infra_error(e, source_dir)
+        return res
+    finally:
+        step("desmontando el laboratorio generico (contenedores/red/imagen)...")
+        if lab is not None:
+            lab.teardown()
+
+
 def verify_generic_xss(
     source_dir: str, endpoint: str, http_method: str, parameters,
     xss_param_hint: str = "", on_step: Optional[Callable[[str], None]] = None,

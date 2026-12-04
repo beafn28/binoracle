@@ -22229,6 +22229,62 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # de esos guardias) -- si eso pasa, sacar de la cache el scaffold que se acaba de meter.
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "crlf-injection"), None)
+            # Host Header Injection (poisoned password-reset link / canonical URL / cache key /
+            # SSRF via Host or X-Forwarded-*) -- antes de esto caia al LLM sin verificar porque
+            # no tenia ningun verificador dinamico generico propio (solo se analizaba como paso
+            # de una auth-chain multi-step, nunca como clase independiente).
+            elif (not plugin_dir and
+                  (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
+                  inv.vuln_class in ("host-header-injection", "host-header",
+                                     "x-forwarded-host-injection", "x-forwarded-host")):
+                from .genericverify import verify_generic_host_header_injection
+                _hh_ep     = notes.get("endpoint") or notes.get("trigger_endpoint") or "/"
+                _hh_method = notes.get("http_method") or "GET"
+                _hh_params = notes.get("parameters") or {}
+                step(("intentando verificacion DINAMICA GENERICA -- host header injection "
+                      "(Host/X-Forwarded-Host envenenado reflejado en la respuesta)..." if es else
+                      "attempting GENERIC DYNAMIC verification -- host header injection "
+                      "(poisoned Host/X-Forwarded-Host reflected in the response)..."))
+                _hh_dockerfile  = _notes_dockerfile(notes)
+                _hh_extra_files = notes.get("extra_files") or None
+                _scf_hh = False
+                if not _hh_dockerfile and llm is not None:
+                    _scf = _scaffold_llm_lab_for_class(
+                        llm, str(fr.local_path), notes, inv.cve_id, "host-header-injection", step, es,
+                        patch_diff=inv.llm_notes.get("patch_diff_analysis"))
+                    if _scf:
+                        _hh_dockerfile  = _scf["dockerfile_body"]
+                        _hh_extra_files = _scf["extra_files"]
+                        _hh_ep          = _scf.get("endpoint") or _hh_ep
+                        _scf_hh         = True
+                wr = verify_generic_host_header_injection(
+                    fr.local_path, _hh_ep, _hh_method, _hh_params,
+                    on_step=step, budget_s=budget_s,
+                    dockerfile_body=_hh_dockerfile, extra_files=_hh_extra_files)
+                if _scf_hh and not wr.verified:
+                    _lab_cfg_hh = {
+                        "dockerfile_body": _hh_dockerfile, "extra_files": _hh_extra_files,
+                        "endpoint": _hh_ep, "confirm_string": "",
+                        "parameters": _hh_params,
+                    }
+                    def _hh_verifier(cfg):
+                        return verify_generic_host_header_injection(
+                            fr.local_path, cfg.get("endpoint", _hh_ep), _hh_method,
+                            cfg.get("parameters", _hh_params),
+                            on_step=step, budget_s=budget_s,
+                            dockerfile_body=cfg["dockerfile_body"],
+                            extra_files=cfg.get("extra_files"))
+                    wr, _lab_cfg_hh, _prog = _feedback_loop(
+                        llm, _hh_verifier, wr, _lab_cfg_hh, step, es,
+                        vuln_class=inv.vuln_class, cve_description=inv.description)
+                    if not wr.verified:
+                        _escalate_to_analyst(inv, getattr(wr, 'detail', '') or "",
+                                             _lab_cfg_hh, es, progress_level=_prog)
+                    else:
+                        _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "host-header-injection")] = _lab_cfg_hh
+                _apply_wpverify_result(inv, wr, es, llm)
+                if not wr.verified:
+                    _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "host-header-injection"), None)
             # Multi-step chain (2FA bypass, token-based flows, session fixation, ATO)
             # Guard with wr is None: bypass_url/header path in an earlier chain may have
             # already set wr for auth-bypass CVEs — don't overwrite with a multistep result.
