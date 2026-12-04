@@ -116,7 +116,11 @@ def _build_script(*, cve_id, vuln_class, severity, description,
                   endpoint, method, parameters, payload, confirm_str,
                   auth_req, is_upload, is_sqli, is_ssrf, json_body) -> str:
 
-    params_repr = json.dumps(parameters, indent=4)
+    # See _build_chain_script() for why multi-line json.dumps() output must be
+    # re-indented with _indent() before being spliced into the dedent()'d
+    # template below -- otherwise a multi-key `parameters` dict breaks
+    # dedent()'s common-prefix detection and produces an unparseable PoC.
+    params_repr = _indent(json.dumps(parameters, indent=4), 8)
     confirm_repr = repr(confirm_str)
 
     auth_args = ""
@@ -220,7 +224,7 @@ def _build_script(*, cve_id, vuln_class, severity, description,
             ap = argparse.ArgumentParser(description="PoC for {cve_id}")
             ap.add_argument("--target", required=True,
                             help="Base URL of target, e.g. https://victim.example.com")
-            {_indent(auth_args, 4)}
+            {_indent(auth_args, 12)}
             args = ap.parse_args()
 
             url = args.target.rstrip("/") + ENDPOINT
@@ -229,9 +233,9 @@ def _build_script(*, cve_id, vuln_class, severity, description,
             print(f"[*] Endpoint: {{METHOD}} {{url}}")
             print(f"[*] Params  : {{params}}")
 
-            {_indent(auth_setup, 4)}
-            {_indent(request_block, 4)}
-            {_indent(verify_block, 4)}
+            {_indent(auth_setup, 12)}
+            {_indent(request_block, 12)}
+            {_indent(verify_block, 12)}
 
 
         if __name__ == "__main__":
@@ -247,7 +251,16 @@ def _build_script(*, cve_id, vuln_class, severity, description,
 
 def _build_chain_script(*, cve_id, vuln_class, severity, description, chain) -> str:
     """Generate a multi-step PoC script from a request_chain list."""
-    steps_repr = json.dumps(chain, indent=4)
+    # json.dumps() emits lines with NO leading indent of their own (indent=4 is
+    # relative to column 0), which breaks textwrap.dedent()'s common-prefix
+    # detection below once they're spliced into the indented f-string template
+    # -- dedent() then sees a 0-width common prefix and leaves EVERY line of
+    # the generated script at its original 8-space indent, producing a
+    # script that fails to even parse (IndentationError on line 2). Re-indent
+    # every continuation line of the JSON blob to match the template's
+    # indentation (same _indent() helper used below for auth/request/verify
+    # blocks) so dedent() can compute the real common prefix.
+    steps_repr = _indent(json.dumps(chain, indent=4), 8)
     return textwrap.dedent(f"""\
         #!/usr/bin/env python3
         \"\"\"
@@ -285,9 +298,9 @@ def _build_chain_script(*, cve_id, vuln_class, severity, description, chain) -> 
                 m = re.search(spec[6:], text)
                 return m.group(1) if m and m.lastindex else (m.group(0) if m else "")
             if spec == "nonce:":
-                m = re.search(r'"nonce"\s*:\s*"([a-f0-9]{{8,12}})"', text, re.I)
+                m = re.search(r'"nonce"\\s*:\\s*"([a-f0-9]{{8,12}})"', text, re.I)
                 if not m:
-                    m = re.search(r'["\']nonce["\']\s*:\s*["\']([a-f0-9]{{8,12}})["\']', text)
+                    m = re.search(r'["\\\']nonce["\\\']\\s*:\\s*["\\\']([a-f0-9]{{8,12}})["\\\']', text)
                 return m.group(1) if m else ""
             return ""
 
