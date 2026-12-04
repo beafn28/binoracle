@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 
 from ..oracles import r2session
+from ..oracles import deception_detector as decep
 
 
 def _j(binary: str, cmd: str, timeout: float = 90.0):
@@ -75,9 +76,17 @@ def analyze_function(binary: str, func: str) -> dict:
             ops.append({"addr": op.get("offset"), "disasm": op.get("disasm"),
                         "bytes": op.get("bytes"), "type": op.get("type")})
     callrefs = [c for c in (meta.get("callrefs") or []) if c.get("type") in ("call", "CALL")]
+    # Señal anti-analisis (BLA counter-REA, ver oracles/deception_detector.py): sobre el MISMO
+    # desensamblado que acabamos de pedir, sin ningun I/O adicional -- barata y siempre presente
+    # cuando aplica, para que el analista la vea junto a la evidencia normal de esta funcion.
+    tarpit_signal = decep.detect_opaque_predicate_signal(
+        meta.get("name", func), meta.get("offset", addr), meta.get("nbbs"), meta.get("cc"),
+        meta.get("size"), ops)
+    deception_signals = [tarpit_signal.to_dict()] if tarpit_signal else []
     return {"ok": True, "available": True, "tool": "native_query", "func": meta.get("name", func),
             "addr": meta.get("offset", addr), "size": meta.get("size"), "nbbs": meta.get("nbbs"),
             "calls": [c.get("addr") for c in callrefs][:60], "disasm": ops,
+            "deception_signals": deception_signals,
             "limitations": ["desensamblado estatico de radare2; no se ejecuta el binario"]}
 
 
@@ -99,8 +108,55 @@ def get_call_graph(binary: str, limit: int = 400) -> dict:
                 edges.append({"from": src, "to": c.get("addr")})
             if len(edges) >= limit * 8:
                 break
+    edges = edges[:limit * 8]
+
+    # Señales anti-analisis globales (BLA counter-REA, ver oracles/deception_detector.py). Se
+    # calculan aqui (y no en analyze_function) porque las 3 necesitan el grafo COMPLETO, no una
+    # funcion aislada: honeypot/shadow-logic necesita la adyacencia real; architecture mirage
+    # necesita strings+imports del binario entero; chaff necesita el conjunto alcanzable desde el
+    # entry point. El coste extra es acotado: una llamada a izzj/iij (ya baratas, usadas en otras
+    # consultas de este mismo modulo) mas, como mucho, 15 xrefs puntuales (select_sensitive_strings
+    # ya limita cuantas strings se resuelven) -- mismo orden de magnitud que trace_feature().
+    deception_signals = []
+    try:
+        strings = _j(binary, "izzj") or []
+        string_values = [s.get("string") or "" for s in strings if isinstance(s, dict)]
+        imports = _j(binary, "iij") or []
+        import_names = [i.get("name") or "" for i in imports if isinstance(i, dict)]
+
+        sensitive_funcs = []
+        for cand in decep.select_sensitive_strings(strings):
+            xrefs = _j(binary, f"axtj @ {cand['vaddr']}") or []
+            for x in xrefs if isinstance(xrefs, list) else []:
+                if not isinstance(x, dict):
+                    continue
+                fcn_addr = x.get("fcn_addr")
+                if fcn_addr is None and x.get("fcn_name"):
+                    fcn_addr = next((o for o, n in byaddr.items() if n == x.get("fcn_name")), None)
+                if fcn_addr is not None:
+                    sensitive_funcs.append({"addr": fcn_addr, "keyword": cand["keyword"],
+                                            "snippet": cand["text"]})
+
+        entry_addr = next((f.get("offset") for f in fns
+                           if f.get("name") in ("main", "entry0", "sym.main")), None)
+
+        deception_signals += [s.to_dict() for s in
+                              decep.detect_tarpit_candidates_from_metadata(fns)]
+        deception_signals += [s.to_dict() for s in
+                              decep.detect_semantic_honeypot_signals(fns, edges, sensitive_funcs)]
+        deception_signals += [s.to_dict() for s in
+                              decep.detect_architecture_mirage_signals(string_values, import_names)]
+        deception_signals += [s.to_dict() for s in
+                              decep.detect_chaff_clusters(fns, edges, entry_addr=entry_addr)]
+    except Exception:
+        # Degradacion honesta: si algo falla calculando las señales (p.ej. un r2 raro que no
+        # soporta algun comando JSON), el grafo de llamadas normal se devuelve igual -- estas
+        # señales son evidencia ADICIONAL, nunca deben poder romper la consulta principal.
+        pass
+
     return {"ok": True, "available": True, "tool": "native_query",
-            "function_count": len(fns), "nodes": nodes, "edges": edges[:limit * 8],
+            "function_count": len(fns), "nodes": nodes, "edges": edges,
+            "deception_signals": deception_signals[:40],
             "limitations": ["grafo de llamadas estatico (radare2); llamadas indirectas pueden faltar"]}
 
 
@@ -322,6 +378,14 @@ def render_native_query(kind: str, r: dict) -> str:
                    f"exports={r.get('export_count')} secciones={r.get('section_count')}")
         for s in (r.get("sections") or [])[:14]:
             out.append(f"  - {s.get('name')} ({s.get('size')} B, {s.get('perm')})")
+    signals = r.get("deception_signals") or []
+    if signals:
+        out.append("\n## señales anti-analisis (BLA counter-REA; evidencia ADICIONAL, no un veredicto)")
+        for ds in signals[:20]:
+            out.append(f"- [{ds['kind']} | confianza: {ds['confidence']}] {ds['target']}")
+            for ev in ds.get("evidence", []):
+                out.append(f"    - {ev}")
+            out.append(f"    -> {ds.get('recommendation')}")
     for lim in r.get("limitations", []):
         out.append(f"\n_limite: {lim}_")
     return "\n".join(out)

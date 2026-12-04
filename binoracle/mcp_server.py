@@ -354,7 +354,8 @@ def _h_list_sessions(args):
 
 @_tool("analyze_function", "Analiza UNA funcion estaticamente via radare2 (desensambla, no ejecuta): "
        "info (nombre/addr/tamaño/bloques) y desensamblado. Degrada si no hay r2. 'func' por nombre o "
-       "direccion.",
+       "direccion. Incluye señales anti-analisis (BLA counter-REA: opaque-predicate/tarpit) cuando el "
+       "desensamblado las dispara -- evidencia adicional, nunca un veredicto.",
        {"binary": {"type": "string", "description": "ruta al binario nativo"},
         "func": {"type": "string", "description": "nombre o direccion de la funcion"}}, ["binary", "func"])
 def _h_analyze_fn(args):
@@ -364,7 +365,9 @@ def _h_analyze_fn(args):
 
 
 @_tool("get_call_graph", "Grafo de llamadas estatico (nodos=funciones, aristas=llamadas directas) via "
-       "radare2. Degrada si no hay r2. 'limit' acota el numero de funciones.",
+       "radare2. Degrada si no hay r2. 'limit' acota el numero de funciones. Incluye señales "
+       "anti-analisis globales (BLA counter-REA: semantic honeypots, architecture mirages, chaff "
+       "estructurado) -- evidencia adicional, nunca un veredicto.",
        {"binary": {"type": "string", "description": "ruta al binario nativo"},
         "limit": {"type": "integer", "description": "maximo de funciones (def. 400)"}}, ["binary"])
 def _h_callgraph(args):
