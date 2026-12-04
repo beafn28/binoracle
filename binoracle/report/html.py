@@ -2547,6 +2547,7 @@ def render_investigation_page(markdown: str, script: str = "", cve: str = "targe
     verified_ev    = getattr(inv, "verified_evidence", {}) or {}
     attempt_ev     = getattr(inv, "attempt_evidence", {}) or {}
     dynamic_verify = getattr(inv, "dynamic_verify", {}) or {}
+    confidence     = getattr(inv, "confidence", "") or ""
     poc_source_used= getattr(inv, "poc_source_used", "") or ""
     llm_notes      = getattr(inv, "llm_notes", {}) or {}
     blockers       = list(getattr(inv, "blockers", []) or [])
@@ -2657,6 +2658,22 @@ def render_investigation_page(markdown: str, script: str = "", cve: str = "targe
             '<span style="color:var(--yel);font-weight:600">'
             + '<span class="l-es">Intentado, sin confirmar</span>'
             + '<span class="l-en">Attempted, unconfirmed</span></span>'))
+    # Campo pedido tras la auditoria de calidad de informes (2026-12-04): inv.confidence
+    # nunca se mostraba en el informe pese a existir en el dato -- ahora que el motor lo
+    # rellena de forma fiable en ~20 rutas de verificacion (antes solo en 2), tiene sentido
+    # que sea visible, no solo quedar en el JSON.
+    _conf_map = {
+        "confirmed": ("var(--grn)", "Confirmado", "Confirmed"),
+        "probable": ("var(--yel)", "Probable", "Probable"),
+        "inconclusive": ("var(--yel)", "Inconcluso", "Inconclusive"),
+        "not_reproducible": ("var(--red)", "No reproducible", "Not reproducible"),
+    }
+    if confidence in _conf_map:
+        _conf_color, _conf_es, _conf_en = _conf_map[confidence]
+        mc_items.append(_mcard("CONFIANZA", "CONFIDENCE",
+            f'<span style="color:{_conf_color};font-weight:700">'
+            + f'<span class="l-es">{_conf_es}</span>'
+            + f'<span class="l-en">{_conf_en}</span></span>'))
     if published:
         mc_items.append(_mcard("PUBLICADO (NVD)", "PUBLISHED (NVD)", _esc(published[:10])))
 

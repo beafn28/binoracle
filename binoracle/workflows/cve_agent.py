@@ -299,6 +299,38 @@ def save_investigation_to_cache(inv: "Investigation") -> None:
     # to skip the CVE forever without --no-cache.
     if not (inv.verified or inv.dynamic_verify.get("attempted", False)):
         return
+    # Bug real: ~20 sitios distintos del bucle de reintentos hacen inv.blockers.append(...),
+    # y cuando el mismo tipo de aviso se repite en varios intentos (p.ej. "verificacion
+    # dinamica intentada pero no confirmada: wp-chain[0] timing..." o "[cheerleader]
+    # fallo...") termina 2-3 veces en la lista, a veces byte-a-byte identico, a veces con un
+    # sufijo/truncado distinto -- confirmado en vivo en 18 de 46 informes del lote. El
+    # renderizador (report/html.py) ya lo dedupea para mostrar, pero esto lo deja limpio
+    # tambien en los datos guardados (el .json que alimenta el resto del pipeline/auditoria).
+    if inv.blockers:
+        _seen_b: list = []
+        _deduped_b: list = []
+        for _b in inv.blockers:
+            _norm_b = " ".join(str(_b).lower().split())[:80]
+            _idx = next((i for i, p in enumerate(_seen_b) if p == _norm_b), None)
+            if _idx is None:
+                _seen_b.append(_norm_b)
+                _deduped_b.append(_b)
+            elif len(str(_b)) > len(str(_deduped_b[_idx])):
+                _deduped_b[_idx] = _b
+        inv.blockers = _deduped_b
+    # Bug real (auditoria de calidad de informes, 2026-12-04): inv.confidence solo se asigna
+    # en 2 de los ~20 sitios de verificacion, e inv.verified_detail en 5 -- el resto de rutas
+    # nunca los tocan, aunque inv.dynamic_verify SI trae {confidence, detail} reales y
+    # consistentes con inv.verified (confirmado en vivo: dynamic_verify.verified siempre
+    # coincidia con inv.verified en los 48 informes con este hueco). Backfill solo cuando el
+    # campo de arriba sigue en su valor por defecto -- nunca sobreescribe uno ya puesto por
+    # una ruta de verificacion mas especifica.
+    _dv_conf = inv.dynamic_verify.get("confidence")
+    if inv.confidence in ("none", "", None) and _dv_conf and _dv_conf != "none":
+        inv.confidence = _dv_conf
+    _dv_detail = inv.dynamic_verify.get("detail")
+    if not inv.verified_detail and _dv_detail:
+        inv.verified_detail = _dv_detail
     try:
         path = _investigation_cache_path(inv.cve_id)
         os.makedirs(os.path.dirname(path), exist_ok=True)
