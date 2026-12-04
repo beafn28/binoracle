@@ -10330,6 +10330,7 @@ def verify_generic_http_confirm(
 
         if confirm_string.lower() in _searchable.lower():
             res.verified = True
+            res.ok = True
             res.detail = (f"confirm_string {confirm_string!r} encontrado en la respuesta "
                           f"de {m} {endpoint} -- vulnerabilidad confirmada")
             _in_headers = confirm_string.lower() not in body.lower() and confirm_string.lower() in _headers_str.lower()
@@ -10398,6 +10399,7 @@ def verify_generic_http_confirm(
                         # here. Mirror the main success path above so the Content-Type
                         # retry's own confirm actually counts.
                         res.verified = True
+                        res.ok = True
                         _ct_label = "form-encoded" if _ct_is_json else "JSON"
                         res.detail = (f"confirm_string {confirm_string!r} encontrado en la "
                                       f"respuesta de {m} {endpoint} tras reintento con "
@@ -10459,6 +10461,7 @@ def verify_generic_http_confirm(
                 _alt_body = _alt_resp.text if hasattr(_alt_resp, "text") else ""
                 if confirm_string.lower() in _alt_body.lower():
                     res.verified = True
+                    res.ok = True
                     res.detail = (f"confirm_string {confirm_string!r} encontrado en la respuesta "
                                   f"de {m} {_alt_ep} -- vulnerabilidad confirmada (endpoint alternativo)")
                     res.evidence = {

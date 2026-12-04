@@ -3412,7 +3412,7 @@ def render_investigation_page(markdown: str, script: str = "", cve: str = "targe
                             r'(~?)(\d+\.\d+\.\d+)',
                             lambda m: f'{m.group(1)}<mark class="hl">{m.group(2)}</mark>',
                             _rb_esc, count=1)
-                    _st_cls_sv = "s2xx" if _sv_status.startswith("2") else "s4xx"
+                    _st_cls_sv = "s2xx" if str(_sv_status).startswith("2") else "s4xx"
                     _synthetic_viewer = (
                         f'<div class="synth-viewer">'
                         f'<div class="synth-bar">'
