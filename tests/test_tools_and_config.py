@@ -6149,7 +6149,7 @@ def test_cli_argv_survives_pwntools_import_mutation():
     import sys
     out = subprocess.run(
         [sys.executable, "-c",
-         "import sys; sys.argv=['binoracle','investigate','CVE-TEST','--method','POST',"
+         "import sys; sys.argv=['binoracle','investigate','CVE-2099-54321','--method','POST',"
          "'--endpoint','/x?a=1']; from binoracle.cli import main; sys.exit(main())"],
         cwd=".", capture_output=True, text=True, timeout=30)
     assert "http_method=POST" in out.stdout, (out.stdout, out.stderr)
