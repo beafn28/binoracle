@@ -5769,8 +5769,20 @@ def test_wpverify_creates_a_real_plugin_directory_cpt_when_known(monkeypatch, tm
     # como un directorio real. _PLUGIN_DIRECTORY_CPT registra, por slug, el post_type extra que
     # hay que crear -- mismo patron y mismo estilo que _PLUGIN_SETUP_TRIGGER_PATHS, que ya
     # resuelve el bloqueo DISTINTO (paginas por defecto) para este mismo plugin/CVE.
+    #
+    # NOTA: _PLUGIN_DIRECTORY_CPT (la tabla estatica original que este test comprobaba
+    # directamente) fue vaciada a proposito en 1030f822 ("replace hardcoded plugin tables
+    # with source-driven detection") -- el CPT ahora se detecta dinamicamente escaneando
+    # el codigo fuente real del plugin (_detect_directory_cpt_from_source) en vez de una
+    # tabla hardcodeada. Este test quedo roto desde entonces porque seguia sin pasarle
+    # codigo fuente alguno a bootstrap_lab -- se le da aqui un fixture PHP minimo con el
+    # mismo register_post_type() real que Ultimate Member usa, para que la deteccion
+    # dinamica tenga algo que encontrar (igual que encontraria en el plugin real).
     import binoracle.workflows.wpverify as wpverify
-    assert wpverify._PLUGIN_DIRECTORY_CPT.get("ultimate-member") == "um_directory"
+    plugin_source_dir = tmp_path / "ultimate-member"
+    plugin_source_dir.mkdir()
+    (plugin_source_dir / "ultimate-member.php").write_text(
+        "<?php\nregister_post_type('um_directory', array('public' => true));\n")
 
     class _FakeCompletedProcess:
         def __init__(self, returncode=0, stdout="", stderr=""):
@@ -5787,7 +5799,7 @@ def test_wpverify_creates_a_real_plugin_directory_cpt_when_known(monkeypatch, tm
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -5805,6 +5817,10 @@ def test_wpverify_creates_a_real_plugin_directory_cpt_when_known(monkeypatch, tm
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **k: None)
@@ -5812,9 +5828,13 @@ def test_wpverify_creates_a_real_plugin_directory_cpt_when_known(monkeypatch, tm
 
     import time as _time
     res = wpverify.WpVerifyResult()
-    wpverify._bootstrap_lab(_FakeLab(), str(tmp_path), "ultimate-member", lambda _m: None, res,
-                            _time.time(), 1200.0, shortcode_name="ultimatemember")
-    assert any(c[:2] == ("post", "create") and "--post_type=um_directory" in c
+    wpverify._bootstrap_lab(_FakeLab(), str(plugin_source_dir), "ultimate-member", lambda _m: None,
+                            res, _time.time(), 1200.0, shortcode_name="ultimatemember")
+    # El post del CPT se crea via `wp eval` + wp_insert_post() (no `wp post create`) desde
+    # 18160540 -- wp-cli's propio bootstrap puede no tener aun el CPT registrado cuando corre
+    # `wp post create --post_type=X`, mientras que `wp eval` corre dentro del contexto PHP real
+    # de WordPress donde el CPT del plugin ya esta registrado.
+    assert any(c[:1] == ("eval",) and "um_directory" in c[1] and "wp_insert_post" in c[1]
               for c in wp_cli_calls), "no se creo el post um_directory real durante el bootstrap"
 
 
@@ -11645,7 +11665,7 @@ def test_bootstrap_lab_applies_setup_wp_options_before_login(monkeypatch, tmp_pa
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -11661,6 +11681,10 @@ def test_bootstrap_lab_applies_setup_wp_options_before_login(monkeypatch, tmp_pa
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: None)
@@ -11712,7 +11736,7 @@ def test_bootstrap_lab_triggers_plugin_specific_setup_for_ultimate_member(monkey
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -11727,6 +11751,10 @@ def test_bootstrap_lab_triggers_plugin_specific_setup_for_ultimate_member(monkey
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     def fake_wp_login(base_url, user, password, on_step=None):
         return _FakeAdminSess() if user == "binoracle_admin" else None
@@ -11735,20 +11763,38 @@ def test_bootstrap_lab_triggers_plugin_specific_setup_for_ultimate_member(monkey
     monkeypatch.setattr(wpverify, "_wp_login", fake_wp_login)
     monkeypatch.setattr(wpverify, "_screenshot_authenticated", lambda *a, **kw: None)
 
+    # _detect_setup_trigger_from_source() ya no usa una tabla hardcodeada por slug (vaciada en
+    # 1030f822, igual que _PLUGIN_DIRECTORY_CPT) -- escanea el codigo fuente REAL del plugin en
+    # busca de add_menu_page()/add_submenu_page() + un $_GET que compruebe un valor tipo
+    # install/setup/create. Se le da aqui el mismo patron que Ultimate Member usa de verdad.
+    um_source_dir = tmp_path / "ultimate-member"
+    um_source_dir.mkdir()
+    (um_source_dir / "ultimate-member.php").write_text(
+        "<?php\n"
+        "add_menu_page('UM Options', 'UM Options', 'manage_options', 'um_options', 'um_render');\n"
+        "if (isset($_GET['um_adm_action']) && $_GET['um_adm_action'] == 'install_core_pages') {\n"
+        "    um_install_core_pages();\n"
+        "}\n")
+
     import time as _time
     res = wpverify.WpVerifyResult()
-    wpverify._bootstrap_lab(_FakeLab(), str(tmp_path), "ultimate-member", lambda _m: None, res,
+    wpverify._bootstrap_lab(_FakeLab(), str(um_source_dir), "ultimate-member", lambda _m: None, res,
                             _time.time(), 1200.0)
 
     assert any("um_adm_action=install_core_pages" in u for u in admin_get_calls), (
         "debia visitar la URL de un solo uso que crea las paginas por defecto de Ultimate Member")
 
-    # para un plugin CUALQUIERA (sin entrada en el registro), nunca debe inventarse nada.
+    # para un plugin CUALQUIERA cuya fuente no tenga este patron, nunca debe inventarse nada.
     admin_get_calls.clear()
+    other_source_dir = tmp_path / "some-other-plugin"
+    other_source_dir.mkdir()
     res2 = wpverify.WpVerifyResult()
-    wpverify._bootstrap_lab(_FakeLab(), str(tmp_path), "some-other-plugin", lambda _m: None,
+    wpverify._bootstrap_lab(_FakeLab(), str(other_source_dir), "some-other-plugin", lambda _m: None,
                             res2, _time.time(), 1200.0)
-    assert admin_get_calls == []
+    # _bootstrap_lab visita otras paginas de admin por motivos ajenos a este mecanismo (listado
+    # de plugins, gestion de usuarios, etc.) -- lo que nunca debe inventarse para un plugin
+    # generico es una URL de trigger de un solo uso tipo "um_adm_action=..." / "...install...".
+    assert not any("adm_action" in u or "install_core_pages" in u for u in admin_get_calls)
 
 
 def test_bootstrap_lab_enables_wp_debug_log_but_not_display_by_default(monkeypatch, tmp_path):
@@ -11779,7 +11825,7 @@ def test_bootstrap_lab_enables_wp_debug_log_but_not_display_by_default(monkeypat
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -11796,6 +11842,10 @@ def test_bootstrap_lab_enables_wp_debug_log_but_not_display_by_default(monkeypat
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: None)
@@ -11839,7 +11889,7 @@ def test_bootstrap_lab_enables_wp_debug_display_when_requested_by_sqli(monkeypat
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -11856,6 +11906,10 @@ def test_bootstrap_lab_enables_wp_debug_display_when_requested_by_sqli(monkeypat
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: None)
@@ -11896,7 +11950,7 @@ def test_bootstrap_lab_creates_shortcode_page_when_requested(monkeypatch, tmp_pa
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -11915,6 +11969,10 @@ def test_bootstrap_lab_creates_shortcode_page_when_requested(monkeypatch, tmp_pa
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: _FakeSession())
@@ -11956,7 +12014,7 @@ def test_bootstrap_lab_shortcode_page_creation_failure_is_a_limitation_not_a_har
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -11973,6 +12031,10 @@ def test_bootstrap_lab_shortcode_page_creation_failure_is_a_limitation_not_a_har
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: _FakeSession())
@@ -12015,7 +12077,7 @@ def test_bootstrap_lab_inserts_relationship_row_for_shortcode_page(monkeypatch, 
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -12040,6 +12102,10 @@ def test_bootstrap_lab_inserts_relationship_row_for_shortcode_page(monkeypatch, 
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: _FakeSession())
@@ -12082,7 +12148,7 @@ def test_bootstrap_lab_relationship_row_insert_failure_is_a_limitation(monkeypat
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -12102,6 +12168,10 @@ def test_bootstrap_lab_relationship_row_insert_failure_is_a_limitation(monkeypat
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: _FakeSession())
@@ -12142,7 +12212,7 @@ def test_bootstrap_lab_installs_companion_plugins_before_target_plugin(monkeypat
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -12159,6 +12229,10 @@ def test_bootstrap_lab_installs_companion_plugins_before_target_plugin(monkeypat
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: None)

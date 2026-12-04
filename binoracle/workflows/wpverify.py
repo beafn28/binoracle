@@ -4147,6 +4147,10 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
 
     r = lab.wp_cli("user", "create", sub_user, "subscriber@binoracle-lab.invalid",
                    f"--role={required_role}", f"--user_pass={sub_pass}", timeout=30)
+    # Bug real: se leia mas abajo (fuera de este `if`) sin inicializar aqui -- el camino
+    # feliz (usuario creado a la primera, r.returncode == 0) nunca entraba al bloque que
+    # lo asigna, y UnboundLocalError reventaba toda creacion de usuario exitosa.
+    _user_has_fatal = False
     if r.returncode != 0:
         _user_err = (r.stderr or r.stdout or "").strip()
         # Retry with --skip-plugins when the active plugin crashes WP-CLI during
