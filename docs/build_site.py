@@ -3945,7 +3945,7 @@ def contributing_page():
     <li><code>binoracle/oracles/</code>: thin wrappers around external analysis tools (radare2, angr, pefile, pyelftools, ...) that return structured data; each lazily imports its dependency and degrades gracefully if it's missing</li>
     <li><code>binoracle/rag.py</code> + <code>binoracle/kb/</code>: the local knowledge-base retrieval system (see <a href="architecture.html#rag-layer">Architecture</a>)</li>
     <li><code>binoracle/report/</code>, <code>binoracle/store/</code>: HTML report rendering, session persistence</li>
-    <li><code>tests/</code>: the test suite (currently 7 top-level test files plus <code>conftest.py</code>)</li>
+    <li><code>tests/</code>: the test suite (currently 9 top-level test files plus <code>conftest.py</code>)</li>
     <li><code>docs/build_site.py</code>: generates this wiki (<code>docs/site/</code>)</li>
   </ul>
 
@@ -3986,7 +3986,7 @@ def contributing_es_page():
     <li><code>binoracle/oracles/</code>: envoltorios ligeros alrededor de herramientas de análisis externas (radare2, angr, pefile, pyelftools, ...) que devuelven datos estructurados; cada uno importa su dependencia de forma perezosa y degrada con elegancia si falta</li>
     <li><code>binoracle/rag.py</code> + <code>binoracle/kb/</code>: el sistema local de recuperación de base de conocimiento (ver <a href="architecture-es.html#rag-layer">Arquitectura</a>)</li>
     <li><code>binoracle/report/</code>, <code>binoracle/store/</code>: renderizado de informes HTML, persistencia de sesión</li>
-    <li><code>tests/</code>: la suite de tests (actualmente 7 ficheros de test de nivel superior más <code>conftest.py</code>)</li>
+    <li><code>tests/</code>: la suite de tests (actualmente 9 ficheros de test de nivel superior más <code>conftest.py</code>)</li>
     <li><code>docs/build_site.py</code>: genera esta wiki (<code>docs/site/</code>)</li>
   </ul>
 
