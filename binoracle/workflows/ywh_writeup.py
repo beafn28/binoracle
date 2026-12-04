@@ -550,7 +550,7 @@ def submit_to_ywh(writeup: "YwhWriteup",
     # Build submission payload (YWH API format v2)
     payload = {
         "title": writeup.title or f"{writeup.cve_id} — {writeup.vuln_class}",
-        "scope": writeup.asset_url or "",
+        "scope": writeup.asset or "",
         "vulnerability_type": {"name": writeup.vuln_class or ""},
         "cvss": writeup.cvss_vector or "",
         "description": writeup.to_markdown(),

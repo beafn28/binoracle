@@ -16080,3 +16080,83 @@ def test_synthesize_exploit_from_intel_calls_chat_with_valid_message_list():
     assert len(captured["messages"]) == 2
     assert captured["messages"][0].role == "system"
     assert captured["messages"][1].role == "user"
+
+
+def test_submit_to_ywh_requires_explicit_opt_in(monkeypatch):
+    # Gate de seguridad: nunca debe intentar enviar nada a la API real de YesWeHack sin
+    # BINORACLE_SUBMIT=1 explicito -- confirma que el gate sigue bloqueando antes de siquiera
+    # construir la peticion HTTP.
+    from binoracle.workflows.ywh_writeup import YwhWriteup, submit_to_ywh
+    monkeypatch.delenv("BINORACLE_SUBMIT", raising=False)
+    wu = YwhWriteup(title="t", cve_id="CVE-2099-00001", vuln_class="sqli")
+    res = submit_to_ywh(wu)
+    assert res["submitted"] is False
+    assert "BINORACLE_SUBMIT" in res["error"]
+
+
+def test_submit_to_ywh_requires_token_and_slug(monkeypatch):
+    from binoracle.workflows.ywh_writeup import YwhWriteup, submit_to_ywh
+    monkeypatch.setenv("BINORACLE_SUBMIT", "1")
+    monkeypatch.delenv("BINORACLE_YWH_TOKEN", raising=False)
+    monkeypatch.delenv("BINORACLE_YWH_PROGRAM_SLUG", raising=False)
+    wu = YwhWriteup(title="t", cve_id="CVE-2099-00001", vuln_class="sqli")
+    res = submit_to_ywh(wu)
+    assert res["submitted"] is False
+    assert "TOKEN" in res["error"] or "SLUG" in res["error"]
+
+
+def test_submit_to_ywh_dry_run_never_calls_the_network(monkeypatch):
+    import urllib.request as _ureq
+    from binoracle.workflows.ywh_writeup import YwhWriteup, submit_to_ywh
+    monkeypatch.setenv("BINORACLE_SUBMIT", "1")
+    monkeypatch.setenv("BINORACLE_YWH_TOKEN", "fake-token")
+    monkeypatch.setenv("BINORACLE_YWH_PROGRAM_SLUG", "fake-program")
+    monkeypatch.setenv("BINORACLE_YWH_API_BASE", "https://api.ywh.example")
+
+    def _boom(*a, **kw):
+        raise AssertionError("dry_run must never reach urlopen")
+    monkeypatch.setattr(_ureq, "urlopen", _boom)
+
+    wu = YwhWriteup(title="t", cve_id="CVE-2099-00001", vuln_class="sqli")
+    res = submit_to_ywh(wu, dry_run=True)
+    assert res["submitted"] is False
+    assert res.get("dry_run") is True
+
+
+def test_submit_to_ywh_builds_payload_from_real_writeup_fields(monkeypatch):
+    # Regresion real: submit_to_ywh leia writeup.asset_url, que no existe en el dataclass
+    # YwhWriteup (el campo real es .asset, puesto por ywh_writeup.py:185) -- cada intento de
+    # auto-envio (E25 en auto_chain.py) reventaba con AttributeError ANTES de construir
+    # siquiera la peticion HTTP. El try/except generico de auto_chain.py lo tragaba en
+    # silencio, asi que la funcionalidad de auto-envio nunca funciono, sin ningun error
+    # visible. Confirmado en vivo reproduciendo la llamada tal cual la hace auto_chain.py.
+    import json as _json
+    import urllib.request as _ureq
+    from binoracle.workflows.ywh_writeup import YwhWriteup, submit_to_ywh
+
+    monkeypatch.setenv("BINORACLE_SUBMIT", "1")
+    monkeypatch.setenv("BINORACLE_YWH_TOKEN", "fake-token")
+    monkeypatch.setenv("BINORACLE_YWH_PROGRAM_SLUG", "fake-program")
+    monkeypatch.setenv("BINORACLE_YWH_API_BASE", "https://api.ywh.example")
+
+    captured = {}
+    class _FakeResp:
+        def read(self):
+            return _json.dumps({"id": "12345", "url": "https://ywh.example/reports/12345"}).encode()
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+    def _fake_urlopen(rq, timeout=20):
+        captured["body"] = _json.loads(rq.data)
+        return _FakeResp()
+    monkeypatch.setattr(_ureq, "urlopen", _fake_urlopen)
+
+    wu = YwhWriteup(title="SQLi en /login", cve_id="CVE-2099-00001", vuln_class="sqli")
+    wu.asset = "http://target.example/login"
+    res = submit_to_ywh(wu)
+
+    assert res["submitted"] is True, res
+    assert res["report_id"] == "12345"
+    assert res["url"] == "https://ywh.example/reports/12345"
+    assert captured["body"]["scope"] == "http://target.example/login"
