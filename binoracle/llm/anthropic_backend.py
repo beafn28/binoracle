@@ -53,7 +53,8 @@ class AnthropicBackend(LLMBackend):
             return False
 
     def chat(self, messages: List[Message], *, json_mode: bool = False,
-             tools: Optional[list] = None) -> str:
+             tools: Optional[list] = None, temperature: Optional[float] = None,
+             max_tokens: Optional[int] = None) -> str:
         if self._client is None:
             raise LLMUnavailable(f"{_INSTALL_HINT} ({self._import_error})")
         # binoracle's own Message list always puts the (single) system prompt at index 0 --
@@ -74,10 +75,12 @@ class AnthropicBackend(LLMBackend):
                             "-- no prose, no markdown fences.")
         kwargs = {
             "model": self.config.model,
-            "max_tokens": 4096,
+            "max_tokens": 4096 if max_tokens is None else max_tokens,
             "system": system_text,
             "messages": [{"role": m.role, "content": m.content} for m in rest],
         }
+        if temperature is not None:
+            kwargs["temperature"] = temperature
         if use_native:
             # OpenAI-style {"type": "function", "function": {name, description, parameters}}
             # -> Anthropic's {"name", "description", "input_schema"} -- same conversion

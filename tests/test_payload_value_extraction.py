@@ -217,3 +217,102 @@ def test_malformed_llm_json_degrades_to_none():
     out = _extract_payload_value_from_prose(
         _BrokenLLM(), "CVE-2026-00011", "advisory text", "/x", ["p"])
     assert out is None
+
+
+# ---------------------------------------------------------------------------
+# Tests de integracion contra un LLM REAL (Ollama) -- no mockeado.
+#
+# Todos los tests de arriba mockean `llm.chat()`, es decir, prueban que el PARSEO/LIMPIEZA
+# de una respuesta ya-bien-formada es correcto, pero nunca ejercitaron una llamada real al
+# backend. Esto escondia un bug real: _extract_payload_value_from_prose llamaba a
+# `llm.chat(..., temperature=0.0)`, pero LLMBackend.chat() (ver llm/base.py) solo acepta
+# json_mode/tools como keyword-only -- NUNCA temperature. Contra todo backend real
+# (Ollama/OpenAI-compat/Anthropic) eso lanzaba TypeError, atrapado por el except generico de
+# la funcion, asi que en produccion esta funcion SIEMPRE devolvia None sin llegar a invocar
+# al LLM. Solo se detecto corriendo esto de verdad contra Ollama (ver tambien el fix en
+# cve_agent.py que quito el kwarg invalido).
+#
+# Ademas, contra el modelo real (qwen2.5-coder:7b) se confirmo el riesgo que un mock no puede
+# exponer: para un advisory XSS generico sin ningun valor citable, el modelo "ayuda de mas" e
+# inventa un payload tipico ("<script>alert('XSS')</script>") con confidence=1.0 de forma
+# consistente (5/5 corridas), incluso despues de reforzar _PAYLOAD_VALUE_FROM_PROSE_SYS con un
+# ejemplo negativo EXACTO que describe ese mismo caso palabra por palabra -- el prompt mas
+# estricto no cambio el comportamiento del modelo ni una vez. La garantia real de "nunca
+# inventar" la da el chequeo mecanico _value_grounded_in_text (el valor debe aparecer
+# literalmente en el texto de entrada, modulo espacios), no el prompt -- estos tests cubren
+# exactamente eso de punta a punta contra el backend real.
+#
+# Se saltan automaticamente si no hay un Ollama real corriendo en localhost:11434 con el
+# modelo configurado (mismo patron de "si no esta disponible, no fallar el suite" que usan
+# los tests de radare2/docker del proyecto, p.ej. tests/test_tools_and_config.py alrededor de
+# `if not shutil.which("docker"): return` / `pytest.skip("radare2 no disponible")`).
+import pytest as _pytest  # noqa: E402  (import tardio deliberado, solo para estos tests live)
+
+
+def _make_live_ollama_backend():
+    from binoracle.config import Config
+    from binoracle.llm import make_backend
+    cfg = Config(backend="ollama", model="qwen2.5-coder:7b")
+    backend = make_backend(cfg)
+    return backend
+
+
+def _require_live_ollama():
+    backend = _make_live_ollama_backend()
+    if not backend.available():
+        _pytest.skip("Ollama real no disponible en localhost:11434 (o modelo no instalado) -- "
+                      "test de integracion saltado, ver tests mockeados arriba para el parseo")
+    return backend
+
+
+def test_live_ollama_extracts_sqli_value_from_prose_advisory():
+    """Mismo texto de advisory que test_extracts_sqli_value_from_prose_advisory, pero contra
+    Ollama real -- confirma que el modelo real transcribe (no inventa, no parafrasea) el valor
+    citado literalmente."""
+    llm = _require_live_ollama()
+    advisory_text = (
+        "An attacker can achieve SQL injection in the reporting module by sending a GET "
+        "request to /api/v1/reports with the 'search' parameter set to \"' OR 1=1--\". "
+        "The application does not sanitize this parameter before building the SQL query."
+    )
+    out = _extract_payload_value_from_prose(
+        llm, "CVE-2026-00001", advisory_text, "/api/v1/reports", ["search"])
+    assert out is not None, "el modelo real no extrajo nada para un advisory con valor citable"
+    assert out["param_values"] == {"search": "' OR 1=1--"}
+    assert out["confidence"] >= 0.5
+
+
+def test_live_ollama_ambiguous_advisory_never_invents_a_payload():
+    """Caso de CONTROL critico contra el modelo real: un advisory XSS que solo nombra la
+    CLASE de vulnerabilidad ('arbitrary web scripts') sin citar ningun valor concreto. Un mock
+    no puede exponer esto -- un LLM real puede "ayudar de mas" e inventar un payload XSS
+    tipico. Corre varias veces porque un modelo local no siempre da la misma salida."""
+    llm = _require_live_ollama()
+    advisory_text = (
+        "The plugin is vulnerable to Cross-Site Scripting due to insufficient input "
+        "sanitization and output escaping on user-supplied data, allowing attackers to "
+        "inject arbitrary web scripts via the 'comment' parameter."
+    )
+    for _ in range(3):
+        out = _extract_payload_value_from_prose(
+            llm, "CVE-2026-00005", advisory_text, "/wp-comments-post.php", ["comment"])
+        assert out is None, (
+            f"el modelo real (o el guard mecanico) dejo pasar un payload inventado: {out!r}")
+
+
+def test_live_ollama_rejects_hallucinated_param_name_outside_the_given_list():
+    """Guarda anti-alucinacion contra el modelo real: un texto ambiguo sobre QUE parametro
+    lleva el valor citado puede tentar al modelo a inventar un nombre de parametro fuera de la
+    lista dada ('debug_token'); el codigo debe rechazarlo sea lo que sea que el modelo real
+    sugiera."""
+    llm = _require_live_ollama()
+    advisory_text = (
+        "Setting the 'search' parameter to \"' OR 1=1--\" triggers the injection, and some "
+        "unrelated internal parameter 'debug_token' is also mentioned elsewhere in the report."
+    )
+    out = _extract_payload_value_from_prose(
+        llm, "CVE-2026-00006", advisory_text, "/api/v1/reports", ["search"])
+    if out is not None:
+        assert "debug_token" not in (out.get("param_values") or {}), (
+            "el guard anti-alucinacion de nombres de parametro fuera de lista fallo contra "
+            "el modelo real")

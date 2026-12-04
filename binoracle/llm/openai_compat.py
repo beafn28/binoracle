@@ -29,13 +29,16 @@ class OpenAICompatBackend(LLMBackend):
             return False
 
     def chat(self, messages: List[Message], *, json_mode: bool = False,
-             tools: Optional[list] = None) -> str:
+             tools: Optional[list] = None, temperature: Optional[float] = None,
+             max_tokens: Optional[int] = None) -> str:
         payload = {
             "model": self.config.model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
-            "temperature": self.config.temperature,
+            "temperature": self.config.temperature if temperature is None else temperature,
             "stream": False,
         }
+        if max_tokens is not None:
+            payload["max_tokens"] = max_tokens
         # Native tool-calling (opt-in, see base.LLMBackend's docstring): only sent when the
         # caller actually wants it, so a server that doesn't support "tools" never sees one
         # unless the user asserted native_tools themselves.

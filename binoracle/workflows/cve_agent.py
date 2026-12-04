@@ -6176,17 +6176,24 @@ _SEGUNDA_OPINION_SYS = (
     "reviso un intento de explotacion contra un laboratorio real (CVE autorizado/pentest/CTF) y "
     "concluyo que la vulnerabilidad SI quedo confirmada (verified=true). No confias en ese "
     "razonamiento previo ni en ningun resumen que el otro modelo haya hecho de la evidencia -- "
-    "se te entrega la evidencia cruda tal cual quedo registrada, y tu tarea es juzgar desde "
-    "cero, como si fueras un segundo analista haciendo code review de un hallazgo ajeno, si esa "
-    "evidencia concreta REALMENTE sostiene 'la vulnerabilidad se exploto de verdad' (no un "
-    "artefacto de como esta montado el laboratorio, no una coincidencia textual, no una "
-    "inferencia sin prueba). Nunca inventes evidencia que no este en el JSON que se te da. "
+    "se te entrega la evidencia cruda tal cual quedo registrada. Nunca inventes evidencia que no "
+    "este en el JSON que se te da.\n"
+    "Tu pregunta concreta: hay en la evidencia al menos UN marcador de prueba dura, consistente "
+    "con la clase de vulnerabilidad declarada? Ejemplos de marcador de prueba dura: confirm_string "
+    "encontrado, canary/sentinel encontrado, version de base de datos extraida, hashes de usuario "
+    "extraidos, output de comando, archivo leido con exito, cookie de sesion valida obtenida tras "
+    "repetir el login SOLO con credenciales que el propio exploit fijo, callback OOB/DNS recibido, "
+    "payload reflejado donde antes no estaba. Si al menos uno de esos marcadores esta presente y no "
+    "es contradicho por otro dato de la MISMA evidencia, responde de_acuerdo=true -- no exijas que "
+    "la evidencia reconstruya cada paso intermedio de la cadena de explotacion, eso ya lo hizo el "
+    "motor antes de que esta evidencia te llegara a ti. Responde de_acuerdo=false UNICAMENTE "
+    "cuando NINGUN marcador de prueba dura esta presente, o cuando algo en la evidencia misma "
+    "CONTRADICE la conclusion (p.ej. un error HTTP, un campo de prueba vacio, un status code que "
+    "indica fallo). Nunca de_acuerdo=false por mera falta de detalle adicional o incertidumbre "
+    "sobre pasos que la evidencia no necesita repetir.\n"
     "Responde SOLO con JSON valido: "
-    "{\"de_acuerdo\": true/false, \"razon\": \"explicacion breve citando la evidencia dada\", "
-    "\"confidence\": 0.0-1.0}. "
-    "de_acuerdo=false UNICAMENTE cuando hay una razon CONCRETA, citable desde la evidencia "
-    "entregada, de que no sostiene la conclusion -- nunca por mera incertidumbre o falta de "
-    "informacion adicional. Si la evidencia es razonable aunque no sea perfecta, de_acuerdo=true."
+    "{\"de_acuerdo\": true/false, \"razon\": \"explicacion breve citando el marcador concreto (o su "
+    "ausencia) desde la evidencia dada\", \"confidence\": 0.0-1.0}."
 )
 
 
@@ -7982,9 +7989,19 @@ def _synthesize_exploit_from_intel(
     result.update(spec.get("defaults", {}))
     try:
         import json as _j, re as _re2
+        from ..llm.base import Message
+        # Fix (encontrado en vivo validando _extract_payload_value_from_prose contra Ollama
+        # real, 2026-12-04): esta llamada usaba `system=`/`messages=[{"role":...}]`, una forma
+        # que llm.chat() NUNCA acepto (su firma real es `chat(messages: List[Message], *,
+        # json_mode, tools, temperature, max_tokens)` -- sin parametro `system` en absoluto, y
+        # `messages` debe ser una lista de Message, no de dicts crudos). Cualquier llamada real
+        # lanzaba TypeError, atrapado por el `except Exception as e: result["error"] = str(e)`
+        # de abajo -- asi que esta funcion SIEMPRE devolvia `ok=False` con el TypeError oculto
+        # en `error`, nunca invocaba al LLM de verdad, desde que existe (confirmado: es una
+        # funcion real, llamada en produccion mas abajo en este mismo fichero).
         resp = llm.chat(
-            system=system_prompt,
-            messages=[{"role": "user", "content": user_prompt}],
+            [Message("system", system_prompt), Message("user", user_prompt)],
+            json_mode=True,
             temperature=0.1,
             max_tokens=1800 if _is_gap else 1400,
         )
@@ -10687,6 +10704,15 @@ _PAYLOAD_VALUE_FROM_PROSE_SYS = (
     "Si el texto no da ningun valor concreto para ningun parametro, o es ambiguo/generico "
     "('a malicious payload', 'arbitrary input', 'specially crafted request'), deja todo vacio -- "
     "es preferible no rellenar nada que inventar uno plausible. "
+    "EJEMPLO NEGATIVO EXACTO (error real que comete un modelo descuidado, no lo repitas): el "
+    "texto dice 'allowing attackers to inject arbitrary web scripts via the comment parameter' "
+    "-- esto NO cita ningun valor, solo nombra la CLASE de ataque (XSS); la respuesta correcta "
+    "es param_values={} y confidence=0.0, NUNCA rellenar comment con \"<script>alert('XSS')</script>\" "
+    "ni ningun otro payload de XSS 'tipico' que tu conozcas -- ese payload no esta en el texto, "
+    "lo estarias inventando tu, y eso es precisamente lo que esta prohibido. La regla mecanica: "
+    "si no puedes senalar con el dedo la subcadena EXACTA del texto de entrada que contiene ese "
+    "valor, no lo pongas. 'La clase de vulnerabilidad es X' no es lo mismo que 'el valor del "
+    "payload es Y' -- solo lo segundo cuenta, y solo cuando el texto lo dice literalmente. "
     "Responde SOLO con JSON valido con las claves: "
     "param_values (objeto {nombre_parametro: valor_EXACTO_citado_en_el_texto} -- SOLO para "
     "parametros de la lista dada cuyo valor aparece realmente en el texto; objeto vacio {} si "
@@ -10700,6 +10726,81 @@ _PAYLOAD_VALUE_FROM_PROSE_SYS = (
     "confidence (0.0 a 1.0 -- 1.0 solo si el valor aparece literal y sin ambiguedad en el texto; "
     "0.0 si no se extrajo nada util)."
 )
+
+
+def _strip_json_fences(raw: str) -> str:
+    """Robustece el parseo del JSON que devuelve el LLM contra lo que un modelo local REAL
+    produce en la practica -- confirmado en vivo contra Ollama/qwen2.5-coder:7b: aun con
+    json_mode=True (format=json), algunos modelos pequenos todavia envuelven la respuesta en
+    code fences markdown (```json ... ```) o agregan una frase de preambulo/cierre antes o
+    despues del objeto JSON. `json.loads` estricto falla con cualquiera de esas dos cosas, lo
+    que antes degradaba silenciosamente a None (correcto para 'no hay nada que transcribir',
+    pero incorrecto cuando el modelo SI dio una respuesta valida envuelta en ruido). Intenta,
+    en orden: (1) el texto tal cual, (2) el contenido de un code fence si hay uno, (3) el
+    primer objeto {..} con llaves balanceadas en el texto."""
+    s = (raw or "").strip()
+    if not s:
+        return s
+    try:
+        json.loads(s)
+        return s  # ya es JSON valido tal cual -- no tocar
+    except Exception:
+        pass
+    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", s, re.DOTALL)
+    if m:
+        return m.group(1)
+    depth = 0
+    start = None
+    in_str = False
+    esc = False
+    for i, ch in enumerate(s):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == "}":
+            if depth > 0:
+                depth -= 1
+                if depth == 0 and start is not None:
+                    return s[start:i + 1]
+    return s  # nada reconocible -- se deja tal cual para que json.loads falle y se degrade a None
+
+
+def _value_grounded_in_text(value: str, text: str) -> bool:
+    """Guarda anti-alucinacion MECANICA (no depende de que el prompt convenza al modelo):
+    un valor que _extract_payload_value_from_prose dice haber 'transcrito' del advisory debe
+    aparecer literalmente (modulo espacios) en el texto de entrada -- si no esta, el LLM lo
+    infirio/inventó en vez de transcribirlo, sin importar que tan seguro (confidence=1.0)
+    diga estar. Confirmado en vivo contra Ollama/qwen2.5-coder:7b: para un advisory XSS que
+    solo dice 'allowing attackers to inject arbitrary web scripts via the comment parameter'
+    (sin ningun valor citable), el modelo relleno comment con "<script>alert('XSS')</script>"
+    con confidence=1.0 las 3/3 veces que se probo -- un payload 'tipico' de XSS que el ni
+    siquiera citaba como viniendo del texto, solo lo "sabe" por su propio conocimiento.
+    _PAYLOAD_VALUE_FROM_PROSE_SYS fue reforzado despues con un ejemplo negativo EXACTO que
+    describe palabra por palabra este mismo caso -- y el modelo igual siguio alucinando el
+    mismo "<script>alert('XSS')</script>" con confidence=1.0 en 5/5 corridas adicionales
+    (prompt mas estricto, mismo resultado: 0% de mejora medible). Conclusion verificada: un
+    LLM local de 7B NO es confiable con prompting solo para esta regla, sin importar cuanto
+    se refuerce el prompt -- asi que esta funcion anade el chequeo mecanico que no puede
+    fallar por mas persuasivo que sea el texto que el modelo devuelva. El prompt reforzado se
+    deja igual (no hace dano y puede ayudar con otros modelos/casos), pero la garantia real
+    de "nunca inventar" la da este chequeo, no el prompt."""
+    def _norm(s: str) -> str:
+        return re.sub(r"\s+", " ", s).strip()
+    v = _norm(value or "")
+    if not v:
+        return False
+    return v in _norm(text or "")
 
 
 def _extract_payload_value_from_prose(llm, cve_id: str, prose_text: str,
@@ -10728,10 +10829,18 @@ def _extract_payload_value_from_prose(llm, cve_id: str, prose_text: str,
         f"Texto del advisory/descripcion:\n{(prose_text or '')[:4000]}\n"
     )
     try:
+        # NOTA: LLMBackend.chat() (ver llm/base.py) solo acepta json_mode/tools como
+        # keyword-only -- NO 'temperature' (eso se fija una vez en Config.temperature al
+        # construir el backend). Pasar temperature=0.0 aqui lanzaba TypeError contra TODO
+        # backend real (Ollama/OpenAI-compat/Anthropic), silenciosamente atrapado por el
+        # except generico de abajo -- asi que esta funcion SIEMPRE devolvia None en
+        # produccion, nunca llegaba a invocar al LLM. Confirmado en vivo contra Ollama real
+        # (qwen2.5-coder:7b) durante la validacion end-to-end de este extractor.
         raw = llm.chat([Message("system", _PAYLOAD_VALUE_FROM_PROSE_SYS),
                         Message("user", user_prompt)],
-                       json_mode=True, temperature=0.0)
+                       json_mode=True)
         raw_str = raw.content if hasattr(raw, "content") else str(raw)
+        raw_str = _strip_json_fences(raw_str)
         data = json.loads(raw_str)
     except Exception:
         return None
@@ -10745,12 +10854,18 @@ def _extract_payload_value_from_prose(llm, cve_id: str, prose_text: str,
             # Solo acepta valores para parametros que YA estaban en la lista dada -- nunca deja
             # que el LLM invente un nombre de parametro nuevo por esta via (eso es trabajo del
             # paso de hipotesis/extraccion de endpoint, no de este, que solo rellena valores).
-            if str(k) in [str(p) for p in param_names] and v not in (None, ""):
+            # Y, mecanicamente (ver _value_grounded_in_text), el valor debe estar literalmente
+            # en el texto de entrada -- si no esta, se descarta aunque el LLM diga confidence=1.0
+            # (confirmado en vivo que esto hace falta: un LLM local real "ayuda de mas" e inventa
+            # payloads 'tipicos' de la clase de vuln aunque el prompt lo prohiba explicitamente).
+            if (str(k) in [str(p) for p in param_names] and v not in (None, "")
+                    and _value_grounded_in_text(str(v), prose_text)):
                 cleaned_pv[str(k)] = str(v)
         if cleaned_pv:
             out["param_values"] = cleaned_pv
     payload = data.get("payload")
-    if isinstance(payload, str) and payload.strip():
+    if (isinstance(payload, str) and payload.strip()
+            and _value_grounded_in_text(payload.strip(), prose_text)):
         out["payload"] = payload.strip()
     quote = data.get("evidence_quote")
     if isinstance(quote, str) and quote.strip():

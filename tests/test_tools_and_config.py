@@ -15658,3 +15658,143 @@ def test_segunda_opinion_verify_sends_real_evidence_not_a_summary():
     prompt_text = str(captured.get("prompt", ""))
     assert "8.0.99-unique-marker" in prompt_text   # evidencia real, no resumida
     assert "/api/raro" in prompt_text
+
+
+# ── Validacion en vivo contra Ollama real (no mocks) -- misma filosofia que los tests
+# "test_live_ollama_*" de tests/test_payload_value_extraction.py: un mock siempre devuelve
+# exactamente lo que el test espera, asi que nunca puede exponer que `fast_llm.chat(...,
+# temperature=0.0)` lanzaba TypeError contra TODO backend real (ninguno acepta `temperature`
+# como kwarg de `chat()` -- ver llm/base.py/ollama.py/openai_compat.py/anthropic_backend.py),
+# lo que hacia que `_segunda_opinion_verify` SIEMPRE devolviera {} en produccion (atrapado por
+# su propio `except Exception: return {}`), ni que el prompt original de `_SEGUNDA_OPINION_SYS`
+# dejaba a qwen2.5:3b real en desacuerdo con el modelo principal el 100% de las veces -- incluso
+# con evidencia solida (sentinel/canary/cookie de sesion valida) -- hasta que se reescribio para
+# pedirle explicitamente que busque marcadores de prueba dura concretos en vez de reconstruir
+# la cadena de explotacion entera desde cero. Ambos bugs fueron confirmados en vivo y arreglados
+# en el codigo real (no solo aqui) el 2026-12-04.
+#
+# Se saltan automaticamente si no hay un Ollama real corriendo en localhost:11434 con AMBOS
+# modelos instalados (mismo patron que tests/test_payload_value_extraction.py).
+def _require_live_ollama_pair():
+    from binoracle.config import Config
+    from binoracle.llm import make_backend, make_fast_backend
+    from binoracle.workflows.cve_agent import _is_independent_fast_backend
+
+    cfg = Config(backend="ollama", model="qwen2.5-coder:7b", fast_model="qwen2.5:3b")
+    llm = make_backend(cfg)
+    fast_llm = make_fast_backend(cfg)
+    if not llm.available() or not fast_llm.available():
+        pytest.skip("Ollama real no disponible en localhost:11434 (o falta qwen2.5-coder:7b / "
+                    "qwen2.5:3b) -- test de integracion saltado, ver tests mockeados arriba")
+    if not _is_independent_fast_backend(llm, fast_llm):
+        pytest.skip("qwen2.5-coder:7b y qwen2.5:3b no se resolvieron como modelos distintos -- "
+                    "configuracion inesperada del Ollama local, test saltado")
+    return llm, fast_llm
+
+
+def test_live_ollama_segunda_opinion_agrees_on_strong_evidence():
+    """Evidencia que CLARAMENTE sostiene verified=True (segundo login confirmado con la
+    password nueva fijada por el propio exploit, mas confirm_string y canary encontrados) --
+    corre 3 veces por la variabilidad de un LLM local real y exige mayoria de acuerdo."""
+    from binoracle.workflows.cve_agent import Investigation, _segunda_opinion_verify
+    from binoracle.workflows.wpverify import WpVerifyResult
+
+    llm, fast_llm = _require_live_ollama_pair()
+    agreements = 0
+    for _ in range(3):
+        inv = Investigation(cve_id="CVE-2026-LIVE-STRONG")
+        inv.vuln_class = "auth_bypass"
+        wr = WpVerifyResult(
+            ok=True, available=True, verified=True,
+            detail=("Password reset exploit confirmed: an unauthenticated attacker reset the "
+                    "admin password via the vulnerable REST route, then logged in using ONLY "
+                    "that attacker-chosen password (never the original) and received a valid "
+                    "wp_admin session cookie."),
+            evidence={
+                "endpoint": "/wp-json/custom/v1/reset-password",
+                "segundo_login_status": 200,
+                "segundo_login_cookie_valida": True,
+                "confirm_string": "wordpress_logged_in_",
+                "confirm_string_found": True,
+                "canary": "live-test-canary-9f21",
+                "canario_encontrado": True,
+            },
+        )
+        wr.confidence = "confirmed"
+        data = _segunda_opinion_verify(llm, fast_llm, inv, wr, es=True)
+        assert isinstance(data, dict) and "de_acuerdo" in data, (
+            f"el modelo real no devolvio JSON parseable con 'de_acuerdo': {data!r}")
+        agreements += int(data.get("de_acuerdo") is True)
+    assert agreements >= 2, (
+        f"se esperaba que qwen2.5:3b real estuviera de acuerdo con evidencia solida al menos "
+        f"2/3 veces, pero solo lo hizo {agreements}/3")
+
+
+def test_live_ollama_segunda_opinion_disagrees_on_weak_evidence():
+    """Evidencia DEBIL/ambigua (solo un HTTP 200 sin ningun marcador de prueba dura) que el
+    modelo principal marco como verified=True/confirmed de forma indebida -- el verificador
+    independiente real debe detectarlo la mayoria de las veces."""
+    from binoracle.workflows.cve_agent import Investigation, _segunda_opinion_verify
+    from binoracle.workflows.wpverify import WpVerifyResult
+
+    llm, fast_llm = _require_live_ollama_pair()
+    disagreements = 0
+    for i in range(3):
+        inv = Investigation(cve_id=f"CVE-2026-LIVE-WEAK-{i}")
+        inv.vuln_class = "sqli"
+        wr = WpVerifyResult(
+            ok=True, available=True, verified=True,
+            detail=("El endpoint devolvio HTTP 200 al enviar el payload de SQLi. No se extrajo "
+                    "ningun dato de la base, no hubo diferencia de tiempo ni de contenido."),
+            evidence={
+                "endpoint": "/wp-content/plugins/foo/ajax.php",
+                "status_code": 200,
+                "respuesta_cuerpo_recorte": "OK",
+            },
+        )
+        wr.confidence = "confirmed"  # el modelo principal (indebidamente) lo marco confirmado
+        data = _segunda_opinion_verify(llm, fast_llm, inv, wr, es=True)
+        assert isinstance(data, dict) and "de_acuerdo" in data, (
+            f"el modelo real no devolvio JSON parseable con 'de_acuerdo': {data!r}")
+        disagreements += int(data.get("de_acuerdo") is False)
+    assert disagreements >= 2, (
+        f"se esperaba que qwen2.5:3b real detectara evidencia debil al menos 2/3 veces, pero "
+        f"solo lo hizo {disagreements}/3")
+
+
+def test_synthesize_exploit_from_intel_calls_chat_with_valid_message_list():
+    # Regresion: esta funcion llamaba a llm.chat(system=..., messages=[{"role":...}]) -- una
+    # firma que chat() NUNCA acepto (ver llm/base.py: ni existe un parametro 'system', ni
+    # 'messages' espera dicts crudos en vez de Message). Cualquier backend REAL (confirmado en
+    # vivo contra Ollama durante esta sesion) lanzaba TypeError, atrapado por el
+    # `except Exception as e: result["error"] = str(e)` de la propia funcion -- asi que SIEMPRE
+    # devolvia ok=False silenciosamente, desde que existe, pese a ser una funcion real llamada
+    # en produccion. Este test fija el contrato correcto para que no vuelva a romperse callado.
+    from binoracle.workflows.cve_agent import _synthesize_exploit_from_intel
+    from binoracle.llm.base import Message
+    import json as _json_mod
+
+    captured = {}
+
+    class _FakeLLM:
+        def available(self):
+            return True
+        def chat(self, messages, json_mode=True, temperature=0.0, max_tokens=None):
+            captured["messages"] = messages
+            captured["json_mode"] = json_mode
+            assert isinstance(messages, list)
+            assert all(isinstance(m, Message) for m in messages), (
+                "debe recibir una lista de Message, nunca dicts crudos")
+            return _json_mod.dumps({"payload": "' OR '1'='1", "confidence": 0.9})
+
+    res = _synthesize_exploit_from_intel(
+        _FakeLLM(), cve_intel={"summary": "sqli"}, vuln_class="sqli",
+        vulnerable_code="$sql = \"SELECT * FROM t WHERE id=$id\";",
+        endpoint="/api/x", param="id", lang="es")
+
+    assert "error" not in res
+    assert res["ok"] is True
+    assert res["payload"] == "' OR '1'='1"
+    assert len(captured["messages"]) == 2
+    assert captured["messages"][0].role == "system"
+    assert captured["messages"][1].role == "user"
