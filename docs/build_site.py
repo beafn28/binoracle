@@ -103,11 +103,6 @@ body {
   display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 16px;
   padding: 0 22px;
 }
-.nav::before {
-  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px;
-  background: linear-gradient(90deg, var(--acc), var(--amb) 65%, var(--pur));
-  opacity: .9;
-}
 .nav-brand {
   display: flex; align-items: center; gap: 10px;
   font-family: var(--font-mono); font-weight: 700; font-size: 15px;
@@ -255,6 +250,23 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
   content: ''; position: absolute; left: 22px; top: 0; bottom: 0;
   width: 1px; background: var(--brd2);
 }
+/* Collapse/expand the right-hand page TOC -- a reader who doesn't need it can
+   shrink the column down to just its header, without a page reload. Pure CSS
+   + a one-line inline toggle (no page-wide JS file needed for this). */
+.doc-toc-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding-right: 14px;
+}
+.toc-toggle {
+  background: none; border: none; color: var(--muted); cursor: pointer;
+  font-size: 11px; line-height: 1; padding: 6px 8px; margin-top: 10px;
+  transition: transform .15s, color .15s;
+}
+.toc-toggle:hover { color: var(--tx); }
+.doc-toc.collapsed { width: auto; }
+.doc-toc.collapsed .doc-toc-links { display: none; }
+.doc-toc.collapsed .toc-toggle { transform: rotate(0deg); }
+.doc-toc:not(.collapsed) .toc-toggle { transform: rotate(90deg); }
 @media (max-width: 1280px) {
   .doc-toc { display: none; }
 }
@@ -1308,8 +1320,14 @@ def wiki_sidebar(current, lang="en"):
         f'</aside>'
     )
     toc_aside = (
-        f'<aside class="doc-toc">\n'
-        f'<p class="sidebar-section">{sec_lbl}</p>\n{toc_html}'
+        f'<aside class="doc-toc" id="doc-toc">\n'
+        f'<div class="doc-toc-header">'
+        f'<p class="sidebar-section">{sec_lbl}</p>'
+        f'<button class="toc-toggle" type="button" '
+        f'onclick="document.getElementById(\'doc-toc\').classList.toggle(\'collapsed\')" '
+        f'aria-label="Toggle page navigation">▸</button>'
+        f'</div>\n'
+        f'<div class="doc-toc-links">{toc_html}</div>'
         f'</aside>'
     ) if toc_html else ""
     return nav_aside + toc_aside
