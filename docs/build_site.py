@@ -701,11 +701,27 @@ def nav(current="index", lang_other=None):
     # That's not a separate section, it's the language switch (already handled by
     # lang_html below) wearing a confusing label. Removed; Home/Tutorial/Roadmap
     # are the only real top-level sections.
-    links = [
-        ("index",    "index.html",    "Home"),
-        ("tutorial", "tutorial.html", "Tutorial"),
-        ("roadmap",  "roadmap.html",  "Roadmap"),
-    ]
+    #
+    # These three links used to be hardcoded to the EN filenames regardless of which
+    # language page they render on, so clicking "Tutorial"/"Roadmap"/the brand link
+    # from any -es.html page silently dropped the reader back into English. `lang_other`
+    # already tells us which language THIS page is (its own alt-language toggle: a page
+    # whose alt is "ES" is itself English, a page whose alt is "EN" is itself Spanish --
+    # same convention wiki_sidebar() already uses for its own lang param), so derive the
+    # right filenames/labels from it instead of hardcoding the English ones.
+    is_es = bool(lang_other and lang_other[0] == "EN")
+    if is_es:
+        links = [
+            ("docs",     "index-es.html",    "Inicio"),
+            ("tutorial", "tutorial-es.html", "Tutorial"),
+            ("roadmap",  "roadmap-es.html",  "Hoja de ruta"),
+        ]
+    else:
+        links = [
+            ("index",    "index.html",    "Home"),
+            ("tutorial", "tutorial.html", "Tutorial"),
+            ("roadmap",  "roadmap.html",  "Roadmap"),
+        ]
     items = ""
     for key, href, label in links:
         cls = ' class="active"' if key == current else ""
@@ -778,7 +794,7 @@ def nav(current="index", lang_other=None):
     s_ico_svg = ico('search','').replace('width="20" height="20"','width="15" height="15"')
     return f"""
 <nav class="nav">
-  <a class="nav-brand" href="index.html">
+  <a class="nav-brand" href="{"index-es.html" if is_es else "index.html"}">
     <img src="assets/logo.svg" alt="binoracle logo">
     binoracle
   </a>
@@ -893,14 +909,19 @@ document.addEventListener('click',function(e){{
 }})();
 </script>"""
 
-def footer():
-    return """
+def footer(is_es=False):
+    # Same bug as nav()'s brand/Home/Tutorial/Roadmap links used to have: this used to
+    # be a plain hardcoded EN footer with no language param at all, so every -es.html
+    # page's footer sent "Home"/"Roadmap" readers to the English pages too.
+    home_href, home_label = ("index-es.html", "Inicio") if is_es else ("index.html", "Home")
+    roadmap_href, roadmap_label = ("roadmap-es.html", "Hoja de ruta") if is_es else ("roadmap.html", "Roadmap")
+    return f"""
 <footer>
   <div class="footer">
     <span>MIT &copy; 2026 Beatriz Fresno Naumova</span>
     <div class="footer-links">
-      <a href="index.html">Home</a>
-      <a href="roadmap.html">Roadmap</a>
+      <a href="{home_href}">{home_label}</a>
+      <a href="{roadmap_href}">{roadmap_label}</a>
       <a href="https://github.com/beafn28/binoracle/issues" target="_blank" rel="noopener">Issues</a>
       <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">GitHub</a>
     </div>
@@ -908,8 +929,13 @@ def footer():
 </footer>"""
 
 def shell(title, current, body, lang_other=None):
+    # A page's own language is the inverse of its lang_other toggle: a page offering
+    # an "ES" alt is itself English, a page offering an "EN" alt is itself Spanish --
+    # same convention nav()/wiki_sidebar() use. Previously this wasn't checked at all:
+    # <html lang="en"> was hardcoded on every page, including the Spanish ones.
+    is_es = bool(lang_other and lang_other[0] == "EN")
     return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="{'es' if is_es else 'en'}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -920,7 +946,7 @@ def shell(title, current, body, lang_other=None):
 <body>
 {nav(current, lang_other)}
 {body}
-{footer()}
+{footer(is_es)}
 </body>
 </html>"""
 
@@ -2346,7 +2372,7 @@ binoracle autopwn samples/bin/srop</code></pre>
     <p>Técnicas cubiertas: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, sobrescritura GOT por format string, fuga de canary, fuga de PIE, cadena CSU, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
 
     <h2 id="hoja-ruta">Hoja de ruta</h2>
-    <p>Varias de estas capacidades (cadenas de exploit de kernel, análisis de firmware, cadenas multi-CVE, CVSS v4, puente Burp Suite MCP, decompilador JEB) ya están implementadas como comandos reales del CLI: ver la <a href="#referencia-comandos">Referencia CLI</a>. Para el estado detallado, versión planeada y esfuerzo estimado de cada elemento, consulta la <a href="roadmap.html">Hoja de ruta completa</a> (se genera directamente desde <code>ROADMAP.md</code>, la fuente real del proyecto).</p>
+    <p>Varias de estas capacidades (cadenas de exploit de kernel, análisis de firmware, cadenas multi-CVE, CVSS v4, puente Burp Suite MCP, decompilador JEB) ya están implementadas como comandos reales del CLI: ver la <a href="#referencia-comandos">Referencia CLI</a>. Para el estado detallado, versión planeada y esfuerzo estimado de cada elemento, consulta la <a href="roadmap-es.html">Hoja de ruta completa</a> (se genera directamente desde <code>ROADMAP.md</code>, la fuente real del proyecto).</p>
 
   </main>
 </div>"""
@@ -2809,7 +2835,7 @@ samples/build.sh</code></pre>
 
   </main>
 </div>"""
-    return shell("Tutorial: binoracle", "tutorial", body)
+    return shell("Tutorial: binoracle", "tutorial", body, lang_other=("ES", "tutorial-es.html"))
 
 # ---------------------------------------------------------------------------
 # Tutorial page (Spanish)
@@ -3017,7 +3043,7 @@ samples/build.sh</code></pre>
 
   </main>
 </div>"""
-    return shell("Tutorial de binoracle", "tutorial", body)
+    return shell("Tutorial de binoracle", "tutorial", body, lang_other=("EN", "tutorial.html"))
 
 # ---------------------------------------------------------------------------
 # Architecture page
@@ -3482,10 +3508,10 @@ export BINORACLE_MODEL=qwen2.5-coder:7b</code></pre>
 
   <h2 id="next-steps">Siguientes pasos</h2>
   <ul>
-    <li><a href="index.html#cli-reference">Referencia CLI</a> (en la página de Inicio): el conjunto completo de comandos, agrupados por categoría</li>
-    <li><a href="architecture.html">Arquitectura</a>: cómo está construido el pipeline, módulo a módulo</li>
-    <li><a href="reference.html">Referencia</a>: todas las variables de entorno <code>BINORACLE_*</code></li>
-    <li><a href="troubleshooting.html">Solución de problemas</a>: problemas reales encontrados y arreglados en la propia historia de este proyecto</li>
+    <li><a href="index-es.html#referencia-comandos">Referencia CLI</a> (en la página de Inicio): el conjunto completo de comandos, agrupados por categoría</li>
+    <li><a href="architecture-es.html">Arquitectura</a>: cómo está construido el pipeline, módulo a módulo</li>
+    <li><a href="reference-es.html">Referencia</a>: todas las variables de entorno <code>BINORACLE_*</code></li>
+    <li><a href="troubleshooting-es.html">Solución de problemas</a>: problemas reales encontrados y arreglados en la propia historia de este proyecto</li>
   </ul>
 
 </main>
@@ -3753,7 +3779,7 @@ def reference_es_page():
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Referencia</h1>
   <p class="page-lead">Todas las variables de entorno <code>BINORACLE_*</code>, agrupadas por propósito. Toda la configuración se hace vía variables de entorno: no se requiere fichero de configuración.</p>
-  <p>Para comandos y flags del CLI, ver la <a href="index.html#cli-reference">Referencia CLI</a> en la página de Inicio.</p>
+  <p>Para comandos y flags del CLI, ver la <a href="index-es.html#referencia-comandos">Referencia CLI</a> en la página de Inicio.</p>
 
   <h2 id="llm-backend">Backend LLM</h2>
   <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Efecto</th></tr></thead><tbody>
@@ -3777,7 +3803,7 @@ def reference_es_page():
   </tbody></table></div>
 
   <h2 id="rag">RAG (Base de Conocimiento)</h2>
-  <p>Ver <a href="architecture.html#rag-layer">Arquitectura: Base de Conocimiento (RAG)</a> para cómo interactúan.</p>
+  <p>Ver <a href="architecture-es.html#rag-layer">Arquitectura: Base de Conocimiento (RAG)</a> para cómo interactúan.</p>
   <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Efecto</th></tr></thead><tbody>
 {rag_rows}
   </tbody></table></div>
@@ -3922,7 +3948,7 @@ def contributing_es_page():
     <li><code>binoracle/cli.py</code>: el único punto de entrada del CLI (<code>binoracle = "binoracle.cli:main"</code> en <code>pyproject.toml</code>), define todos los subcomandos</li>
     <li><code>binoracle/workflows/</code>: el grueso de la lógica: investigación de CVEs (<code>cve_agent.py</code>), verificadores dinámicos genéricos/específicos de WordPress (<code>genericverify.py</code>, <code>wpverify.py</code>), esqueletos de exploit de kernel (<code>kernel_exploit.py</code>), análisis de firmware (<code>firmware.py</code>), encadenado de CVEs (<code>cve_chain.py</code>), y más</li>
     <li><code>binoracle/oracles/</code>: envoltorios ligeros alrededor de herramientas de análisis externas (radare2, angr, pefile, pyelftools, ...) que devuelven datos estructurados; cada uno importa su dependencia de forma perezosa y degrada con elegancia si falta</li>
-    <li><code>binoracle/rag.py</code> + <code>binoracle/kb/</code>: el sistema local de recuperación de base de conocimiento (ver <a href="architecture.html#rag-layer">Arquitectura</a>)</li>
+    <li><code>binoracle/rag.py</code> + <code>binoracle/kb/</code>: el sistema local de recuperación de base de conocimiento (ver <a href="architecture-es.html#rag-layer">Arquitectura</a>)</li>
     <li><code>binoracle/report/</code>, <code>binoracle/store/</code>: renderizado de informes HTML, persistencia de sesión</li>
     <li><code>tests/</code>: la suite de tests (actualmente 7 ficheros de test de nivel superior más <code>conftest.py</code>)</li>
     <li><code>docs/build_site.py</code>: genera esta wiki (<code>docs/site/</code>)</li>
@@ -3942,7 +3968,7 @@ cd binoracle &amp;&amp; pip install -e ".[all]" &amp;&amp; pre-commit install</c
   <ul>
     <li>Los oráculos son opcionales y se protegen con import-guard: nunca hagas que una ruta de código central dependa obligatoriamente de una librería de análisis que podría no estar instalada</li>
     <li>Los nuevos verificadores dinámicos (para una nueva clase de vulnerabilidad) van en <code>workflows/genericverify.py</code> (agnóstico de framework) o <code>workflows/wpverify.py</code> (específico de WordPress), despachados desde las ramas por clase-de-vuln de <code>workflows/cve_agent.py</code></li>
-    <li>Los mensajes de commit en la propia historia de este repo favorecen un formato <code>tipo: descripción específica</code> (<code>fix:</code>, <code>feat:</code>, <code>data:</code>, <code>engine:</code>, <code>docs:</code>) con la causa raíz y cómo se confirmó, no solo qué cambió; ver <a href="changelog.html">Changelog</a> para ejemplos reales</li>
+    <li>Los mensajes de commit en la propia historia de este repo favorecen un formato <code>tipo: descripción específica</code> (<code>fix:</code>, <code>feat:</code>, <code>data:</code>, <code>engine:</code>, <code>docs:</code>) con la causa raíz y cómo se confirmó, no solo qué cambió; ver <a href="changelog-es.html">Changelog</a> para ejemplos reales</li>
   </ul>
 
 </main>
