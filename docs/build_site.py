@@ -630,6 +630,19 @@ footer {
   .hero-actions { flex-direction: column; align-items: stretch; }
   .hero-actions .btn { justify-content: center; }
 }
+/* Below ~460px (small phones in portrait) even the icon-only GitHub button +
+   language toggle + search box no longer fit next to the brand in the fixed
+   nav; shrink the search box further and tighten the gaps so nothing is
+   pushed past the right edge of the viewport. */
+@media (max-width: 460px) {
+  .nav { padding: 0 12px; gap: 8px; }
+  .nav-right { gap: 8px; }
+  .nav-search-wrap { width: 92px; }
+  #nav-search-input { padding-right: 10px; }
+  .s-kbd { display: none; }
+  .nav-lang { margin-left: 0; }
+  .nav-gh { margin-left: 0; padding: 7px 10px; }
+}
 """
 
 _TEMPLATE = """<!doctype html>
@@ -832,7 +845,7 @@ def nav(current="index", lang_other=None):
     </div>
     {lang_html}
     <a class="nav-gh" href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">
-      {ico('github')} GitHub
+      {ico('github')} <span>GitHub</span>
     </a>
   </div>
 </nav>
