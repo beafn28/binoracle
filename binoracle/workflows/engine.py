@@ -1947,14 +1947,25 @@ class ExploitReasoningEngine:
             }
 
         if hyp.chain == "AUTH_GATE_FIRED":
-            return {
-                "endpoint_alternativo": None,
-                "parametro_alternativo": None,
-                "razon": (
-                    f"ExploitReasoningEngine [{hyp.chain} "
-                    f"conf={hyp.confidence:.0%}]: {hyp.fix_hint}"
-                ),
-            }
+            # Bug real encontrado en vivo (2026-12, durante la paridad Joomla): este devolvia un
+            # dict con endpoint_alternativo=None y parametro_alternativo=None -- NO accionable,
+            # pero al ser un dict no vacio es "truthy". El llamador (_run_evidence_retry_loop en
+            # cve_agent.py) solo compara `if _ere_sug:` antes de aceptarlo como sugerencia y
+            # saltarse al LLM por completo (_ere_skipped_llm=True) -- nunca comprueba que la
+            # sugerencia traiga algo que realmente cambie el proximo intento. Resultado: en
+            # CUALQUIER investigacion donde la respuesta de control matchee un patron de
+            # auth-gate (ya sea Drupal, WordPress, Joomla o generico), el reintento se abortaba
+            # SIEMPRE en el primer intento con "LLM repite combinacion ya probada" -- sin haber
+            # cambiado nada, y sin dejar que el LLM (que SI puede proponer un endpoint/parametro
+            # real) interviniera. Confirmado reproduciendo el escenario exacto del test
+            # test_cve_agent_drupal_sqli_retries_with_llm_suggestion de forma aislada.
+            # Mismo criterio que ya se aplica a RESOURCE_NOT_FOUND/INJECTION_CONTEXT (ver
+            # docstring de la funcion): cuando ERE no tiene un fix DETERMINISTA que aplicar (aqui
+            # solo tiene un fix_hint descriptivo, "usa una sesion anonima o escala de rol", que
+            # ningun campo de la sugerencia traduce en una accion real), se devuelve None para
+            # que el llamador caiga de vuelta al LLM, que si puede razonar un endpoint/parametro
+            # alternativo concreto a partir de la evidencia.
+            return None
 
         if hyp.chain == "RESOURCE_NOT_FOUND":
             # Provide a hint that the LLM should look up a real ID in the DB
