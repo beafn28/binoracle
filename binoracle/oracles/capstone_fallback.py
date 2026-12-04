@@ -32,6 +32,7 @@ except Exception:
     _HAVE_PYELF = False
 
 try:
+    import r2pipe  # type: ignore  # noqa: F401 -- solo se usa su ImportError, ver docstring
     _HAVE_R2PIPE = True
 except Exception:
     _HAVE_R2PIPE = False
