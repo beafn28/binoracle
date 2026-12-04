@@ -9,6 +9,9 @@ markdown>=3.5          # markdown report rendering
 cvss>=3.0              # official CVSS 4.0 scoring (binoracle/report/cvss.py) -- without it,
                         # _effective_severity silently falls back to the scanner's own fixed
                         # severity label instead of the official score-derived one
+pycryptodome>=3.20      # AES/HMAC "crypto step" in the generic request-chain PoC executor
+                        # (genericverify.py) -- without it, that one step type degrades honestly
+                        # (logged as [WARN], chain continues) but never actually runs
 
 # Web scraping / NVD queries
 beautifulsoup4>=4.12.0
