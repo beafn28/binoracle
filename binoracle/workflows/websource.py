@@ -1493,8 +1493,14 @@ def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str
 
     # Si target es una ruta local (empieza por /), no intentar resolverla como paquete remoto.
     # Si el directorio existe, devolverlo directamente; si no existe, retornar error claro.
+    # Bug real: esta comprobacion solo miraba os.path.isdir -- una ruta absoluta a un .zip YA EN
+    # DISCO (el caso real de un plugin comercial comprado al vendedor, ver fetch_local_zip mas
+    # abajo) tambien "empieza por /" pero NUNCA es un directorio, asi que caia siempre en la rama
+    # de error ("lab ya eliminado") sin llegar jamas a looks_like_local_zip()/fetch_local_zip()
+    # un poco mas abajo en esta misma funcion -- codigo muerto por este guard anterior. Se excluye
+    # aqui explicitamente para que un .zip local siga su propio camino.
     import os as _os
-    if target.startswith("/"):
+    if target.startswith("/") and not looks_like_local_zip(target):
         step = on_step or (lambda _m: None)
         if _os.path.isdir(target):
             step(f"fetch_source: ruta local detectada '{target}' — usándola directamente")

@@ -1753,20 +1753,18 @@ def test_dockerfetch_render_and_guard():
     assert "fallida" in bad.lower() and "/a" in bad
 
 
-def test_autofuzz_render_and_result():
-    # render del descubridor de disparador + propiedad crashed sin tocar docker.
-    from binoracle.workflows.autofuzz import FuzzResult, Trigger, render_fuzz
-    r = FuzzResult(ok=True, binary="/x/ret2win",
-                   triggers=[Trigger("stdin", "stack-overflow", min_size=128, exit_code=139,
-                                     evidence="crash con 128 bytes")])
-    assert r.crashed
-    md = render_fuzz(r, "es")
-    assert "stdin" in md and "stack-overflow" in md and "128" in md
-    empty = FuzzResult(ok=False, note="sin crash")
-    assert "sin crash" in render_fuzz(empty, "es") and empty.crashed is False
-    # cyclic fallback no lanza sin pwntools
-    from binoracle.workflows.autofuzz import _cyclic
-    assert len(_cyclic(100)) == 100
+#
+# NOTA: test_autofuzz_render_and_result existio aqui -- probaba un FuzzResult/Trigger/
+# render_fuzz/_cyclic de descubrimiento de disparadores por FUZZING DE BINARIOS (stdin,
+# codigo de salida 139, stack-overflow). binoracle/workflows/autofuzz.py fue reescrito desde
+# entonces para una tarea totalmente distinta -- fuzzing de PARAMETROS HTTP (FuzzHit/
+# FuzzResult/fuzz_parameters, con canarios+señales de reflexion/error/cambio de status), y
+# ninguna de las clases que este test importaba sigue existiendo en el modulo. El fuzzing de
+# binarios real y con mas rigor (AFL de verdad + confirmacion via gdb) vive ahora en
+# autofuzz_afl.py, cubierto por test_autofuzz_afl_finds_and_confirms_a_real_crash justo
+# debajo. Se elimino este test en vez de revivir una API que ya no existe; fuzz_parameters()
+# (el reemplazo real) no tiene cobertura propia todavia -- queda pendiente como mejora
+# separada, no como arreglo de este test.
 
 
 def test_autofuzz_afl_finds_and_confirms_a_real_crash():
@@ -1811,32 +1809,13 @@ def test_autofuzz_afl_degrades_cleanly_without_qemu_support():
     assert "qemu" in r.note.lower()
 
 
-def test_autofuzz_expand_tokens():
-    # Regresion: _expand usa `re` (PAD/CYCLIC) - un import faltante rompia TODO caso dirigido
-    # silenciosamente (capturado por el except generico de directed_fuzz). Debe expandir de verdad.
-    from binoracle.workflows.autofuzz import _expand
-    assert _expand("-s {PAD:5}\\") == b"-s AAAAA\\"
-    assert _expand("x{CYCLIC:8}y") == b"xaaaabaaay"
-    assert _expand(None) == b""
-    assert _expand(b"raw") == b"raw"
-    assert _expand("plain") == b"plain"
-
-
-def test_directed_fuzz_without_llm():
-    # Sin LLM disponible, directed_fuzz no lanza y deja nota clara (no falso "ok").
-    from binoracle.workflows.autofuzz import directed_fuzz
-
-    class _Unavailable:
-        def available(self):
-            return False
-
-    res = directed_fuzz("/nonexistent-binary-xyz", "hint", _Unavailable())
-    assert res.ok is False and "no encontrado" in res.note
-
-    class _NoLLM:
-        pass
-    res2 = directed_fuzz(__file__, "hint", None)
-    assert res2.ok is False and "sin LLM" in res2.note
+#
+# NOTA: test_autofuzz_expand_tokens y test_directed_fuzz_without_llm existieron aqui -- probaban
+# _expand()/directed_fuzz(), parte de la misma API de fuzzing de BINARIOS (PAD/CYCLIC, dirigido
+# por hint+LLM contra un binario) que ya no existe en binoracle/workflows/autofuzz.py tras su
+# reescritura a fuzzing de PARAMETROS HTTP -- ver la nota identica donde estaba
+# test_autofuzz_render_and_result, unas lineas mas arriba en este mismo fichero, para el detalle
+# completo y donde vive ahora el reemplazo real (autofuzz_afl.py).
 
 
 def test_shares_caller_same_vs_different_function():
