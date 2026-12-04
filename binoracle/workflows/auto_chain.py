@@ -5940,12 +5940,16 @@ def reanalyze_failed_cves(
             if llm is not None:
                 try:
                     from ..llm.base import Message as _Msg
-                    # Load patch_diff_structured from intel store if available
+                    # Bug real: igual que en cve_agent.py, esto llamaba a
+                    # cve_intel.load_cve_intel(cve_id), funcion que nunca existio en ese
+                    # modulo -- `llm_notes` (ya extraido de `d`, el informe guardado en disco,
+                    # 2 lineas mas arriba) ya trae patch_diff_structured si
+                    # auto_enrich_before_analysis() lo puso durante la investigacion original
+                    # (se serializa junto al resto de llm_notes), sin necesidad de ninguna
+                    # funcion "load".
                     _pd_struct_repair: dict = {}
                     try:
-                        from .cve_intel import load_cve_intel as _lci_rep
-                        _si = _lci_rep(cve_id) or {}
-                        _pd_struct_repair = _si.get("patch_diff_structured") or {}
+                        _pd_struct_repair = llm_notes.get("patch_diff_structured") or {}
                     except Exception:
                         pass
                     sys_p, usr_p = _build_repair_prompt(

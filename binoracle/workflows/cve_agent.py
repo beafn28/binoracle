@@ -15157,11 +15157,19 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     k: v for k, v in _cve_intel.items() if k != "sources"
                 }
                 inv.llm_notes["cve_intel"]["sources"] = _cve_intel["sources"]
-                # Pull patch_diff_structured from CVE intel store if available
-                # (set by cve_intel.enrich_cve using diff_analyzer)
+                # Pull patch_diff_structured set earlier in this same function by
+                # cve_intel.auto_enrich_before_analysis() (OSV patch commit -> diff_analyzer).
+                # Bug real: esto llamaba a cve_intel.load_cve_intel(cve_id), una funcion que
+                # nunca existio en ese modulo (ImportError inmediato, tragado por el except
+                # de mas abajo). auto_enrich_before_analysis() ya puso patch_diff_structured/
+                # patch_diff_analysis directamente en notes/inv.llm_notes mucho antes en esta
+                # misma funcion (ver el bloque "Intel enrichment: OSV.dev + Nuclei Templates"
+                # mas arriba) -- no hace falta ninguna funcion "load" ni una segunda consulta,
+                # los datos ya estan en el propio `notes`. Este bloque entero (rutas REST,
+                # plugins acompañantes, auth faltante, nombres de accion AJAX/nonce, columnas
+                # SQL...) nunca se ejecuto para ninguna investigacion.
                 try:
-                    from .cve_intel import load_cve_intel as _lci_pd
-                    _stored_intel = _lci_pd(cve_id) or {}
+                    _stored_intel = notes or {}
                     _pd_struct = _stored_intel.get("patch_diff_structured") or {}
                     if _pd_struct and not inv.llm_notes.get("patch_diff_analysis"):
                         # Reformat to the dict shape expected by _build_exploit_prompt
@@ -22650,7 +22658,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("oauth-bypass", "oauth", "oidc", "oauth2-bypass",
                                      "oauth-state-confusion", "oauth-token-forgery")):
-                from .genericverify import verify_generic_confirm_string
+                from .genericverify import verify_generic_http_confirm
                 _oauth_ep     = notes.get("endpoint") or "/auth/callback"
                 _oauth_method = notes.get("http_method") or "GET"
                 _oauth_cs     = notes.get("confirm_string") or ""
@@ -22672,7 +22680,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         _oauth_cs          = _scf.get("confirm_string") or _oauth_cs
                         _scf_oauth         = True
                 if _oauth_cs:
-                    wr = verify_generic_confirm_string(
+                    wr = verify_generic_http_confirm(
                         fr.local_path, _oauth_ep, _oauth_method,
                         confirm_string=_oauth_cs,
                         on_step=step, budget_s=budget_s,
@@ -22683,7 +22691,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             "endpoint": _oauth_ep, "confirm_string": _oauth_cs, "parameters": {},
                         }
                         def _oauth_verifier(cfg):
-                            return verify_generic_confirm_string(
+                            return verify_generic_http_confirm(
                                 fr.local_path, cfg.get("endpoint", _oauth_ep), _oauth_method,
                                 confirm_string=cfg.get("confirm_string", _oauth_cs),
                                 on_step=step, budget_s=budget_s,
@@ -22715,7 +22723,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   inv.vuln_class in ("deserialization", "insecure-deserialization",
                                      "unsafe-deserialization", "object-injection",
                                      "pickle", "yaml-deserialization")):
-                from .genericverify import verify_generic_confirm_string
+                from .genericverify import verify_generic_http_confirm
                 _dser_ep     = notes.get("endpoint") or "/api/deserialize"
                 _dser_method = notes.get("http_method") or "POST"
                 _dser_cs     = notes.get("confirm_string") or ""
@@ -22737,7 +22745,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         _dser_cs          = _scf.get("confirm_string") or _dser_cs
                         _scf_dser         = True
                 if _dser_cs:
-                    wr = verify_generic_confirm_string(
+                    wr = verify_generic_http_confirm(
                         fr.local_path, _dser_ep, _dser_method,
                         confirm_string=_dser_cs,
                         on_step=step, budget_s=budget_s,
@@ -22748,7 +22756,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             "endpoint": _dser_ep, "confirm_string": _dser_cs, "parameters": {},
                         }
                         def _dser_verifier(cfg):
-                            return verify_generic_confirm_string(
+                            return verify_generic_http_confirm(
                                 fr.local_path, cfg.get("endpoint", _dser_ep), _dser_method,
                                 confirm_string=cfg.get("confirm_string", _dser_cs),
                                 on_step=step, budget_s=budget_s,
@@ -22779,7 +22787,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("race-condition", "toctou", "race",
                                      "time-of-check-time-of-use", "concurrent-request")):
-                from .genericverify import verify_generic_confirm_string
+                from .genericverify import verify_generic_http_confirm
                 _race_ep     = notes.get("endpoint") or "/api/redeem"
                 _race_method = notes.get("http_method") or "POST"
                 _race_cs     = notes.get("confirm_string") or ""
@@ -22801,7 +22809,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         _race_cs          = _scf.get("confirm_string") or _race_cs
                         _scf_race         = True
                 if _race_cs or _scf_race:
-                    wr = verify_generic_confirm_string(
+                    wr = verify_generic_http_confirm(
                         fr.local_path, _race_ep, _race_method,
                         confirm_string=_race_cs,
                         on_step=step, budget_s=budget_s,
@@ -22812,7 +22820,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             "endpoint": _race_ep, "confirm_string": _race_cs, "parameters": {},
                         }
                         def _race_verifier(cfg):
-                            return verify_generic_confirm_string(
+                            return verify_generic_http_confirm(
                                 fr.local_path, cfg.get("endpoint", _race_ep), _race_method,
                                 confirm_string=cfg.get("confirm_string", _race_cs),
                                 on_step=step, budget_s=budget_s,
@@ -22912,7 +22920,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   inv.vuln_class in ("business-logic", "logic-flaw", "logic-bypass",
                                      "insufficient-validation", "workflow-bypass",
                                      "quota-bypass")):
-                from .genericverify import (verify_generic_confirm_string,
+                from .genericverify import (verify_generic_http_confirm,
                                             verify_generic_business_logic)
                 _biz_ep      = notes.get("endpoint") or "/api/transfer"
                 _biz_method  = notes.get("http_method") or "POST"
@@ -22949,13 +22957,13 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         dockerfile_body=_biz_dockerfile, extra_files=_biz_extra_files)
                     if not wr.verified and _biz_cs:
                         # Fallback: confirm-string verifier for non-price business logic
-                        wr = verify_generic_confirm_string(
+                        wr = verify_generic_http_confirm(
                             fr.local_path, _biz_ep, _biz_method,
                             confirm_string=_biz_cs,
                             on_step=step, budget_s=budget_s,
                             dockerfile_body=_biz_dockerfile, extra_files=_biz_extra_files)
                 elif _biz_cs:
-                    wr = verify_generic_confirm_string(
+                    wr = verify_generic_http_confirm(
                         fr.local_path, _biz_ep, _biz_method,
                         confirm_string=_biz_cs,
                         on_step=step, budget_s=budget_s,
@@ -22981,7 +22989,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             dockerfile_body=cfg["dockerfile_body"],
                             extra_files=cfg.get("extra_files"))
                         if not _bv_r.verified and cfg.get("confirm_string"):
-                            _bv_r = verify_generic_confirm_string(
+                            _bv_r = verify_generic_http_confirm(
                                 fr.local_path, cfg.get("endpoint", _biz_ep), _biz_method,
                                 confirm_string=cfg.get("confirm_string", _biz_cs),
                                 on_step=step, budget_s=budget_s,
