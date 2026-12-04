@@ -1340,7 +1340,7 @@ def fetch_pypi_package(name: str, version: str = "",
     res = SourceFetchResult(kind="local-dir", source=sdist_url)
     res.ok         = True
     res.local_path = extract_dir
-    res.version    = ver
+    res.resolved_version = ver  # bug real: .version no es un campo de SourceFetchResult, quedaba vacio en silencio
     return res
 
 
@@ -1383,7 +1383,7 @@ def fetch_npm_package(name: str, version: str = "",
     res = SourceFetchResult(kind="local-dir", source=tarball_url)
     res.ok         = True
     res.local_path = extract_dir
-    res.version    = ver
+    res.resolved_version = ver  # bug real: .version no es un campo de SourceFetchResult, quedaba vacio en silencio
     return res
 
 
@@ -1423,7 +1423,7 @@ def fetch_gem_package(name: str, version: str = "",
     res = SourceFetchResult(kind="local-dir", source=dl_url)
     res.ok         = True
     res.local_path = extract_dir
-    res.version    = ver
+    res.resolved_version = ver  # bug real: .version no es un campo de SourceFetchResult, quedaba vacio en silencio
     return res
 
 

@@ -16285,3 +16285,59 @@ def test_score_report_quality_scores_real_writeup_without_crashing():
     res_empty = score_report_quality(YwhWriteup())
     assert res_empty["ready_to_submit"] is False
     assert len(res_empty["warnings"]) > 0
+
+
+def test_fetch_pypi_npm_gem_packages_set_resolved_version(monkeypatch, tmp_path):
+    # Bug real: las 3 funciones de descarga de paquetes (PyPI, npm, RubyGems) escribian
+    # res.version = ver en vez de res.resolved_version -- SourceFetchResult no tiene ningun
+    # campo "version" (solo resolved_version), asi que .version quedaba como un atributo
+    # dinamico que nadie lee, mientras resolved_version (leido extensamente en cve_agent.py
+    # para mostrar la version usada, detectar si un fix de parche aplica, comparar versiones
+    # entre reintentos...) se quedaba vacio en silencio para CUALQUIER CVE de un paquete
+    # PyPI/npm/RubyGems. No crasheaba (atributo dinamico valido en Python), solo perdia el
+    # dato en silencio.
+    from binoracle.workflows import websource as ws
+
+    def _fake_download(url, dest_path, timeout=90.0, **kw):
+        if dest_path.endswith(".gem"):
+            # fetch_gem_package opens the downloaded file directly with tarfile (the outer
+            # .gem container) and extracts "data.tar.gz" from it -- needs a real tar, not
+            # arbitrary bytes.
+            import tarfile as _tf, io as _io
+            with _tf.open(dest_path, "w") as outer:
+                inner = _io.BytesIO(b"")
+                tinfo = _tf.TarInfo(name="data.tar.gz")
+                tinfo.size = len(inner.getvalue())
+                outer.addfile(tinfo, inner)
+        else:
+            with open(dest_path, "wb") as f:
+                f.write(b"fake archive bytes")
+    def _fake_extract(tarball_path, dest_dir):
+        import os as _os
+        _os.makedirs(dest_dir, exist_ok=True)
+    monkeypatch.setattr(ws, "_http_download", _fake_download)
+    monkeypatch.setattr(ws, "_extract_tarball", _fake_extract)
+
+    # PyPI
+    monkeypatch.setattr(ws, "_http_get_json", lambda url, timeout=20.0: {
+        "info": {"version": "1.2.3"},
+        "urls": [{"packagetype": "sdist", "url": "https://files.pythonhosted.org/x.tar.gz"}],
+    })
+    r = ws.fetch_pypi_package("some-pkg")
+    assert r.ok, r.note
+    assert r.resolved_version == "1.2.3"
+    assert not hasattr(r, "version") or r.resolved_version == "1.2.3"
+
+    # npm
+    monkeypatch.setattr(ws, "_http_get_json", lambda url, timeout=20.0: {
+        "version": "4.5.6", "dist": {"tarball": "https://registry.npmjs.org/x.tgz"},
+    })
+    r2 = ws.fetch_npm_package("some-pkg")
+    assert r2.ok, r2.note
+    assert r2.resolved_version == "4.5.6"
+
+    # RubyGems
+    monkeypatch.setattr(ws, "_http_get_json", lambda url, timeout=20.0: {"version": "7.8.9"})
+    r3 = ws.fetch_gem_package("some-gem")
+    assert r3.ok, r3.note
+    assert r3.resolved_version == "7.8.9"
