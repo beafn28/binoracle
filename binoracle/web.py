@@ -687,11 +687,16 @@ def _compile_source(d, name, path, ext):
            else (shutil.which("cc") or shutil.which("gcc") or shutil.which("clang"))
     local_err = ""
     if comp:
-        r = subprocess.run([comp, *flags, path], capture_output=True, text=True)
-        if r.returncode == 0 and os.path.exists(out_bin):
-            return {"ok": True, "path": out_bin, "size": os.path.getsize(out_bin),
-                    "compiled": True, "how": "local"}
-        local_err = r.stderr
+        try:
+            r = subprocess.run([comp, *flags, path], capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            r = None
+            local_err = "local compile timed out after 300s"
+        if r is not None:
+            if r.returncode == 0 and os.path.exists(out_bin):
+                return {"ok": True, "path": out_bin, "size": os.path.getsize(out_bin),
+                        "compiled": True, "how": "local"}
+            local_err = r.stderr
     # 2) Docker x86-64 fallback (for Linux/x86-64 sources, e.g. inline asm on an arm64 host)
     docker = shutil.which("docker")
     if docker:

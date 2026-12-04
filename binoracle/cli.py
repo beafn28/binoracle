@@ -474,7 +474,7 @@ def _write_html(path, binary, triage=None, findings=None, ledger=None, answer=""
         import subprocess, sys as _sys
         opener = "open" if _sys.platform == "darwin" else "xdg-open"
         try:
-            subprocess.run([opener, path], check=False)
+            subprocess.run([opener, path], check=False, timeout=30)
         except Exception:
             pass
     return path
@@ -693,7 +693,12 @@ def cmd_analyze(args, config):
         compiler = cxx if ext in (".cc", ".cpp", ".cxx", ".c++") else cc
         flags = ["-fno-stack-protector", "-no-pie", "-w"]
         _eprint(f"[compile] {compiler} {' '.join(flags)} -o {out_bin} {src}")
-        r = subprocess.run([compiler, *flags, "-o", out_bin, src], capture_output=True, text=True)
+        try:
+            r = subprocess.run([compiler, *flags, "-o", out_bin, src],
+                               capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            _eprint("compilation timed out after 300s")
+            sys.exit(4)
         if r.returncode != 0:
             _eprint("compilation failed:\n" + r.stderr)
             sys.exit(4)
