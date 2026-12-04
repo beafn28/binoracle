@@ -4609,8 +4609,17 @@ code,pre,kbd{font-family:'JetBrains Mono','Fira Code',ui-monospace,monospace}
   .shot-cmd,.step-cmd{background:#f1f5f9!important;color:#111827!important}
   /* ── Screenshots / evidence ── */
   .shot-card,.step-card{break-inside:avoid;page-break-inside:avoid;margin-bottom:8pt!important;overflow:visible!important}
-  .shot-img{max-height:220pt!important;object-fit:contain!important;width:auto!important;max-width:100%!important}
-  .step-screenshot{max-height:180pt!important;object-fit:contain!important;width:auto!important;max-width:100%!important;page-break-inside:avoid}
+  /* Bug real: con width:auto + max-height fija, una captura ANCHA (las sinteticas de
+     _generate_exploit_screenshot son 1200x650, apaisadas) se encogia a un ancho mucho
+     menor que el de la tarjeta -- sin margin:auto, quedaba pegada a la izquierda con un
+     hueco vacio enorme a la derecha dentro de la misma tarjeta (confirmado en vivo,
+     CVE-2025-29927_report-2.pdf). width:100% deja que la imagen llene la tarjeta como en
+     pantalla; max-height sigue de limite de seguridad solo para capturas inusualmente
+     altas (y ahi SI centra, via margin:auto). */
+  .shot-img{width:100%!important;height:auto!important;max-height:280pt!important;
+    object-fit:contain!important;display:block!important;margin:0 auto!important}
+  .step-screenshot{width:100%!important;height:auto!important;max-height:280pt!important;
+    object-fit:contain!important;page-break-inside:avoid;display:block!important;margin:0 auto!important}
   img{max-width:100%!important;display:block!important}
   /* ── Other cards ── */
   .tc-card{break-inside:avoid;page-break-inside:avoid}
