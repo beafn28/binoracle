@@ -828,7 +828,7 @@ document.addEventListener('click',function(e){
 <tr><td><code>BINORACLE_FORCE_AMD64</code></td><td>Set to <code>1</code> to force <code>--platform linux/amd64</code> builds (Apple Silicon compatibility for x86-only images)</td></tr>
 <tr><td><code>BINORACLE_DOCKER_BUILD_CA_CERT</code></td><td>Path to a CA cert to inject into Docker builds (corporate proxy environments)</td></tr>
 <tr><td><code>BINORACLE_DOCKER_SETUP_ARGS</code></td><td>Extra arguments appended to lab setup commands</td></tr>
-<tr><td><code>BINORACLE_MAX_CONTAINERS</code></td><td>Cap on concurrent lab containers</td></tr>
+<tr><td><code>BINORACLE_MAX_CONTAINERS</code></td><td>Intended cap on concurrent lab containers &mdash; read into <code>workflows/policy.py</code>'s <code>resource_limits()</code>, which nothing currently calls; has no effect yet</td></tr>
 <tr><td><code>BINORACLE_EXTRA_SOURCES</code></td><td>Additional source directories to search when grounding a CVE in real code</td></tr>
 <tr><td><code>BINORACLE_SCOPE_FILE</code></td><td>Path to a bug-bounty scope file (see <code>workflows/ywh_scope.py</code>)</td></tr>
   </tbody></table></div>
@@ -848,20 +848,20 @@ document.addEventListener('click',function(e){
 
   <h2 id="budgets">Budgets &amp; Limits</h2>
   <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Effect</th></tr></thead><tbody>
-<tr><td><code>BINORACLE_MAX_ATTEMPTS</code></td><td>Max PoC attempts per investigation before giving up</td></tr>
-<tr><td><code>BINORACLE_MAX_ITERS</code></td><td>Max LLM reasoning iterations</td></tr>
-<tr><td><code>BINORACLE_MAX_STRAT</code></td><td>Max distinct exploitation strategies tried</td></tr>
+<tr><td><code>BINORACLE_MAX_ATTEMPTS</code></td><td>Intended cap on PoC attempts per error before giving up &mdash; read into <code>workflows/policy.py</code>'s <code>resource_limits()</code>, which nothing currently calls; has no effect yet (not to be confused with <code>BINORACLE_MAX_ITERS</code>/<code>_MAX_STRAT</code> below, which are wired up)</td></tr>
+<tr><td><code>BINORACLE_MAX_ITERS</code></td><td>Max LLM reasoning iterations (enforced in <code>workflows/controller.py</code>)</td></tr>
+<tr><td><code>BINORACLE_MAX_STRAT</code></td><td>Max distinct exploitation strategies tried (enforced in <code>workflows/controller.py</code>)</td></tr>
 <tr><td><code>BINORACLE_MAX_CHAIN_S</code></td><td>Max seconds for a full CVE chain run</td></tr>
-<tr><td><code>BINORACLE_PHASE_TIMEOUT</code></td><td>Per-phase timeout override</td></tr>
+<tr><td><code>BINORACLE_PHASE_TIMEOUT</code></td><td>Intended per-phase timeout override &mdash; read into the same unused <code>resource_limits()</code>; has no effect yet</td></tr>
 <tr><td><code>BINORACLE_PARALLEL</code></td><td>Default parallelism for batch operations</td></tr>
 <tr><td><code>BINORACLE_GADGET_BUDGET</code></td><td>Time budget for ROP gadget search</td></tr>
 <tr><td><code>BINORACLE_ANGR_BUDGET</code></td><td>Time budget for angr symbolic execution</td></tr>
 <tr><td><code>BINORACLE_ANGR_REACH</code></td><td>Reachability-check specific angr budget</td></tr>
 <tr><td><code>BINORACLE_DECOMP_MAX</code></td><td>Max functions to decompile in one pass</td></tr>
 <tr><td><code>BINORACLE_DECOMP_FN</code></td><td>Force decompilation of a specific function name</td></tr>
-<tr><td><code>BINORACLE_MAX_FILES</code></td><td>Max files to read when grounding in a source tree</td></tr>
+<tr><td><code>BINORACLE_MAX_FILES</code></td><td>Intended cap on files read when grounding in a source tree &mdash; read into the same unused <code>resource_limits()</code>; has no effect yet</td></tr>
 <tr><td><code>BINORACLE_MAX_ARTIFACT_BYTES</code></td><td>Max size for a single analysed artifact</td></tr>
-<tr><td><code>BINORACLE_MAX_LOG_BYTES</code></td><td>Max captured log size per lab</td></tr>
+<tr><td><code>BINORACLE_MAX_LOG_BYTES</code></td><td>Intended cap on captured log size per lab &mdash; read into the same unused <code>resource_limits()</code>; has no effect yet</td></tr>
 <tr><td><code>BINORACLE_MAX_CONTEXT_CHARS</code></td><td>Max characters of context sent to the LLM in one call</td></tr>
 <tr><td><code>BINORACLE_MAX_TOOL_CHARS</code></td><td>Max characters in a single tool-call result</td></tr>
 <tr><td><code>BINORACLE_MAX_STEPS</code></td><td>Max steps in an agentic loop</td></tr>

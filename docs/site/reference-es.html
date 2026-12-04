@@ -828,7 +828,7 @@ document.addEventListener('click',function(e){
 <tr><td><code>BINORACLE_FORCE_AMD64</code></td><td>Pon <code>1</code> para forzar builds con <code>--platform linux/amd64</code> (compatibilidad en Apple Silicon para imágenes solo x86)</td></tr>
 <tr><td><code>BINORACLE_DOCKER_BUILD_CA_CERT</code></td><td>Ruta a un certificado CA para inyectar en los builds de Docker (entornos con proxy corporativo)</td></tr>
 <tr><td><code>BINORACLE_DOCKER_SETUP_ARGS</code></td><td>Argumentos extra añadidos a los comandos de configuración del laboratorio</td></tr>
-<tr><td><code>BINORACLE_MAX_CONTAINERS</code></td><td>Tope de contenedores de laboratorio concurrentes</td></tr>
+<tr><td><code>BINORACLE_MAX_CONTAINERS</code></td><td>Tope previsto de contenedores de laboratorio concurrentes &mdash; se lee en <code>resource_limits()</code> de <code>workflows/policy.py</code>, función que nada invoca actualmente; no tiene efecto todavía</td></tr>
 <tr><td><code>BINORACLE_EXTRA_SOURCES</code></td><td>Directorios de fuente adicionales a buscar al fundamentar un CVE en código real</td></tr>
 <tr><td><code>BINORACLE_SCOPE_FILE</code></td><td>Ruta a un fichero de scope de bug-bounty (ver <code>workflows/ywh_scope.py</code>)</td></tr>
   </tbody></table></div>
@@ -848,20 +848,20 @@ document.addEventListener('click',function(e){
 
   <h2 id="budgets">Presupuestos y Límites</h2>
   <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Efecto</th></tr></thead><tbody>
-<tr><td><code>BINORACLE_MAX_ATTEMPTS</code></td><td>Máximo de intentos de PoC por investigación antes de rendirse</td></tr>
-<tr><td><code>BINORACLE_MAX_ITERS</code></td><td>Máximo de iteraciones de razonamiento del LLM</td></tr>
-<tr><td><code>BINORACLE_MAX_STRAT</code></td><td>Máximo de estrategias de explotación distintas probadas</td></tr>
+<tr><td><code>BINORACLE_MAX_ATTEMPTS</code></td><td>Tope previsto de intentos de PoC por error antes de rendirse &mdash; se lee en <code>resource_limits()</code> de <code>workflows/policy.py</code>, función que nada invoca actualmente; no tiene efecto todavía (no confundir con <code>BINORACLE_MAX_ITERS</code>/<code>_MAX_STRAT</code> de abajo, que sí están conectados)</td></tr>
+<tr><td><code>BINORACLE_MAX_ITERS</code></td><td>Máximo de iteraciones de razonamiento del LLM (aplicado en <code>workflows/controller.py</code>)</td></tr>
+<tr><td><code>BINORACLE_MAX_STRAT</code></td><td>Máximo de estrategias de explotación distintas probadas (aplicado en <code>workflows/controller.py</code>)</td></tr>
 <tr><td><code>BINORACLE_MAX_CHAIN_S</code></td><td>Máximo de segundos para una ejecución completa de cadena de CVEs</td></tr>
-<tr><td><code>BINORACLE_PHASE_TIMEOUT</code></td><td>Sobrescribe el timeout por fase</td></tr>
+<tr><td><code>BINORACLE_PHASE_TIMEOUT</code></td><td>Sobrescritura prevista del timeout por fase &mdash; se lee en el mismo <code>resource_limits()</code> sin usar; no tiene efecto todavía</td></tr>
 <tr><td><code>BINORACLE_PARALLEL</code></td><td>Paralelismo por defecto para operaciones por lotes</td></tr>
 <tr><td><code>BINORACLE_GADGET_BUDGET</code></td><td>Presupuesto de tiempo para la búsqueda de gadgets ROP</td></tr>
 <tr><td><code>BINORACLE_ANGR_BUDGET</code></td><td>Presupuesto de tiempo para ejecución simbólica con angr</td></tr>
 <tr><td><code>BINORACLE_ANGR_REACH</code></td><td>Presupuesto de angr específico para el chequeo de alcanzabilidad</td></tr>
 <tr><td><code>BINORACLE_DECOMP_MAX</code></td><td>Máximo de funciones a decompilar en una pasada</td></tr>
 <tr><td><code>BINORACLE_DECOMP_FN</code></td><td>Fuerza la decompilación de una función concreta</td></tr>
-<tr><td><code>BINORACLE_MAX_FILES</code></td><td>Máximo de ficheros a leer al fundamentar en un árbol de fuentes</td></tr>
+<tr><td><code>BINORACLE_MAX_FILES</code></td><td>Tope previsto de ficheros a leer al fundamentar en un árbol de fuentes &mdash; se lee en el mismo <code>resource_limits()</code> sin usar; no tiene efecto todavía</td></tr>
 <tr><td><code>BINORACLE_MAX_ARTIFACT_BYTES</code></td><td>Tamaño máximo para un único artefacto analizado</td></tr>
-<tr><td><code>BINORACLE_MAX_LOG_BYTES</code></td><td>Tamaño máximo de log capturado por laboratorio</td></tr>
+<tr><td><code>BINORACLE_MAX_LOG_BYTES</code></td><td>Tope previsto de tamaño de log capturado por laboratorio &mdash; se lee en el mismo <code>resource_limits()</code> sin usar; no tiene efecto todavía</td></tr>
 <tr><td><code>BINORACLE_MAX_CONTEXT_CHARS</code></td><td>Máximo de caracteres de contexto enviados al LLM en una llamada</td></tr>
 <tr><td><code>BINORACLE_MAX_TOOL_CHARS</code></td><td>Máximo de caracteres en el resultado de una sola llamada a herramienta</td></tr>
 <tr><td><code>BINORACLE_MAX_STEPS</code></td><td>Máximo de pasos en un bucle agéntico</td></tr>

@@ -3238,13 +3238,10 @@ def architecture_page():
   <p>When you run <code>binoracle cve CVE-2024-1234 -o report.html</code>, the following happens:</p>
   <ol>
     <li><strong>cli.py</strong> parses the command and calls <code>cmd_cve(args, config)</code>.</li>
-    <li><code>investigate_cve()</code> in <strong>cve_agent.py</strong> starts. It fetches the CVE from NVD, extracts CVSS score, severity, vector and description.</li>
-    <li>The LLM backend is queried for a hypothesis: target binary, trigger input, vulnerability class, affected version, attack plan.</li>
-    <li>If a public PoC exists on GitHub, it is fetched and read. The hypothesis is updated with real data.</li>
-    <li>The source code of the target is downloaded (PyPI, npm, GitHub) and statically analysed with radare2 / grep / AST analysis to <em>ground</em> the hypothesis in real function names and line numbers.</li>
-    <li>A Docker Compose lab is scaffolded and started. The PoC script is executed inside the sandbox. Output, screenshots and HTTP responses are captured.</li>
-    <li>The <code>Investigation</code> dataclass is populated with all evidence and serialised to cache (<code>~/.cache/binoracle/investigations/</code>).</li>
-    <li><code>render_investigation()</code> generates the markdown report. <code>render_investigation_page()</code> wraps it in the professional HTML template.</li>
+    <li>By default, <code>cmd_cve</code> calls <code>run_full_chain()</code> in <strong>workflows/auto_chain.py</strong> &mdash; the same autonomous pipeline documented on the <a href="cve-chains.html">CVE Chains</a> page. It runs as a numbered 8-stage sequence (with several conditional sub-stages): <strong>1. Intelligence</strong> (NVD lookup: CVSS, severity, vector, description), <strong>2. LLM Hypothesis</strong> (target, trigger input, vulnerability class, attack plan &mdash; refined by correlating with adjacent/similar previously-verified CVEs and by extracting endpoints straight out of the NVD description), <strong>3. Classify</strong> (assigns an ecosystem/vuln class used to route the next stage), <strong>4. Patch diff</strong> (when a patch commit is known, diffs vulnerable vs. patched source to seed real PoC data), <strong>5. Core investigation</strong> (scaffolds the Docker lab for the target ecosystem and runs the PoC, with automatic LLM re-hypothesis, a differential vuln-vs-patched test, and parameter fuzzing as fallbacks on failure, plus a post-verify impact-escalation pass once confirmed), <strong>6. Enrich</strong> (OSV/Nuclei/PoC-in-GitHub intel), <strong>7. Report</strong>, and <strong>8. Done</strong> (records the outcome, scores engine confidence, fires any configured notifications).</li>
+    <li>Pass <code>--no-chain</code> to skip all of that and fall back to the older single-pass pipeline: <code>investigate_cve()</code> in <strong>cve_agent.py</strong> fetches the CVE from NVD, queries the LLM for a hypothesis, fetches a public PoC if one exists, statically grounds it in the real downloaded source, and scaffolds+runs one Docker lab &mdash; without the chain's correlation, differential-test, fuzzing or enrichment stages. This is also the default pipeline for <code>investigate-batch</code> and <code>investigate-watch</code> (they take an explicit <code>--chain</code> flag to opt into <code>run_full_chain()</code> instead).</li>
+    <li>Either way, the result's evidence lives in an <code>Investigation</code> (single-pass) or <code>ChainResult</code> (chain) object, cached to disk under <code>~/.cache/binoracle/investigations/</code>.</li>
+    <li><code>render_investigation()</code> (in cve_agent.py) renders the markdown report. <code>render_investigation_page()</code> (in <strong>report/html.py</strong>) wraps it in the professional HTML template.</li>
     <li>The HTML is written to the path you passed with <code>-o</code>. The terminal shows only the verdict box and the saved-path confirmation.</li>
   </ol>
 
@@ -3268,8 +3265,8 @@ binoracle mcp</code></pre>
   <p><code>workflows/cve_agent.py</code> is by far the largest file in the project (~24,000 lines). It contains:</p>
   <ul>
     <li>The <code>Investigation</code> dataclass: the central data model for a CVE investigation.</li>
-    <li><code>investigate_cve()</code>: the main orchestrator. It is a plain function, not a class. All state lives in the <code>Investigation</code> object passed by reference through helpers.</li>
-    <li>All the step functions: <code>fetch_cve()</code>, <code>query_llm_hypothesis()</code>, <code>fetch_public_poc()</code>, <code>ground_in_source()</code>, <code>scaffold_lab()</code>, <code>run_poc()</code>, <code>capture_screenshots()</code>, <code>render_investigation()</code>.</li>
+    <li><code>investigate_cve()</code>: the main orchestrator for the single-pass pipeline (see <a href="#data-flow">Data Flow</a>). It is a plain function, not a class. All state lives in the <code>Investigation</code> object passed by reference through helpers.</li>
+    <li>No single clean public function per step: most of the real work lives in <code>_</code>-prefixed private helpers, one set per ecosystem &mdash; e.g. <code>_scaffold_pip_lab()</code>, <code>_scaffold_npm_lab()</code>, <code>_scaffold_maven_lab()</code>, <code>_scaffold_gem_lab()</code>, <code>_scaffold_go_lab()</code>, <code>_scaffold_rust_lab()</code>, <code>_scaffold_dotnet_lab()</code>, <code>_scaffold_php_lab()</code>, <code>_scaffold_httpd_lab()</code> for the Docker-lab stage. <code>fetch_public_poc_source()</code> fetches a public PoC and <code>_attach_grounded_source_snippets()</code> does the source-grounding pass. <code>render_investigation()</code> is the one clean public entry point left, for rendering the final markdown report.</li>
     <li>The investigation cache (read/write JSON to <code>~/.cache/binoracle/investigations/</code>).</li>
   </ul>
   <p>The agent never calls the CLI or the MCP server. It only knows about the <code>Investigation</code> dataclass and the step functions. This keeps it testable in isolation.</p>
@@ -3410,13 +3407,10 @@ def architecture_es_page():
   <p>Cuando ejecutas <code>binoracle cve CVE-2024-1234 -o report.html</code>, sucede lo siguiente:</p>
   <ol>
     <li><strong>cli.py</strong> parsea el comando y llama a <code>cmd_cve(args, config)</code>.</li>
-    <li><code>investigate_cve()</code> en <strong>cve_agent.py</strong> arranca. Obtiene el CVE de NVD, extrae la puntuación CVSS, severidad, vector y descripción.</li>
-    <li>Se consulta al backend LLM por una hipótesis: binario objetivo, entrada disparadora, clase de vulnerabilidad, versión afectada, plan de ataque.</li>
-    <li>Si existe un PoC público en GitHub, se descarga y lee. La hipótesis se actualiza con datos reales.</li>
-    <li>Se descarga el código fuente del objetivo (PyPI, npm, GitHub) y se analiza estáticamente con radare2 / grep / análisis AST para <em>fundamentar</em> la hipótesis en nombres de función y números de línea reales.</li>
-    <li>Se construye y arranca un laboratorio Docker Compose. El script PoC se ejecuta dentro del sandbox. Se capturan salida, capturas de pantalla y respuestas HTTP.</li>
-    <li>El dataclass <code>Investigation</code> se rellena con toda la evidencia y se serializa a cache (<code>~/.cache/binoracle/investigations/</code>).</li>
-    <li><code>render_investigation()</code> genera el informe en markdown. <code>render_investigation_page()</code> lo envuelve en la plantilla HTML profesional.</li>
+    <li>Por defecto, <code>cmd_cve</code> llama a <code>run_full_chain()</code> en <strong>workflows/auto_chain.py</strong> &mdash; el mismo pipeline autónomo documentado en la página de <a href="cve-chains-es.html">Cadenas de CVEs</a>. Se ejecuta como una secuencia numerada de 8 etapas (con varias sub-etapas condicionales): <strong>1. Intelligence</strong> (consulta a NVD: CVSS, severidad, vector, descripción), <strong>2. LLM Hypothesis</strong> (objetivo, entrada disparadora, clase de vulnerabilidad, plan de ataque &mdash; refinado correlacionando con CVEs adyacentes/similares ya verificados y extrayendo endpoints directamente de la descripción de NVD), <strong>3. Classify</strong> (asigna un ecosistema/clase de vulnerabilidad que enruta la siguiente etapa), <strong>4. Patch diff</strong> (cuando se conoce el commit del parche, compara el código vulnerable contra el parcheado para sembrar datos reales de PoC), <strong>5. Core investigation</strong> (construye el laboratorio Docker para el ecosistema del objetivo y ejecuta el PoC, con re-hipótesis automática del LLM, una prueba diferencial vulnerable-vs-parcheado y fuzzing de parámetros como fallback ante fallos, más una pasada de escalada de impacto post-verificación una vez confirmado), <strong>6. Enrich</strong> (inteligencia de OSV/Nuclei/PoC-in-GitHub), <strong>7. Report</strong>, y <strong>8. Done</strong> (registra el resultado, puntúa la confianza del motor, dispara las notificaciones configuradas).</li>
+    <li>Pasa <code>--no-chain</code> para saltarte todo eso y usar el pipeline antiguo de una sola pasada: <code>investigate_cve()</code> en <strong>cve_agent.py</strong> obtiene el CVE de NVD, consulta al LLM por una hipótesis, descarga un PoC público si existe, la fundamenta estáticamente en el código fuente real descargado, y construye+ejecuta un único laboratorio Docker &mdash; sin las etapas de correlación, prueba diferencial, fuzzing o enriquecimiento de la cadena. Este es también el pipeline por defecto de <code>investigate-batch</code> e <code>investigate-watch</code> (requieren el flag explícito <code>--chain</code> para activar <code>run_full_chain()</code> en su lugar).</li>
+    <li>En ambos casos, la evidencia del resultado vive en un objeto <code>Investigation</code> (pasada única) o <code>ChainResult</code> (cadena), cacheado en disco bajo <code>~/.cache/binoracle/investigations/</code>.</li>
+    <li><code>render_investigation()</code> (en cve_agent.py) genera el informe en markdown. <code>render_investigation_page()</code> (en <strong>report/html.py</strong>) lo envuelve en la plantilla HTML profesional.</li>
     <li>El HTML se escribe en la ruta que pasaste con <code>-o</code>. La terminal solo muestra el recuadro de veredicto y la confirmación de la ruta guardada.</li>
   </ol>
 
@@ -3440,8 +3434,8 @@ binoracle mcp</code></pre>
   <p><code>workflows/cve_agent.py</code> es, de lejos, el archivo más grande del proyecto (~24.000 líneas). Contiene:</p>
   <ul>
     <li>El dataclass <code>Investigation</code>: el modelo de datos central de una investigación de CVE.</li>
-    <li><code>investigate_cve()</code>: el orquestador principal. Es una función simple, no una clase. Todo el estado vive en el objeto <code>Investigation</code> pasado por referencia a través de los helpers.</li>
-    <li>Todas las funciones de paso: <code>fetch_cve()</code>, <code>query_llm_hypothesis()</code>, <code>fetch_public_poc()</code>, <code>ground_in_source()</code>, <code>scaffold_lab()</code>, <code>run_poc()</code>, <code>capture_screenshots()</code>, <code>render_investigation()</code>.</li>
+    <li><code>investigate_cve()</code>: el orquestador principal del pipeline de pasada única (ver <a href="#data-flow">Flujo de Datos</a>). Es una función simple, no una clase. Todo el estado vive en el objeto <code>Investigation</code> pasado por referencia a través de los helpers.</li>
+    <li>No hay una función pública limpia por cada paso: la mayor parte del trabajo real vive en helpers privados con prefijo <code>_</code>, uno por ecosistema &mdash; p. ej. <code>_scaffold_pip_lab()</code>, <code>_scaffold_npm_lab()</code>, <code>_scaffold_maven_lab()</code>, <code>_scaffold_gem_lab()</code>, <code>_scaffold_go_lab()</code>, <code>_scaffold_rust_lab()</code>, <code>_scaffold_dotnet_lab()</code>, <code>_scaffold_php_lab()</code>, <code>_scaffold_httpd_lab()</code> para la etapa del laboratorio Docker. <code>fetch_public_poc_source()</code> descarga un PoC público y <code>_attach_grounded_source_snippets()</code> hace la fundamentación en el código fuente. <code>render_investigation()</code> es la única función pública limpia que queda, para renderizar el informe final en markdown.</li>
     <li>La cache de investigaciones (lectura/escritura de JSON en <code>~/.cache/binoracle/investigations/</code>).</li>
   </ul>
   <p>El agente nunca llama a la CLI ni al servidor MCP. Solo conoce el dataclass <code>Investigation</code> y las funciones de paso. Esto lo mantiene testeable de forma aislada.</p>
@@ -3626,7 +3620,7 @@ def reference_page():
         row("BINORACLE_FORCE_AMD64", "Set to <code>1</code> to force <code>--platform linux/amd64</code> builds (Apple Silicon compatibility for x86-only images)"),
         row("BINORACLE_DOCKER_BUILD_CA_CERT", "Path to a CA cert to inject into Docker builds (corporate proxy environments)"),
         row("BINORACLE_DOCKER_SETUP_ARGS", "Extra arguments appended to lab setup commands"),
-        row("BINORACLE_MAX_CONTAINERS", "Cap on concurrent lab containers"),
+        row("BINORACLE_MAX_CONTAINERS", "Intended cap on concurrent lab containers &mdash; read into <code>workflows/policy.py</code>'s <code>resource_limits()</code>, which nothing currently calls; has no effect yet"),
         row("BINORACLE_EXTRA_SOURCES", "Additional source directories to search when grounding a CVE in real code"),
         row("BINORACLE_SCOPE_FILE", "Path to a bug-bounty scope file (see <code>workflows/ywh_scope.py</code>)"),
     ])
@@ -3643,20 +3637,20 @@ def reference_page():
     ])
 
     budget_rows = "\n".join([
-        row("BINORACLE_MAX_ATTEMPTS", "Max PoC attempts per investigation before giving up"),
-        row("BINORACLE_MAX_ITERS", "Max LLM reasoning iterations"),
-        row("BINORACLE_MAX_STRAT", "Max distinct exploitation strategies tried"),
+        row("BINORACLE_MAX_ATTEMPTS", "Intended cap on PoC attempts per error before giving up &mdash; read into <code>workflows/policy.py</code>'s <code>resource_limits()</code>, which nothing currently calls; has no effect yet (not to be confused with <code>BINORACLE_MAX_ITERS</code>/<code>_MAX_STRAT</code> below, which are wired up)"),
+        row("BINORACLE_MAX_ITERS", "Max LLM reasoning iterations (enforced in <code>workflows/controller.py</code>)"),
+        row("BINORACLE_MAX_STRAT", "Max distinct exploitation strategies tried (enforced in <code>workflows/controller.py</code>)"),
         row("BINORACLE_MAX_CHAIN_S", "Max seconds for a full CVE chain run"),
-        row("BINORACLE_PHASE_TIMEOUT", "Per-phase timeout override"),
+        row("BINORACLE_PHASE_TIMEOUT", "Intended per-phase timeout override &mdash; read into the same unused <code>resource_limits()</code>; has no effect yet"),
         row("BINORACLE_PARALLEL", "Default parallelism for batch operations"),
         row("BINORACLE_GADGET_BUDGET", "Time budget for ROP gadget search"),
         row("BINORACLE_ANGR_BUDGET", "Time budget for angr symbolic execution"),
         row("BINORACLE_ANGR_REACH", "Reachability-check specific angr budget"),
         row("BINORACLE_DECOMP_MAX", "Max functions to decompile in one pass"),
         row("BINORACLE_DECOMP_FN", "Force decompilation of a specific function name"),
-        row("BINORACLE_MAX_FILES", "Max files to read when grounding in a source tree"),
+        row("BINORACLE_MAX_FILES", "Intended cap on files read when grounding in a source tree &mdash; read into the same unused <code>resource_limits()</code>; has no effect yet"),
         row("BINORACLE_MAX_ARTIFACT_BYTES", "Max size for a single analysed artifact"),
-        row("BINORACLE_MAX_LOG_BYTES", "Max captured log size per lab"),
+        row("BINORACLE_MAX_LOG_BYTES", "Intended cap on captured log size per lab &mdash; read into the same unused <code>resource_limits()</code>; has no effect yet"),
         row("BINORACLE_MAX_CONTEXT_CHARS", "Max characters of context sent to the LLM in one call"),
         row("BINORACLE_MAX_TOOL_CHARS", "Max characters in a single tool-call result"),
         row("BINORACLE_MAX_STEPS", "Max steps in an agentic loop"),
@@ -3777,7 +3771,7 @@ def reference_es_page():
         row("BINORACLE_FORCE_AMD64", "Pon <code>1</code> para forzar builds con <code>--platform linux/amd64</code> (compatibilidad en Apple Silicon para imágenes solo x86)"),
         row("BINORACLE_DOCKER_BUILD_CA_CERT", "Ruta a un certificado CA para inyectar en los builds de Docker (entornos con proxy corporativo)"),
         row("BINORACLE_DOCKER_SETUP_ARGS", "Argumentos extra añadidos a los comandos de configuración del laboratorio"),
-        row("BINORACLE_MAX_CONTAINERS", "Tope de contenedores de laboratorio concurrentes"),
+        row("BINORACLE_MAX_CONTAINERS", "Tope previsto de contenedores de laboratorio concurrentes &mdash; se lee en <code>resource_limits()</code> de <code>workflows/policy.py</code>, función que nada invoca actualmente; no tiene efecto todavía"),
         row("BINORACLE_EXTRA_SOURCES", "Directorios de fuente adicionales a buscar al fundamentar un CVE en código real"),
         row("BINORACLE_SCOPE_FILE", "Ruta a un fichero de scope de bug-bounty (ver <code>workflows/ywh_scope.py</code>)"),
     ])
@@ -3794,20 +3788,20 @@ def reference_es_page():
     ])
 
     budget_rows = "\n".join([
-        row("BINORACLE_MAX_ATTEMPTS", "Máximo de intentos de PoC por investigación antes de rendirse"),
-        row("BINORACLE_MAX_ITERS", "Máximo de iteraciones de razonamiento del LLM"),
-        row("BINORACLE_MAX_STRAT", "Máximo de estrategias de explotación distintas probadas"),
+        row("BINORACLE_MAX_ATTEMPTS", "Tope previsto de intentos de PoC por error antes de rendirse &mdash; se lee en <code>resource_limits()</code> de <code>workflows/policy.py</code>, función que nada invoca actualmente; no tiene efecto todavía (no confundir con <code>BINORACLE_MAX_ITERS</code>/<code>_MAX_STRAT</code> de abajo, que sí están conectados)"),
+        row("BINORACLE_MAX_ITERS", "Máximo de iteraciones de razonamiento del LLM (aplicado en <code>workflows/controller.py</code>)"),
+        row("BINORACLE_MAX_STRAT", "Máximo de estrategias de explotación distintas probadas (aplicado en <code>workflows/controller.py</code>)"),
         row("BINORACLE_MAX_CHAIN_S", "Máximo de segundos para una ejecución completa de cadena de CVEs"),
-        row("BINORACLE_PHASE_TIMEOUT", "Sobrescribe el timeout por fase"),
+        row("BINORACLE_PHASE_TIMEOUT", "Sobrescritura prevista del timeout por fase &mdash; se lee en el mismo <code>resource_limits()</code> sin usar; no tiene efecto todavía"),
         row("BINORACLE_PARALLEL", "Paralelismo por defecto para operaciones por lotes"),
         row("BINORACLE_GADGET_BUDGET", "Presupuesto de tiempo para la búsqueda de gadgets ROP"),
         row("BINORACLE_ANGR_BUDGET", "Presupuesto de tiempo para ejecución simbólica con angr"),
         row("BINORACLE_ANGR_REACH", "Presupuesto de angr específico para el chequeo de alcanzabilidad"),
         row("BINORACLE_DECOMP_MAX", "Máximo de funciones a decompilar en una pasada"),
         row("BINORACLE_DECOMP_FN", "Fuerza la decompilación de una función concreta"),
-        row("BINORACLE_MAX_FILES", "Máximo de ficheros a leer al fundamentar en un árbol de fuentes"),
+        row("BINORACLE_MAX_FILES", "Tope previsto de ficheros a leer al fundamentar en un árbol de fuentes &mdash; se lee en el mismo <code>resource_limits()</code> sin usar; no tiene efecto todavía"),
         row("BINORACLE_MAX_ARTIFACT_BYTES", "Tamaño máximo para un único artefacto analizado"),
-        row("BINORACLE_MAX_LOG_BYTES", "Tamaño máximo de log capturado por laboratorio"),
+        row("BINORACLE_MAX_LOG_BYTES", "Tope previsto de tamaño de log capturado por laboratorio &mdash; se lee en el mismo <code>resource_limits()</code> sin usar; no tiene efecto todavía"),
         row("BINORACLE_MAX_CONTEXT_CHARS", "Máximo de caracteres de contexto enviados al LLM en una llamada"),
         row("BINORACLE_MAX_TOOL_CHARS", "Máximo de caracteres en el resultado de una sola llamada a herramienta"),
         row("BINORACLE_MAX_STEPS", "Máximo de pasos en un bucle agéntico"),
