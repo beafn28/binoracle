@@ -8040,7 +8040,7 @@ def test_cve_agent_generic_command_injection_retries_with_llm_suggestion(monkeyp
 
     calls = []
     def fake_cmdi(source_dir, endpoint, http_method, parameters, cmd_param_hint="",
-                 on_step=None, budget_s=900.0):
+                 on_step=None, budget_s=900.0, **kw):
         calls.append(endpoint)
         if endpoint == "/exec":
             wr = WpVerifyResult(ok=True, available=True, verified=False, detail="no se confirmo")
@@ -8133,7 +8133,7 @@ def test_cve_agent_xss_retries_with_llm_suggestion(monkeypatch, tmp_path):
 
     calls = []
     def fake_xss(source_dir, endpoint, http_method, parameters, xss_param_hint="",
-                on_step=None, budget_s=900.0):
+                on_step=None, budget_s=900.0, **kw):
         calls.append(endpoint)
         if endpoint == "/comment":
             wr = WpVerifyResult(ok=True, available=True, verified=False, detail="no se confirmo")
@@ -8331,7 +8331,7 @@ def test_cve_agent_sqli_blind_retries_with_llm_suggestion(monkeypatch, tmp_path)
 
     calls = []
     def fake_sqli_blind(source_dir, endpoint, http_method, parameters, sqli_param_hint="",
-                        on_step=None, budget_s=900.0):
+                        on_step=None, budget_s=900.0, **kw):
         calls.append(endpoint)
         if endpoint == "/query":
             wr = WpVerifyResult(ok=True, available=True, verified=False, detail="no se confirmo")
@@ -8475,7 +8475,7 @@ def test_cve_agent_generic_xxe_retries_with_llm_suggestion(monkeypatch, tmp_path
 
     calls = []
     def fake_xxe(source_dir, endpoint, http_method, parameters, xml_param_hint="",
-                on_step=None, budget_s=900.0):
+                on_step=None, budget_s=900.0, **kw):
         calls.append(endpoint)
         if endpoint == "/import":
             wr = WpVerifyResult(ok=True, available=True, verified=False, detail="no se confirmo")
@@ -8523,7 +8523,7 @@ def test_cve_agent_generic_path_traversal_retries_with_llm_suggestion(monkeypatc
 
     calls = []
     def fake_pt(local_path, endpoint, method, params, path_param_hint="", on_step=None,
-               budget_s=900.0):
+               budget_s=900.0, **kw):
         calls.append(endpoint)
         if endpoint == "/view":
             wr = WpVerifyResult(ok=True, available=True, verified=False, detail="no se confirmo")
@@ -8773,7 +8773,7 @@ def test_cve_agent_escalates_path_traversal_to_lfi_rce_when_available(monkeypatc
     from binoracle.workflows.wpverify import WpVerifyResult
 
     def fake_pt(local_path, endpoint, method, params, path_param_hint="", on_step=None,
-               budget_s=900.0):
+               budget_s=900.0, **kw):
         return WpVerifyResult(ok=True, available=True, verified=False,
                               detail="no se confirmo el traversal de solo lectura (fake)")
     monkeypatch.setattr(genericverify, "verify_generic_path_traversal", fake_pt)

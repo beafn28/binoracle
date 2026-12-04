@@ -18827,8 +18827,12 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   # rama dedicada mas abajo en este mismo fichero (lineas ~20623/~20804) que SI
                   # las maneja bien -- exactamente el mismo motivo por el que path-traversal/
                   # file-upload/xxe/open-redirect YA estaban excluidos de esta lista. Quitadas
-                  # para que no les robe el despacho a sus ramas dedicadas correctas.
-                  inv.vuln_class in ("sqli", "sql-injection", "ssrf", "idor",
+                  # para que no les robe el despacho a sus ramas dedicadas correctas. "sqli"/
+                  # "sql-injection" se quita por el mismo motivo (ver el fix anidado un poco mas
+                  # abajo, en el "elif _py_fw == 'generic'": este gate EXTERIOR tambien tenia que
+                  # excluirlas, si no la rama entera se "ganaba" el despacho de todos modos sin
+                  # que el fix anidado llegara siquiera a evaluarse).
+                  inv.vuln_class in ("ssrf", "idor",
                                      "missing-authorization", "auth-bypass",
                                      "broken-access-control", "command-injection",
                                      "os-command-injection", "rce", "code-injection")
@@ -18875,6 +18879,16 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                       # genericos hermanos de este mismo fichero (p.ej. el de SQLi mas abajo).
                       and (fr.local_path or notes.get("docker_image") or notes.get("dockerfile_body"))
                       and notes.get("endpoint")
+                      # Fix real (misma caza): "sqli"/"sql-injection" tambien quedaba atrapado
+                      # aqui -- el handler interno de este branch (mas abajo) llama a
+                      # verify_generic_sqli_blind UNA sola vez, sin bucle de reintento/feedback
+                      # ni scaffolding automatico via LLM, mientras que el fallback dedicado
+                      # "cualquier entorno" para SQLi mas abajo en este fichero SI tiene todo eso
+                      # (scaffold_llm_lab + _feedback_loop + _run_evidence_retry_loop). Al ser
+                      # este branch un elif anterior que no filtra por vuln_class, se quedaba
+                      # con el despacho de SQLi antes de que el branch correcto pudiera evaluarse
+                      # -- se excluye aqui para que SQLi llegue a su rama completa.
+                      and inv.vuln_class not in ("sqli", "sql-injection")
                       # Skip CMS-specific images that have dedicated verifiers later in the chain
                       and not any(cms in (notes.get("docker_image") or "").lower()
                                   for cms in ("ghost", "directus", "zitadel",
@@ -19313,8 +19327,12 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   # devuelve "unknown" (el caso normal para una fuente sin framework Go real),
                   # xss nunca llegaba a verify_generic_xss, pese a que esa funcion SI tiene su
                   # propia rama dedicada correcta mas abajo en este mismo fichero. Quitado para
-                  # que no le robe el despacho a esa rama dedicada.
-                  inv.vuln_class in ("sqli", "sql-injection", "ssrf", "idor",
+                  # que no le robe el despacho a esa rama dedicada. "sqli"/"sql-injection" se
+                  # quita por el mismo motivo: su dispatch interno (mas abajo) solo hace UNA
+                  # llamada a verify_generic_sqli_blind sin bucle de reintento/feedback ni
+                  # scaffolding via LLM, mientras que el fallback "cualquier entorno" dedicado
+                  # mas abajo en este fichero SI tiene todo eso completo.
+                  inv.vuln_class in ("ssrf", "idor",
                                      "missing-authorization", "auth-bypass",
                                      "broken-access-control", "rce",
                                      "command-injection", "os-command-injection")
