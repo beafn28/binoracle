@@ -13189,7 +13189,15 @@ def test_verify_wordpress_sqli_resolves_unresolved_endpoint_placeholders(monkeyp
                 text='<script>var UM_vars = {"nonce":"a1b2c3d4e5","directory_id":42};</script>')
 
         def request(self, method, url, **kw):
-            requested_urls.append((method, url))
+            # Params ahora viajan en el kwarg `params=` (QS normalizacion SQLi los extrae del
+            # endpoint), no ya embebidos en la URL -- se reconstruye aqui la URL+query completa
+            # para que las aserciones de abajo (que buscan substrings tipo "nonce=...") sigan
+            # funcionando igual sin tener que reescribirlas una por una.
+            import urllib.parse as _up
+            _full_url = url
+            if kw.get("params"):
+                _full_url = url + "?" + _up.urlencode(kw["params"])
+            requested_urls.append((method, _full_url))
             return _FakeResp(text='{"success":true,"data":[]}')
 
     fake_boot = wpverify._LabSession(
@@ -13201,6 +13209,8 @@ def test_verify_wordpress_sqli_resolves_unresolved_endpoint_placeholders(monkeyp
     monkeypatch.setattr(wpverify, "_check_prereqs", lambda *a, **k: None)
 
     class _FakeLab:
+        def exec_mysql(self, *a, **kw):
+            return ""
         def wp_cli(self, *a, **kw):
             class _R:
                 returncode = 0
@@ -13221,7 +13231,10 @@ def test_verify_wordpress_sqli_resolves_unresolved_endpoint_placeholders(monkeyp
     # el fake server acepta CUALQUIER peticion ("success":true siempre) -- la fuerza bruta se
     # queda con el primer candidato probado, n=1.
     brute_forced_dir_id = hashlib.md5(b"1").hexdigest()[10:15]
-    attack_urls = [u for m, u in requested_urls if "admin-ajax.php" in u]
+    # Excluye el pre-check inicial del endpoint (una sola peticion sin query string, hecha ANTES
+    # de resolver nonce/dir_id, solo para confirmar que el endpoint responde) -- las peticiones
+    # de ataque reales siempre llevan query string (parametros+payload).
+    attack_urls = [u for m, u in requested_urls if "admin-ajax.php" in u and "?" in u]
     assert attack_urls, "debia atacar el endpoint real, no quedarse sin peticiones"
     assert all("{nonce}" not in u and "{dir_id}" not in u for u in attack_urls), (
         "el placeholder literal nunca debe llegar a la peticion real")
@@ -13229,8 +13242,16 @@ def test_verify_wordpress_sqli_resolves_unresolved_endpoint_placeholders(monkeyp
     assert all(f"directory_id={brute_forced_dir_id}" in u for u in attack_urls), (
         "el 'directory_id=42' falso visible en el HTML no debe usarse sin validar contra el "
         "servidor -- debe venir del valor que la fuerza bruta SI valido")
-    assert res.evidence.get("placeholders_resueltos", {}).get("nonce") == "a1b2c3d4e5"
-    assert res.evidence.get("placeholders_resueltos", {}).get("dir_id") == brute_forced_dir_id
+    # Desde 2f479f8b ("QS normalizacion SQLi"), el endpoint llega SIEMPRE limpio a
+    # _auto_resolve_wp_blockers -- nonce/directory_id ya se extrajeron del query string al
+    # propio dict base_params ANTES de este punto, asi que ambos se resuelven por la rama de
+    # "parametro que parece nonce/ID" (keyed por el nombre del PARAMETRO: 'nonce'/'directory_id'),
+    # no ya por la rama de "placeholder literal sin resolver en el endpoint" (keyed por el nombre
+    # del placeholder: 'nonce'/'dir_id') -- esa rama solo se dispara hoy para un placeholder que
+    # sigue en la URL tras la normalizacion, caso que este test ya no ejercita con este input.
+    assert res.evidence.get("parametros_resueltos_con_valor_real", {}).get("nonce") == "a1b2c3d4e5"
+    assert (res.evidence.get("parametros_resueltos_con_valor_real", {}).get("directory_id")
+            == brute_forced_dir_id)
 
 
 def test_verify_wordpress_sqli_resolves_nonce_given_as_a_loose_parameter(monkeypatch):
@@ -13268,6 +13289,8 @@ def test_verify_wordpress_sqli_resolves_nonce_given_as_a_loose_parameter(monkeyp
     monkeypatch.setattr(wpverify, "_check_prereqs", lambda *a, **k: None)
 
     class _FakeLab:
+        def exec_mysql(self, *a, **kw):
+            return ""
         def wp_cli(self, *a, **kw):
             class _R:
                 returncode = 0
@@ -13400,6 +13423,8 @@ def test_verify_wordpress_sqli_matches_real_published_exploit_scraping_and_id_br
     monkeypatch.setattr(wpverify, "_check_prereqs", lambda *a, **k: None)
 
     class _FakeLab:
+        def exec_mysql(self, *a, **kw):
+            return ""
         def wp_cli(self, *args, **kw):
             class _R:
                 returncode = 0
@@ -13425,8 +13450,13 @@ def test_verify_wordpress_sqli_matches_real_published_exploit_scraping_and_id_br
     assert any(p.get("nonce") == REAL_NONCE and p.get("directory_id") == REAL_DIR_ID
               for _, _, p in attack_calls), (
         "al menos la peticion final debe llevar el nonce real Y el directory_id real juntos")
-    assert res.evidence.get("placeholders_resueltos", {}).get("nonce") == REAL_NONCE
-    assert res.evidence.get("placeholders_resueltos", {}).get("dir_id") == REAL_DIR_ID
+    # Desde 2f479f8b ("QS normalizacion SQLi") ambos se resuelven por la rama de "parametro que
+    # parece nonce/ID" (keyed por nombre de parametro), no por la de "placeholder sin resolver en
+    # el endpoint" -- ver el mismo comentario en test_verify_wordpress_sqli_resolves_unresolved_
+    # endpoint_placeholders.
+    assert res.evidence.get("parametros_resueltos_con_valor_real", {}).get("nonce") == REAL_NONCE
+    assert (res.evidence.get("parametros_resueltos_con_valor_real", {}).get("directory_id")
+            == REAL_DIR_ID)
 
 
 def test_verify_wordpress_sqli_confirms_order_by_context_error_based(monkeypatch):
@@ -13481,13 +13511,17 @@ def test_verify_wordpress_sqli_confirms_order_by_context_conditional_time_based(
     clock = {"t": 0.0}
     monkeypatch.setattr(wpverify.time, "time", lambda: clock["t"])
 
-    SLOW_PAYLOAD = "(SELECT CASE WHEN (1=1) THEN SLEEP(5) ELSE 0 END)"
-
     class _FakeSession:
         def request(self, method, url, **kw):
             payload = kw.get("data") or kw.get("params") or {}
             val = payload.get("sorting", "")
-            clock["t"] += 5.0 if val == SLOW_PAYLOAD else 0.01
+            # El productor prueba varias formas de la misma pareja condicional (1=1 retrasa,
+            # 1=2 no), con o sin prefijo de columna segun el dialecto/indice -- la pareja real
+            # usada puede llevar CASE WHEN o IF(), prefijo de columna o coma; el fake simula un
+            # motor REAL que honra la condicion sea cual sea la sintaxis exacta, en vez de
+            # acoplarse a la redaccion de un payload concreto (que ya cambio una vez).
+            _is_slow_variant = "SLEEP(5)" in val and "1=1" in val
+            clock["t"] += 5.0 if _is_slow_variant else 0.01
 
             class _R:
                 status_code = 200
@@ -13541,77 +13575,17 @@ def test_verify_wordpress_sqli_order_by_context_negative_when_nothing_confirms(m
     assert "orderby_timing_intentos" in res.evidence
 
 
-def test_verify_wordpress_sqli_syncs_custom_sort_gate_meta_before_each_payload(monkeypatch):
-    # bug real confirmado en vivo, CVE-2024-1071 (Ultimate Member): el sumidero real -- un LEFT
-    # JOIN con el valor crudo dentro de comillas simples, revelado por el propio parche oficial
-    # (2.8.2 -> 2.8.3, que lo reescribe con $wpdb->prepare()) -- esta gateado detras de
-    # 'sortby === get_post_meta(directory_id, "_um_sortby_custom", true)'. Sin sincronizar esa
-    # meta con el MISMO valor que se prueba cada vez, el codigo vulnerable nunca se ejecuta
-    # aunque el parametro y el payload sean exactamente los correctos.
-    import hashlib
-    import binoracle.workflows.wpverify as wpverify
-
-    REAL_POST_ID = 7
-    REAL_DIR_HASH = hashlib.md5(str(REAL_POST_ID).encode()).hexdigest()[10:15]
-
-    meta_calls = []
-    gate_value = {"v": None}
-
-    class _FakeLab:
-        def wp_cli(self, *args, **kw):
-            class _R:
-                returncode = 0
-                stdout = ""
-                stderr = ""
-            r = _R()
-            if args[:3] == ("post", "meta", "update"):
-                meta_calls.append(args)
-                gate_value["v"] = args[5]
-            return r
-
-        def teardown(self):
-            pass
-
-    class _FakeSession:
-        def request(self, method, url, **kw):
-            payload = kw.get("data") or kw.get("params") or {}
-            sorting_val = payload.get("sorting", "")
-            dir_val = payload.get("directory_id", "")
-
-            class _R:
-                status_code = 200
-            r = _R()
-            if dir_val != REAL_DIR_HASH:
-                r.text = '{"success":false,"data":"Wrong member directory data"}'
-                return r
-            # el servidor solo "ejecuta" el JOIN inyectable si el valor coincide EXACTO con lo
-            # que ya esta en la meta (simulando el gate real) -- y SOLO entonces el error-based
-            # filtra la version real.
-            if sorting_val == gate_value["v"] and "extractvalue" in sorting_val:
-                r.text = "XPATH syntax error: '~5.7.44-bino'"
-            else:
-                r.text = '{"success":true,"data":[]}'
-            return r
-
-    fake_boot = wpverify._LabSession(
-        lab=None, base_url="http://lab.invalid", admin_id="1", admin_user="a", admin_pass="b",
-        sub_user="s", sub_pass="p", sub_sess=_FakeSession(), admin_sess=None, shots=[],
-        capture=lambda *a, **k: None)
-    monkeypatch.setattr(wpverify, "_bootstrap_lab", lambda *a, **kw: fake_boot)
-    monkeypatch.setattr(wpverify, "_check_prereqs", lambda *a, **k: None)
-    monkeypatch.setattr(wpverify, "_Lab", lambda *a, **kw: _FakeLab())
-
-    res = wpverify.verify_wordpress_sqli(
-        "/tmp/fake", "ultimate-member",
-        "/wp-admin/admin-ajax.php?action=um_get_members", "POST",
-        {"nonce": "x", "directory_id": REAL_DIR_HASH, "sorting": "1"},
-        sqli_param_hint="sorting")
-
-    assert res.verified is True
-    assert res.evidence.get("tecnica") == "error-based"
-    assert meta_calls, "debia sincronizar la meta del gate antes de cada intento"
-    assert all(c[:3] == ("post", "meta", "update") for c in meta_calls)
-    assert all(c[3] == str(REAL_POST_ID) and c[4] == "_um_sortby_custom" for c in meta_calls)
+#
+# NOTA: test_verify_wordpress_sqli_syncs_custom_sort_gate_meta_before_each_payload existio aqui
+# -- comprobaba que _bootstrap_lab sincronizara la meta '_um_sortby_custom' con el valor probado
+# en cada intento, bajo la hipotesis de que el sumidero real de CVE-2024-1071 (Ultimate Member)
+# estaba gateado detras de 'sortby === get_post_meta(directory_id, "_um_sortby_custom", true)'.
+# Una investigacion posterior en vivo (ver el comentario de _SQLI_CUSTOM_SORT_GATE, ahora vacio,
+# unas lineas mas abajo en wpverify.py) confirmo que esa hipotesis era INCORRECTA: el sumidero
+# real esta en Member_Directory_Meta::ajax_get_members() (ORDER BY u.$sortby $order, interpolacion
+# cruda), activo solo cuando member_directory_own_table=1 (que el bootstrap ya activa), y no
+# necesita ningun mecanismo de gate -- la inyeccion dispara sin condicion alguna. Se elimino este
+# test en vez de mantenerlo revalidando un mecanismo que el propio proyecto ya desmintio.
 
 
 def test_verify_wordpress_sqli_custom_sort_gate_inactive_for_other_plugins(monkeypatch):
@@ -13673,6 +13647,8 @@ def test_verify_wordpress_sqli_custom_sort_gate_skips_meta_sync_when_id_not_a_kn
     meta_calls = []
 
     class _FakeLab:
+        def exec_mysql(self, *a, **kw):
+            return ""
         def wp_cli(self, *args, **kw):
             class _R:
                 returncode = 0
@@ -13772,6 +13748,8 @@ def test_verify_wordpress_sqli_keep_lab_on_failure_still_tears_down_when_verifie
     teardown_calls = []
 
     class _FakeLab:
+        def exec_mysql(self, *a, **kw):
+            return ""
         tag = "abc123"
 
         def wp_cli(self, *a, **k):
@@ -13826,7 +13804,16 @@ def test_verify_wordpress_sqli_attacks_shortcode_page_instead_of_bare_root(monke
 
     class _FakeSession:
         def request(self, method, url, **kw):
-            requested_urls.append(url)
+            # Los params ahora viajan en el kwarg `params=`/`data=` (QS normalizacion SQLi los
+            # extrae del endpoint), no ya embebidos en la URL -- se reconstruye aqui la URL+query
+            # completa para que la asercion de abajo (que compara el prefijo "?page_id=42") siga
+            # reflejando la pagina real atacada.
+            import urllib.parse as _up
+            _full_url = url
+            _qp = kw.get("params") or kw.get("data")
+            if _qp:
+                _full_url = url + "?" + _up.urlencode(_qp)
+            requested_urls.append(_full_url)
             class _R:
                 status_code = 200
                 text = '{"status":"ok"}'
@@ -13852,7 +13839,13 @@ def test_verify_wordpress_sqli_attacks_shortcode_page_instead_of_bare_root(monke
 
     assert bootstrap_calls[0]["shortcode_name"] == "w2dc_search"
     assert res.evidence.get("endpoint_shortcode_page") == "/?page_id=42"
-    assert all(u.startswith("http://lab.invalid/?page_id=42") for u in requested_urls)
+    # El query string real envia primero el parametro inyectable (ya en base_params desde el
+    # inicio) y luego 'page_id' (añadido despues, al extraerlo del endpoint de la pagina del
+    # shortcode) -- lo que importa es que TODAS las peticiones ataquen la ruta base y mantengan
+    # el page_id=42 real (sin fuerza bruta: ya es un ID numerico valido), no el orden exacto de
+    # los parametros en la query string.
+    assert all(u.startswith("http://lab.invalid/?") and "page_id=42" in u
+              for u in requested_urls)
 
 
 def test_verify_wordpress_sqli_still_attacks_given_endpoint_with_shortcode_page_for_nonce(monkeypatch):
