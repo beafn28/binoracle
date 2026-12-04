@@ -13620,6 +13620,13 @@ _SCAFFOLD_SYS_FOR_CLASS = {
     "xsrf":                        "_LAB_SCAFFOLD_CSRF_SYS",
     "crlf":                        "_LAB_SCAFFOLD_CRLF_SYS",
     "http-response-splitting":     "_LAB_SCAFFOLD_CRLF_SYS",
+    # Web cache poisoning / cache deception — closest existing scaffold reflects an
+    # attacker-controlled header into the response, which is the precondition cache
+    # poisoning exploits (no dedicated cache scaffold exists yet).
+    "cache-poisoning":              "_LAB_SCAFFOLD_HEADER_INJECTION_SYS",
+    "web-cache-poisoning":          "_LAB_SCAFFOLD_HEADER_INJECTION_SYS",
+    "cache-deception":              "_LAB_SCAFFOLD_HEADER_INJECTION_SYS",
+    "web-cache-deception":          "_LAB_SCAFFOLD_HEADER_INJECTION_SYS",
     # HTTP Request Smuggling (CL.TE / TE.CL)
     "http-request-smuggling":           "_LAB_SCAFFOLD_HTTP_SMUGGLING_SYS",
     "request-smuggling":                "_LAB_SCAFFOLD_HTTP_SMUGGLING_SYS",
@@ -13966,7 +13973,8 @@ def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
             sys_key = "_LAB_SCAFFOLD_PATH_TRAVERSAL_SYS"
         elif any(x in _vc for x in ("ssrf", "server-side-request")):
             sys_key = "_LAB_SCAFFOLD_SSRF_SYS"
-        elif any(x in _vc for x in ("crlf", "header-inject", "response-split")):
+        elif any(x in _vc for x in ("crlf", "header-inject", "response-split",
+                                      "cache-poison", "cache-deception")):
             sys_key = "_LAB_SCAFFOLD_HEADER_INJECTION_SYS"
         elif any(x in _vc for x in ("ssti", "template-inject")):
             sys_key = "_LAB_SCAFFOLD_SSTI_SYS"
@@ -22852,6 +22860,60 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                          "estado explotado para verificar" if es else
                                          "race-condition: confirm_string of exploited state "
                                          "needed to verify"))
+            # Web cache poisoning / cache deception
+            elif (not plugin_dir and
+                  (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
+                  inv.vuln_class in ("cache-poisoning", "web-cache-poisoning", "cache-deception",
+                                     "web-cache-deception")):
+                from .genericverify import verify_generic_cache_poisoning
+                _cp_ep     = notes.get("endpoint") or "/"
+                _cp_method = notes.get("http_method") or "GET"
+                step(("intentando verificacion DINAMICA GENERICA -- Web Cache Poisoning "
+                      "(peticion victima limpia tras cabecera envenenada)..." if es else
+                      "attempting GENERIC DYNAMIC verification -- Web Cache Poisoning "
+                      "(clean victim request after poisoned header)..."))
+                _cp_dockerfile  = _notes_dockerfile(notes)
+                _cp_extra_files = notes.get("extra_files") or None
+                _scf_cp = False
+                if not _cp_dockerfile and llm is not None:
+                    _scf = _scaffold_llm_lab_for_class(
+                        llm, str(fr.local_path), notes, inv.cve_id, "cache-poisoning", step, es,
+                        patch_diff=inv.llm_notes.get("patch_diff_analysis"))
+                    if _scf:
+                        _cp_dockerfile  = _scf["dockerfile_body"]
+                        _cp_extra_files = _scf["extra_files"]
+                        _cp_ep          = _scf.get("endpoint") or _cp_ep
+                        _scf_cp         = True
+                wr = verify_generic_cache_poisoning(
+                    fr.local_path, _cp_ep, _cp_method, {},
+                    on_step=step, budget_s=budget_s,
+                    dockerfile_body=_cp_dockerfile, extra_files=_cp_extra_files)
+                if _scf_cp and not wr.verified:
+                    _lab_cfg_cp = {
+                        "dockerfile_body": _cp_dockerfile, "extra_files": _cp_extra_files,
+                        "endpoint": _cp_ep, "parameters": {},
+                    }
+                    def _cp_verifier(cfg):
+                        return verify_generic_cache_poisoning(
+                            fr.local_path, cfg.get("endpoint", _cp_ep), _cp_method, {},
+                            on_step=step, budget_s=budget_s,
+                            dockerfile_body=cfg["dockerfile_body"],
+                            extra_files=cfg.get("extra_files"))
+                    wr, _lab_cfg_cp, _prog = _feedback_loop(
+                        llm, _cp_verifier, wr, _lab_cfg_cp, step, es,
+                        vuln_class=inv.vuln_class, cve_description=inv.description)
+                    if not wr.verified:
+                        _escalate_to_analyst(inv, getattr(wr, 'detail', '') or "",
+                                             _lab_cfg_cp, es, progress_level=_prog)
+                    else:
+                        _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "cache-poisoning")] = _lab_cfg_cp
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+                # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
+                # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
+                # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
+                # de esos guardias) -- si eso pasa, sacar de la cache el scaffold que se acaba de meter.
+                if not wr.verified:
+                    _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "cache-poisoning"), None)
             # Path confusion / middleware bypass (req.url vs req.path)
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
