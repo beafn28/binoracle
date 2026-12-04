@@ -7699,7 +7699,11 @@ def test_docker_sandbox_status_distinguishes_missing_cli_from_dead_daemon():
 
 def test_genericverify_find_build_target_prefers_compose(tmp_path):
     from binoracle.workflows.genericverify import _find_build_target
-    (tmp_path / "docker-compose.yml").write_text("services: {}\n")
+    # _find_build_target descarta a proposito un compose "casi vacio" (<20 bytes o sin la
+    # palabra 'service') para no dejar que un stub vacio le robe prioridad a un Dockerfile
+    # real -- el fixture debe ser un compose minimamente real, no un placeholder de una linea.
+    (tmp_path / "docker-compose.yml").write_text(
+        "services:\n  app:\n    build: .\n    ports:\n      - \"8080:8080\"\n")
     (tmp_path / "Dockerfile").write_text("FROM scratch\n")
     target = _find_build_target(str(tmp_path))
     assert target["kind"] == "compose"
@@ -7736,8 +7740,12 @@ def test_genericverify_auto_detects_node_stack_without_dockerfile(tmp_path):
 
 
 def test_genericverify_auto_detects_python_stack_without_dockerfile(tmp_path):
+    # _detect_cms_fingerprint corre ANTES y reconoce frameworks Python conocidos (flask,
+    # django...) con su propio label "CMS:<nombre>" y comando de arranque a medida -- un
+    # requirements.txt con "flask" ya no cae en el fallback generico "requirements.txt" (eso
+    # pasa ahora solo para dependencias sin framework reconocido).
     from binoracle.workflows.genericverify import _find_build_target
-    (tmp_path / "requirements.txt").write_text("flask\n")
+    (tmp_path / "requirements.txt").write_text("some-unrecognized-lib==1.0\n")
     target = _find_build_target(str(tmp_path))
     assert target["auto_generado"] is True
     assert target["stack_detectado"] == "requirements.txt"
@@ -7805,6 +7813,13 @@ def test_genericverify_auto_dockerfile_trusts_a_corporate_proxy_ca_when_configur
     # objetivo. Sin BINORACLE_DOCKER_BUILD_CA_CERT fijada (el caso normal, sin este proxy
     # concreto), el Dockerfile generado debe quedar EXACTAMENTE igual que antes.
     from binoracle.workflows.genericverify import _find_build_target
+
+    # Aislamiento real: el codigo cae a SSL_CERT_FILE como fallback ademas de BINORACLE_DOCKER_
+    # BUILD_CA_CERT (para confiar en el mismo CA que el propio proceso ya usa) -- sin limpiarla,
+    # una maquina de desarrollo con SSL_CERT_FILE fijada globalmente (p.ej. via certifi de un
+    # Python de sistema) hace que el caso "sin proxy" de este test ya no sea tal.
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("BINORACLE_DOCKER_BUILD_CA_CERT", raising=False)
 
     (tmp_path / "ftp_app.py").write_text(
         "from flask import Flask\napp = Flask(__name__)\n"
