@@ -4976,13 +4976,22 @@ def find_dom_xss_sinks(local_path: str) -> List[VulnSink]:
                 # Check 10-line window before for a user-controlled source
                 _window = "".join(lines[max(0, i - 10): i + 1])
                 has_source = bool(_DOM_XSS_SOURCE_RE.search(_window))
+                # Bug real: VulnSink no tiene campos 'function' ni 'source_confirmed'
+                # (los reales son sink/tech/confidence, todos obligatorios) -- TypeError
+                # inmediato en cada linea que coincidiera con un sink DOM XSS. Este
+                # escaner de sinks DOM XSS en JS nunca habia devuelto un solo resultado.
+                # confidence sigue la misma convencion que el resto de VulnSink() de este
+                # fichero: 3 (alta) cuando la fuente de entrada de usuario se ve en la
+                # misma ventana que el sink, 1 (heuristica) si no.
+                _sink_m = _DOM_XSS_SINK_RE.search(line)
                 sinks.append(VulnSink(
                     param="dom_input" if has_source else "unknown_source",
-                    function=current_function,
                     file=os.path.relpath(fp, local_path),
                     line=i + 1,
                     snippet=line.strip()[:300],
-                    source_confirmed=has_source,
+                    sink=(_sink_m.group(0)[:60] if _sink_m else "?"),
+                    tech="javascript",
+                    confidence=3 if has_source else 1,
                 ))
         if scanned >= _MAX_SCAN_FILES:
             break

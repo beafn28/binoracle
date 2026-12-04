@@ -16452,3 +16452,27 @@ def test_extract_fix_commits_from_refs_handles_plain_string_refs():
     # Neither dict nor str: skipped honestly, no crash
     r_other = _extract_fix_commits_from_refs([None, 123, ["nested"]])
     assert r_other == []
+
+
+def test_find_dom_xss_sinks_detects_innerhtml_from_location_hash(tmp_path):
+    # Bug real: VulnSink no tiene campos 'function' ni 'source_confirmed' (los reales son
+    # sink/tech/confidence, todos obligatorios sin default) -- TypeError inmediato en cada
+    # linea que coincidiera con un sink DOM XSS. Este escaner nunca habia devuelto un solo
+    # resultado en toda su historia.
+    from binoracle.workflows.websource import find_dom_xss_sinks
+    js_file = tmp_path / "app.js"
+    js_file.write_text(
+        'function render() {\n'
+        '  var userInput = location.hash.substring(1);\n'
+        '  document.getElementById("out").innerHTML = userInput;\n'
+        '}\n'
+    )
+    sinks = find_dom_xss_sinks(str(tmp_path))
+    assert len(sinks) == 1
+    s = sinks[0]
+    assert s.file == "app.js"
+    assert s.line == 3
+    assert "innerHTML" in s.sink
+    assert s.tech == "javascript"
+    assert s.confidence == 3
+    assert s.param == "dom_input"

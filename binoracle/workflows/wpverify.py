@@ -11499,8 +11499,13 @@ def verify_wordpress_xss_elementor(
             import tempfile as _tmp
             _vdest = _tmp.mkdtemp(prefix=f"binoracle_vuln_{slug}_")
             try:
+                # Bug real: fetch_wordpress_plugin no tiene un parametro 'step' (es
+                # 'on_step') -- TypeError inmediato, tragado por el except de abajo. Esta
+                # descarga de la version vulnerable concreta (cuando el codigo fuente ya
+                # esta parcheado por encima del maximo vulnerable) nunca se habia ejecutado
+                # con exito.
                 from .websource import fetch_wordpress_plugin as _fwp
-                _vfr = _fwp(slug, version=vuln_max_version, dest_dir=_vdest, step=step)
+                _vfr = _fwp(slug, version=vuln_max_version, dest_dir=_vdest, on_step=step)
                 if _vfr and _vfr.local_path:
                     plugin_source_dir = _vfr.local_path
                     step(f"usando versión {vuln_max_version} en {plugin_source_dir}")

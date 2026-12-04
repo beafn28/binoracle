@@ -1185,12 +1185,17 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     step(f"  levantando lab efímero Docker para {pkg_name}...")
     try:
         from .binaryverify import verify_binary_crash_via_dockerfile
+        # Bug real: poc_command/timeout_s no son los parametros reales de esta funcion
+        # (son poc_cmd/timeout_seconds) -- TypeError inmediato, tragado por el except
+        # generico de mas abajo. Este paso "binary_auto_lab" (auto-genera un laboratorio
+        # Docker para un paquete, verifica el crash y extrae el binario para el analisis
+        # completo con ROP) nunca se habia ejecutado con exito.
         wr = verify_binary_crash_via_dockerfile(
             dockerfile_body=dockerfile_body,
-            poc_command=poc_cmd,
+            poc_cmd=poc_cmd,
             crash_patterns=[crash_pattern] if crash_pattern else [],
             on_step=step,
-            timeout_s=30,
+            timeout_seconds=30,
         )
         if wr.verified:
             step(f"  BINARIO VERIFICADO: {pkg_name} crash confirmado")

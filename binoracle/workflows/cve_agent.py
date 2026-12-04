@@ -15416,8 +15416,14 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                               f"wrong source detected (not a WP plugin), re-fetching "
                               f"from WP.org: {_wporg_src}"))
                         try:
-                            from binoracle.workflows.fetchsource import fetch_source
-                            _fr2 = fetch_source(_wporg_src, budget_s=60.0)
+                            # Bug real: binoracle.workflows.fetchsource NUNCA ha existido como
+                            # modulo (fetch_source vive en .websource) y budget_s no es un
+                            # parametro real de fetch_source (es timeout) -- ModuleNotFoundError
+                            # inmediato, tragado por el except de abajo. Este reintento de
+                            # descarga directa desde WP.org (cuando la fuente original resulto
+                            # no ser un plugin WP) nunca se habia ejecutado con exito.
+                            from binoracle.workflows.websource import fetch_source
+                            _fr2 = fetch_source(_wporg_src, timeout=60.0)
                             if _fr2 and _fr2.ok and _fr2.local_path:
                                 fr = _fr2
                                 _lp2 = str(_fr2.local_path)

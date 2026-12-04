@@ -471,6 +471,13 @@ def run_android_audit(apk: str, llm=None, config=None, store=None, on_step=None)
                     native_summary = Finding(
                         title=f"JEB: {native_method_count} metodos nativos encontrados en {len(jeb_result.get('native_libs', []))} librerias",
                         severity="info",
+                        # Bug real: Finding.verdict no tiene valor por defecto (campo
+                        # requerido) -- esta llamada reventaba con TypeError en cuanto
+                        # jeb_full_native_audit() encontraba metodos nativos. "grounded"
+                        # sigue la misma convencion que el resto de Findings severity="info"
+                        # de este fichero: respaldado por evidencia real del oraculo (JEB),
+                        # no una afirmacion de vulnerabilidad en si misma.
+                        verdict="grounded",
                         location=", ".join(lib["lib"] for lib in jeb_result.get("native_libs", [])[:4]),
                         evidence="\n".join(
                             f"{lib['lib']}: {lib.get('method_count', 0)} funciones"
