@@ -233,6 +233,16 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
 .doc-toc.collapsed .doc-toc-links { display: none; }
 .doc-toc.collapsed .toc-toggle { transform: rotate(0deg); }
 .doc-toc:not(.collapsed) .toc-toggle { transform: rotate(90deg); }
+/* Same collapse treatment for the left nav sidebar -- a reader who just wants
+   the page content can shrink it down to its header too. */
+.doc-sidebar-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding-right: 14px;
+}
+.doc-sidebar.collapsed { width: auto; border-right-color: transparent; }
+.doc-sidebar.collapsed .doc-sidebar-links { display: none; }
+.doc-sidebar.collapsed .toc-toggle { transform: rotate(0deg); }
+.doc-sidebar:not(.collapsed) .toc-toggle { transform: rotate(90deg); }
 @media (max-width: 1280px) {
   .doc-toc { display: none; }
 }
@@ -734,9 +744,9 @@ document.addEventListener('click',function(e){
 </script>
 
 <div class="doc-layout">
-<aside class="doc-sidebar">
-<p class="sidebar-section">Navegación</p>
-<p class="sidebar-group">Empieza aquí</p>
+<aside class="doc-sidebar" id="doc-sidebar">
+<div class="doc-sidebar-header"><p class="sidebar-section">Navegación</p><button class="toc-toggle" type="button" onclick="document.getElementById('doc-sidebar').classList.toggle('collapsed')" aria-label="Toggle navigation">▸</button></div>
+<div class="doc-sidebar-links"><p class="sidebar-group">Empieza aquí</p>
 <a href="index-es.html">Inicio</a>
 <a href="getting-started-es.html">Primeros pasos</a>
 <a href="tutorial-es.html">Tutorial</a>
@@ -760,7 +770,7 @@ document.addEventListener('click',function(e){
 <p class="sidebar-section">Enlaces</p>
 <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">GitHub ↗</a>
 <a href="https://github.com/beafn28/binoracle/issues" target="_blank" rel="noopener">Issues ↗</a>
-</aside><aside class="doc-toc" id="doc-toc">
+</div></aside><aside class="doc-toc" id="doc-toc">
 <div class="doc-toc-header"><p class="sidebar-section">En esta página</p><button class="toc-toggle" type="button" onclick="document.getElementById('doc-toc').classList.toggle('collapsed')" aria-label="Toggle page navigation">▸</button></div>
 <div class="doc-toc-links"><a href="#overview">Visión general</a>
 <a href="#llm-backend">Backend LLM</a>

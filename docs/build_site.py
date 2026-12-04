@@ -267,6 +267,16 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
 .doc-toc.collapsed .doc-toc-links { display: none; }
 .doc-toc.collapsed .toc-toggle { transform: rotate(0deg); }
 .doc-toc:not(.collapsed) .toc-toggle { transform: rotate(90deg); }
+/* Same collapse treatment for the left nav sidebar -- a reader who just wants
+   the page content can shrink it down to its header too. */
+.doc-sidebar-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding-right: 14px;
+}
+.doc-sidebar.collapsed { width: auto; border-right-color: transparent; }
+.doc-sidebar.collapsed .doc-sidebar-links { display: none; }
+.doc-sidebar.collapsed .toc-toggle { transform: rotate(0deg); }
+.doc-sidebar:not(.collapsed) .toc-toggle { transform: rotate(90deg); }
 @media (max-width: 1280px) {
   .doc-toc { display: none; }
 }
@@ -1342,14 +1352,21 @@ def wiki_sidebar(current, lang="en"):
     # before <main> keeps working unchanged -- both asides just travel together as one
     # string from this single call site).
     nav_aside = (
-        f'<aside class="doc-sidebar">\n'
+        f'<aside class="doc-sidebar" id="doc-sidebar">\n'
         f'{lang_toggle}'
-        f'<p class="sidebar-section">{nav_lbl}</p>\n'
+        f'<div class="doc-sidebar-header">'
+        f'<p class="sidebar-section">{nav_lbl}</p>'
+        f'<button class="toc-toggle" type="button" '
+        f'onclick="document.getElementById(\'doc-sidebar\').classList.toggle(\'collapsed\')" '
+        f'aria-label="Toggle navigation">▸</button>'
+        f'</div>\n'
+        f'<div class="doc-sidebar-links">'
         f'{nav_html}'
         f'<hr class="sidebar-sep">\n'
         f'<p class="sidebar-section">{lnk_lbl}</p>\n'
         f'<a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">GitHub ↗</a>\n'
         f'<a href="https://github.com/beafn28/binoracle/issues" target="_blank" rel="noopener">Issues ↗</a>\n'
+        f'</div>'
         f'</aside>'
     )
     toc_aside = (
@@ -4288,17 +4305,17 @@ Duration: 142.3s
 
 | Stage | CVE | Role | Verified | Duration |
 |-------|-----|------|:--------:|---------|
-| 1 | CVE-2024-1071 | web_rce | ✅ | 61.4s |
-| 2 | CVE-2024-27956 | web_rce | ✅ | 80.9s |
+| 1 | CVE-2024-1071 | web_rce | yes | 61.4s |
+| 2 | CVE-2024-27956 | web_rce | yes | 80.9s |
 
 ## Exploit chain narrative
 
-**Stage 1: 🌐 WEB_RCE — CVE-2024-1071** ✅ VERIFIED
+**Stage 1: WEB_RCE — CVE-2024-1071** VERIFIED
   - Pre: _Attacker has network access to the target web service._
   - Post: _Attacker has remote code execution via CVE-2024-1071 (unprivileged shell, e.g. www-data)._
   - Report: `wp-chain/CVE-2024-1071.html`
 
-**Stage 2: 🌐 WEB_RCE — CVE-2024-27956** ✅ VERIFIED
+**Stage 2: WEB_RCE — CVE-2024-27956** VERIFIED
   - Pre: _Attacker has remote code execution via CVE-2024-1071 (unprivileged shell, e.g. www-data)._
   - Post: _Attacker has remote code execution via CVE-2024-27956 (unprivileged shell, e.g. www-data)._
   - Report: `wp-chain/CVE-2024-27956.html`
@@ -4414,17 +4431,17 @@ Duration: 142.3s
 
 | Stage | CVE | Role | Verified | Duration |
 |-------|-----|------|:--------:|---------|
-| 1 | CVE-2024-1071 | web_rce | ✅ | 61.4s |
-| 2 | CVE-2024-27956 | web_rce | ✅ | 80.9s |
+| 1 | CVE-2024-1071 | web_rce | yes | 61.4s |
+| 2 | CVE-2024-27956 | web_rce | yes | 80.9s |
 
 ## Exploit chain narrative
 
-**Stage 1: 🌐 WEB_RCE — CVE-2024-1071** ✅ VERIFIED
+**Stage 1: WEB_RCE — CVE-2024-1071** VERIFIED
   - Pre: _Attacker has network access to the target web service._
   - Post: _Attacker has remote code execution via CVE-2024-1071 (unprivileged shell, e.g. www-data)._
   - Report: `wp-chain/CVE-2024-1071.html`
 
-**Stage 2: 🌐 WEB_RCE — CVE-2024-27956** ✅ VERIFIED
+**Stage 2: WEB_RCE — CVE-2024-27956** VERIFIED
   - Pre: _Attacker has remote code execution via CVE-2024-1071 (unprivileged shell, e.g. www-data)._
   - Post: _Attacker has remote code execution via CVE-2024-27956 (unprivileged shell, e.g. www-data)._
   - Report: `wp-chain/CVE-2024-27956.html`
