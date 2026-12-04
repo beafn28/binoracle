@@ -18819,10 +18819,19 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # auto-deteccion de framework, generacion de Dockerfile a medida y setup de
             # autenticacion Django cuando el CVE la requiere -- ver pythonverify.py.
             elif (not plugin_dir and fr.local_path and
-                  inv.vuln_class in ("xss", "sqli", "sql-injection", "ssrf", "idor",
+                  # Fix real encontrado cazando el cluster "dispatches_generic_*": "xss"/"ssti"
+                  # quedaban en esta lista pero el dispatch INTERNO de aqui abajo (unas lineas
+                  # mas abajo) solo tiene casos explicitos para sqli/ssrf/command-injection --
+                  # para xss/ssti caia al `else` generico (verify_generic_http_confirm), nunca a
+                  # verify_generic_xss/verify_generic_ssti, pese a que AMBAS ya tienen su propia
+                  # rama dedicada mas abajo en este mismo fichero (lineas ~20623/~20804) que SI
+                  # las maneja bien -- exactamente el mismo motivo por el que path-traversal/
+                  # file-upload/xxe/open-redirect YA estaban excluidos de esta lista. Quitadas
+                  # para que no les robe el despacho a sus ramas dedicadas correctas.
+                  inv.vuln_class in ("sqli", "sql-injection", "ssrf", "idor",
                                      "missing-authorization", "auth-bypass",
                                      "broken-access-control", "command-injection",
-                                     "os-command-injection", "rce", "ssti", "code-injection")
+                                     "os-command-injection", "rce", "code-injection")
                   and notes.get("endpoint")
                   # Ghost/Directus/Strapi have dedicated verifiers later in the chain —
                   # don't consume this branch when their docker_image is set.
@@ -18852,7 +18861,19 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 elif (_py_fw == "generic"
                       and not inv.verified
-                      and (notes.get("docker_image") or notes.get("dockerfile_body"))
+                      # Fix real encontrado cazando el cluster "dispatches_generic_*" de tests:
+                      # esta condicion exigia docker_image/dockerfile_body YA puestos por el
+                      # analista/LLM -- si ninguno estaba (el caso comun para una fuente git
+                      # generica sin CMS reconocido, sin pistas de infra), esta rama entera no
+                      # disparaba, PERO como es un `elif` dentro de una cadena, el fallback mas
+                      # simple mas abajo en este mismo fichero (que SI acepta solo fr.local_path,
+                      # dejando que genericverify.py auto-genere el Dockerfile) nunca se llegaba
+                      # a evaluar -- el branch exterior (requiere solo fr.local_path, ver arriba)
+                      # ya habia "ganado" la cadena de if/elif, asi que la investigacion se
+                      # quedaba sin verificar nada, en silencio, sin ningun error. Se añade
+                      # fr.local_path como alternativa, igual que ya hacen los demas branches
+                      # genericos hermanos de este mismo fichero (p.ej. el de SQLi mas abajo).
+                      and (fr.local_path or notes.get("docker_image") or notes.get("dockerfile_body"))
                       and notes.get("endpoint")
                       # Skip CMS-specific images that have dedicated verifiers later in the chain
                       and not any(cms in (notes.get("docker_image") or "").lower()
@@ -19284,7 +19305,16 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # framework (Gin/Echo/Fiber/Chi/Gorilla/Actix/Axum), JWT auto-auth y API key
             # scan -- ver goverify.py.
             elif (not plugin_dir and fr.local_path and
-                  inv.vuln_class in ("xss", "sqli", "sql-injection", "ssrf", "idor",
+                  # Fix real: "xss" quedaba en esta lista pero el dispatch interno de este
+                  # branch (mas abajo) no tiene ningun caso explicito para xss -- solo
+                  # sqli/ssrf y un fallback generico que exige confirm_string (que XSS no
+                  # suele traer) -- asi que caia en el mismo agujero negro que el branch
+                  # "Python/generic" hermano (ver su fix arriba): si goverify.detect_go_framework
+                  # devuelve "unknown" (el caso normal para una fuente sin framework Go real),
+                  # xss nunca llegaba a verify_generic_xss, pese a que esa funcion SI tiene su
+                  # propia rama dedicada correcta mas abajo en este mismo fichero. Quitado para
+                  # que no le robe el despacho a esa rama dedicada.
+                  inv.vuln_class in ("sqli", "sql-injection", "ssrf", "idor",
                                      "missing-authorization", "auth-bypass",
                                      "broken-access-control", "rce",
                                      "command-injection", "os-command-injection")

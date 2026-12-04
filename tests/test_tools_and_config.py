@@ -7895,7 +7895,7 @@ def test_cve_agent_dispatches_generic_command_injection_for_unrecognized_source(
 
     called = {}
     def fake_generic_ci(local_path, endpoint, method, params, cmd_param_hint="", on_step=None,
-                        budget_s=900.0):
+                        budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         called["local_path"] = local_path
         from binoracle.workflows.wpverify import WpVerifyResult
@@ -7905,7 +7905,7 @@ def test_cve_agent_dispatches_generic_command_injection_for_unrecognized_source(
 
     inv = Investigation(cve_id="CVE-2099-00001")
     inv.vuln_class = "command-injection"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/ping", "http_method": "POST", "parameters": {"host": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -8052,7 +8052,7 @@ def test_cve_agent_generic_command_injection_retries_with_llm_suggestion(monkeyp
 
     inv = Investigation(cve_id="CVE-2099-00018")
     inv.vuln_class = "command-injection"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/exec", "http_method": "POST", "parameters": {"cmd": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None, llm=_FakeLLM())
@@ -8145,7 +8145,7 @@ def test_cve_agent_xss_retries_with_llm_suggestion(monkeypatch, tmp_path):
 
     inv = Investigation(cve_id="CVE-2099-00020")
     inv.vuln_class = "xss"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/comment", "http_method": "POST", "parameters": {"body": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None, llm=_FakeLLM())
@@ -8343,7 +8343,7 @@ def test_cve_agent_sqli_blind_retries_with_llm_suggestion(monkeypatch, tmp_path)
 
     inv = Investigation(cve_id="CVE-2099-00024")
     inv.vuln_class = "sqli"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/query", "http_method": "GET", "parameters": {"q": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None, llm=_FakeLLM())
@@ -8487,7 +8487,7 @@ def test_cve_agent_generic_xxe_retries_with_llm_suggestion(monkeypatch, tmp_path
 
     inv = Investigation(cve_id="CVE-2099-00017")
     inv.vuln_class = "xxe"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/import", "http_method": "POST", "parameters": {"xml": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None, llm=_FakeLLM())
@@ -8539,7 +8539,7 @@ def test_cve_agent_generic_path_traversal_retries_with_llm_suggestion(monkeypatc
 
     inv = Investigation(cve_id="CVE-2099-00014")
     inv.vuln_class = "path-traversal"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/view", "http_method": "GET", "parameters": {"page": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None, llm=_FakeLLM())
@@ -8788,7 +8788,7 @@ def test_cve_agent_escalates_path_traversal_to_lfi_rce_when_available(monkeypatc
 
     inv = Investigation(cve_id="CVE-2099-00011")
     inv.vuln_class = "path-traversal"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/view", "http_method": "GET", "parameters": {"page": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -9506,7 +9506,7 @@ def test_cve_agent_dispatches_generic_file_upload_for_unrecognized_source(monkey
 
     called = {}
     def fake_generic_upload(local_path, endpoint, file_param_hint="", other_parameters=None,
-                            on_step=None, budget_s=900.0):
+                            on_step=None, budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -9515,7 +9515,7 @@ def test_cve_agent_dispatches_generic_file_upload_for_unrecognized_source(monkey
 
     inv = Investigation(cve_id="CVE-2099-00010")
     inv.vuln_class = "file-upload"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/upload", "http_method": "POST", "parameters": {"file": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -9626,7 +9626,7 @@ def test_cve_agent_dispatches_generic_path_traversal_for_unrecognized_source(mon
 
     called = {}
     def fake_generic_pt(local_path, endpoint, method, params, path_param_hint="", on_step=None,
-                        budget_s=900.0):
+                        budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -9635,7 +9635,7 @@ def test_cve_agent_dispatches_generic_path_traversal_for_unrecognized_source(mon
 
     inv = Investigation(cve_id="CVE-2099-00002")
     inv.vuln_class = "path-traversal"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/view", "http_method": "GET", "parameters": {"page": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -9655,7 +9655,7 @@ def test_cve_agent_dispatches_generic_ssrf_for_unrecognized_source(monkeypatch, 
 
     called = {}
     def fake_generic_ssrf(local_path, endpoint, method, params, url_param_hint="", on_step=None,
-                          budget_s=900.0):
+                          budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -9664,7 +9664,7 @@ def test_cve_agent_dispatches_generic_ssrf_for_unrecognized_source(monkeypatch, 
 
     inv = Investigation(cve_id="CVE-2099-00003")
     inv.vuln_class = "ssrf"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/fetch", "http_method": "GET", "parameters": {"url": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -9694,7 +9694,7 @@ def test_cve_agent_dispatches_generic_idor_for_unrecognized_source(monkeypatch, 
 
     inv = Investigation(cve_id="CVE-2099-00009")
     inv.vuln_class = "idor"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/profile", "http_method": "GET", "parameters": {"id": "1"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -9991,7 +9991,7 @@ def test_cve_agent_dispatches_generic_sqli_for_unrecognized_source(monkeypatch, 
 
     called = {}
     def fake_generic_sqli(local_path, endpoint, method, params, sqli_param_hint="", on_step=None,
-                          budget_s=900.0):
+                          budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -10000,7 +10000,7 @@ def test_cve_agent_dispatches_generic_sqli_for_unrecognized_source(monkeypatch, 
 
     inv = Investigation(cve_id="CVE-2099-00004")
     inv.vuln_class = "sqli"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/item", "http_method": "GET", "parameters": {"id": "1"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -10066,7 +10066,7 @@ def test_cve_agent_dispatches_generic_xxe_for_unrecognized_source(monkeypatch, t
 
     called = {}
     def fake_generic_xxe(local_path, endpoint, method, params, xml_param_hint="", on_step=None,
-                         budget_s=900.0):
+                         budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -10075,7 +10075,7 @@ def test_cve_agent_dispatches_generic_xxe_for_unrecognized_source(monkeypatch, t
 
     inv = Investigation(cve_id="CVE-2099-00005")
     inv.vuln_class = "xxe"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/import", "http_method": "POST", "parameters": {},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -10095,7 +10095,7 @@ def test_cve_agent_dispatches_generic_open_redirect_for_unrecognized_source(monk
 
     called = {}
     def fake_generic_redir(local_path, endpoint, method, params, redirect_param_hint="",
-                           on_step=None, budget_s=900.0):
+                           on_step=None, budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -10104,7 +10104,7 @@ def test_cve_agent_dispatches_generic_open_redirect_for_unrecognized_source(monk
 
     inv = Investigation(cve_id="CVE-2099-00006")
     inv.vuln_class = "open-redirect"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/go", "http_method": "GET", "parameters": {"next": "/"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -10371,7 +10371,7 @@ def test_cve_agent_dispatches_generic_xss_for_unrecognized_source(monkeypatch, t
 
     called = {}
     def fake_generic_xss(local_path, endpoint, method, params, xss_param_hint="", on_step=None,
-                         budget_s=900.0):
+                         budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -10380,7 +10380,7 @@ def test_cve_agent_dispatches_generic_xss_for_unrecognized_source(monkeypatch, t
 
     inv = Investigation(cve_id="CVE-2099-00007")
     inv.vuln_class = "xss"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/greet", "http_method": "GET", "parameters": {"name": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -10400,7 +10400,7 @@ def test_cve_agent_dispatches_generic_ssti_for_unrecognized_source(monkeypatch, 
 
     called = {}
     def fake_generic_ssti(local_path, endpoint, method, params, ssti_param_hint="", on_step=None,
-                          budget_s=900.0):
+                          budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -10409,7 +10409,7 @@ def test_cve_agent_dispatches_generic_ssti_for_unrecognized_source(monkeypatch, 
 
     inv = Investigation(cve_id="CVE-2099-00008")
     inv.vuln_class = "ssti"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/render", "http_method": "GET", "parameters": {"msg": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
