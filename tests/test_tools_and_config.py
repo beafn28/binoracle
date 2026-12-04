@@ -6206,6 +6206,47 @@ def test_investigate_cve_lookup_note_not_misleading_on_network_failure():
     assert "no es un id CVE" not in out
 
 
+def test_investigate_cve_native_docker_verify_does_not_add_contradictory_blockers(monkeypatch):
+    # bug real encontrado auditando binoracle_batch_reports/ (CVE-2026-134694, gammapy): cuando
+    # docker_image/poc_cmd (sin binario LOCAL -- has_bin=False) SI confirma el exploit via
+    # verify_binary_crash_in_docker, la ejecucion seguia cayendo sin condicion en el bloque
+    # "else: sin binario" de mas abajo -- que anadia bloqueos "falta el binario / falta
+    # reproducir el disparador" CONTRADICIENDO el "EXPLOIT VERIFICADO" de un parrafo mas
+    # arriba, y pisaba inv.developed_script (el comando real verificado) con una plantilla
+    # generica sin verificar. El informe en disco mostraba ambos a la vez.
+    from binoracle.workflows import cve_agent, cvelookup
+    from binoracle.workflows.wpverify import WpVerifyResult
+
+    def fake_fetch_cve(cve_id, timeout=20.0, enrich=True):
+        return cvelookup.CVEInfo(
+            cve_id=cve_id, ok=True, has_public_exploit=False,
+            description="Heap buffer overflow in examplebin when parsing a crafted file")
+    monkeypatch.setattr(cvelookup, "fetch_cve", fake_fetch_cve)
+
+    from binoracle.workflows import binaryverify
+
+    def fake_verify_binary_crash_via_dockerfile(dockerfile_body, poc_cmd, **kw):
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="crash confirmado: SIGSEGV en parse_header()",
+                              evidence={"run_returncode": 139})
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile",
+                        fake_verify_binary_crash_via_dockerfile)
+
+    # docker_image (sin dockerfile_body explicito) basta para disparar el camino Docker
+    # nativo -- _notes_dockerfile() deriva "FROM {docker_image}" cuando no hay dockerfile_body,
+    # exactamente como en el caso real (CVE-2026-134694, gammapy).
+    inv = cve_agent.investigate_cve(
+        "CVE-2099-0004", config=None, llm=None, on_step=lambda m: None, lang="es",
+        hints={"vuln_class": "heap-overflow", "analyst_endpoint_lock": True,
+              "target_binary": "examplebin", "trigger": "crafted file",
+              "docker_image": "examplebin:1.0", "poc_cmd": "examplebin /poc.crafted"})
+
+    assert inv.verified is True
+    assert "SIGSEGV" in inv.verified_detail
+    assert not any("falta examplebin" in str(b) for b in inv.blockers)
+    assert not any("falta reproducir" in str(b) for b in inv.blockers)
+
+
 def test_investigate_cve_vuln_class_hint_triggers_web_path_without_nvd_or_llm(monkeypatch):
     # Regresion: con NVD/LLM inaccesibles (caso real de este sandbox), la clase nunca se
     # determinaba pese a que el analista YA la conoce (texto del aviso oficial) y dio hechos
@@ -8808,6 +8849,34 @@ def test_render_investigation_shows_screenshots_from_a_blocked_attempt():
     assert "Evidencia visual del intento" in md
     assert "WordPress instalado" in md and "subscriber creado" in md
     assert "ZmFrZXBuZw==" in md and "ZmFrZXBuZzI=" in md   # ambas imagenes embebidas, no solo una
+
+
+def test_render_investigation_dedupes_repeated_blockers():
+    # bug real encontrado auditando binoracle_batch_reports/ (p.ej. CVE-2024-3605,
+    # CVE-2026-39732, CVE-2024-12404): distintos reintentos del mismo bucle anaden a
+    # inv.blockers el mismo aviso varias veces -- a veces identico, a veces con un sufijo
+    # distinto. report/html.py::render_investigation_page ya deduplicaba esto para el
+    # export HTML/PDF (commit bb695cdc), pero este renderer de .md (el que usa
+    # investigate-batch para escribir binoracle_batch_reports/*.md) seguia mostrando cada
+    # copia -- 14 informes ya en disco tenian bloqueos duplicados visibles.
+    from binoracle.workflows.cve_agent import Investigation, render_investigation
+
+    inv = Investigation(cve_id="CVE-2099-00027")
+    inv.vuln_class = "sqli"
+    inv.verified = False
+    inv.dynamic_verify = {"attempted": True}
+    inv.blockers = [
+        "contenedor WordPress crasheo durante la prueba (binoracle-wpverify-aaa) -- probable OOM",
+        "contenedor WordPress crasheo durante la prueba (binoracle-wpverify-aaa) -- probable OOM "
+        "o crash de Apache/PHP; reintento puede ayudar",  # mismo aviso, sufijo mas largo
+        "falta un bloqueo distinto, no debe deduplicarse",
+    ]
+
+    md = render_investigation(inv, lang="es", embed_images=True)
+    assert md.count("contenedor WordPress crasheo durante la prueba") == 1
+    # se queda la variante MAS LARGA (mas completa), no la primera que llego
+    assert "reintento puede ayudar" in md
+    assert "falta un bloqueo distinto, no debe deduplicarse" in md
 
 
 def test_render_investigation_includes_executive_summary_and_recommendations():

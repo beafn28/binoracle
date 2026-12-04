@@ -24650,8 +24650,16 @@ def investigate_cve(cve_id: str, binary: str = "", config=None, llm=None, fast_l
             else:
                 step("no se pudo verificar una cadena ejecutable; queda la plantilla desarrollada." if es else
                      "could not verify an executable chain; developed template remains.")
-    else:
-        # sin binario: desarrolla la plantilla y deja claros los bloqueos reales
+    elif not inv.verified:
+        # sin binario Y aun no verificado: desarrolla la plantilla y deja claros los bloqueos
+        # reales. Bug real encontrado auditando binoracle_batch_reports/ (CVE-2026-134694,
+        # gammapy): cuando el bloque "4-DOCKER" de mas arriba (docker_image/dockerfile_body +
+        # poc_cmd) YA confirmo el exploit (inv.verified=True) sin una copia LOCAL del binario,
+        # has_bin seguia en False y este bloque se ejecutaba igual sin condicion -- anadiendo
+        # bloqueos "falta el binario / falta reproducir el disparador" que CONTRADECIAN la
+        # verificacion que el informe mostraba un parrafo mas arriba, y pisando
+        # inv.developed_script (el comando real que SI reprodujo el exploit) con una plantilla
+        # generica sin verificar. Ahora solo corre si de verdad no hay nada confirmado todavia.
         _poc_ref = next((r.url for r in info.exploit_refs), "") if info.exploit_refs else ""
         pl = plan(inv.description or inv.cve_id, {}, cve=inv.cve_id, lang=lang,
                  has_public_exploit=info.has_public_exploit, poc_ref_url=_poc_ref)
@@ -25083,8 +25091,26 @@ def render_investigation(inv: Investigation, lang: str = "es", embed_images: boo
                                f"[screenshot available, ~{kb} KB -- use --html/-o to export the "
                                f"full report with images]"))
     if inv.blockers:
+        # Bug real (mismo patron que en report/html.py::render_investigation_page):
+        # distintos reintentos del mismo bucle (wpverify/cve_agent) anaden a inv.blockers el
+        # mismo aviso varias veces -- a veces byte-a-byte identico, a veces con un sufijo
+        # distinto o truncado -- nunca deduplicado antes de renderizar aqui (el fix de
+        # html.py solo cubria el export HTML/PDF, no este renderer de .md, que es el que
+        # usa investigate-batch para binoracle_batch_reports/*.md). Se agrupa por un
+        # prefijo normalizado y se queda la variante mas larga (mas completa) de cada
+        # grupo, preservando el orden -- igual que en html.py.
+        _seen_blocker_prefixes: list = []
+        _deduped_blockers: list = []
+        for _b in inv.blockers:
+            _norm = " ".join(str(_b).lower().split())[:80]
+            _dup_idx = next((i for i, p in enumerate(_seen_blocker_prefixes) if p == _norm), None)
+            if _dup_idx is None:
+                _seen_blocker_prefixes.append(_norm)
+                _deduped_blockers.append(_b)
+            elif len(str(_b)) > len(str(_deduped_blockers[_dup_idx])):
+                _deduped_blockers[_dup_idx] = _b
         out.append("\n### " + ("Bloqueos para el exploit real" if es else "Blockers for a real exploit"))
-        out += [f"- {b}" for b in inv.blockers]
+        out += [f"- {b}" for b in _deduped_blockers]
     if inv.developed_script:
         if inv.poc_kind == "http":
             title = "PoC desarrollado (HTTP / curl)" if es else "Developed PoC (HTTP / curl)"
