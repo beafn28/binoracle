@@ -6953,7 +6953,11 @@ def test_cli_investigate_passes_custom_table_hints(monkeypatch):
         cve="CVE-2025-48101", binary="", budget=300, vuln_class=None, source=None, cms=None,
         version=None, endpoint="/wp-admin/admin-ajax.php?action=ctd_store_token", method="POST",
         params=None, functions=None, table_name="wp_myplugin_tokens", column_name="token_data",
-        id_column="id", html=None)
+        id_column="id", html=None,
+        # cmd_investigate usa run_full_chain (auto-chain) por defecto desde que este test se
+        # escribio -- no_chain=True fuerza la ruta legacy que de verdad llama a investigate_cve,
+        # que es lo que este test mockea y quiere comprobar.
+        no_chain=True)
     config = types.SimpleNamespace(lang="es")
     cli.cmd_investigate(args, config)
 
@@ -6991,7 +6995,11 @@ def test_cli_investigate_json_flag_dumps_full_investigation(monkeypatch, tmp_pat
         cve="CVE-2024-3552", binary="", budget=300, vuln_class=None, source=None, cms=None,
         version=None, endpoint=None, method=None, params=None, functions=None, table_name=None,
         column_name=None, id_column=None, burp_mcp_url=None, html=None, json=out_path,
-        no_cache=False)
+        no_cache=False,
+        # cmd_investigate usa run_full_chain (auto-chain) por defecto -- no_chain=True fuerza la
+        # ruta legacy que de verdad llama a investigate_cve/render_investigation (lo que este
+        # test mockea).
+        no_chain=True)
     config = types.SimpleNamespace(lang="es")
     cli.cmd_investigate(args, config)
 
