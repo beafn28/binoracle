@@ -4279,7 +4279,7 @@ Duration: 142.3s
   - Report: `wp-chain/CVE-2024-27956.html`
 
 **Chain fully verified** — all 2 stages confirmed in sandbox.</code></pre>
-  <p>Each stage's own per-CVE HTML report (the same report <code>binoracle investigate</code> would produce for that CVE alone) is written under <code>--out</code>; the narrative above is the chain-level synthesis across all of them.</p>
+  <p>Each stage's own per-CVE HTML report (the same report <code>binoracle investigate</code> would produce for that CVE alone, respecting <code>BINORACLE_LANG</code>) is written under <code>--out</code>; the narrative above is the chain-level synthesis across all of them, and it's always plain English markdown regardless of <code>BINORACLE_LANG</code> -- <code>render_chain()</code>/<code>_build_narrative()</code> in <code>cve_chain.py</code> don't take a language parameter.</p>
 
 </main>
 </div>"""
@@ -4399,8 +4399,13 @@ Duration: 142.3s
   - Post: _Attacker has remote code execution via CVE-2024-1071 (unprivileged shell, e.g. www-data)._
   - Report: `wp-chain/CVE-2024-1071.html`
 
+**Stage 2: 🌐 WEB_RCE — CVE-2024-27956** ✅ VERIFIED
+  - Pre: _Attacker has remote code execution via CVE-2024-1071 (unprivileged shell, e.g. www-data)._
+  - Post: _Attacker has remote code execution via CVE-2024-27956 (unprivileged shell, e.g. www-data)._
+  - Report: `wp-chain/CVE-2024-27956.html`
+
 **Chain fully verified** — all 2 stages confirmed in sandbox.</code></pre>
-  <p>El informe (todavía en inglés/markdown genérico, igual que para una sola CVE con <code>binoracle investigate</code>) se escribe bajo <code>--out</code> para cada etapa; la narrativa anterior es la síntesis a nivel de cadena sobre todas ellas.</p>
+  <p>El informe propio de cada etapa (el mismo informe HTML por CVE que generaría <code>binoracle investigate</code> para esa CVE sola, respetando <code>BINORACLE_LANG</code>) se escribe bajo <code>--out</code>; la narrativa anterior es la síntesis a nivel de cadena sobre todas ellas, y siempre se emite como markdown en inglés sin importar <code>BINORACLE_LANG</code> -- <code>render_chain()</code>/<code>_build_narrative()</code> en <code>cve_chain.py</code> no reciben parámetro de idioma.</p>
 
 </main>
 </div>"""
