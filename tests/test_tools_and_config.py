@@ -7863,7 +7863,10 @@ def test_bootstrap_generic_lab_flags_auto_generated_dockerfile_as_a_limitation(m
     import binoracle.workflows.genericverify as gv
     from binoracle.workflows.wpverify import WpVerifyResult
 
-    (tmp_path / "requirements.txt").write_text("flask\n")
+    # "flask" en requirements.txt ya se reconoce como "CMS:flask" (ver _detect_cms_fingerprint)
+    # antes del fallback generico "requirements.txt" -- usar un nombre no reconocido para seguir
+    # cubriendo ese camino generico, que es lo que este test realmente quiere probar.
+    (tmp_path / "requirements.txt").write_text("some-unrecognized-lib==1.0\n")
 
     class _FakeCompletedProcess:
         returncode = 0
@@ -7881,6 +7884,12 @@ def test_bootstrap_generic_lab_flags_auto_generated_dockerfile_as_a_limitation(m
             pass
 
     monkeypatch.setattr(gv, "_GenericLab", _FakeLab)
+    # _bootstrap_generic_lab tambien prueba rutas OpenAPI/GraphQL reales contra base_url tras
+    # arrancar el lab -- el _FakeLab de arriba devuelve una direccion que no escucha de verdad,
+    # asi que sin mockear esto cada prueba (10 rutas OpenAPI x 5s + GraphQL) se queda esperando
+    # timeouts de red reales en vez de fallar rapido; no es el camino que este test quiere cubrir.
+    monkeypatch.setattr(gv, "_discover_routes_from_openapi", lambda *a, **kw: [])
+    monkeypatch.setattr(gv, "_discover_graphql_endpoints", lambda *a, **kw: [])
 
     res = WpVerifyResult()
     boot = gv._bootstrap_generic_lab(str(tmp_path), lambda _m: None, res, 900.0)
