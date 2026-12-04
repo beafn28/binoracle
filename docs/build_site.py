@@ -1475,7 +1475,7 @@ def index_page():
         <div class="doc-metric"><div class="metric-value">10</div><div class="metric-label">Binary formats</div></div>
         <div class="doc-metric"><div class="metric-value">~100</div><div class="metric-label">MCP tools</div></div>
         <div class="doc-metric"><div class="metric-value">40+</div><div class="metric-label">Practice samples</div></div>
-        <div class="doc-metric"><div class="metric-value">64%</div><div class="metric-label">CVE verif. rate</div></div>
+        <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">CVE verif. rate</div></div>
       </div>
     </section>
 
@@ -1608,8 +1608,8 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ 
 
     <div class="doc-metrics">
       <div class="doc-metric"><div class="metric-value">79</div><div class="metric-label">CVEs in corpus</div></div>
-      <div class="doc-metric"><div class="metric-value">49+</div><div class="metric-label">Verified</div></div>
-      <div class="doc-metric"><div class="metric-value">62%</div><div class="metric-label">Verification rate</div></div>
+      <div class="doc-metric"><div class="metric-value">52</div><div class="metric-label">Verified</div></div>
+      <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">Verification rate</div></div>
       <div class="doc-metric"><div class="metric-value">$0</div><div class="metric-label">Cost per CVE</div></div>
     </div>
 
@@ -1619,7 +1619,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ 
         <tr>
           <td><strong>binoracle</strong></td>
           <td>79 (WP plugins, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
-          <td class="cmp-yes"><strong>64.6 %</strong></td>
+          <td class="cmp-yes"><strong>65.8 %</strong></td>
           <td class="cmp-yes">$0 (Qwen 2.5 Coder via Ollama)</td>
           <td class="cmp-yes">yes</td>
         </tr>
@@ -2004,7 +2004,7 @@ def docs_es_page():
         <div class="doc-metric"><div class="metric-value">10</div><div class="metric-label">Formatos binarios</div></div>
         <div class="doc-metric"><div class="metric-value">~100</div><div class="metric-label">Herramientas MCP</div></div>
         <div class="doc-metric"><div class="metric-value">40+</div><div class="metric-label">Muestras de práctica</div></div>
-        <div class="doc-metric"><div class="metric-value">64%</div><div class="metric-label">Tasa verif. CVE</div></div>
+        <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">Tasa verif. CVE</div></div>
       </div>
     </section>
 
@@ -2137,8 +2137,8 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
 
     <div class="doc-metrics">
       <div class="doc-metric"><div class="metric-value">79</div><div class="metric-label">CVEs en corpus</div></div>
-      <div class="doc-metric"><div class="metric-value">49+</div><div class="metric-label">Verificados</div></div>
-      <div class="doc-metric"><div class="metric-value">62%</div><div class="metric-label">Tasa de verificación</div></div>
+      <div class="doc-metric"><div class="metric-value">52</div><div class="metric-label">Verificados</div></div>
+      <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">Tasa de verificación</div></div>
       <div class="doc-metric"><div class="metric-value">$0</div><div class="metric-label">Coste por CVE</div></div>
     </div>
 
@@ -2148,7 +2148,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
         <tr>
           <td><strong>binoracle</strong></td>
           <td>79 (plugins WP, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
-          <td class="cmp-yes"><strong>64,6 %</strong></td>
+          <td class="cmp-yes"><strong>65,8 %</strong></td>
           <td class="cmp-yes">$0 (Qwen 2.5 Coder via Ollama)</td>
           <td class="cmp-yes">sí</td>
         </tr>
@@ -5212,7 +5212,7 @@ binoracle web --port 9090</code></pre>
 <tr><td><strong>Report</strong></td><td>Investigation report: CVSS, phases, evidence, PDF export</td></tr>
 <tr><td><strong>Evidence</strong></td><td>All collected evidence with copy-to-clipboard</td></tr>
 <tr><td><strong>Screenshots</strong></td><td>Playwright screenshots captured at each step</td></tr>
-<tr><td><strong>Binary Lab</strong></td><td>Upload + Exploit Dev / Análisis panels</td></tr>
+<tr><td><strong>Binary Lab</strong></td><td>Upload + Exploit Dev / Analysis panels</td></tr>
 </tbody>
 </table>
 </main>
