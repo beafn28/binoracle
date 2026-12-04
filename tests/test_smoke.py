@@ -5182,37 +5182,69 @@ def test_funcid_recovers_win_across_optimization_levels():
     # direccion/tamanio). Aqui el target es la MISMA fuente recompilada a -O1 y luego stripped:
     # win() cambia de prologo/epilogo por completo (gana endbr64, pierde push/pop rbp) pero su
     # firma de llamadas (puts, system) debe seguir matcheando EXACTO y sin ambiguedad.
+    #
+    # Fix: la version anterior usaba el ELF x86-64 ya committeado (samples/bin/ret2win) como
+    # referencia, pero compilaba el target -O1 con el `gcc` del host actual -- en un host
+    # no-Linux (confirmado en vivo en macOS: `gcc` es clang, produce Mach-O arm64 NATIVO, nunca
+    # ELF) eso compara dos FORMATOS DE BINARIO distintos, que nunca puede matchear nada (no es
+    # un bug de identify_stripped_functions -- confirmado aparte que funciona perfecto contra
+    # dos ELF x86-64 reales compilados via Docker). Ahora la referencia TAMBIEN se compila aqui
+    # mismo, con el mismo gcc que el target -- ambos quedan siempre en el MISMO formato/
+    # arquitectura del host que corre el test, sin depender de que sea Linux ni de Docker.
     import os
     import shutil
     import subprocess
     import pytest
-    from binoracle.workflows.funcid import r2_available, identify_stripped_functions
-    ref, src = "samples/bin/ret2win", "samples/src/ret2win.c"
-    if not os.path.exists(ref) or not os.path.exists(src):
-        pytest.skip("sample ret2win/fuente no disponibles (samples/build.sh)")
+    from binoracle.workflows.funcid import (r2_available, identify_stripped_functions,
+                                            _list_functions, _is_anonymous)
+    src = "samples/src/ret2win.c"
+    if not os.path.exists(src):
+        pytest.skip("fuente ret2win.c no disponible")
     if not r2_available():
         pytest.skip("radare2 no disponible (apt install radare2)")
     if not shutil.which("gcc") or not shutil.which("strip"):
         pytest.skip("gcc/strip no disponibles")
 
+    ref = "/tmp/binoracle_test_ret2win_ref"
     o1 = "/tmp/binoracle_test_ret2win_O1"
     o1_stripped = o1 + "_stripped"
     try:
+        subprocess.run(["gcc", "-O0", "-o", ref, src], capture_output=True, timeout=60)
         subprocess.run(["gcc", "-O1", "-o", o1, src], capture_output=True, timeout=60)
-        if not os.path.exists(o1):
-            pytest.skip("no se pudo compilar ret2win a -O1 en este entorno")
+        if not os.path.exists(ref) or not os.path.exists(o1):
+            pytest.skip("no se pudo compilar ret2win en este entorno")
+        # Mach-O (macOS) es un formato distinto de ELF/PE (los dos que este proyecto soporta de
+        # verdad -- ver elflayout.py/peinspect.py) y, confirmado en vivo, radare2 ni siquiera
+        # reconoce `win()` como funcion separada en un Mach-O stripped (solo `main` sobrevive en
+        # `aflj`) -- una limitacion real de r2 con Mach-O, no del modulo funcid.py en si (ya
+        # confirmado aparte que esta misma funcion recupera win() perfecto contra dos ELF x86-64
+        # reales). Se detecta por el magic header real en vez de asumir la plataforma.
+        with open(ref, "rb") as _f:
+            if _f.read(4) != b"\x7fELF":
+                pytest.skip("el gcc de este host no genera ELF (Mach-O en macOS) -- radare2 no "
+                           "separa funciones stripped en ese formato; funcid.py ya se confirma "
+                           "aparte contra ELF real")
         shutil.copy(o1, o1_stripped)
         subprocess.run(["strip", o1_stripped], capture_output=True, timeout=30)
 
+        # El nombre real de win() en la referencia depende de la convencion de simbolos del
+        # host (p.ej. "sym.win" en ELF/Linux, "sym._win" en Mach-O/macOS por el prefijo '_'
+        # historico de C) -- se busca dinamicamente en vez de asumir uno fijo.
+        ref_fns = _list_functions(ref)
+        win_ref_name = next((f.get("name") for f in ref_fns
+                            if "win" in (f.get("name") or "").lower()
+                            and not _is_anonymous(f.get("name") or "")), None)
+        assert win_ref_name, f"no se encontro win() en la referencia: {[f.get('name') for f in ref_fns]}"
+
         r = identify_stripped_functions(o1_stripped, ref)
         assert r.ok, r.note
-        win_matches = [m for m in r.matches if m.recovered_name == "sym.win"]
+        win_matches = [m for m in r.matches if m.recovered_name == win_ref_name]
         assert win_matches, f"win() no se recupero: {[(m.stripped_name, m.recovered_name) for m in r.matches]}"
         assert win_matches[0].confidence == "exact-calls" and win_matches[0].score == 1.0
         # ninguna OTRA funcion anonima debe reclamar el mismo nombre (sin ambiguedad)
         assert len(win_matches) == 1
     finally:
-        for p in (o1, o1_stripped):
+        for p in (ref, o1, o1_stripped):
             if os.path.exists(p):
                 os.remove(p)
 

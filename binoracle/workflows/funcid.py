@@ -71,7 +71,18 @@ def _is_anonymous(name: str) -> bool:
 
 def _list_functions(binary: str) -> List[dict]:
     fns = _r2_json(binary, "aaa;aflj")
-    return fns if isinstance(fns, list) else []
+    if not isinstance(fns, list):
+        return []
+    # Fix (2026-12-04): radare2 6.1.0 renamed aflj's per-function "offset" key to "addr" (ver el
+    # mismo hallazgo real en nativequery.py, encontrado validando el detector anti-engaño contra
+    # binarios reales) -- sin esto, cada lookup de f["offset"] mas abajo lanzaba un KeyError
+    # silencioso para cualquier host con r2 6.x, y esta funcion jamas pudo recuperar un nombre en
+    # ese caso. Se normaliza aqui, en el unico punto que lista funciones, para que el resto del
+    # modulo pueda seguir leyendo "offset" sin que le importe la version de r2 instalada.
+    for f in fns:
+        if isinstance(f, dict) and "offset" not in f and "addr" in f:
+            f["offset"] = f["addr"]
+    return fns
 
 
 def _function_signature(binary: str, addr: int) -> Dict[str, List[str]]:
