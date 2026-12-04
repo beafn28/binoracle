@@ -24618,8 +24618,16 @@ def investigate_cve(cve_id: str, binary: str = "", config=None, llm=None, fast_l
             else:
                 step("no se pudo verificar una cadena ejecutable; queda la plantilla desarrollada." if es else
                      "could not verify an executable chain; developed template remains.")
-    else:
-        # sin binario: desarrolla la plantilla y deja claros los bloqueos reales
+    elif not inv.verified:
+        # sin binario Y aun no verificado: desarrolla la plantilla y deja claros los bloqueos
+        # reales. Bug real encontrado auditando binoracle_batch_reports/ (CVE-2026-134694,
+        # gammapy): cuando el bloque "4-DOCKER" de mas arriba (docker_image/dockerfile_body +
+        # poc_cmd) YA confirmo el exploit (inv.verified=True) sin una copia LOCAL del binario,
+        # has_bin seguia en False y este bloque se ejecutaba igual sin condicion -- anadiendo
+        # bloqueos "falta el binario / falta reproducir el disparador" que CONTRADECIAN la
+        # verificacion que el informe mostraba un parrafo mas arriba, y pisando
+        # inv.developed_script (el comando real que SI reprodujo el exploit) con una plantilla
+        # generica sin verificar. Ahora solo corre si de verdad no hay nada confirmado todavia.
         _poc_ref = next((r.url for r in info.exploit_refs), "") if info.exploit_refs else ""
         pl = plan(inv.description or inv.cve_id, {}, cve=inv.cve_id, lang=lang,
                  has_public_exploit=info.has_public_exploit, poc_ref_url=_poc_ref)

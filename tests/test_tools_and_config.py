@@ -6206,6 +6206,47 @@ def test_investigate_cve_lookup_note_not_misleading_on_network_failure():
     assert "no es un id CVE" not in out
 
 
+def test_investigate_cve_native_docker_verify_does_not_add_contradictory_blockers(monkeypatch):
+    # bug real encontrado auditando binoracle_batch_reports/ (CVE-2026-134694, gammapy): cuando
+    # docker_image/poc_cmd (sin binario LOCAL -- has_bin=False) SI confirma el exploit via
+    # verify_binary_crash_in_docker, la ejecucion seguia cayendo sin condicion en el bloque
+    # "else: sin binario" de mas abajo -- que anadia bloqueos "falta el binario / falta
+    # reproducir el disparador" CONTRADICIENDO el "EXPLOIT VERIFICADO" de un parrafo mas
+    # arriba, y pisaba inv.developed_script (el comando real verificado) con una plantilla
+    # generica sin verificar. El informe en disco mostraba ambos a la vez.
+    from binoracle.workflows import cve_agent, cvelookup
+    from binoracle.workflows.wpverify import WpVerifyResult
+
+    def fake_fetch_cve(cve_id, timeout=20.0, enrich=True):
+        return cvelookup.CVEInfo(
+            cve_id=cve_id, ok=True, has_public_exploit=False,
+            description="Heap buffer overflow in examplebin when parsing a crafted file")
+    monkeypatch.setattr(cvelookup, "fetch_cve", fake_fetch_cve)
+
+    from binoracle.workflows import binaryverify
+
+    def fake_verify_binary_crash_via_dockerfile(dockerfile_body, poc_cmd, **kw):
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="crash confirmado: SIGSEGV en parse_header()",
+                              evidence={"run_returncode": 139})
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile",
+                        fake_verify_binary_crash_via_dockerfile)
+
+    # docker_image (sin dockerfile_body explicito) basta para disparar el camino Docker
+    # nativo -- _notes_dockerfile() deriva "FROM {docker_image}" cuando no hay dockerfile_body,
+    # exactamente como en el caso real (CVE-2026-134694, gammapy).
+    inv = cve_agent.investigate_cve(
+        "CVE-2099-0004", config=None, llm=None, on_step=lambda m: None, lang="es",
+        hints={"vuln_class": "heap-overflow", "analyst_endpoint_lock": True,
+              "target_binary": "examplebin", "trigger": "crafted file",
+              "docker_image": "examplebin:1.0", "poc_cmd": "examplebin /poc.crafted"})
+
+    assert inv.verified is True
+    assert "SIGSEGV" in inv.verified_detail
+    assert not any("falta examplebin" in str(b) for b in inv.blockers)
+    assert not any("falta reproducir" in str(b) for b in inv.blockers)
+
+
 def test_investigate_cve_vuln_class_hint_triggers_web_path_without_nvd_or_llm(monkeypatch):
     # Regresion: con NVD/LLM inaccesibles (caso real de este sandbox), la clase nunca se
     # determinaba pese a que el analista YA la conoce (texto del aviso oficial) y dio hechos
