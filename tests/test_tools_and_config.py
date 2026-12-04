@@ -8180,7 +8180,11 @@ def test_cve_agent_drupal_sqli_retries_with_llm_suggestion(monkeypatch, tmp_path
 
     calls = []
     def fake_sqli(module_source_dir, slug, endpoint, http_method, parameters,
-                 sqli_param_hint="", on_step=None, budget_s=1200.0):
+                 sqli_param_hint="", on_step=None, budget_s=1200.0, **kw):
+        # **kw: acepta db_backend (y cualquier kwarg futuro) que el dispatcher real de
+        # verify_drupal_sqli ya pasa desde el soporte PostgreSQL (commit 8d264ffd) -- sin esto
+        # el mock rompia con TypeError en cuanto el dispatcher empezo a pasar db_backend=...,
+        # encontrado al correr la suite completa durante la revision de Joomla (2026-12-02).
         calls.append(endpoint)
         if "other-endpoint" not in (endpoint or ""):
             wr = drupalverify.WpVerifyResult(ok=True, available=True, verified=False,
@@ -15477,3 +15481,180 @@ def test_genericverify_http_confirm_content_type_retry_actually_counts(monkeypat
     assert res.verified is True, res.detail
     assert res.evidence.get("confirm_string") == "admin_token_leaked"
     assert res.evidence.get("content_type_retry") == "form-encoded"
+
+
+# ── Planner/verifier split: segunda opinion de un fast_llm REALMENTE distinto ────────────────
+# ROADMAP v0.5 "[M] Model quality": hoy el mismo modelo que genera/juzga la hipotesis (via
+# _llm_suggest_retry_from_evidence/_cheerleader_analysis) es tambien el que decide, via SanityGuy,
+# si su propia conclusion final (verified=True) se sostiene -- sesgo de confirmacion real. Estos
+# tests cubren _apply_wpverify_result, que es el chokepoint unico donde wr.verified=True se vuelca
+# a inv.verified=True de forma definitiva para CUALQUIER verify_* dinamico.
+
+class _FakeMainLLM:
+    """Simula un backend real: expone `.config.model` igual que Ollama/Anthropic/OpenAICompat
+    (ver binoracle/llm/*.py, todos guardan `self.config = config`)."""
+    def __init__(self, model="qwen2.5-coder:7b"):
+        class _Cfg:
+            pass
+        self.config = _Cfg()
+        self.config.model = model
+        self.chat_calls = 0
+
+    def available(self):
+        return True
+
+    def chat(self, messages, json_mode=True, temperature=0.0):
+        # _apply_wpverify_result tiene otros usos preexistentes y no relacionados del modelo
+        # principal tras verified=True (p.ej. impact_chain_analysis) -- esta fake no los rompe,
+        # solo cuenta cuantas veces se llamo para que los tests puedan comprobar que
+        # _segunda_opinion_verify especificamente NUNCA pasa por aqui (ver chat_calls_for_segunda).
+        self.chat_calls += 1
+        import json as _json
+        return _json.dumps({})
+
+
+class _FakeFastLLM:
+    """Backend 'rapido' simulando make_fast_backend(config): mismo shape que _FakeMainLLM, con
+    una respuesta JSON de 'de_acuerdo' configurable."""
+    def __init__(self, model, de_acuerdo, razon="", confidence=0.8, available=True):
+        class _Cfg:
+            pass
+        self.config = _Cfg()
+        self.config.model = model
+        self._de_acuerdo = de_acuerdo
+        self._razon = razon
+        self._confidence = confidence
+        self._available = available
+        self.chat_calls = 0
+
+    def available(self):
+        return self._available
+
+    def chat(self, messages, json_mode=True, temperature=0.0):
+        self.chat_calls += 1
+        import json as _json
+        return _json.dumps({"de_acuerdo": self._de_acuerdo, "razon": self._razon,
+                            "confidence": self._confidence})
+
+
+def _make_verified_wr(evidence=None):
+    from binoracle.workflows.wpverify import WpVerifyResult
+    return WpVerifyResult(ok=True, available=True, verified=True,
+                          detail="confirmado en el laboratorio efimero",
+                          evidence=dict(evidence or {"endpoint": "/wp-json/x", "metodo": "GET"}))
+
+
+def test_is_independent_fast_backend_compares_configured_model_names():
+    from binoracle.workflows.cve_agent import _is_independent_fast_backend
+
+    main = _FakeMainLLM(model="qwen2.5-coder:7b")
+    # Caso comun hoy: BINORACLE_FAST_MODEL sin configurar -> make_fast_backend cae de vuelta al
+    # modelo principal (mismo nombre) -- NO es una segunda opinion independiente.
+    same = _FakeFastLLM(model="qwen2.5-coder:7b", de_acuerdo=True)
+    assert _is_independent_fast_backend(main, same) is False
+    # Modelo distinto configurado explicitamente -> SI es independiente.
+    distinct = _FakeFastLLM(model="qwen2.5-coder:1.5b", de_acuerdo=True)
+    assert _is_independent_fast_backend(main, distinct) is True
+    # Sin llm/fast_llm, o fast_llm no disponible -> nunca independiente.
+    assert _is_independent_fast_backend(None, distinct) is False
+    assert _is_independent_fast_backend(main, None) is False
+    unavailable = _FakeFastLLM(model="qwen2.5-coder:1.5b", de_acuerdo=True, available=False)
+    assert _is_independent_fast_backend(main, unavailable) is False
+
+
+def test_apply_wpverify_result_no_fast_model_configured_is_a_total_noop(monkeypatch):
+    # (a) Regresion: comportamiento IDENTICO a hoy cuando no hay un fast_model distinto
+    # configurado -- cero llamadas extra al LLM, cero campo nuevo en la evidencia.
+    from binoracle.workflows.cve_agent import Investigation, _apply_wpverify_result
+
+    inv = Investigation(cve_id="CVE-2026-0001")
+    wr = _make_verified_wr()
+    main = _FakeMainLLM(model="qwen2.5-coder:7b")
+    fast_same_model = _FakeFastLLM(model="qwen2.5-coder:7b", de_acuerdo=False, razon="no deberia importar")
+
+    _apply_wpverify_result(inv, wr, es=True, llm=main, fast_llm=fast_same_model)
+
+    assert inv.verified is True
+    assert "segunda_opinion" not in wr.evidence
+    assert "segunda_opinion" not in (inv.verified_evidence or {})
+    assert fast_same_model.chat_calls == 0
+
+    # Tambien cuando fast_llm es None directamente (el caso por defecto antes de este cambio).
+    inv2 = Investigation(cve_id="CVE-2026-0002")
+    wr2 = _make_verified_wr()
+    _apply_wpverify_result(inv2, wr2, es=True, llm=main, fast_llm=None)
+    assert inv2.verified is True
+    assert "segunda_opinion" not in wr2.evidence
+
+
+def test_apply_wpverify_result_disagreement_recorded_without_forcing_false():
+    # (b) El verificador independiente discrepa -> debe quedar reflejado honestamente en la
+    # evidencia (y por tanto en el reporte final via inv.verified_evidence), pero verified=True
+    # NUNCA se fuerza a False automaticamente -- el verificador tambien puede estar equivocado.
+    from binoracle.workflows.cve_agent import Investigation, _apply_wpverify_result
+
+    inv = Investigation(cve_id="CVE-2026-0003")
+    wr = _make_verified_wr()
+    main = _FakeMainLLM(model="qwen2.5-coder:7b")
+    fast_distinct = _FakeFastLLM(model="qwen2.5-coder:1.5b", de_acuerdo=False,
+                                 razon="el endpoint citado no aparece en la evidencia dada",
+                                 confidence=0.7)
+
+    _apply_wpverify_result(inv, wr, es=True, llm=main, fast_llm=fast_distinct)
+
+    assert inv.verified is True          # nunca se fuerza a False
+    assert inv.confidence == "confirmed" or inv.confidence  # la conclusion original se mantiene
+    seg = wr.evidence.get("segunda_opinion")
+    assert seg is not None
+    assert seg["de_acuerdo"] is False
+    assert "no aparece en la evidencia" in seg["razon"]
+    assert seg["modelo_verificador"] == "qwen2.5-coder:1.5b"
+    # Debe propagarse al reporte final (verified_evidence es lo que ve el humano/dashboard).
+    assert inv.verified_evidence.get("segunda_opinion", {}).get("de_acuerdo") is False
+    assert fast_distinct.chat_calls == 1
+
+
+def test_apply_wpverify_result_agreement_changes_nothing_visible():
+    # (c) El verificador independiente coincide -> no cambia nada del resultado; solo deja
+    # constancia de que la segunda opinion SI corrio y SI esta de acuerdo.
+    from binoracle.workflows.cve_agent import Investigation, _apply_wpverify_result
+
+    inv = Investigation(cve_id="CVE-2026-0004")
+    wr = _make_verified_wr()
+    main = _FakeMainLLM(model="qwen2.5-coder:7b")
+    fast_distinct = _FakeFastLLM(model="qwen2.5-coder:1.5b", de_acuerdo=True, confidence=0.95)
+
+    _apply_wpverify_result(inv, wr, es=True, llm=main, fast_llm=fast_distinct)
+
+    assert inv.verified is True
+    assert inv.verified_detail == "confirmado en el laboratorio efimero"
+    seg = wr.evidence.get("segunda_opinion")
+    assert seg == {"de_acuerdo": True, "modelo_verificador": "qwen2.5-coder:1.5b"}
+    assert fast_distinct.chat_calls == 1
+
+
+def test_segunda_opinion_verify_sends_real_evidence_not_a_summary():
+    # El contrato pedido explicitamente: la evidencia que recibe el verificador independiente debe
+    # ser la evidencia CRUDA tal cual quedo en wr.evidence, nunca un resumen generado por el
+    # modelo principal.
+    from binoracle.workflows.cve_agent import Investigation, _segunda_opinion_verify
+
+    captured = {}
+
+    class _CapturingFastLLM(_FakeFastLLM):
+        def chat(self, messages, json_mode=True, temperature=0.0):
+            captured["prompt"] = messages[-1].content if hasattr(messages[-1], "content") else messages[-1]
+            return super().chat(messages, json_mode=json_mode, temperature=temperature)
+
+    inv = Investigation(cve_id="CVE-2026-0005")
+    main = _FakeMainLLM(model="qwen2.5-coder:7b")
+    fast = _CapturingFastLLM(model="qwen2.5-coder:1.5b", de_acuerdo=True)
+    wr = _make_verified_wr(evidence={"mysql_version_extraida": "8.0.99-unique-marker",
+                                     "endpoint": "/api/raro"})
+
+    data = _segunda_opinion_verify(main, fast, inv, wr, es=True)
+
+    assert data.get("de_acuerdo") is True
+    prompt_text = str(captured.get("prompt", ""))
+    assert "8.0.99-unique-marker" in prompt_text   # evidencia real, no resumida
+    assert "/api/raro" in prompt_text

@@ -6166,8 +6166,98 @@ def _summarize_maxiter(llm, inv, wr, all_failure_traces: list, es: bool = True) 
         return {}
 
 
-def _apply_wpverify_result(inv, wr, es: bool, llm=None) -> None:
-    """Vuelca un WpVerifyResult (ver workflows/wpverify.py) en la investigacion."""
+# ── Planner/verifier split (ROADMAP v0.5 "[M] Model quality") ────────────────────────────────
+# Segunda opinion INDEPENDIENTE sobre una conclusion verified=True, usando el backend "rapido"
+# (binoracle/llm/__init__.py:make_fast_backend) SOLO cuando de verdad apunta a un modelo
+# distinto del principal. Ver el comentario en _apply_wpverify_result (sitio de llamada) para
+# el razonamiento completo de por que esto hace falta y por que nunca fuerza verified=False.
+_SEGUNDA_OPINION_SYS = (
+    "Eres un verificador de evidencia INDEPENDIENTE. Otro modelo (el 'modelo principal') ya "
+    "reviso un intento de explotacion contra un laboratorio real (CVE autorizado/pentest/CTF) y "
+    "concluyo que la vulnerabilidad SI quedo confirmada (verified=true). No confias en ese "
+    "razonamiento previo ni en ningun resumen que el otro modelo haya hecho de la evidencia -- "
+    "se te entrega la evidencia cruda tal cual quedo registrada, y tu tarea es juzgar desde "
+    "cero, como si fueras un segundo analista haciendo code review de un hallazgo ajeno, si esa "
+    "evidencia concreta REALMENTE sostiene 'la vulnerabilidad se exploto de verdad' (no un "
+    "artefacto de como esta montado el laboratorio, no una coincidencia textual, no una "
+    "inferencia sin prueba). Nunca inventes evidencia que no este en el JSON que se te da. "
+    "Responde SOLO con JSON valido: "
+    "{\"de_acuerdo\": true/false, \"razon\": \"explicacion breve citando la evidencia dada\", "
+    "\"confidence\": 0.0-1.0}. "
+    "de_acuerdo=false UNICAMENTE cuando hay una razon CONCRETA, citable desde la evidencia "
+    "entregada, de que no sostiene la conclusion -- nunca por mera incertidumbre o falta de "
+    "informacion adicional. Si la evidencia es razonable aunque no sea perfecta, de_acuerdo=true."
+)
+
+
+def _is_independent_fast_backend(llm, fast_llm) -> bool:
+    """True solo cuando `fast_llm` es un backend REALMENTE distinto de `llm` -- comparado por el
+    nombre de modelo configurado en cada uno (`backend.config.model`, el mismo atributo que leen
+    los propios backends para construir sus requests), nunca por identidad de objeto: make_fast_backend
+    SIEMPRE devuelve una instancia nueva, incluso cuando BINORACLE_FAST_MODEL no esta configurado
+    y por tanto reutiliza el mismo modelo que el principal (ver su fallback honesto en
+    binoracle/llm/__init__.py). Pedirle una "segunda opinion" al mismo modelo bajo otro nombre de
+    variable no es una verificacion independiente -- es ruido, y ademas duplica el costo de una
+    llamada a Ollama sin ganar nada. Por eso esto decide si la segunda opinion llega a correr, en
+    vez de bastar con que `fast_llm` no sea None o este "available"."""
+    if llm is None or fast_llm is None:
+        return False
+    if not getattr(fast_llm, "available", lambda: False)():
+        return False
+    _main_model = getattr(getattr(llm, "config", None), "model", None)
+    _fast_model = getattr(getattr(fast_llm, "config", None), "model", None)
+    if not _main_model or not _fast_model:
+        return False
+    return _main_model != _fast_model
+
+
+def _segunda_opinion_verify(llm, fast_llm, inv, wr, es: bool) -> dict:
+    """Le pasa la evidencia REAL de `wr` (nunca un resumen hecho por el modelo principal, que
+    podria arrastrar su propio sesgo al resumir) a un segundo modelo independiente, y le pide
+    juzgar desde cero si sostiene verified=True. Devuelve {} (no-op) cuando `fast_llm` no es un
+    modelo realmente distinto (ver _is_independent_fast_backend) o si cualquier cosa falla --
+    nunca lanza, y un fallo aqui nunca debe bloquear ni alterar el resultado ya calculado por el
+    resto de _apply_wpverify_result. Llamada BARATA a proposito (un solo mensaje, evidencia ya
+    recortada, json_mode) -- no es el bucle de reintento entero, es solo el paso puntual de
+    "juzgar esta evidencia especifica", para que tenga sentido correrla en cada verificacion
+    exitosa en un entorno 100% local donde cada llamada a Ollama cuesta tiempo real."""
+    if not _is_independent_fast_backend(llm, fast_llm):
+        return {}
+    try:
+        from ..llm.base import Message
+        ev = getattr(wr, "evidence", {}) or {}
+        # Misma evidencia real que ya ve el SanityGuy (mismo modelo o no) -- nunca una
+        # version resumida por el modelo principal.
+        _ev_summary = {
+            k: str(v)[:300] for k, v in ev.items()
+            if k not in ("screenshots", "http_captures", "segunda_opinion")
+            and not k.startswith("_")
+        }
+        context = {
+            "cve_id": getattr(inv, "cve_id", ""),
+            "vuln_class": getattr(inv, "vuln_class", ""),
+            "confidence_declarada_por_modelo_principal": getattr(wr, "confidence", ""),
+            "detalle_del_modelo_principal": (getattr(wr, "detail", "") or "")[:400],
+            "evidencia_cruda": _ev_summary,
+        }
+        prompt = (f"Evidencia real observada en un hallazgo ya marcado como verified=true:\n"
+                 f"{json.dumps(context, ensure_ascii=False)[:3500]}")
+        raw = fast_llm.chat([Message("system", _SEGUNDA_OPINION_SYS), Message("user", prompt)],
+                            json_mode=True, temperature=0.0)
+        data = json.loads(raw)
+        if not isinstance(data, dict) or "de_acuerdo" not in data:
+            return {}
+        return data
+    except Exception:
+        return {}
+
+
+def _apply_wpverify_result(inv, wr, es: bool, llm=None, fast_llm=None) -> None:
+    """Vuelca un WpVerifyResult (ver workflows/wpverify.py) en la investigacion.
+
+    `fast_llm` es opcional y, salvo que apunte a un modelo REALMENTE distinto de `llm`
+    (ver _is_independent_fast_backend/_segunda_opinion_verify mas abajo), esta funcion se
+    comporta EXACTAMENTE igual que antes de que existiera este parametro."""
     from .wpverify import _auto_set_confidence
     _auto_set_confidence(wr)
     # Guard: evidence must be a dict (some verifiers may set it to a string body snippet)
@@ -6310,6 +6400,55 @@ def _apply_wpverify_result(inv, wr, es: bool, llm=None) -> None:
                         wr.confidence = _sg["confidence"]
                         wr.evidence["confidence_downgraded_by"] = (
                             f"sanity_guy concerns: {_sg_concerns[:2]}")
+
+    # ── Planner/verifier split: segunda opinion de un modelo REALMENTE distinto ──────────
+    # ROADMAP v0.5 "[M] Model quality": hasta ahora el MISMO modelo que propuso la hipotesis
+    # (y que ya se juzga a si mismo en _llm_suggest_retry_from_evidence/_cheerleader_analysis
+    # durante el bucle de reintento) es tambien el que decide, via SanityGuy arriba, si su
+    # propia conclusion final se sostiene -- un sesgo de confirmacion real, no hipotetico: el
+    # modelo que se equivoco es quien juzga su propio acierto. _segunda_opinion_verify rompe
+    # eso SOLO cuando hay un segundo modelo de verdad (BINORACLE_FAST_MODEL configurado a algo
+    # distinto del modelo principal -- make_fast_backend ya hace ese fallback honesto al
+    # principal cuando no esta configurado, asi que comparar los nombres de modelo basta para
+    # saber si de verdad hay una segunda opinion independiente o si seria pedirle al mismo
+    # modelo que se audite a si mismo bajo otro nombre de variable). Si no hay fast_llm
+    # distinto, esto es un no-op total: cero llamadas extra al LLM, cero cambio de
+    # comportamiento respecto al codigo anterior a este bloque.
+    if wr.verified and llm is not None and fast_llm is not None:
+        _segunda = _segunda_opinion_verify(llm, fast_llm, inv, wr, es)
+        if _segunda:
+            _fast_model_name = getattr(getattr(fast_llm, "config", None), "model", "?")
+            if _segunda.get("de_acuerdo") is False:
+                # El verificador discrepa -- esto NUNCA fuerza wr.verified=False (el
+                # verificador tambien puede estar equivocado: no es una prueba dura nueva,
+                # es una segunda lectura de la MISMA evidencia). Lo que si hace es dejar
+                # constancia honesta en la evidencia que llega al reporte final, siguiendo
+                # la misma disciplina "Observation vs Inference vs Unknown" que ya sigue el
+                # resto del proyecto -- para que un humano revisando el reporte lo vea.
+                wr.evidence["segunda_opinion"] = {
+                    "de_acuerdo": False,
+                    "razon": _segunda.get("razon", ""),
+                    "confidence": _segunda.get("confidence"),
+                    "modelo_verificador": _fast_model_name,
+                    "nota": (
+                        "Un segundo modelo, independiente del que genero/confirmo la "
+                        "hipotesis, revisó la misma evidencia y NO esta de acuerdo con "
+                        "verified=True. Esto no cambia el resultado automaticamente -- "
+                        "requiere revision humana.") if es else (
+                        "A second model, independent from the one that generated/"
+                        "confirmed the hypothesis, reviewed the same evidence and "
+                        "disagrees with verified=True. This does not change the result "
+                        "automatically -- it requires human review."),
+                }
+            else:
+                # Coincide -- no cambia nada visible mas alla de dejar constancia de que
+                # la segunda opinion SI se ejecuto y SI esta de acuerdo (util para saber,
+                # mirando el reporte, que este chequeo corrio en vez de simplemente no
+                # haber fast_llm configurado).
+                wr.evidence["segunda_opinion"] = {
+                    "de_acuerdo": True,
+                    "modelo_verificador": _fast_model_name,
+                }
 
     inv.dynamic_verify = {"attempted": True, "available": wr.available, "ok": wr.ok,
                           "verified": wr.verified, "detail": wr.detail, "logs": wr.logs,
@@ -10501,6 +10640,133 @@ def _extract_hints_from_real_poc(llm, poc_text: str) -> Optional[dict]:
     return out or None
 
 
+# ---------------------------------------------------------------------------
+# Extraccion DEDICADA del valor concreto de payload cuando el advisory solo
+# esta disponible como PROSA (sin PoC descargable ni bloque HTTP crudo).
+#
+# GAP confirmado leyendo el pipeline real (no solo por lo reportado en la sesion
+# anterior): _RESEARCH_SYS/_llm_research (la hipotesis INICIAL, alimentada con
+# inv.description + hasta 600 caracteres de advisory_notes -- ver investigate_cve,
+# bloque "2) el LLM investiga") pide 'parameters' como una lista de NOMBRES, sin
+# pedir nunca el VALOR que el advisory ya pueda estar citando para ese parametro
+# -- salvo un puñado de claves hardcodeadas por clase (bypass_value para header
+# bypass, redos_payload, el patron fijo de ORDER BY para sqli_via_orderby). Para
+# el resto de clases (missing-authorization con un valor de rol concreto, SSRF
+# con una URL especifica, open-redirect, deserializacion, CRLF, NoSQLi, etc.) ese
+# valor simplemente nunca se pide ahi, y se pierde si el PoC publico no existe o
+# no se pudo descargar/parsear (_extract_hints_from_real_poc / parse_raw_http_poc_request
+# solo corren cuando info.has_public_exploit=True Y el PoC se pudo traer) y el CVE
+# tampoco cae en la rama HUECO sin fuente (_reason_poc_from_description solo corre
+# cuando inv.is_gap=True Y no hay codigo fuente descargable).
+#
+# Esta funcion es el ÚLTIMO recurso, no el primero: se llama solo cuando ninguno
+# de los pasos anteriores (bloque HTTP crudo, extraccion desde PoC real, PoC
+# razonado desde descripcion, analisis del codigo real) ya dejo un valor concreto.
+# Su contrato es deliberadamente estrecho -- SOLO transcribe un valor que el texto
+# YA menciona, nunca genera uno nuevo para la clase de vulnerabilidad (eso ya lo
+# cubren los catalogos de payloads de autofuzz.py y la logica propia de cada
+# verificador, p.ej. las 5 tecnicas de SQLi de verify_wordpress_sqli que no
+# necesitan un valor literal del advisory porque prueban ellas mismas varios
+# contextos). Si no hay nada que transcribir, devuelve None y quien la llama debe
+# dejar constancia honesta en vez de inventar.
+_PAYLOAD_VALUE_FROM_PROSE_SYS = (
+    "Eres un investigador de explotacion para objetivos AUTORIZADOS (pentest/CTF/research). Te doy "
+    "el texto en PROSA de un advisory/descripcion oficial de una CVE (NVD, GHSA, OSV, WPScan, "
+    "Vulners, MITRE u otra fuente) que describe el ataque narrativamente -- NO hay bloque HTTP "
+    "crudo ni codigo PoC descargable disponible, solo texto -- junto con el endpoint y los NOMBRES "
+    "de parametro que ya se identificaron en un paso anterior. "
+    "Tu UNICA tarea es revisar si ese texto menciona, explicita o casi-explicitamente, el VALOR "
+    "concreto que hay que mandar en alguno de esos parametros. Ejemplos de lo que SI cuenta: "
+    "'send a POST request ... with the \"search\" parameter set to \"' OR 1=1--\"', "
+    "'the role parameter set to administrator', "
+    "'a crafted url parameter pointing to http://169.254.169.254/latest/meta-data/', "
+    "'setting the Content-Type header to a value containing a null byte'. "
+    "NUNCA inventes un valor generico tipico de esa clase de vulnerabilidad -- eso ya lo hacen "
+    "otros componentes del sistema con catalogos de payloads por clase; tu trabajo es EXCLUSIVAMENTE "
+    "transcribir el valor que el texto YA menciona, tal cual aparece (sin resumirlo ni traducirlo). "
+    "Si el texto no da ningun valor concreto para ningun parametro, o es ambiguo/generico "
+    "('a malicious payload', 'arbitrary input', 'specially crafted request'), deja todo vacio -- "
+    "es preferible no rellenar nada que inventar uno plausible. "
+    "Responde SOLO con JSON valido con las claves: "
+    "param_values (objeto {nombre_parametro: valor_EXACTO_citado_en_el_texto} -- SOLO para "
+    "parametros de la lista dada cuyo valor aparece realmente en el texto; objeto vacio {} si "
+    "ninguno), "
+    "payload (SOLO si el texto describe un UNICO valor/carga util central del ataque que no calza "
+    "con ninguno de los nombres de parametro dados -- p.ej. el cuerpo completo de una peticion "
+    "JSON/XML citado literalmente, o una cadena de ataque que el texto reproduce tal cual; vacio "
+    "si no hay tal valor o ya quedo cubierto en param_values), "
+    "evidence_quote (la frase EXACTA del texto de la que se tomo el valor, para que el analista "
+    "pueda verificarlo con sus propios ojos; vacio si no se extrajo nada), "
+    "confidence (0.0 a 1.0 -- 1.0 solo si el valor aparece literal y sin ambiguedad en el texto; "
+    "0.0 si no se extrajo nada util)."
+)
+
+
+def _extract_payload_value_from_prose(llm, cve_id: str, prose_text: str,
+                                       endpoint: str, param_names: list) -> Optional[dict]:
+    """Ultimo recurso para rellenar el VALOR concreto de uno o mas parametros ya identificados
+    (por nombre), cuando el unico material disponible es texto en prosa (descripcion NVD +
+    advisory_notes agregados de OSV/WPScan/Vulners/MITRE) -- no un PoC descargable ni un bloque
+    HTTP crudo. Ver el comentario sobre _PAYLOAD_VALUE_FROM_PROSE_SYS para el gap exacto que esto
+    cierra y por que NUNCA debe generar un valor por su cuenta.
+
+    Devuelve un dict con alguna de las claves 'param_values' (dict nombre->valor), 'payload'
+    (valor central unico cuando no calza con un parametro nombrado) y 'evidence_quote'/'confidence',
+    o None si no hay LLM disponible, no hay texto, no hay parametros que buscar, o el LLM no
+    encontro nada que transcribir (degradacion honesta: nunca rellena con un valor inventado)."""
+    if llm is None or not getattr(llm, "available", lambda: False)():
+        return None
+    if not (prose_text or "").strip():
+        return None
+    if not param_names:
+        return None
+    from ..llm.base import Message
+    user_prompt = (
+        f"CVE: {cve_id}\n"
+        f"Endpoint ya identificado: {endpoint or '(desconocido)'}\n"
+        f"Parametros ya identificados (solo nombres, SIN valor todavia): {list(param_names)}\n\n"
+        f"Texto del advisory/descripcion:\n{(prose_text or '')[:4000]}\n"
+    )
+    try:
+        raw = llm.chat([Message("system", _PAYLOAD_VALUE_FROM_PROSE_SYS),
+                        Message("user", user_prompt)],
+                       json_mode=True, temperature=0.0)
+        raw_str = raw.content if hasattr(raw, "content") else str(raw)
+        data = json.loads(raw_str)
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    out: dict = {}
+    pv = data.get("param_values")
+    if isinstance(pv, dict):
+        cleaned_pv = {}
+        for k, v in pv.items():
+            # Solo acepta valores para parametros que YA estaban en la lista dada -- nunca deja
+            # que el LLM invente un nombre de parametro nuevo por esta via (eso es trabajo del
+            # paso de hipotesis/extraccion de endpoint, no de este, que solo rellena valores).
+            if str(k) in [str(p) for p in param_names] and v not in (None, ""):
+                cleaned_pv[str(k)] = str(v)
+        if cleaned_pv:
+            out["param_values"] = cleaned_pv
+    payload = data.get("payload")
+    if isinstance(payload, str) and payload.strip():
+        out["payload"] = payload.strip()
+    quote = data.get("evidence_quote")
+    if isinstance(quote, str) and quote.strip():
+        out["evidence_quote"] = quote.strip()[:300]
+    try:
+        out["confidence"] = float(data.get("confidence") or 0.0)
+    except (TypeError, ValueError):
+        out["confidence"] = 0.0
+    # Degradacion honesta: si no se extrajo ni un param_value ni un payload central, no hay nada
+    # util que devolver -- quien llama debe tratarlo como "no encontrado" y dejar constancia en
+    # limitations, nunca sustituirlo por un valor generico.
+    if not out.get("param_values") and not out.get("payload"):
+        return None
+    return out
+
+
 _PLUGIN_NAME_PATTERNS = [
     # Patron Patchstack/NVD casi universal para CVEs de plugins de WordPress (confirmado en
     # vivo: CVE-2024-27956 "...vulnerability in ValvePress Automatic allows SQL Injection.This
@@ -14023,10 +14289,19 @@ def _lab_feedback_for_class(llm, fail_reason: str, lab_config: dict,
 
 def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                            budget_s: float = 300.0,
-                           skip_source_download: bool = False) -> None:
+                           skip_source_download: bool = False,
+                           fast_llm=None) -> None:
     """Rama WEB/APP de investigate_cve: descarga el codigo real si se puede, fundamenta la hipotesis
     del LLM contra el (grep de las funciones citadas) y desarrolla el PoC HTTP/HTML. Muta `inv` in
     place.
+
+    `fast_llm` (opcional, ver binoracle/llm/__init__.py:make_fast_backend) se reenvia tal cual a
+    cada `_apply_wpverify_result(..., fast_llm=fast_llm)` de aqui abajo: es el backend "rapido"
+    que, SOLO cuando BINORACLE_FAST_MODEL esta configurado a un modelo REALMENTE distinto del
+    principal, actua como verificador independiente antes de que verified=True quede definitivo
+    (ver _segunda_opinion_verify). Cuando no esta configurado, make_fast_backend devuelve el mismo
+    modelo que `llm` y la comprobacion de "es realmente distinto" lo detecta y no hace nada --
+    cero llamadas extra, cero cambio de comportamiento respecto a no pasar fast_llm en absoluto.
 
     `inv.verified` solo se pone a True en UN caso concreto, y por una prueba real: la clase es
     missing-authorization/idor, el codigo se descargo como plugin de WordPress, y hay Docker con
@@ -14178,7 +14453,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
              "and the tool is run exactly as an analyst would..."))
         wr = verify_cli_filename_command_injection(
             notes["cli_setup_cmd"], notes["cli_run_cmd"], on_step=step, budget_s=budget_s)
-        _apply_wpverify_result(inv, wr, es, llm)
+        _apply_wpverify_result(inv, wr, es, llm, fast_llm)
         return
     # SEGUNDA forma de CVE de herramienta CLI local: el payload va en el VALOR de un argumento
     # (no en un nombre de fichero) -- ver cliverify.verify_cli_argv_command_injection,
@@ -14223,7 +14498,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 notes["cli_argv_image"], _cli_setup, _cli_argv, _cli_pidx,
                 on_step=step, budget_s=budget_s,
                 setup_docker_args=notes.get("cli_argv_setup_docker_args"))
-        _apply_wpverify_result(inv, wr, es, llm)
+        _apply_wpverify_result(inv, wr, es, llm, fast_llm)
         return
     source = (notes.get("source_url") or "").strip()
     version_raw = (notes.get("affected_version") or "").strip()
@@ -15430,6 +15705,93 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                       "no source code: deriving hypothesis PoC from NVD description alone..."))
                 _reason_poc_from_description(inv, llm, step, es)
                 notes = inv.llm_notes   # re-bind after potential update
+
+            # Ultimo recurso para el VALOR concreto del payload: si tras todo lo anterior
+            # (bloque HTTP crudo, PoC real descargado, PoC razonado desde descripcion o
+            # analisis del codigo real) ya se identificaron NOMBRES de parametro pero ningun
+            # paso dejo un VALOR concreto, intenta extraerlo del texto en PROSA del advisory
+            # (ver _extract_payload_value_from_prose / _PAYLOAD_VALUE_FROM_PROSE_SYS para el
+            # gap exacto que cierra). Si el advisory tampoco da un valor citable, se deja
+            # constancia honesta en 'payload_extraction_limitations' -- NUNCA se inventa uno.
+            _cur_params_for_payload = notes.get("parameters")
+            _already_has_concrete_value = bool(
+                notes.get("poc_raw_http_lock")
+                or notes.get("payload_example")
+                or notes.get("hueco_payload_hint")
+                or (isinstance(_cur_params_for_payload, dict)
+                    and any(str(v).strip() for v in _cur_params_for_payload.values()))
+            )
+            if llm and not _already_has_concrete_value and _cur_params_for_payload:
+                _param_names_for_payload = (
+                    list(_cur_params_for_payload.keys())
+                    if isinstance(_cur_params_for_payload, dict)
+                    else [str(p) for p in _cur_params_for_payload if p]
+                )
+                _prose_for_payload = "\n\n".join(
+                    t for t in (inv.description or "", notes.get("advisory_notes") or "") if t
+                )
+                if _param_names_for_payload and _prose_for_payload.strip():
+                    step(("sin valor concreto de payload todavia -- buscando en el texto del "
+                          "advisory si menciona uno EXPLICITO (sin inventar uno generico)..."
+                          if es else
+                          "no concrete payload value yet -- checking the advisory text for an "
+                          "EXPLICIT one (never inventing a generic one)..."))
+                    _payload_hints = _extract_payload_value_from_prose(
+                        llm, inv.cve_id, _prose_for_payload,
+                        notes.get("endpoint", ""), _param_names_for_payload)
+                    if _payload_hints:
+                        _pv = _payload_hints.get("param_values") or {}
+                        if _pv:
+                            if isinstance(_cur_params_for_payload, dict):
+                                inv.llm_notes["parameters"] = {**_cur_params_for_payload, **_pv}
+                            else:
+                                # Lista de nombres -> se sube a dict, igual que ya hace el motor
+                                # en otros puntos (p.ej. raw_req body_params, hints del analista);
+                                # los nombres sin valor confirmado quedan en "" -- convencion ya
+                                # usada en el proyecto para "parametro conocido, sin valor aun"
+                                # (ver _qs_placeholders en wpverify.py).
+                                inv.llm_notes["parameters"] = {
+                                    name: _pv.get(name, "") for name in _param_names_for_payload
+                                }
+                            notes = inv.llm_notes
+                            step((f"valor(es) de payload extraidos del advisory: {_pv}" if es else
+                                  f"payload value(s) extracted from the advisory: {_pv}"))
+                        if _payload_hints.get("payload") and not notes.get("payload_example"):
+                            inv.llm_notes["payload_example"] = _payload_hints["payload"]
+                            notes = inv.llm_notes
+                            step((f"payload central extraido del advisory: "
+                                  f"{_payload_hints['payload'][:80]}") if es else
+                                 (f"central payload extracted from the advisory: "
+                                  f"{_payload_hints['payload'][:80]}"))
+                        _quote = _payload_hints.get("evidence_quote")
+                        if _quote:
+                            inv.llm_notes["payload_source_quote"] = _quote
+                            notes = inv.llm_notes
+                    else:
+                        # Degradacion honesta: el advisory no da ningun valor citable -- se deja
+                        # constancia explicita en vez de que un paso posterior rellene uno
+                        # inventado sin que quede marcado como tal.
+                        _lims = inv.llm_notes.setdefault("payload_extraction_limitations", [])
+                        _lim_msg = ((
+                            "El advisory describe el ataque en prosa pero no cita un valor "
+                            "concreto para el/los parametro(s) identificado(s) ({}) -- el payload "
+                            "exacto queda sin confirmar; el motor usara catalogos de payloads "
+                            "genericos de la clase de vulnerabilidad, no un valor fundamentado en "
+                            "el advisory."
+                        ).format(", ".join(_param_names_for_payload)) if es else (
+                            "The advisory describes the attack in prose but does not cite a "
+                            "concrete value for the identified parameter(s) ({}) -- the exact "
+                            "payload remains unconfirmed; the engine will fall back to generic "
+                            "class payload catalogs, not an advisory-grounded value."
+                        ).format(", ".join(_param_names_for_payload)))
+                        if _lim_msg not in _lims:
+                            _lims.append(_lim_msg)
+                        notes = inv.llm_notes
+                        step(("no se encontro ningun valor concreto en el advisory -- se deja "
+                              "constancia honesta, no se inventa payload" if es else
+                              "no concrete value found in the advisory -- left as an honest "
+                              "limitation, no payload invented"))
+
             if fn_names:
                 step("confirmando en el codigo real las funciones citadas por el LLM..." if es else
                      "confirming the LLM-cited functions in the real source...")
@@ -16642,7 +17004,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         notes.get("http_method") or "POST", params,
                         id_param_hint=id_p or "", email_param_hint=email_p or "",
                         pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s)
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
                     and inv.vuln_class in ("missing-authorization", "idor") and notes.get("endpoint")):
                 # primer verificador de Drupal ("poco a poco" -- ver drupalverify.py): mismo caso
@@ -16673,7 +17035,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         notes.get("http_method") or "POST", params,
                         id_param_hint=id_p or "", email_param_hint=email_p or "",
                         pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s)
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
                     # "auth-bypass" incluido junto a missing-authorization/idor: bug real
                     # encontrado en vivo con CVE-2026-2991 (KiviCare) -- classify_cve() clasifica
@@ -16905,7 +17267,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         setup_wp_commands=notes.get("setup_wp_commands") or None,
                         keep_lab_on_failure=keep_lab_on_failure)
                     if wr is not None:
-                        _apply_wpverify_result(inv, wr, es, llm)
+                        _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # SEXTA forma: sonda de endpoint no-auth para information-disclosure/missing-auth
                 # sin cuenta objetivo. Para CVEs donde el AJAX endpoint simplemente devuelve datos
                 # sin comprobar autenticacion. No se pone verified=True: solo ok=True si la
@@ -16972,7 +17334,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                          "refine 'parameters' or 'custom_headers' in the LLM "
                                          "hypothesis or pass them by hand"))
                 else:
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                     if not wr.available:
                         inv.blockers.append(("verificacion dinamica no intentada: " + wr.limitations[0]
                                              if wr.limitations else
@@ -17011,7 +17373,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                 companion_plugins=companion_plugins,
                                 keep_lab_on_failure=keep_lab_on_failure)
                             if wr2 and wr2.verified:
-                                _apply_wpverify_result(inv, wr2, es, llm)
+                                _apply_wpverify_result(inv, wr2, es, llm, fast_llm)
             elif (fr.kind in ("local-zip", "zip-url") and not plugin_dir
                   and inv.vuln_class in ("missing-authorization", "idor")):
                 inv.blockers.append(("verificacion dinamica no intentada: no se pudo determinar "
@@ -17065,7 +17427,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     setup_wp_commands=notes.get("setup_wp_commands") or None,
                     diff_rest_routes=_diff_routes2 or None,
                     required_role=_probe_role2)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 if not wr.available:
                     inv.blockers.append(("verificacion dinamica no intentada: " + wr.limitations[0]
                                          if wr.limitations else
@@ -17099,7 +17461,32 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     llm, step, es, _GENERIC_PATH_TRAVERSAL_RETRY_SYS,
                     _GENERIC_PATH_TRAVERSAL_RETRY_EVIDENCE_KEYS, _attempt_pt_drupal, wr,
                     notes.get("endpoint"), path_p, technique_label="path-traversal Drupal", inv=inv)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            # mismo mecanismo de laboratorio efimero, para path-traversal/LFI en Joomla (nueva
+            # clase de Joomla, "poco a poco" -- ver joomlaverify.py).
+            elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
+                  and inv.vuln_class in ("path-traversal", "lfi") and notes.get("endpoint")):
+                from .joomlaverify import verify_joomla_path_traversal, _pick_param
+                from .wpverify import _PATH_HINTS
+                params = notes.get("parameters") or []
+                path_p = _notes_param("path_param", notes, params, _pick_param, _PATH_HINTS)
+                step(("intentando verificacion DINAMICA -- fichero canario con secreto aleatorio "
+                     "(Joomla+MySQL efimero en Docker)..." if es else
+                     "attempting DYNAMIC verification -- random-secret canary file "
+                     "(ephemeral Joomla+MySQL in Docker)..."))
+                wr = verify_joomla_path_traversal(
+                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    notes.get("http_method") or "GET", params,
+                    path_param_hint=path_p or "", on_step=step, budget_s=budget_s)
+                def _attempt_pt_joomla(ep, pr):
+                    return verify_joomla_path_traversal(
+                        fr.local_path, plugin_dir, ep, notes.get("http_method") or "GET", params,
+                        path_param_hint=pr or "", on_step=step, budget_s=budget_s)
+                wr = _run_evidence_retry_loop(
+                    llm, step, es, _GENERIC_PATH_TRAVERSAL_RETRY_SYS,
+                    _GENERIC_PATH_TRAVERSAL_RETRY_EVIDENCE_KEYS, _attempt_pt_joomla, wr,
+                    notes.get("endpoint"), path_p, technique_label="path-traversal Joomla", inv=inv)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # mismo mecanismo de laboratorio efimero, para path-traversal/LFI: en vez de deducir el
             # account-takeover por un segundo login, se planta un fichero canario con un secreto
             # aleatorio FUERA del volumen web y se confirma que el endpoint lo filtra literal.
@@ -17178,7 +17565,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         lock_endpoint=_pt_ep_lock,
                         lock_param=_pt_param_lock, inv=inv)
                 wr = _retry_or_keep_lab_alive(keep_lab_on_failure, step, es, wr, _do_wppt_retry)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 if not wr.available:
                     inv.blockers.append(("verificacion dinamica no intentada: " + wr.limitations[0]
                                          if wr.limitations else
@@ -17459,7 +17846,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "parameters": params if isinstance(params, dict) else {},
                         "url_suffix": _pt_url_suffix, "query_suffix": _pt_query_suffix,
                     }
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -17501,7 +17888,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     wr_rce = verify_generic_lfi_rce(
                         fr.local_path, _pt_ep, notes.get("http_method") or "GET",
                         params, path_param_hint=path_p or "", on_step=step, budget_s=budget_s)
-                    _apply_wpverify_result(inv, wr_rce, es, llm)
+                    _apply_wpverify_result(inv, wr_rce, es, llm, fast_llm)
             # Auto-detect endpoint+param para LFI cuando notes esta vacio.
             # Busca file_get_contents/readfile con input del usuario via AJAX.
             if (not is_drupal and not is_joomla
@@ -17602,7 +17989,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     technique_label="LFI WordPress",
                     lock_endpoint=_lfi_ep_lock,
                     lock_param=_lfi_param_lock, inv=inv)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # "cualquier entorno": fallback generico de IDOR (ver genericverify.py) para cuando
             # el codigo descargado no es un CMS reconocido pero trae su propio Dockerfile/
             # docker-compose.yml -- DELIBERADAMENTE mas debil que el IDOR de WordPress/Drupal/
@@ -17628,7 +18015,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 wr = verify_generic_idor(
                     fr.local_path, notes.get("endpoint"), notes.get("http_method") or "GET",
                     params, id_param_hint=id_p or "", on_step=step, budget_s=budget_s)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Multi-step request chain: when the LLM provides a 'request_chain' list
             # (or the CVE is stored-XSS / CSRF / privilege-escalation that needs
             # create→view or login→elevate→verify patterns), use run_request_chain().
@@ -17676,7 +18063,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     setup_commands=notes.get("setup_cmds") or None,
                     docker_image=notes.get("docker_image") or "",
                 )
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # WP docker_image without plugin_dir: CVE targets a WP plugin installed via
             # companion_plugins from wordpress.org. Use WP missing-auth probe with empty slug.
             elif (not plugin_dir and
@@ -17726,7 +18113,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     required_role=_wp_probe_role,
                     extra_headers=_wp_extra_hdrs if _wp_extra_hdrs else None)
                 params = _wp_probe_params
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # "cualquier entorno": bypass de autorizacion via CABECERA HTTP (p.ej.
             # CVE-2025-29927, Next.js x-middleware-subrequest). El analista pasa la cabecera
             # y el valor exacto via --bypass-header y --bypass-value (o el LLM los propone
@@ -17927,7 +18314,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "endpoint": _auth_ep, "confirm_string": notes.get("confirm_string") or "",
                         "parameters": params if isinstance(params, dict) else {},
                     }
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -17952,7 +18339,25 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     notes.get("http_method") or "GET", confirm_string=_exp_confirm,
                     parameters=notes.get("parameters") or None,
                     on_step=step, budget_s=budget_s)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            # Joomla exposure CVEs: installer/setup pages accessible on installed instances.
+            # Mismo patron que el bloque Drupal de arriba (HTTP confirm verifier).
+            elif ((is_joomla or "joomla" in (notes.get("target_binary") or "").lower()) and
+                  inv.vuln_class in ("command-injection", "os-command-injection", "rce",
+                                     "xss", "reflected-xss", "cross-site-scripting") and
+                  notes.get("endpoint") and notes.get("confirm_string") and
+                  any(kw in (notes.get("endpoint") or "").lower()
+                      for kw in ("install.php", "installation/", "installer"))):
+                from .joomlaverify import verify_joomla_exposure
+                step(("intentando verificacion DINAMICA -- acceso al instalador Joomla (exposure)..." if es
+                      else "attempting DYNAMIC verification -- Joomla installer exposure..."))
+                _exp_confirm_j = notes.get("confirm_string") or ""
+                wr = verify_joomla_exposure(
+                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    notes.get("http_method") or "GET", confirm_string=_exp_confirm_j,
+                    parameters=notes.get("parameters") or None,
+                    on_step=step, budget_s=budget_s)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # mismo laboratorio efimero, para command injection en Drupal (cuarta clase de
             # Drupal, "poco a poco" -- ver drupalverify.py).
             elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
@@ -17978,7 +18383,33 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_MUESTRA_EVIDENCE_KEYS,
                     _attempt_cmdi_drupal, wr, notes.get("endpoint"), cmd_p,
                     technique_label="command injection Drupal", inv=inv)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            # mismo laboratorio efimero, para command injection en Joomla (nueva clase de
+            # Joomla, "poco a poco" -- ver joomlaverify.py).
+            elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
+                  and inv.vuln_class in ("command-injection", "os-command-injection", "rce")
+                  and notes.get("endpoint")):
+                from .joomlaverify import verify_joomla_command_injection, _pick_param
+                from .wpverify import _CMD_HINTS
+                params = notes.get("parameters") or []
+                cmd_p = _notes_param("cmd_param", notes, params, _pick_param, _CMD_HINTS)
+                step(("intentando verificacion DINAMICA -- aritmetica calculada por el shell "
+                     "remoto (Joomla+MySQL efimero en Docker)..." if es else
+                     "attempting DYNAMIC verification -- arithmetic computed by the remote shell "
+                     "(ephemeral Joomla+MySQL in Docker)..."))
+                wr = verify_joomla_command_injection(
+                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    notes.get("http_method") or "GET", params,
+                    cmd_param_hint=cmd_p or "", on_step=step, budget_s=budget_s)
+                def _attempt_cmdi_joomla(ep, pr):
+                    return verify_joomla_command_injection(
+                        fr.local_path, plugin_dir, ep, notes.get("http_method") or "GET", params,
+                        cmd_param_hint=pr or "", on_step=step, budget_s=budget_s)
+                wr = _run_evidence_retry_loop(
+                    llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_MUESTRA_EVIDENCE_KEYS,
+                    _attempt_cmdi_joomla, wr, notes.get("endpoint"), cmd_p,
+                    technique_label="command injection Joomla", inv=inv)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # mismo laboratorio efimero, para command injection: en vez de leer un fichero, el
             # payload hace que el shell remoto CALCULE una suma (ver verify_wordpress_command_injection)
             # y confirma que ese numero -- que no esta en el payload -- aparece en la respuesta.
@@ -18012,7 +18443,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         llm, step, es, _WP_GENERIC_RETRY_SYS, _WP_GENERIC_RETRY_EVIDENCE_KEYS,
                         _attempt_php_code, wr, notes.get("endpoint"), code_p,
                         technique_label="PHP code injection WordPress", inv=inv))
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 if not wr.available:
                     inv.blockers.append(("verificacion dinamica no intentada: " + wr.limitations[0]
                                          if wr.limitations else "Docker no disponible") if es else
@@ -18054,7 +18485,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         _attempt_cmdi, wr, notes.get("endpoint"), cmd_p,
                         technique_label="command injection WordPress",
                         on_suggestion=_on_cmdi_suggestion, inv=inv))
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 if not wr.available:
                     inv.blockers.append(("verificacion dinamica no intentada: " + wr.limitations[0]
                                          if wr.limitations else
@@ -18183,7 +18614,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "endpoint": _cmdi_ep, "confirm_string": notes.get("confirm_string") or "",
                         "parameters": params if isinstance(params, dict) else {},
                     }
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -18231,7 +18662,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step,
                         budget_s=budget_s,
                     )
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Ruby on Rails: verificacion especializada con Devise session auth y CSRF.
             elif (not plugin_dir and fr.local_path and
                   (any(w in (getattr(inv, "language", "") or "").lower() for w in ("ruby",))
@@ -18259,7 +18690,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step,
                         budget_s=budget_s,
                     )
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Python web frameworks (Django/FastAPI/Flask): verificacion especializada con
             # auto-deteccion de framework, generacion de Dockerfile a medida y setup de
             # autenticacion Django cuando el CVE la requiere -- ver pythonverify.py.
@@ -18294,7 +18725,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         budget_s=budget_s,
                         notes=notes,
                     )
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 elif (_py_fw == "generic"
                       and not inv.verified
                       and (notes.get("docker_image") or notes.get("dockerfile_body"))
@@ -18335,7 +18766,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             docker_image=_gen_di,
                             confirm_string=notes.get("confirm_string") or "",
                             auth_required=_gen_auth)
-                        _apply_wpverify_result(inv, wr, es, llm)
+                        _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                     elif inv.vuln_class in ("ssrf", "k8s-ssrf", "kubernetes-ssrf",
                                             "imds-ssrf", "cloud-ssrf"):
                         from .genericverify import verify_generic_ssrf, _pick_param
@@ -18357,7 +18788,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             auth_required=_gen_auth,
                             docker_image=_gen_di,
                             ssrf_header=notes.get("ssrf_header") or "")
-                        _apply_wpverify_result(inv, wr, es, llm)
+                        _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                     elif inv.vuln_class in ("command-injection", "os-command-injection") and not notes.get("confirm_string"):
                         from .genericverify import verify_generic_command_injection
                         _cmdi_p_gen = (notes.get("cmd_param") or notes.get("injection_param") or
@@ -18374,7 +18805,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             setup_commands=_gen_sc,
                             auth_required=_gen_auth,
                             docker_image=_gen_di)
-                        _apply_wpverify_result(inv, wr, es, llm)
+                        _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                     elif (notes.get("confirm_string") and
                           inv.vuln_class not in ("cors", "cors-misconfiguration",
                                                  "cors-misconfig", "cors-reflection")):
@@ -18401,7 +18832,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             setup_wait_extra_s=float(notes.get("setup_wait_extra_s") or 0.0),
                             vuln_class=inv.vuln_class or "",
                             auth_required=_gen_auth)
-                        _apply_wpverify_result(inv, wr, es, llm)
+                        _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Strapi headless CMS: especializado con JWT Admin API auth y lab SQLite.
             # Se activa cuando el CMS detectado es Strapi (via package.json) y hay endpoint.
             elif (not plugin_dir and fr.local_path and
@@ -18432,7 +18863,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step,
                         budget_s=budget_s,
                     )
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Craft CMS: PHP-based CMS with CSRF+cookie session auth
             elif (not plugin_dir and fr.local_path and
                   (any(w in (getattr(inv, "cms", "") or "").lower() for w in ("craft", "craftcms"))
@@ -18470,7 +18901,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         json_body=bool(notes.get("json_body") or _lln.get("json_body")),
                         setup_cmds=(notes.get("setup_cmds") or _lln.get("setup_cmds") or None),
                     )
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Payload CMS: Node.js headless CMS with JWT admin auth
             elif (not plugin_dir and fr.local_path and
                   (any(w in (getattr(inv, "cms", "") or "").lower() for w in ("payload", "payloadcms"))
@@ -18500,7 +18931,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step,
                         budget_s=budget_s,
                     )
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Wagtail CMS: Django-based CMS with admin/login/ CSRF flow.
             elif (not plugin_dir and fr.local_path and
                   (any(w in (getattr(inv, "cms", "") or "").lower() for w in ("wagtail",))
@@ -18527,7 +18958,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step,
                         budget_s=budget_s,
                     )
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Directus headless CMS: Node.js with Bearer JWT auth and REST/GraphQL API.
             # Accepts: local source path OR docker_image "directus/directus:..." OR target_binary "directus"
             elif (not plugin_dir and
@@ -18569,7 +19000,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step,
                         budget_s=budget_s,
                     )
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Ghost CMS: Node.js with Admin/Content APIs and SQLite — SSE, SSRF, XSS
             elif (not plugin_dir and
                   ("ghost" in (notes.get("docker_image") or "").lower()
@@ -18602,7 +19033,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step,
                     budget_s=budget_s,
                 )
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Concrete CMS: PHP CMS (formerly concrete5) — CSRF session auth
             elif (not plugin_dir and fr.local_path and
                   (("concrete" in (notes.get("cms") or "").lower() or
@@ -18626,7 +19057,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step,
                         budget_s=budget_s,
                     )
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # MODX Revolution: PHP CMS with connector-based token auth
             elif (not plugin_dir and fr.local_path and
                   ("modx" in (notes.get("cms") or "").lower() or
@@ -18649,7 +19080,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step,
                         budget_s=budget_s,
                     )
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Statamic CMS: Laravel-based PHP CMS (statamic/cms)
             elif (not plugin_dir and fr.local_path and
                   ("statamic" in (notes.get("cms") or "").lower() or
@@ -18674,7 +19105,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step,
                         budget_s=budget_s,
                     )
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Kirby CMS: flat-file PHP CMS (getkirby/cms)
             elif (not plugin_dir and fr.local_path and
                   ("kirby" in (notes.get("cms") or "").lower() or
@@ -18699,7 +19130,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step,
                         budget_s=budget_s,
                     )
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Cockpit CMS: headless PHP CMS (cockpit-hq/cockpit)
             elif (not plugin_dir and fr.local_path and
                   ("cockpit" in (notes.get("cms") or "").lower() or
@@ -18724,7 +19155,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step,
                         budget_s=budget_s,
                     )
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Go / Rust web frameworks: verificacion especializada con auto-deteccion de
             # framework (Gin/Echo/Fiber/Chi/Gorilla/Actix/Axum), JWT auto-auth y API key
             # scan -- ver goverify.py.
@@ -18754,7 +19185,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step,
                         budget_s=budget_s,
                     )
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 elif (_go_fw == "unknown"
                       and not inv.verified
                       and (notes.get("docker_image") or notes.get("dockerfile_body"))
@@ -18790,7 +19221,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             docker_image=_go_gen_di,
                             confirm_string=notes.get("confirm_string") or "",
                             auth_required=_go_gen_auth)
-                        _apply_wpverify_result(inv, wr, es, llm)
+                        _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                     elif inv.vuln_class in ("ssrf", "k8s-ssrf", "kubernetes-ssrf",
                                             "imds-ssrf", "cloud-ssrf"):
                         from .genericverify import verify_generic_ssrf, _pick_param
@@ -18812,7 +19243,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             auth_required=_go_gen_auth,
                             docker_image=_go_gen_di,
                             ssrf_header=notes.get("ssrf_header") or "")
-                        _apply_wpverify_result(inv, wr, es, llm)
+                        _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                     elif (notes.get("confirm_string") and
                           inv.vuln_class not in ("cors", "cors-misconfiguration",
                                                  "cors-misconfig", "cors-reflection")):
@@ -18839,7 +19270,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             setup_wait_extra_s=float(notes.get("setup_wait_extra_s") or 0.0),
                             vuln_class=inv.vuln_class or "",
                             auth_required=_go_gen_auth)
-                        _apply_wpverify_result(inv, wr, es, llm)
+                        _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # mismo laboratorio efimero, para SQLi en Drupal (quinta clase de Drupal, "poco a
             # poco" -- ver drupalverify.py).
             elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
@@ -18858,6 +19289,16 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     if ("postgresql" in (inv.description or "").lower()
                         or "postgres" in (notes.get("db_backend") or "").lower())
                     else "mysql")
+                # json_key_envelope/extra_setup_script: parametros de verify_drupal_sqli pensados
+                # para CVE-2026-15081 (SQLi anidada en JSON via Views location_selector), nunca
+                # cableados hasta ahora porque el LLM analista no los producia -- solo se
+                # ejercitaban desde su test dedicado. Se leen aqui como hints opcionales de
+                # 'notes' (el mismo mecanismo que sqli_param/db_backend): si el analista/LLM los
+                # rellena explicitamente (porque el advisory describe esa forma concreta de
+                # envoltura JSON), se pasan tal cual; si no estan, quedan "" (comportamiento
+                # identico al de antes de este cambio, cero riesgo de activacion espuria).
+                _json_key_envelope = notes.get("json_key_envelope") or ""
+                _extra_setup_script = notes.get("extra_setup_script") or ""
                 step(("intentando verificacion DINAMICA -- UNION-based/boolean-blind "
                      f"(Drupal+{'PostgreSQL' if _drupal_db_backend == 'postgres' else 'MySQL'} "
                      "efimero en Docker)..." if es else
@@ -18868,12 +19309,14 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     fr.local_path, plugin_dir, notes.get("endpoint"),
                     notes.get("http_method") or "GET", params,
                     sqli_param_hint=sqli_p or "", on_step=step, budget_s=budget_s,
-                    db_backend=_drupal_db_backend)
+                    db_backend=_drupal_db_backend,
+                    json_key_envelope=_json_key_envelope, extra_setup_script=_extra_setup_script)
                 def _attempt_sqli_drupal(ep, pr):
                     return verify_drupal_sqli(
                         fr.local_path, plugin_dir, ep, notes.get("http_method") or "GET", params,
                         sqli_param_hint=pr or "", on_step=step, budget_s=budget_s,
-                        db_backend=_drupal_db_backend)
+                        db_backend=_drupal_db_backend,
+                        json_key_envelope=_json_key_envelope, extra_setup_script=_extra_setup_script)
                 wr = _run_evidence_retry_loop(
                     llm, step, es, _SQLI_RETRY_SYS, _SQLI_RETRY_EVIDENCE_KEYS,
                     _attempt_sqli_drupal, wr, notes.get("endpoint"), sqli_p,
@@ -18882,7 +19325,64 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                        or notes.get("poc_raw_http_lock")
                                        or notes.get("poc_llm_endpoint_lock")),
                     inv=inv)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            # SQLi ciega por cookie en una extension Joomla LEGACY (pre-4.0) que ni arranca en el
+            # laboratorio Joomla+MySQL normal -- ver el docstring completo de
+            # verify_joomla_legacy_module_sqli_cookie en joomlaverify.py (nace de investigar
+            # CVE-2025-40636 de verdad). Hasta ahora esta funcion EXISTIA, tenia tests propios,
+            # pero nunca estaba conectada al despacho automatico -- solo se podia invocar a mano.
+            # Conectada aqui de forma estrictamente OPT-IN: solo se activa si 'notes' trae los
+            # TRES hints explicitos que esta tecnica necesita (entry_relpath/class_name/
+            # cookie_name) -- campos que el LLM analista no produce todavia por defecto, asi que
+            # esto nunca se dispara por accidente para un CVE Joomla "normal"; cuando el advisory
+            # describe esta forma concreta (API legacy de JDatabaseDriver + cookie sin escapar),
+            # el analista (humano o un prompt futuro del LLM) puede rellenar esos campos a mano
+            # en llm_notes para activar esta verificacion, sin arriesgar una deteccion automatica
+            # mal calibrada sobre un segundo CVE real que todavia no existe para validarla.
+            elif (is_joomla and inv.vuln_class in ("sqli", "sql-injection")
+                  and notes.get("legacy_entry_relpath") and notes.get("legacy_class_name")
+                  and notes.get("legacy_cookie_name")):
+                from .joomlaverify import verify_joomla_legacy_module_sqli_cookie
+                step(("intentando verificacion DINAMICA -- SQLi ciega por cookie contra el codigo "
+                     "legacy real, SIN Joomla (arnes PHP-CLI + MySQL efimero en Docker)..." if es else
+                     "attempting DYNAMIC verification -- blind cookie SQLi against the real legacy "
+                     "code, WITHOUT Joomla (PHP-CLI harness + ephemeral MySQL in Docker)..."))
+                wr = verify_joomla_legacy_module_sqli_cookie(
+                    fr.local_path, plugin_dir, notes.get("legacy_entry_relpath"),
+                    notes.get("legacy_class_name"), notes.get("legacy_cookie_name"),
+                    cookie_encoding=notes.get("legacy_cookie_encoding") or "base64",
+                    on_step=step, budget_s=budget_s)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            # mismo laboratorio efimero, para SQLi en Joomla (equivalente Joomla de
+            # verify_drupal_sqli -- ver joomlaverify.py). Siempre MySQL (no hay rama Postgres en
+            # el laboratorio de Joomla de este proyecto).
+            elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
+                  and inv.vuln_class in ("sqli", "sql-injection") and notes.get("endpoint")):
+                from .joomlaverify import verify_joomla_sqli, _pick_param
+                from .wpverify import _SQLI_HINTS
+                params = notes.get("parameters") or []
+                sqli_p = _notes_param("sqli_param", notes, params, _pick_param, _SQLI_HINTS)
+                step(("intentando verificacion DINAMICA -- UNION-based/boolean-blind "
+                     "(Joomla+MySQL efimero en Docker)..." if es else
+                     "attempting DYNAMIC verification -- UNION-based/boolean-blind "
+                     "(ephemeral Joomla+MySQL in Docker)..."))
+                wr = verify_joomla_sqli(
+                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    notes.get("http_method") or "GET", params,
+                    sqli_param_hint=sqli_p or "", on_step=step, budget_s=budget_s)
+                def _attempt_sqli_joomla(ep, pr):
+                    return verify_joomla_sqli(
+                        fr.local_path, plugin_dir, ep, notes.get("http_method") or "GET", params,
+                        sqli_param_hint=pr or "", on_step=step, budget_s=budget_s)
+                wr = _run_evidence_retry_loop(
+                    llm, step, es, _SQLI_RETRY_SYS, _SQLI_RETRY_EVIDENCE_KEYS,
+                    _attempt_sqli_joomla, wr, notes.get("endpoint"), sqli_p,
+                    technique_label="SQLi Joomla", max_attempts=_SQLI_RETRY_MAX_ATTEMPTS,
+                    lock_endpoint=bool(notes.get("analyst_endpoint_lock")
+                                       or notes.get("poc_raw_http_lock")
+                                       or notes.get("poc_llm_endpoint_lock")),
+                    inv=inv)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # mismo laboratorio efimero, para SQLi: UNION-based (extrae version() real de la
             # base de datos) con fallback a boolean-blind diferencial -- ver verify_wordpress_sqli.
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
@@ -19399,7 +19899,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                      wr, step, keep_lab_on_failure)
                     except Exception:
                         pass
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 if not wr.available:
                     inv.blockers.append(("verificacion dinamica no intentada: " + wr.limitations[0]
                                          if wr.limitations else
@@ -19542,7 +20042,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     _attempt_sqli_blind_generic, wr, _genlab_ep, _genlab_param,
                     technique_label="SQLi ciega por tiempo (generico)",
                     max_attempts=_SQLI_RETRY_MAX_ATTEMPTS, inv=inv)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # mismo laboratorio efimero, para SSRF: un listener interno (en la misma red Docker,
             # no expuesto) registra si el SERVIDOR hace de verdad la peticion saliente -- ver
             # verify_wordpress_ssrf. Drupal primero (sexta clase, "poco a poco"), WordPress gated
@@ -19568,7 +20068,31 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_MUESTRA_EVIDENCE_KEYS,
                     _attempt_ssrf_drupal, wr, notes.get("endpoint"), url_p,
                     technique_label="SSRF Drupal", inv=inv)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            # mismo laboratorio efimero, para SSRF en Joomla (equivalente Joomla de
+            # verify_drupal_ssrf -- ver joomlaverify.py).
+            elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
+                  and inv.vuln_class == "ssrf" and notes.get("endpoint")):
+                from .joomlaverify import verify_joomla_ssrf, _pick_param
+                from .wpverify import _URL_HINTS
+                params = notes.get("parameters") or []
+                url_p = _notes_param("url_param", notes, params, _pick_param, _URL_HINTS)
+                step(("intentando verificacion DINAMICA -- listener interno con token aleatorio "
+                     "(Joomla+MySQL efimero en Docker)..." if es else
+                     "attempting DYNAMIC verification -- internal listener with a random token "
+                     "(ephemeral Joomla+MySQL in Docker)..."))
+                wr = verify_joomla_ssrf(fr.local_path, plugin_dir, notes.get("endpoint"),
+                                        notes.get("http_method") or "GET", params,
+                                        url_param_hint=url_p or "", on_step=step, budget_s=budget_s)
+                def _attempt_ssrf_joomla(ep, pr):
+                    return verify_joomla_ssrf(
+                        fr.local_path, plugin_dir, ep, notes.get("http_method") or "GET", params,
+                        url_param_hint=pr or "", on_step=step, budget_s=budget_s)
+                wr = _run_evidence_retry_loop(
+                    llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_MUESTRA_EVIDENCE_KEYS,
+                    _attempt_ssrf_joomla, wr, notes.get("endpoint"), url_p,
+                    technique_label="SSRF Joomla", inv=inv)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
                   and inv.vuln_class == "ssrf" and notes.get("endpoint")):
                 # SSRF hook: escaner deterministico para encontrar la accion AJAX correcta
@@ -19630,7 +20154,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         llm, step, es, _WP_GENERIC_RETRY_SYS, _WP_GENERIC_RETRY_EVIDENCE_KEYS,
                         _attempt_ssrf_wp, wr, notes.get("endpoint"), url_p,
                         technique_label="SSRF WordPress", on_suggestion=_on_ssrf_wp_suggestion, inv=inv))
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 if not wr.available:
                     inv.blockers.append(("verificacion dinamica no intentada: " + wr.limitations[0]
                                          if wr.limitations else
@@ -19748,7 +20272,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "endpoint": _ssrf_ep, "confirm_string": notes.get("confirm_string") or "",
                         "parameters": params if isinstance(params, dict) else {},
                     }
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -19780,7 +20304,29 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_CUERPO_EVIDENCE_KEYS,
                     _attempt_xss_drupal, wr, notes.get("endpoint"), xss_p,
                     technique_label="XSS Drupal", inv=inv)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
+                  and inv.vuln_class in ("xss", "stored-xss") and notes.get("endpoint")):
+                from .joomlaverify import verify_joomla_xss, _pick_param
+                from .wpverify import _XSS_HINTS
+                params = notes.get("parameters") or []
+                xss_p = _notes_param("xss_param", notes, params, _pick_param, _XSS_HINTS)
+                step(("intentando verificacion DINAMICA -- ejecucion real en navegador headless "
+                     "(Joomla+MySQL efimero en Docker)..." if es else
+                     "attempting DYNAMIC verification -- real headless-browser execution "
+                     "(ephemeral Joomla+MySQL in Docker)..."))
+                wr = verify_joomla_xss(fr.local_path, plugin_dir, notes.get("endpoint"),
+                                       notes.get("http_method") or "GET", params,
+                                       xss_param_hint=xss_p or "", on_step=step, budget_s=budget_s)
+                def _attempt_xss_joomla(ep, pr):
+                    return verify_joomla_xss(
+                        fr.local_path, plugin_dir, ep, notes.get("http_method") or "GET", params,
+                        xss_param_hint=pr or "", on_step=step, budget_s=budget_s)
+                wr = _run_evidence_retry_loop(
+                    llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_CUERPO_EVIDENCE_KEYS,
+                    _attempt_xss_joomla, wr, notes.get("endpoint"), xss_p,
+                    technique_label="XSS Joomla", inv=inv)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
                   and inv.vuln_class in ("xss", "stored-xss")
                   and "elementor" in (companion_plugins or [])
@@ -19799,7 +20345,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     fr.local_path, plugin_dir, on_step=step, budget_s=budget_s,
                     keep_lab_on_failure=keep_lab_on_failure,
                     vuln_max_version=notes.get("affected_version", ""))
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
                   and inv.vuln_class in ("xss", "stored-xss") and notes.get("endpoint")):
                 from .wpverify import verify_wordpress_xss, _pick_param, _XSS_HINTS
@@ -19933,7 +20479,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         llm, step, es, _WP_GENERIC_RETRY_SYS, _WP_GENERIC_RETRY_EVIDENCE_KEYS,
                         _attempt_xss_wp, wr, notes.get("endpoint"), xss_p,
                         technique_label="XSS WordPress", on_suggestion=_on_xss_wp_suggestion, inv=inv))
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # "cualquier entorno": fallback generico de XSS (ver genericverify.py).
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
@@ -20020,7 +20566,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "endpoint": _xss_ep, "confirm_string": notes.get("confirm_string") or "",
                         "parameters": params if isinstance(params, dict) else {},
                     }
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -20048,7 +20594,29 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_MUESTRA_EVIDENCE_KEYS,
                     _attempt_ssti_drupal, wr, notes.get("endpoint"), ssti_p,
                     technique_label="SSTI Drupal", inv=inv)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
+                  and inv.vuln_class in ("ssti", "code-injection", "format-string") and notes.get("endpoint")):
+                from .joomlaverify import verify_joomla_ssti, _pick_param
+                from .wpverify import _XSS_HINTS
+                params = notes.get("parameters") or []
+                ssti_p = _notes_param("ssti_param", notes, params, _pick_param, _XSS_HINTS)
+                step(("intentando verificacion DINAMICA -- aritmetica calculada por el motor de "
+                     "plantillas (Joomla+MySQL efimero en Docker)..." if es else
+                     "attempting DYNAMIC verification -- arithmetic computed by the template "
+                     "engine (ephemeral Joomla+MySQL in Docker)..."))
+                wr = verify_joomla_ssti(fr.local_path, plugin_dir, notes.get("endpoint"),
+                                        notes.get("http_method") or "GET", params,
+                                        ssti_param_hint=ssti_p or "", on_step=step, budget_s=budget_s)
+                def _attempt_ssti_joomla(ep, pr):
+                    return verify_joomla_ssti(
+                        fr.local_path, plugin_dir, ep, notes.get("http_method") or "GET", params,
+                        ssti_param_hint=pr or "", on_step=step, budget_s=budget_s)
+                wr = _run_evidence_retry_loop(
+                    llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_MUESTRA_EVIDENCE_KEYS,
+                    _attempt_ssti_joomla, wr, notes.get("endpoint"), ssti_p,
+                    technique_label="SSTI Joomla", inv=inv)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
                   and inv.vuln_class in ("ssti", "code-injection", "format-string") and notes.get("endpoint")):
                 from .wpverify import verify_wordpress_ssti, _pick_param, _XSS_HINTS
@@ -20084,7 +20652,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         llm, step, es, _WP_GENERIC_RETRY_SYS, _WP_GENERIC_RETRY_EVIDENCE_KEYS,
                         _attempt_ssti_wp, wr, notes.get("endpoint"), ssti_p,
                         technique_label="SSTI WordPress", on_suggestion=_on_ssti_wp_suggestion, inv=inv))
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # "cualquier entorno": fallback generico de SSTI (ver genericverify.py).
             # La condicion acepta source_dir aunque el LLM no haya dado endpoint: el verificador
             # escanea el codigo fuente para descubrir rutas Flask/Sinatra de forma autonoma
@@ -20129,7 +20697,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         extra_files=_ssti_extra_files,
                         setup_commands=_ssti_setup_cmds)
                     if wr.verified:
-                        _apply_wpverify_result(inv, wr, es, llm)
+                        _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                         # skip the slow arithmetic SSTI scan if already confirmed
                         # (fall through to end of elif block)
                 else:
@@ -20214,7 +20782,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "endpoint": _ssti_ep, "confirm_string": notes.get("confirm_string") or "",
                         "parameters": params if isinstance(params, dict) else {},
                     }
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -20280,7 +20848,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                              _lab_cfg_poi, es, progress_level=_prog)
                     else:
                         _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "php-object-injection")] = _lab_cfg_poi
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -20308,7 +20876,29 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_MUESTRA_EVIDENCE_KEYS,
                     _attempt_xxe_drupal, wr, notes.get("endpoint"), xml_p,
                     technique_label="XXE Drupal", inv=inv)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
+                  and inv.vuln_class == "xxe" and notes.get("endpoint")):
+                from .joomlaverify import verify_joomla_xxe, _pick_param
+                from .wpverify import _XML_HINTS
+                params = notes.get("parameters") or []
+                xml_p = _notes_param("xml_param", notes, params, _pick_param, _XML_HINTS)
+                step(("intentando verificacion DINAMICA -- fichero canario con secreto aleatorio "
+                     "via entidad externa (Joomla+MySQL efimero en Docker)..." if es else
+                     "attempting DYNAMIC verification -- random-secret canary file via external "
+                     "entity (ephemeral Joomla+MySQL in Docker)..."))
+                wr = verify_joomla_xxe(fr.local_path, plugin_dir, notes.get("endpoint"),
+                                       notes.get("http_method") or "GET", params,
+                                       xml_param_hint=xml_p or "", on_step=step, budget_s=budget_s)
+                def _attempt_xxe_joomla(ep, pr):
+                    return verify_joomla_xxe(
+                        fr.local_path, plugin_dir, ep, notes.get("http_method") or "GET", params,
+                        xml_param_hint=pr or "", on_step=step, budget_s=budget_s)
+                wr = _run_evidence_retry_loop(
+                    llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_MUESTRA_EVIDENCE_KEYS,
+                    _attempt_xxe_joomla, wr, notes.get("endpoint"), xml_p,
+                    technique_label="XXE Joomla", inv=inv)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
                   and inv.vuln_class == "xxe" and notes.get("endpoint")):
                 from .wpverify import verify_wordpress_xxe, _pick_param, _XML_HINTS
@@ -20341,7 +20931,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         llm, step, es, _WP_GENERIC_RETRY_SYS, _WP_GENERIC_RETRY_EVIDENCE_KEYS,
                         _attempt_xxe_wp, wr, notes.get("endpoint"), xml_p,
                         technique_label="XXE WordPress", on_suggestion=_on_xxe_wp_suggestion, inv=inv))
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # "cualquier entorno": fallback generico de XXE (ver genericverify.py) para cuando el
             # codigo descargado no es un CMS reconocido pero trae su propio Dockerfile/compose.
             elif (not plugin_dir and
@@ -20418,7 +21008,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "endpoint": _xxe_ep, "confirm_string": notes.get("confirm_string") or "",
                         "parameters": params if isinstance(params, dict) else {},
                     }
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -20446,7 +21036,29 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_CUERPO_EVIDENCE_KEYS,
                     _attempt_or_drupal, wr, notes.get("endpoint"), redir_p,
                     technique_label="open redirect Drupal", inv=inv)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
+                  and inv.vuln_class == "open-redirect" and notes.get("endpoint")):
+                from .joomlaverify import verify_joomla_open_redirect, _pick_param
+                from .wpverify import _REDIRECT_HINTS
+                params = notes.get("parameters") or []
+                redir_p = _notes_param("redirect_param", notes, params, _pick_param, _REDIRECT_HINTS)
+                step(("intentando verificacion DINAMICA -- cabecera Location real sin seguir "
+                     "redirects (Joomla+MySQL efimero en Docker)..." if es else
+                     "attempting DYNAMIC verification -- real Location header without following "
+                     "redirects (ephemeral Joomla+MySQL in Docker)..."))
+                wr = verify_joomla_open_redirect(fr.local_path, plugin_dir, notes.get("endpoint"),
+                                                 notes.get("http_method") or "GET", params,
+                                                 redirect_param_hint=redir_p or "", on_step=step, budget_s=budget_s)
+                def _attempt_or_joomla(ep, pr):
+                    return verify_joomla_open_redirect(
+                        fr.local_path, plugin_dir, ep, notes.get("http_method") or "GET", params,
+                        redirect_param_hint=pr or "", on_step=step, budget_s=budget_s)
+                wr = _run_evidence_retry_loop(
+                    llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_CUERPO_EVIDENCE_KEYS,
+                    _attempt_or_joomla, wr, notes.get("endpoint"), redir_p,
+                    technique_label="open redirect Joomla", inv=inv)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
                   and inv.vuln_class == "open-redirect" and notes.get("endpoint")):
                 from .wpverify import verify_wordpress_open_redirect, _pick_param, _REDIRECT_HINTS
@@ -20479,7 +21091,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         llm, step, es, _WP_GENERIC_RETRY_SYS, _WP_GENERIC_RETRY_EVIDENCE_KEYS,
                         _attempt_or_wp, wr, notes.get("endpoint"), redir_p,
                         technique_label="open redirect WordPress", on_suggestion=_on_or_wp_suggestion, inv=inv))
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # "cualquier entorno": fallback generico de open-redirect (ver genericverify.py).
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
@@ -20568,7 +21180,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "endpoint": _or_ep, "confirm_string": notes.get("confirm_string") or "",
                         "parameters": params if isinstance(params, dict) else {},
                     }
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -20596,7 +21208,29 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_MUESTRA_EVIDENCE_KEYS,
                     _attempt_file_upload_drupal, wr, notes.get("endpoint"), file_p,
                     technique_label="file upload Drupal", inv=inv)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
+                  and inv.vuln_class == "file-upload" and notes.get("endpoint")):
+                from .joomlaverify import verify_joomla_file_upload, _pick_param
+                from .wpverify import _FILE_UPLOAD_HINTS
+                params = notes.get("parameters") or []
+                file_p = _notes_param("file_param", notes, params, _pick_param, _FILE_UPLOAD_HINTS)
+                step(("intentando verificacion DINAMICA -- webshell subido que calcula una suma "
+                     "(Joomla+MySQL efimero en Docker)..." if es else
+                     "attempting DYNAMIC verification -- uploaded webshell computing a sum "
+                     "(ephemeral Joomla+MySQL in Docker)..."))
+                wr = verify_joomla_file_upload(fr.local_path, plugin_dir, notes.get("endpoint"),
+                                               notes.get("http_method") or "POST", params,
+                                               file_param_hint=file_p or "", on_step=step, budget_s=budget_s)
+                def _attempt_file_upload_joomla(ep, pr):
+                    return verify_joomla_file_upload(
+                        fr.local_path, plugin_dir, ep, notes.get("http_method") or "POST", params,
+                        file_param_hint=pr or "", on_step=step, budget_s=budget_s)
+                wr = _run_evidence_retry_loop(
+                    llm, step, es, _GENERIC_RETRY_SYS, _RESPUESTA_MUESTRA_EVIDENCE_KEYS,
+                    _attempt_file_upload_joomla, wr, notes.get("endpoint"), file_p,
+                    technique_label="file upload Joomla", inv=inv)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Auto-detect endpoint para file-upload cuando notes esta vacio.
             # Busca acciones AJAX con $_FILES / wp_handle_upload en el plugin.
             if (not is_drupal and not is_joomla
@@ -20705,7 +21339,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         confirm_string=_url_cs, json_body=bool(notes.get("json_body")),
                         diff_rest_routes=_diff_rest_routes2 or None,
                         required_role=_url_role)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # Si la sonda no-auth no confirmo con evidencia dura, intentar SSRF→file-write→RCE
                 # (el plugin fetcha una URL del atacante y escribe el contenido al filesystem).
                 if not wr.verified:
@@ -20727,7 +21361,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             companion_plugins=companion_plugins)
                         if wr_fw2.verified:
                             wr = wr_fw2
-                            _apply_wpverify_result(inv, wr, es, llm)
+                            _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # NOTA: 'if' (no 'elif') para que corra en el mismo pass que el auto-detect de arriba.
             if (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
                   and inv.vuln_class in ("file-upload", "arbitrary-file-upload") and notes.get("endpoint")
@@ -20862,7 +21496,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             shortcode_name=shortcode_name_generic)
                         if wr_fw.verified:
                             wr = wr_fw
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # "cualquier entorno": fallback generico de file-upload (ver genericverify.py) para
             # cuando el codigo descargado no es un CMS reconocido pero trae su propio Dockerfile/
             # docker-compose.yml -- confirma el ALMACENAMIENTO real (grep dentro del contenedor),
@@ -20936,7 +21570,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "endpoint": _fu_ep, "confirm_string": notes.get("confirm_string") or "",
                         "parameters": params if isinstance(params, dict) else {},
                     }
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -20976,7 +21610,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     file_param=_zs_param, confirm_endpoint=_zs_confirm,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_zs_dockerfile, extra_files=_zs_extra)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
                   and inv.vuln_class == "csrf" and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_csrf, _pick_param
@@ -20992,7 +21626,23 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                         notes.get("http_method") or "POST", params,
                                         email_param_hint=email_p or "",
                                         pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
+                  and inv.vuln_class == "csrf" and notes.get("endpoint")):
+                from .joomlaverify import verify_joomla_csrf, _pick_param
+                from .wpverify import _EMAIL_HINTS, _PASS_HINTS
+                params = notes.get("parameters") or []
+                email_p = _notes_param("email_param", notes, params, _pick_param, _EMAIL_HINTS)
+                pass_p = _notes_param("pass_param", notes, params, _pick_param, _PASS_HINTS)
+                step(("intentando verificacion DINAMICA -- self-CSRF sin token, origen externo "
+                     "ficticio (Joomla+MySQL efimero en Docker)..." if es else
+                     "attempting DYNAMIC verification -- self-CSRF without a token, fake external "
+                     "origin (ephemeral Joomla+MySQL in Docker)..."))
+                wr = verify_joomla_csrf(fr.local_path, plugin_dir, notes.get("endpoint"),
+                                        notes.get("http_method") or "POST", params,
+                                        email_param_hint=email_p or "",
+                                        pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
                   and inv.vuln_class == "csrf" and notes.get("endpoint")):
                 from .wpverify import (verify_wordpress_csrf, _pick_param, _EMAIL_HINTS,
@@ -21009,7 +21659,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                            email_param_hint=email_p or "",
                                            pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s,
                                            companion_plugins=companion_plugins, keep_lab_on_failure=keep_lab_on_failure)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
                   and inv.vuln_class in ("idor", "broken-object-level-authorization", "bola",
                                          "unauthorized-read", "data-exposure")
@@ -21029,7 +21679,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     confirm_string=notes.get("confirm_string") or None,
                     json_body=bool(notes.get("json_body")),
                     keep_lab_on_failure=keep_lab_on_failure)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # deserializacion insegura (PHP Object Injection) -- ver deserialize_gadgets.py: a
             # diferencia de las demas clases, el gadget se busca PRIMERO en el codigo real (sin
             # eso no hay nada que verificar, no se inventa una cadena de terceros), y solo si se
@@ -21049,7 +21699,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     fr.local_path, plugin_dir, notes.get("endpoint"),
                     notes.get("http_method") or "POST", params,
                     serial_param_hint=serial_p or "", on_step=step, budget_s=budget_s)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
                   and inv.vuln_class == "deserialization" and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_deserialization, _pick_param
@@ -21064,7 +21714,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     fr.local_path, plugin_dir, notes.get("endpoint"),
                     notes.get("http_method") or "POST", params,
                     serial_param_hint=serial_p or "", on_step=step, budget_s=budget_s)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
                   and inv.vuln_class == "deserialization" and notes.get("endpoint")
                   and notes.get("table_name") and notes.get("column_name")):
@@ -21114,7 +21764,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         _attempt_dct, wr, notes.get("endpoint"), serial_p,
                         technique_label="deserialization (tabla propia) WordPress",
                         on_suggestion=_on_dct_suggestion, inv=inv))
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
                   and inv.vuln_class == "deserialization" and notes.get("endpoint")):
                 from .wpverify import verify_wordpress_deserialization, _pick_param, _SERIAL_HINTS
@@ -21149,7 +21799,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         _attempt_des, wr, notes.get("endpoint"), serial_p,
                         technique_label="deserialization WordPress",
                         on_suggestion=_on_des_suggestion, inv=inv))
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # GraphQL auth-bypass: endpoint GraphQL expuesto sin autenticacion (Craft CMS, Ghost, etc.)
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
@@ -21230,7 +21880,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "endpoint": gql_ep, "confirm_string": notes.get("confirm_string") or "",
                         "parameters": params if isinstance(params, dict) else {},
                     }
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -21308,7 +21958,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "endpoint": _pp_ep, "confirm_string": notes.get("confirm_string") or "",
                         "parameters": params if isinstance(params, dict) else {},
                     }
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -21421,7 +22071,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "endpoint": bool_ep, "confirm_string": notes.get("confirm_string") or "",
                         "parameters": params if isinstance(params, dict) else {},
                     }
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -21506,7 +22156,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "endpoint": cors_ep, "confirm_string": notes.get("confirm_string") or "",
                         "parameters": params if isinstance(params, dict) else {},
                     }
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -21541,7 +22191,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     dockerfile_body=_ck_df, extra_files=_ck_ext,
                     docker_image=notes.get("docker_image") or "",
                     setup_commands=_ck_sc)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # --- Insecure cookie flags (CWE-614/CWE-1004): confirmado leyendo document.cookie
             # en un Chromium headless real contra las cookies que el propio navegador almaceno
             # (BrowserContext.cookies(), httpOnly/secure ya parseados por el motor), no solo
@@ -21573,7 +22223,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     dockerfile_body=_ic_df, extra_files=_ic_ext,
                     docker_image=notes.get("docker_image") or "",
                     setup_commands=_ic_sc)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # JWT bypass: alg:none + weak secret
             # Mismo patron que CORS: fr.local_path puede ser None si el repo no se descargo,
             # pero con dockerfile_body en el JSON podemos arrancar el lab sin el source dir.
@@ -21637,7 +22287,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                              _lab_cfg_jwt, es, progress_level=_prog)
                     else:
                         _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "jwt-bypass")] = _lab_cfg_jwt
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -21699,7 +22349,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                              _lab_cfg_nosql, es, progress_level=_prog)
                     else:
                         _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "nosql-injection")] = _lab_cfg_nosql
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -21744,7 +22394,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_rdos_dockerfile or "",
                     extra_files=_rdos_extra_files)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # OAuth bypass / OIDC state confusion
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
@@ -21797,7 +22447,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                                  _lab_cfg_oauth, es, progress_level=_prog)
                         else:
                             _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "oauth-bypass")] = _lab_cfg_oauth
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                     # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                     # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                     # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -21862,7 +22512,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                                  _lab_cfg_dser, es, progress_level=_prog)
                         else:
                             _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "deserialization")] = _lab_cfg_dser
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                     # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                     # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                     # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -21926,7 +22576,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                                  _lab_cfg_race, es, progress_level=_prog)
                         else:
                             _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "race-condition")] = _lab_cfg_race
-                    _apply_wpverify_result(inv, wr, es, llm)
+                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                     # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                     # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                     # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -21999,7 +22649,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                              _lab_cfg_pconf, es, progress_level=_prog)
                     else:
                         _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "path-confusion")] = _lab_cfg_pconf
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -22096,7 +22746,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                              _lab_cfg_biz, es, progress_level=_prog)
                     else:
                         _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "business-logic")] = _lab_cfg_biz
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -22158,7 +22808,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                              _lab_cfg_csrf, es, progress_level=_prog)
                     else:
                         _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "csrf")] = _lab_cfg_csrf
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -22222,7 +22872,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                              _lab_cfg_crlf, es, progress_level=_prog)
                     else:
                         _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "crlf-injection")] = _lab_cfg_crlf
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -22301,7 +22951,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                              _lab_cfg_ms, es, progress_level=_prog)
                     else:
                         _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "2fa-bypass")] = _lab_cfg_ms
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -22373,7 +23023,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                              _lab_cfg_ma, es, progress_level=_prog)
                     else:
                         _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "mass-assignment")] = _lab_cfg_ma
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
                 # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
                 # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
                 # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
@@ -22412,7 +23062,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     dockerfile_body=_id_dockerfile, extra_files=_id_extra,
                     missing_response_header=notes.get("missing_response_header") or "",
                     docker_image=notes.get("docker_image") or "")
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # --- Python deserialization (pickle/yaml.load RCE) ---
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
@@ -22442,7 +23092,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     fr.local_path, _pd_ep, _pd_method, _pd_param,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_pd_df, extra_files=_pd_extra)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # --- Werkzeug debugger RCE (exposed interactive console) ---
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
@@ -22470,7 +23120,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_wz_df, extra_files=_wz_ext,
                     setup_commands=notes.get("setup_cmds") or None)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # --- Broken access control / BOLA (HTTP bypass headers, missing auth) ---
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
@@ -22504,7 +23154,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_bac_df, extra_files=_bac_extra,
                     setup_commands=_bac_sc)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # --- Expression Language injection (Spring SpEL, JSP EL, Thymeleaf, Velocity) ---
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
@@ -22538,7 +23188,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_el_df, extra_files=_el_extra,
                     setup_commands=_el_sc)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # --- Race condition / TOCTOU (concurrent requests burst) ---
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
@@ -22574,7 +23224,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_rc_df, extra_files=_rc_extra,
                     setup_commands=_rc_sc)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # --- Account takeover (password reset token prediction / session fixation) ---
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
@@ -22613,7 +23263,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_at_df, extra_files=_at_extra,
                     setup_commands=_at_sc)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # --- User / Email Enumeration (probe existing vs non-existing accounts) ---
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
@@ -22643,7 +23293,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_ue_df, extra_files=_ue_ext,
                     setup_commands=_ue_sc)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # --- HTTP Request Smuggling (CL.TE / TE.CL timing-based detection) ---
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
@@ -22672,7 +23322,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_hrs_df, extra_files=_hrs_ext,
                     setup_commands=_hrs_sc)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Fallback generico: cualquier clase web con confirm_string + (docker_image o
             # dockerfile_body) + endpoint -- envia la peticion HTTP y busca confirm_string.
             # Cubre CVEs como Drupal install.php RCE (confirm_string='Choose language'),
@@ -22768,7 +23418,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         _hc_ep, "",
                         technique_label=f"http-confirm ({inv.vuln_class or 'generic'})",
                         inv=inv)
-                _apply_wpverify_result(inv, wr, es, llm)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
         else:
             step(f"no se pudo obtener el codigo: {fr.note}" if es else
                  f"could not fetch the source: {fr.note}")
@@ -23461,7 +24111,8 @@ def investigate_cve(cve_id: str, binary: str = "", config=None, llm=None, fast_l
                 pass
         _run_web_investigation(inv, lang=lang, step=step, llm=(llm if llm_on else None),
                                budget_s=budget_s,
-                               skip_source_download=skip_source_download)
+                               skip_source_download=skip_source_download,
+                               fast_llm=fast_llm)
         inv.steps = []
         return inv
 
@@ -23924,11 +24575,22 @@ def render_investigation(inv: Investigation, lang: str = "es", embed_images: boo
             for lim in _h_limits:
                 out.append(f"  - {lim}")
 
+    # Extraccion dedicada del valor de payload desde el advisory en prosa (ver
+    # _extract_payload_value_from_prose en cve_agent.py): si no pudo extraer un valor concreto,
+    # se deja aqui constancia honesta en vez de que el reporte sugiera un payload inventado.
+    _payload_extract_limits = (inv.llm_notes or {}).get("payload_extraction_limitations", [])
+    if _payload_extract_limits:
+        out.append("\n**" + ("Payload no confirmado desde el advisory:" if es else
+                             "Payload not confirmed from the advisory:") + "**")
+        for lim in _payload_extract_limits:
+            out.append(f"  - {lim}")
+
     if inv.llm_notes:
         out.append("\n### " + ("Investigacion del LLM (hipotesis)" if es else "LLM research (hypothesis)"))
         for k in ("primitive", "target_binary", "trigger", "strategy", "source_url",
                   "affected_version", "vulnerable_functions", "http_method", "endpoint",
-                  "parameters", "auth_required", "payload_example", "poc_notes", "setup_options"):
+                  "parameters", "auth_required", "payload_example", "payload_source_quote",
+                  "poc_notes", "setup_options"):
             v = inv.llm_notes.get(k)
             if v:
                 v = ", ".join(v) if isinstance(v, list) and v and isinstance(v[0], str) else v
