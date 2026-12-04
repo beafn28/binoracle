@@ -5930,6 +5930,7 @@ def test_wpverify_plugin_install_rce_not_verified_without_nonce(monkeypatch, tmp
         sub_sess = None
         base_url = "http://lab.invalid"
         shots = []
+        http_captures = []
 
     monkeypatch.setattr(wv, "_docker_daemon_ok", lambda timeout=8.0: True)
     monkeypatch.setattr(wv, "_Lab", lambda token: type("L", (), {"teardown": lambda self: None})())
@@ -5959,6 +5960,11 @@ def test_wpverify_missing_plugin_dir_degrades(monkeypatch):
 def test_wpverify_xss_degrades_honestly_without_playwright(monkeypatch, tmp_path):
     # Mismo bug que drupalverify/genericverify (ver test_drupalverify_xss_degrades_honestly_
     # without_playwright): sin Playwright instalado, el degrade dejaba 'limitations' vacio.
+    # A diferencia de Drupal (que aborta del todo sin Playwright, available=False), WordPress
+    # SI intenta un fallback real por reflexion HTTP (confirma reflexion sin escape, no
+    # ejecucion JS real) -- un chequeo real se intenta de verdad, asi que available sigue en
+    # True; lo que este test comprueba es que 'limitations' deje constancia honesta de que
+    # Playwright no estaba, no que la verificacion entera se abortara.
     # Simula la ausencia con sys.modules (no depende de si este entorno concreto lo tiene
     # instalado o no -- 'from playwright.sync_api import X' lanza ModuleNotFoundError cuando
     # sys.modules['playwright.sync_api'] es None, igual que si el paquete no estuviera).
@@ -5971,8 +5977,8 @@ def test_wpverify_xss_degrades_honestly_without_playwright(monkeypatch, tmp_path
     res = wv.verify_wordpress_xss(str(tmp_path), "some-plugin", "/greet", "GET", ["name"],
                                   xss_param_hint="name", on_step=lambda m: None)
     assert res.verified is False
-    assert res.available is False
-    assert res.limitations, "debe explicar en limitations que falta Playwright"
+    assert any("playwright" in lim.lower() for lim in res.limitations), (
+        "debe explicar en limitations que falta Playwright")
 
 
 def test_wpverify_missing_id_or_value_param_degrades(monkeypatch, tmp_path):
