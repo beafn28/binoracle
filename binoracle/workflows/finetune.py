@@ -543,12 +543,27 @@ def convert_to_gguf(merged_dir: str, out_dir: str,
     model_name = Path(merged_dir).name or "model"
     gguf_path = str(out_dir_p / f"{model_name}.gguf")
 
+    # Both steps below run an external, model-size-dependent conversion/quantization
+    # process with no built-in cap: unlike every other subprocess.run() call in this
+    # codebase (docker build/run, wp-cli, grep, ...), these previously had no `timeout`,
+    # so a hung or runaway convert_hf_to_gguf.py / llama-quantize process would block
+    # the finetune pipeline forever. Same BINORACLE_*_TIMEOUT env-var convention used
+    # elsewhere (controller.py's BINORACLE_PHASE_TIMEOUT), not hardcoded per model/call.
+    _convert_timeout = float(os.environ.get("BINORACLE_GGUF_CONVERT_TIMEOUT", "3600"))
+    _quantize_timeout = float(os.environ.get("BINORACLE_GGUF_QUANTIZE_TIMEOUT", "1800"))
+
     # Step 1: convert to FP16 GGUF
     fp16_path = str(out_dir_p / f"{model_name}-f16.gguf")
-    subprocess.run(
-        ["python3", convert_script, merged_dir, "--outfile", fp16_path, "--outtype", "f16"],
-        check=True, capture_output=True, text=True,
-    )
+    try:
+        subprocess.run(
+            ["python3", convert_script, merged_dir, "--outfile", fp16_path, "--outtype", "f16"],
+            check=True, capture_output=True, text=True, timeout=_convert_timeout,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(
+            f"convert_hf_to_gguf.py timed out after {_convert_timeout}s converting "
+            f"{merged_dir!r}. Raise BINORACLE_GGUF_CONVERT_TIMEOUT for larger models."
+        ) from e
 
     # Step 2: quantize (requires llama-quantize in PATH or same dir as convert script)
     quantize_bin = str(Path(convert_script).parent / "llama-quantize")
@@ -557,11 +572,11 @@ def convert_to_gguf(merged_dir: str, out_dir: str,
     try:
         subprocess.run(
             [quantize_bin, fp16_path, gguf_path, quantization],
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True, text=True, timeout=_quantize_timeout,
         )
         Path(fp16_path).unlink(missing_ok=True)
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        # quantize not available — keep FP16
+    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+        # quantize not available, or timed out — keep FP16 rather than block forever
         gguf_path = fp16_path
 
     return gguf_path
