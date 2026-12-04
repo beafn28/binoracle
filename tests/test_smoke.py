@@ -476,6 +476,7 @@ def test_autoregress_generates_and_runs_real_regression_test():
     old, new = "samples/bin/ret2win", "samples/bin/ret2win_patched"
     if not os.path.exists(old) or not os.path.exists(new):
         pytest.skip("samples ret2win/ret2win_patched no compilados (samples/build.sh)")
+    _skip_if_cannot_exec_natively(old)
     tests = autoregress_test(old, new, techniques=["ret2win"])
     assert tests, "ret2win debe haber verificado en OLD -- no hay nada que generar"
     t = next(t for t in tests if t.technique == "ret2win")
