@@ -497,6 +497,13 @@ tr:hover td { background: rgba(0,194,224,.03); }
 .doc-two-col > div {
   background: var(--surf); border: 1px solid var(--brd);
   border-radius: var(--r-lg); padding: 20px 22px;
+  /* Grid items default to min-width:auto, which uses the content's intrinsic
+     (max-content) width as a floor -- so a long unbroken <pre> line inside
+     (e.g. index.html's "Binary RE Pipeline" column) was pushing this column
+     wider than its 1fr track and overflowing the page horizontally at
+     narrower viewports, even though the <pre> itself has overflow-x:auto.
+     min-width:0 lets the track (and this box) actually shrink to it. */
+  min-width: 0;
 }
 .doc-two-col > div > h4:first-child { margin-top: 0; }
 @media (max-width: 700px) {
@@ -701,11 +708,27 @@ def nav(current="index", lang_other=None):
     # That's not a separate section, it's the language switch (already handled by
     # lang_html below) wearing a confusing label. Removed; Home/Tutorial/Roadmap
     # are the only real top-level sections.
-    links = [
-        ("index",    "index.html",    "Home"),
-        ("tutorial", "tutorial.html", "Tutorial"),
-        ("roadmap",  "roadmap.html",  "Roadmap"),
-    ]
+    #
+    # These three links used to be hardcoded to the EN filenames regardless of which
+    # language page they render on, so clicking "Tutorial"/"Roadmap"/the brand link
+    # from any -es.html page silently dropped the reader back into English. `lang_other`
+    # already tells us which language THIS page is (its own alt-language toggle: a page
+    # whose alt is "ES" is itself English, a page whose alt is "EN" is itself Spanish --
+    # same convention wiki_sidebar() already uses for its own lang param), so derive the
+    # right filenames/labels from it instead of hardcoding the English ones.
+    is_es = bool(lang_other and lang_other[0] == "EN")
+    if is_es:
+        links = [
+            ("docs",     "index-es.html",    "Inicio"),
+            ("tutorial", "tutorial-es.html", "Tutorial"),
+            ("roadmap",  "roadmap-es.html",  "Hoja de ruta"),
+        ]
+    else:
+        links = [
+            ("index",    "index.html",    "Home"),
+            ("tutorial", "tutorial.html", "Tutorial"),
+            ("roadmap",  "roadmap.html",  "Roadmap"),
+        ]
     items = ""
     for key, href, label in links:
         cls = ' class="active"' if key == current else ""
@@ -778,7 +801,7 @@ def nav(current="index", lang_other=None):
     s_ico_svg = ico('search','').replace('width="20" height="20"','width="15" height="15"')
     return f"""
 <nav class="nav">
-  <a class="nav-brand" href="index.html">
+  <a class="nav-brand" href="{"index-es.html" if is_es else "index.html"}">
     <img src="assets/logo.svg" alt="binoracle logo">
     binoracle
   </a>
@@ -893,14 +916,19 @@ document.addEventListener('click',function(e){{
 }})();
 </script>"""
 
-def footer():
-    return """
+def footer(is_es=False):
+    # Same bug as nav()'s brand/Home/Tutorial/Roadmap links used to have: this used to
+    # be a plain hardcoded EN footer with no language param at all, so every -es.html
+    # page's footer sent "Home"/"Roadmap" readers to the English pages too.
+    home_href, home_label = ("index-es.html", "Inicio") if is_es else ("index.html", "Home")
+    roadmap_href, roadmap_label = ("roadmap-es.html", "Hoja de ruta") if is_es else ("roadmap.html", "Roadmap")
+    return f"""
 <footer>
   <div class="footer">
     <span>MIT &copy; 2026 Beatriz Fresno Naumova</span>
     <div class="footer-links">
-      <a href="index.html">Home</a>
-      <a href="roadmap.html">Roadmap</a>
+      <a href="{home_href}">{home_label}</a>
+      <a href="{roadmap_href}">{roadmap_label}</a>
       <a href="https://github.com/beafn28/binoracle/issues" target="_blank" rel="noopener">Issues</a>
       <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">GitHub</a>
     </div>
@@ -908,8 +936,13 @@ def footer():
 </footer>"""
 
 def shell(title, current, body, lang_other=None):
+    # A page's own language is the inverse of its lang_other toggle: a page offering
+    # an "ES" alt is itself English, a page offering an "EN" alt is itself Spanish --
+    # same convention nav()/wiki_sidebar() use. Previously this wasn't checked at all:
+    # <html lang="en"> was hardcoded on every page, including the Spanish ones.
+    is_es = bool(lang_other and lang_other[0] == "EN")
     return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="{'es' if is_es else 'en'}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -920,7 +953,7 @@ def shell(title, current, body, lang_other=None):
 <body>
 {nav(current, lang_other)}
 {body}
-{footer()}
+{footer(is_es)}
 </body>
 </html>"""
 
@@ -1213,13 +1246,13 @@ def wiki_sidebar(current, lang="en"):
                 ("#start",        "Starting the UI"),
                 ("#exploit-dev",  "Exploit Dev"),
                 ("#binary-lab",   "Binary Lab"),
-                ("#all-tools",    "All Tools"),
+                ("#all-tools",    "Tabs Reference"),
             ] if lang == "en" else [
                 ("#overview",     "Visión general"),
                 ("#start",        "Arrancar la Interfaz"),
                 ("#exploit-dev",  "Exploit Dev"),
                 ("#binary-lab",   "Laboratorio de Binarios"),
-                ("#all-tools",    "Todas las Pestañas"),
+                ("#all-tools",    "Referencia de Pestañas"),
             ]
         ),
     }
@@ -1471,11 +1504,11 @@ def index_page():
       </div>
       <div class="doc-metrics">
         <div class="doc-metric"><div class="metric-value">20+</div><div class="metric-label">CVE classes</div></div>
-        <div class="doc-metric"><div class="metric-value">50+</div><div class="metric-label">Exploit families</div></div>
+        <div class="doc-metric"><div class="metric-value">50+</div><div class="metric-label">Exploit techniques</div></div>
         <div class="doc-metric"><div class="metric-value">10</div><div class="metric-label">Binary formats</div></div>
         <div class="doc-metric"><div class="metric-value">~100</div><div class="metric-label">MCP tools</div></div>
         <div class="doc-metric"><div class="metric-value">40+</div><div class="metric-label">Practice samples</div></div>
-        <div class="doc-metric"><div class="metric-value">64%</div><div class="metric-label">CVE verif. rate</div></div>
+        <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">CVE verif. rate</div></div>
       </div>
     </section>
 
@@ -1608,8 +1641,8 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ 
 
     <div class="doc-metrics">
       <div class="doc-metric"><div class="metric-value">79</div><div class="metric-label">CVEs in corpus</div></div>
-      <div class="doc-metric"><div class="metric-value">49+</div><div class="metric-label">Verified</div></div>
-      <div class="doc-metric"><div class="metric-value">62%</div><div class="metric-label">Verification rate</div></div>
+      <div class="doc-metric"><div class="metric-value">52</div><div class="metric-label">Verified</div></div>
+      <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">Verification rate</div></div>
       <div class="doc-metric"><div class="metric-value">$0</div><div class="metric-label">Cost per CVE</div></div>
     </div>
 
@@ -1619,7 +1652,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ 
         <tr>
           <td><strong>binoracle</strong></td>
           <td>79 (WP plugins, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
-          <td class="cmp-yes"><strong>64.6 %</strong></td>
+          <td class="cmp-yes"><strong>65.8 %</strong></td>
           <td class="cmp-yes">$0 (Qwen 2.5 Coder via Ollama)</td>
           <td class="cmp-yes">yes</td>
         </tr>
@@ -2000,11 +2033,11 @@ def docs_es_page():
       </div>
       <div class="doc-metrics">
         <div class="doc-metric"><div class="metric-value">20+</div><div class="metric-label">Clases CVE</div></div>
-        <div class="doc-metric"><div class="metric-value">50+</div><div class="metric-label">Familias de exploit</div></div>
+        <div class="doc-metric"><div class="metric-value">50+</div><div class="metric-label">Técnicas de exploit</div></div>
         <div class="doc-metric"><div class="metric-value">10</div><div class="metric-label">Formatos binarios</div></div>
         <div class="doc-metric"><div class="metric-value">~100</div><div class="metric-label">Herramientas MCP</div></div>
         <div class="doc-metric"><div class="metric-value">40+</div><div class="metric-label">Muestras de práctica</div></div>
-        <div class="doc-metric"><div class="metric-value">64%</div><div class="metric-label">Tasa verif. CVE</div></div>
+        <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">Tasa verif. CVE</div></div>
       </div>
     </section>
 
@@ -2137,8 +2170,8 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
 
     <div class="doc-metrics">
       <div class="doc-metric"><div class="metric-value">79</div><div class="metric-label">CVEs en corpus</div></div>
-      <div class="doc-metric"><div class="metric-value">49+</div><div class="metric-label">Verificados</div></div>
-      <div class="doc-metric"><div class="metric-value">62%</div><div class="metric-label">Tasa de verificación</div></div>
+      <div class="doc-metric"><div class="metric-value">52</div><div class="metric-label">Verificados</div></div>
+      <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">Tasa de verificación</div></div>
       <div class="doc-metric"><div class="metric-value">$0</div><div class="metric-label">Coste por CVE</div></div>
     </div>
 
@@ -2148,7 +2181,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
         <tr>
           <td><strong>binoracle</strong></td>
           <td>79 (plugins WP, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
-          <td class="cmp-yes"><strong>64,6 %</strong></td>
+          <td class="cmp-yes"><strong>65,8 %</strong></td>
           <td class="cmp-yes">$0 (Qwen 2.5 Coder via Ollama)</td>
           <td class="cmp-yes">sí</td>
         </tr>
@@ -2346,7 +2379,7 @@ binoracle autopwn samples/bin/srop</code></pre>
     <p>Técnicas cubiertas: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, sobrescritura GOT por format string, fuga de canary, fuga de PIE, cadena CSU, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
 
     <h2 id="hoja-ruta">Hoja de ruta</h2>
-    <p>Varias de estas capacidades (cadenas de exploit de kernel, análisis de firmware, cadenas multi-CVE, CVSS v4, puente Burp Suite MCP, decompilador JEB) ya están implementadas como comandos reales del CLI: ver la <a href="#referencia-comandos">Referencia CLI</a>. Para el estado detallado, versión planeada y esfuerzo estimado de cada elemento, consulta la <a href="roadmap.html">Hoja de ruta completa</a> (se genera directamente desde <code>ROADMAP.md</code>, la fuente real del proyecto).</p>
+    <p>Varias de estas capacidades (cadenas de exploit de kernel, análisis de firmware, cadenas multi-CVE, CVSS v4, puente Burp Suite MCP, decompilador JEB) ya están implementadas como comandos reales del CLI: ver la <a href="#referencia-comandos">Referencia CLI</a>. Para el estado detallado, versión planeada y esfuerzo estimado de cada elemento, consulta la <a href="roadmap-es.html">Hoja de ruta completa</a> (se genera directamente desde <code>ROADMAP.md</code>, la fuente real del proyecto).</p>
 
   </main>
 </div>"""
@@ -2396,11 +2429,28 @@ def roadmap_page():
             if p and not p.startswith('-') and not p.startswith('#'):
                 desc = p.split('\n')[0].strip()
                 break
-        if len(desc) > 220:
-            desc = desc[:220].rsplit(' ', 1)[0] + '…'
 
         # Items: "- **[Effort] Name.**"
         items = re.findall(r'^- \*\*\[([^\]]+)\] (.+?)\.\*\*', content, re.MULTILINE)
+
+        if not desc and not items:
+            # Sections written as a running log of plain "- " prose bullets, with no lead
+            # paragraph AND no "- **[Effort] Name.**" items either (e.g. "Cross-cutting
+            # quality" and "Explicitly out of scope"), fall through both extractors above
+            # empty -- so without this fallback the rendered card has no description and
+            # no item grid, just an empty-looking header. Use the first bullet's own text
+            # instead. Gated on `not items` too so this never fires for a v0.x section
+            # whose body opens straight into its first "- **[Effort] Name.**" item (no
+            # separate lead-in paragraph) -- those already have a real item grid; pulling
+            # that same first bullet's full text into `desc` as well would just duplicate
+            # it right above the grid.
+            m = re.search(r'^- +(.+?)(?=\n- |\Z)', content.strip(), re.DOTALL)
+            if m:
+                desc = re.sub(r'\s+', ' ', m.group(1)).strip()
+                desc = re.sub(r'~~(.+?)~~', r'\1', desc)
+                desc = re.sub(r'\*\*(.+?)\*\*', r'\1', desc)
+        if len(desc) > 220:
+            desc = desc[:220].rsplit(' ', 1)[0] + '…'
 
         h_lower = heading.lower()
         if ver.startswith('v'):
@@ -2574,9 +2624,17 @@ def roadmap_es_page():
                "extremo a extremo"),
          ("M", "Más allá de WordPress")])
     cards_html += card("cross-cutting", "ongoing", "en curso",
-        "Calidad transversal (en curso)", "", [])
+        "Calidad transversal (en curso)",
+        "Type hints + mypy, lint con ruff y una puerta de cobertura en CI. Primer "
+        "incremento ya lanzado: la puerta de ruff es deliberadamente estrecha "
+        "(solo pyflakes: imports sin usar, nombres no definidos, variables sin usar), "
+        "confirmada en cero en todo el código base.",
+        [])
     cards_html += card("out-of-scope", "scope", "fuera de alcance",
-        "Explícitamente fuera de alcance", "", [])
+        "Explícitamente fuera de alcance",
+        "Armamentización contra sistemas reales de terceros. Todo se mantiene para "
+        "software autorizado, retos CTF, malware de laboratorio y engagements autorizados.",
+        [])
 
     body = f"""
 <div class="doc-layout">
@@ -2809,7 +2867,7 @@ samples/build.sh</code></pre>
 
   </main>
 </div>"""
-    return shell("Tutorial: binoracle", "tutorial", body)
+    return shell("Tutorial: binoracle", "tutorial", body, lang_other=("ES", "tutorial-es.html"))
 
 # ---------------------------------------------------------------------------
 # Tutorial page (Spanish)
@@ -2982,6 +3040,8 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
   }}
 }}</code></pre>
 
+    <p>Herramientas MCP clave: <code>triage</code>, <code>hunt</code>, <code>primitives</code>, <code>analyze_chains</code>, <code>rop_arsenal</code>, <code>autopwn</code>, <code>decompile_native</code>, <code>identify_artifact</code>, <code>scan_iocs</code>, <code>inspect_elf_layout</code>, <code>inspect_pe</code>, <code>inspect_apk</code>, <code>inspect_dotnet_assembly</code>, <code>inspect_wasm_artifact</code>, <code>inspect_sqlite_database</code>, <code>inspect_evm_bytecode</code>, <code>autofuzz_afl</code>, <code>dynamic_adb</code>, <code>cve_chain</code>, <code>kernel_exploit_chain</code>, <code>firmware_analyze</code>. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para la tabla completa.</p>
+
     <h2 id="informes">6. Informes</h2>
     <p>Cada investigación CVE genera un informe HTML con:</p>
     <ul>
@@ -2992,6 +3052,8 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
       <li>Código PoC completo (curl, Python, pwntools)</li>
       <li>Recomendaciones de remediación con orientación específica</li>
     </ul>
+    <pre><code># Escribir el informe en un fichero HTML específico
+binoracle cve CVE-2025-27516 --html ./informes/mi-investigacion/CVE-2025-27516.html</code></pre>
 
     <h2 id="corpus">7. Corpus de práctica</h2>
     <p>El corpus de práctica es un conjunto de binarios intencionalmente vulnerables diseñado para cubrir todas las técnicas de exploit que soporta binoracle. Compílalos con Docker o gcc nativo:</p>
@@ -3017,7 +3079,7 @@ samples/build.sh</code></pre>
 
   </main>
 </div>"""
-    return shell("Tutorial de binoracle", "tutorial", body)
+    return shell("Tutorial de binoracle", "tutorial", body, lang_other=("EN", "tutorial.html"))
 
 # ---------------------------------------------------------------------------
 # Architecture page
@@ -3482,10 +3544,10 @@ export BINORACLE_MODEL=qwen2.5-coder:7b</code></pre>
 
   <h2 id="next-steps">Siguientes pasos</h2>
   <ul>
-    <li><a href="index.html#cli-reference">Referencia CLI</a> (en la página de Inicio): el conjunto completo de comandos, agrupados por categoría</li>
-    <li><a href="architecture.html">Arquitectura</a>: cómo está construido el pipeline, módulo a módulo</li>
-    <li><a href="reference.html">Referencia</a>: todas las variables de entorno <code>BINORACLE_*</code></li>
-    <li><a href="troubleshooting.html">Solución de problemas</a>: problemas reales encontrados y arreglados en la propia historia de este proyecto</li>
+    <li><a href="index-es.html#referencia-comandos">Referencia CLI</a> (en la página de Inicio): el conjunto completo de comandos, agrupados por categoría</li>
+    <li><a href="architecture-es.html">Arquitectura</a>: cómo está construido el pipeline, módulo a módulo</li>
+    <li><a href="reference-es.html">Referencia</a>: todas las variables de entorno <code>BINORACLE_*</code></li>
+    <li><a href="troubleshooting-es.html">Solución de problemas</a>: problemas reales encontrados y arreglados en la propia historia de este proyecto</li>
   </ul>
 
 </main>
@@ -3753,7 +3815,7 @@ def reference_es_page():
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Referencia</h1>
   <p class="page-lead">Todas las variables de entorno <code>BINORACLE_*</code>, agrupadas por propósito. Toda la configuración se hace vía variables de entorno: no se requiere fichero de configuración.</p>
-  <p>Para comandos y flags del CLI, ver la <a href="index.html#cli-reference">Referencia CLI</a> en la página de Inicio.</p>
+  <p>Para comandos y flags del CLI, ver la <a href="index-es.html#referencia-comandos">Referencia CLI</a> en la página de Inicio.</p>
 
   <h2 id="llm-backend">Backend LLM</h2>
   <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Efecto</th></tr></thead><tbody>
@@ -3777,7 +3839,7 @@ def reference_es_page():
   </tbody></table></div>
 
   <h2 id="rag">RAG (Base de Conocimiento)</h2>
-  <p>Ver <a href="architecture.html#rag-layer">Arquitectura: Base de Conocimiento (RAG)</a> para cómo interactúan.</p>
+  <p>Ver <a href="architecture-es.html#rag-layer">Arquitectura: Base de Conocimiento (RAG)</a> para cómo interactúan.</p>
   <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Efecto</th></tr></thead><tbody>
 {rag_rows}
   </tbody></table></div>
@@ -3883,7 +3945,7 @@ def contributing_page():
     <li><code>binoracle/oracles/</code>: thin wrappers around external analysis tools (radare2, angr, pefile, pyelftools, ...) that return structured data; each lazily imports its dependency and degrades gracefully if it's missing</li>
     <li><code>binoracle/rag.py</code> + <code>binoracle/kb/</code>: the local knowledge-base retrieval system (see <a href="architecture.html#rag-layer">Architecture</a>)</li>
     <li><code>binoracle/report/</code>, <code>binoracle/store/</code>: HTML report rendering, session persistence</li>
-    <li><code>tests/</code>: the test suite (currently 7 top-level test files plus <code>conftest.py</code>)</li>
+    <li><code>tests/</code>: the test suite (currently 9 top-level test files plus <code>conftest.py</code>)</li>
     <li><code>docs/build_site.py</code>: generates this wiki (<code>docs/site/</code>)</li>
   </ul>
 
@@ -3922,9 +3984,9 @@ def contributing_es_page():
     <li><code>binoracle/cli.py</code>: el único punto de entrada del CLI (<code>binoracle = "binoracle.cli:main"</code> en <code>pyproject.toml</code>), define todos los subcomandos</li>
     <li><code>binoracle/workflows/</code>: el grueso de la lógica: investigación de CVEs (<code>cve_agent.py</code>), verificadores dinámicos genéricos/específicos de WordPress (<code>genericverify.py</code>, <code>wpverify.py</code>), esqueletos de exploit de kernel (<code>kernel_exploit.py</code>), análisis de firmware (<code>firmware.py</code>), encadenado de CVEs (<code>cve_chain.py</code>), y más</li>
     <li><code>binoracle/oracles/</code>: envoltorios ligeros alrededor de herramientas de análisis externas (radare2, angr, pefile, pyelftools, ...) que devuelven datos estructurados; cada uno importa su dependencia de forma perezosa y degrada con elegancia si falta</li>
-    <li><code>binoracle/rag.py</code> + <code>binoracle/kb/</code>: el sistema local de recuperación de base de conocimiento (ver <a href="architecture.html#rag-layer">Arquitectura</a>)</li>
+    <li><code>binoracle/rag.py</code> + <code>binoracle/kb/</code>: el sistema local de recuperación de base de conocimiento (ver <a href="architecture-es.html#rag-layer">Arquitectura</a>)</li>
     <li><code>binoracle/report/</code>, <code>binoracle/store/</code>: renderizado de informes HTML, persistencia de sesión</li>
-    <li><code>tests/</code>: la suite de tests (actualmente 7 ficheros de test de nivel superior más <code>conftest.py</code>)</li>
+    <li><code>tests/</code>: la suite de tests (actualmente 9 ficheros de test de nivel superior más <code>conftest.py</code>)</li>
     <li><code>docs/build_site.py</code>: genera esta wiki (<code>docs/site/</code>)</li>
   </ul>
 
@@ -3942,7 +4004,7 @@ cd binoracle &amp;&amp; pip install -e ".[all]" &amp;&amp; pre-commit install</c
   <ul>
     <li>Los oráculos son opcionales y se protegen con import-guard: nunca hagas que una ruta de código central dependa obligatoriamente de una librería de análisis que podría no estar instalada</li>
     <li>Los nuevos verificadores dinámicos (para una nueva clase de vulnerabilidad) van en <code>workflows/genericverify.py</code> (agnóstico de framework) o <code>workflows/wpverify.py</code> (específico de WordPress), despachados desde las ramas por clase-de-vuln de <code>workflows/cve_agent.py</code></li>
-    <li>Los mensajes de commit en la propia historia de este repo favorecen un formato <code>tipo: descripción específica</code> (<code>fix:</code>, <code>feat:</code>, <code>data:</code>, <code>engine:</code>, <code>docs:</code>) con la causa raíz y cómo se confirmó, no solo qué cambió; ver <a href="changelog.html">Changelog</a> para ejemplos reales</li>
+    <li>Los mensajes de commit en la propia historia de este repo favorecen un formato <code>tipo: descripción específica</code> (<code>fix:</code>, <code>feat:</code>, <code>data:</code>, <code>engine:</code>, <code>docs:</code>) con la causa raíz y cómo se confirmó, no solo qué cambió; ver <a href="changelog-es.html">Changelog</a> para ejemplos reales</li>
   </ul>
 
 </main>
@@ -4242,7 +4304,7 @@ Duration: 142.3s
   - Report: `wp-chain/CVE-2024-27956.html`
 
 **Chain fully verified** — all 2 stages confirmed in sandbox.</code></pre>
-  <p>Each stage's own per-CVE HTML report (the same report <code>binoracle investigate</code> would produce for that CVE alone) is written under <code>--out</code>; the narrative above is the chain-level synthesis across all of them.</p>
+  <p>Each stage's own per-CVE HTML report (the same report <code>binoracle investigate</code> would produce for that CVE alone, respecting <code>BINORACLE_LANG</code>) is written under <code>--out</code>; the narrative above is the chain-level synthesis across all of them, and it's always plain English markdown regardless of <code>BINORACLE_LANG</code> -- <code>render_chain()</code>/<code>_build_narrative()</code> in <code>cve_chain.py</code> don't take a language parameter.</p>
 
 </main>
 </div>"""
@@ -4362,8 +4424,13 @@ Duration: 142.3s
   - Post: _Attacker has remote code execution via CVE-2024-1071 (unprivileged shell, e.g. www-data)._
   - Report: `wp-chain/CVE-2024-1071.html`
 
+**Stage 2: 🌐 WEB_RCE — CVE-2024-27956** ✅ VERIFIED
+  - Pre: _Attacker has remote code execution via CVE-2024-1071 (unprivileged shell, e.g. www-data)._
+  - Post: _Attacker has remote code execution via CVE-2024-27956 (unprivileged shell, e.g. www-data)._
+  - Report: `wp-chain/CVE-2024-27956.html`
+
 **Chain fully verified** — all 2 stages confirmed in sandbox.</code></pre>
-  <p>El informe (todavía en inglés/markdown genérico, igual que para una sola CVE con <code>binoracle investigate</code>) se escribe bajo <code>--out</code> para cada etapa; la narrativa anterior es la síntesis a nivel de cadena sobre todas ellas.</p>
+  <p>El informe propio de cada etapa (el mismo informe HTML por CVE que generaría <code>binoracle investigate</code> para esa CVE sola, respetando <code>BINORACLE_LANG</code>) se escribe bajo <code>--out</code>; la narrativa anterior es la síntesis a nivel de cadena sobre todas ellas, y siempre se emite como markdown en inglés sin importar <code>BINORACLE_LANG</code> -- <code>render_chain()</code>/<code>_build_narrative()</code> en <code>cve_chain.py</code> no reciben parámetro de idioma.</p>
 
 </main>
 </div>"""
@@ -4477,11 +4544,11 @@ def firmware_es_page():
   <rect x="30" y="30" width="440" height="40" rx="6" fill="#0d2847" stroke="#58a6ff"/>
   <text x="250" y="56" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Capa de Aplicación (busybox, httpd, openvpn, daemons)</text>
   <rect x="30" y="80" width="440" height="40" rx="6" fill="#0d2847" stroke="#bc8cff"/>
-  <text x="250" y="106" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">Sistema de Archivos (SquashFS / JFFS2)</text>
+  <text x="250" y="106" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">Sistema de Archivos (SquashFS / JFFS2 / CRAMFS)</text>
   <rect x="30" y="130" width="440" height="40" rx="6" fill="#0d2847" stroke="#d29922"/>
   <text x="250" y="156" text-anchor="middle" fill="#d29922" font-size="13" font-weight="700">Kernel (Linux uImage / zImage / vmlinuz)</text>
   <rect x="30" y="180" width="440" height="40" rx="6" fill="#0d2847" stroke="#3fb950"/>
-  <text x="250" y="206" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">Bootloader (U-Boot / RedBoot / CFE / UEFI)</text>
+  <text x="250" y="206" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">Bootloader (U-Boot / RedBoot / CFE)</text>
   <rect x="30" y="230" width="440" height="30" rx="6" fill="#161b22" stroke="#30363d"/>
   <text x="250" y="250" text-anchor="middle" fill="#8b949e" font-size="11">Flash / NAND / NOR: almacenamiento físico</text>
 </svg>"""
@@ -4936,7 +5003,7 @@ def mcp_tools_page():
   <h2 id="setup">Setup</h2>
   <p>Start the MCP server:</p>
   <pre><code>binoracle mcp</code></pre>
-  <p>The server communicates over <strong>stdio</strong> and implements the <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">MCP specification</a>. No network port is opened: the client process spawns binoracle as a subprocess and communicates via stdin/stdout pipes.</p>
+  <p>The server communicates over <strong>stdio</strong> and implements the <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">MCP specification</a> directly, over JSON-RPC 2.0 and with no dependency on any external MCP package. No network port is opened: the client process spawns binoracle as a subprocess and communicates via stdin/stdout pipes.</p>
 
   <h2 id="claude-desktop">Claude Desktop</h2>
   <p>Add binoracle to <code>~/.claude/claude_desktop_config.json</code>:</p>
@@ -4958,6 +5025,7 @@ def mcp_tools_page():
     <li>"Triage the binary at /path/to/binary and find vulnerabilities"</li>
     <li>"Decompile the main function of /tmp/challenge"</li>
     <li>"Analyse this firmware image: /tmp/router.bin"</li>
+    <li>"Investigate this CVE chain: CVE-2024-1071 and CVE-2024-27956"</li>
   </ul>
 
   <h2 id="vscode">VS Code (Continue)</h2>
@@ -5074,6 +5142,7 @@ def mcp_tools_es_page():
 }}</code></pre>
   <p>Reinicia Claude Desktop. Verás aparecer las herramientas de binoracle en el selector de herramientas. Ahora puedes pedirle a Claude cosas como:</p>
   <ul>
+    <li>"Investiga la CVE-2024-1071 y dame el informe HTML"</li>
     <li>"Haz triage del binario en /ruta/al/binario y busca vulnerabilidades"</li>
     <li>"Decompila la función main de /tmp/challenge"</li>
     <li>"Analiza este firmware: /tmp/router.bin"</li>
@@ -5212,7 +5281,7 @@ binoracle web --port 9090</code></pre>
 <tr><td><strong>Report</strong></td><td>Investigation report: CVSS, phases, evidence, PDF export</td></tr>
 <tr><td><strong>Evidence</strong></td><td>All collected evidence with copy-to-clipboard</td></tr>
 <tr><td><strong>Screenshots</strong></td><td>Playwright screenshots captured at each step</td></tr>
-<tr><td><strong>Binary Lab</strong></td><td>Upload + Exploit Dev / Análisis panels</td></tr>
+<tr><td><strong>Binary Lab</strong></td><td>Upload + Exploit Dev / Analysis panels</td></tr>
 </tbody>
 </table>
 </main>

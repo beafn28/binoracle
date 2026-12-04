@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -463,6 +463,13 @@ tr:hover td { background: rgba(0,194,224,.03); }
 .doc-two-col > div {
   background: var(--surf); border: 1px solid var(--brd);
   border-radius: var(--r-lg); padding: 20px 22px;
+  /* Grid items default to min-width:auto, which uses the content's intrinsic
+     (max-content) width as a floor -- so a long unbroken <pre> line inside
+     (e.g. index.html's "Binary RE Pipeline" column) was pushing this column
+     wider than its 1fr track and overflowing the page horizontally at
+     narrower viewports, even though the <pre> itself has overflow-x:auto.
+     min-width:0 lets the track (and this box) actually shrink to it. */
+  min-width: 0;
 }
 .doc-two-col > div > h4:first-child { margin-top: 0; }
 @media (max-width: 700px) {
@@ -579,14 +586,14 @@ footer {
 <body>
 
 <nav class="nav">
-  <a class="nav-brand" href="index.html">
+  <a class="nav-brand" href="index-es.html">
     <img src="assets/logo.svg" alt="binoracle logo">
     binoracle
   </a>
   <div class="nav-links">
-    <a href="index.html">Home</a>
-<a href="tutorial.html">Tutorial</a>
-<a href="roadmap.html">Roadmap</a>
+    <a href="index-es.html" class="active">Inicio</a>
+<a href="tutorial-es.html">Tutorial</a>
+<a href="roadmap-es.html">Hoja de ruta</a>
 
   </div>
   <div class="nav-right">
@@ -789,11 +796,11 @@ document.addEventListener('click',function(e){
       </div>
       <div class="doc-metrics">
         <div class="doc-metric"><div class="metric-value">20+</div><div class="metric-label">Clases CVE</div></div>
-        <div class="doc-metric"><div class="metric-value">50+</div><div class="metric-label">Familias de exploit</div></div>
+        <div class="doc-metric"><div class="metric-value">50+</div><div class="metric-label">Técnicas de exploit</div></div>
         <div class="doc-metric"><div class="metric-value">10</div><div class="metric-label">Formatos binarios</div></div>
         <div class="doc-metric"><div class="metric-value">~100</div><div class="metric-label">Herramientas MCP</div></div>
         <div class="doc-metric"><div class="metric-value">40+</div><div class="metric-label">Muestras de práctica</div></div>
-        <div class="doc-metric"><div class="metric-value">64%</div><div class="metric-label">Tasa verif. CVE</div></div>
+        <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">Tasa verif. CVE</div></div>
       </div>
     </section>
 
@@ -948,8 +955,8 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
 
     <div class="doc-metrics">
       <div class="doc-metric"><div class="metric-value">79</div><div class="metric-label">CVEs en corpus</div></div>
-      <div class="doc-metric"><div class="metric-value">49+</div><div class="metric-label">Verificados</div></div>
-      <div class="doc-metric"><div class="metric-value">62%</div><div class="metric-label">Tasa de verificación</div></div>
+      <div class="doc-metric"><div class="metric-value">52</div><div class="metric-label">Verificados</div></div>
+      <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">Tasa de verificación</div></div>
       <div class="doc-metric"><div class="metric-value">$0</div><div class="metric-label">Coste por CVE</div></div>
     </div>
 
@@ -959,7 +966,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
         <tr>
           <td><strong>binoracle</strong></td>
           <td>79 (plugins WP, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
-          <td class="cmp-yes"><strong>64,6 %</strong></td>
+          <td class="cmp-yes"><strong>65,8 %</strong></td>
           <td class="cmp-yes">$0 (Qwen 2.5 Coder via Ollama)</td>
           <td class="cmp-yes">sí</td>
         </tr>
@@ -1212,7 +1219,7 @@ binoracle autopwn samples/bin/srop</code></pre>
     <p>Técnicas cubiertas: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, sobrescritura GOT por format string, fuga de canary, fuga de PIE, cadena CSU, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
 
     <h2 id="hoja-ruta">Hoja de ruta</h2>
-    <p>Varias de estas capacidades (cadenas de exploit de kernel, análisis de firmware, cadenas multi-CVE, CVSS v4, puente Burp Suite MCP, decompilador JEB) ya están implementadas como comandos reales del CLI: ver la <a href="#referencia-comandos">Referencia CLI</a>. Para el estado detallado, versión planeada y esfuerzo estimado de cada elemento, consulta la <a href="roadmap.html">Hoja de ruta completa</a> (se genera directamente desde <code>ROADMAP.md</code>, la fuente real del proyecto).</p>
+    <p>Varias de estas capacidades (cadenas de exploit de kernel, análisis de firmware, cadenas multi-CVE, CVSS v4, puente Burp Suite MCP, decompilador JEB) ya están implementadas como comandos reales del CLI: ver la <a href="#referencia-comandos">Referencia CLI</a>. Para el estado detallado, versión planeada y esfuerzo estimado de cada elemento, consulta la <a href="roadmap-es.html">Hoja de ruta completa</a> (se genera directamente desde <code>ROADMAP.md</code>, la fuente real del proyecto).</p>
 
   </main>
 </div>
@@ -1221,8 +1228,8 @@ binoracle autopwn samples/bin/srop</code></pre>
   <div class="footer">
     <span>MIT &copy; 2026 Beatriz Fresno Naumova</span>
     <div class="footer-links">
-      <a href="index.html">Home</a>
-      <a href="roadmap.html">Roadmap</a>
+      <a href="index-es.html">Inicio</a>
+      <a href="roadmap-es.html">Hoja de ruta</a>
       <a href="https://github.com/beafn28/binoracle/issues" target="_blank" rel="noopener">Issues</a>
       <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">GitHub</a>
     </div>

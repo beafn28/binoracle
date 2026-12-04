@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -463,6 +463,13 @@ tr:hover td { background: rgba(0,194,224,.03); }
 .doc-two-col > div {
   background: var(--surf); border: 1px solid var(--brd);
   border-radius: var(--r-lg); padding: 20px 22px;
+  /* Grid items default to min-width:auto, which uses the content's intrinsic
+     (max-content) width as a floor -- so a long unbroken <pre> line inside
+     (e.g. index.html's "Binary RE Pipeline" column) was pushing this column
+     wider than its 1fr track and overflowing the page horizontally at
+     narrower viewports, even though the <pre> itself has overflow-x:auto.
+     min-width:0 lets the track (and this box) actually shrink to it. */
+  min-width: 0;
 }
 .doc-two-col > div > h4:first-child { margin-top: 0; }
 @media (max-width: 700px) {
@@ -579,14 +586,14 @@ footer {
 <body>
 
 <nav class="nav">
-  <a class="nav-brand" href="index.html">
+  <a class="nav-brand" href="index-es.html">
     <img src="assets/logo.svg" alt="binoracle logo">
     binoracle
   </a>
   <div class="nav-links">
-    <a href="index.html">Home</a>
-<a href="tutorial.html">Tutorial</a>
-<a href="roadmap.html">Roadmap</a>
+    <a href="index-es.html">Inicio</a>
+<a href="tutorial-es.html">Tutorial</a>
+<a href="roadmap-es.html">Hoja de ruta</a>
 
   </div>
   <div class="nav-right">
@@ -773,11 +780,11 @@ document.addEventListener('click',function(e){
   <rect x="30" y="30" width="440" height="40" rx="6" fill="#0d2847" stroke="#58a6ff"/>
   <text x="250" y="56" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Capa de Aplicación (busybox, httpd, openvpn, daemons)</text>
   <rect x="30" y="80" width="440" height="40" rx="6" fill="#0d2847" stroke="#bc8cff"/>
-  <text x="250" y="106" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">Sistema de Archivos (SquashFS / JFFS2)</text>
+  <text x="250" y="106" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">Sistema de Archivos (SquashFS / JFFS2 / CRAMFS)</text>
   <rect x="30" y="130" width="440" height="40" rx="6" fill="#0d2847" stroke="#d29922"/>
   <text x="250" y="156" text-anchor="middle" fill="#d29922" font-size="13" font-weight="700">Kernel (Linux uImage / zImage / vmlinuz)</text>
   <rect x="30" y="180" width="440" height="40" rx="6" fill="#0d2847" stroke="#3fb950"/>
-  <text x="250" y="206" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">Bootloader (U-Boot / RedBoot / CFE / UEFI)</text>
+  <text x="250" y="206" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">Bootloader (U-Boot / RedBoot / CFE)</text>
   <rect x="30" y="230" width="440" height="30" rx="6" fill="#161b22" stroke="#30363d"/>
   <text x="250" y="250" text-anchor="middle" fill="#8b949e" font-size="11">Flash / NAND / NOR: almacenamiento físico</text>
 </svg>
@@ -856,8 +863,8 @@ binoracle firmware bios_image.fd --out ./uefi_extraido</code></pre>
   <div class="footer">
     <span>MIT &copy; 2026 Beatriz Fresno Naumova</span>
     <div class="footer-links">
-      <a href="index.html">Home</a>
-      <a href="roadmap.html">Roadmap</a>
+      <a href="index-es.html">Inicio</a>
+      <a href="roadmap-es.html">Hoja de ruta</a>
       <a href="https://github.com/beafn28/binoracle/issues" target="_blank" rel="noopener">Issues</a>
       <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">GitHub</a>
     </div>
