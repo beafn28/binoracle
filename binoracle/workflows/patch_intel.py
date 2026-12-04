@@ -95,7 +95,19 @@ def _extract_fix_commits_from_refs(refs: list) -> List[FixCommit]:
     commits = []
     seen = set()
     for ref in refs:
-        url = ref.get("url") or ref if isinstance(ref, str) else ""
+        # Bug real de precedencia de operadores: "A or B if C else D" en Python se parsea
+        # como "(A or B) if C else D" -- cuando ref SI es un string (el caso que esta rama
+        # dice manejar), llamaba a ref.get("url") sobre un str primero, reventando con
+        # AttributeError antes de poder devolver el propio ref. Confirmado en vivo. El
+        # unico llamador real hoy siempre envuelve las refs en dicts (cvelookup.py), asi que
+        # nunca se disparaba en produccion, pero refs: Optional[list] es de proposito
+        # general y esta rama existe especificamente para aceptar refs como strings sueltos.
+        if isinstance(ref, dict):
+            url = ref.get("url") or ""
+        elif isinstance(ref, str):
+            url = ref
+        else:
+            url = ""
         m = _COMMIT_URL_RE.search(url)
         if m:
             repo, sha = m.group(1), m.group(2)

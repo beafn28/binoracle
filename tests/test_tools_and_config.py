@@ -16430,3 +16430,25 @@ def test_suggest_test_strategy_sqli_does_not_crash_on_missing_parameters():
     eng = UniversalEngine()
     steps = eng.cve_intel.suggest_test_strategy(profile, base_url="http://target")
     assert len(steps) > 0
+
+
+def test_extract_fix_commits_from_refs_handles_plain_string_refs():
+    # Bug real de precedencia de operadores: "ref.get('url') or ref if isinstance(ref, str)
+    # else ''" se parsea en Python como "(ref.get('url') or ref) if isinstance(ref, str)
+    # else ''" -- justo cuando ref SI es un string (el caso que esa rama dice manejar),
+    # llamaba a .get() sobre un str primero, reventando con AttributeError antes de llegar
+    # a devolver el propio ref. El unico llamador real hoy (cvelookup.py) siempre envuelve
+    # las refs en dicts, asi que nunca se disparaba en produccion -- pero
+    # _extract_fix_commits_from_refs(refs: list) es de proposito general y esta rama
+    # string existe especificamente para ese caso.
+    from binoracle.workflows.patch_intel import _extract_fix_commits_from_refs
+    sha = "abcdef1234567890abcdef1234567890abcdef12"
+    r_str = _extract_fix_commits_from_refs([f"https://github.com/foo/bar/commit/{sha}"])
+    assert len(r_str) == 1
+    assert r_str[0].sha == sha
+    r_dict = _extract_fix_commits_from_refs([{"url": f"https://github.com/foo/bar/commit/{sha}"}])
+    assert len(r_dict) == 1
+    assert r_dict[0].sha == sha
+    # Neither dict nor str: skipped honestly, no crash
+    r_other = _extract_fix_commits_from_refs([None, 123, ["nested"]])
+    assert r_other == []
