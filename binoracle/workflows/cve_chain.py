@@ -229,10 +229,8 @@ def _build_narrative(stages: List[ChainStage]) -> str:
         return "No stages in chain."
     lines = ["## Exploit chain narrative\n"]
     for i, s in enumerate(stages):
-        icon = {"web_rce": "🌐", "local_privesc": "⬆️", "persistence": "🔒",
-                "lateral": "↔️", "other": "•"}.get(s.role, "•")
-        status = "✅ VERIFIED" if s.verified else ("❌ ERROR" if s.error else "⚠️ attempted")
-        lines.append(f"**Stage {i+1}: {icon} {s.role.upper()} — {s.cve_id}** {status}")
+        status = "VERIFIED" if s.verified else ("ERROR" if s.error else "attempted")
+        lines.append(f"**Stage {i+1}: {s.role.upper()} — {s.cve_id}** {status}")
         if s.precondition:
             lines.append(f"  - Pre: _{s.precondition}_")
         if s.postcondition and not s.error:
@@ -268,7 +266,7 @@ def render_chain(result: ChainResult) -> str:
         out.append("| Stage | CVE | Role | Verified | Duration |")
         out.append("|-------|-----|------|:--------:|---------|")
         for i, s in enumerate(result.stages):
-            vflag = "✅" if s.verified else ("❌" if s.error else "—")
+            vflag = "yes" if s.verified else ("no" if s.error else "—")
             out.append(f"| {i+1} | `{s.cve_id}` | {s.role} | {vflag} | {s.duration_s:.1f}s |")
     out.append("")
     out.append(result.narrative)
