@@ -16160,3 +16160,58 @@ def test_submit_to_ywh_builds_payload_from_real_writeup_fields(monkeypatch):
     assert res["report_id"] == "12345"
     assert res["url"] == "https://ywh.example/reports/12345"
     assert captured["body"]["scope"] == "http://target.example/login"
+
+
+def test_hueco_code_analysis_python_eval_file_data_builds_real_payload(monkeypatch, tmp_path):
+    # Bug real encontrado auditando cve_agent.py: la rama de code-injection Python (eval()
+    # sobre datos de fichero -- FITS headers, YAML, etc., el mismo patron que CVE-2026-134694
+    # (gammapy)) leia inv.plugin_name e inv.affected_versions al construir el prompt del LLM --
+    # ninguno de los dos existe en el dataclass Investigation (ni se asigna dinamicamente en
+    # ningun otro sitio del proyecto, confirmado con grep). Cada vez que esta rama se activaba
+    # revento con AttributeError ANTES de llamar siquiera a llm.chat(), tragado en silencio por
+    # el except Exception: pass que envuelve el bloque -- la generacion automatica de
+    # dockerfile_body/poc_cmd para esta clase de CVE nunca funciono.
+    import json as _json
+    from binoracle.workflows.cve_agent import Investigation, _hueco_code_analysis
+    from binoracle.workflows import websource
+    from binoracle.workflows.websource import SourceFetchResult, VulnSink
+
+    src_file = tmp_path / "loader.py"
+    src_file.write_text("import yaml\ndata = yaml.safe_load(open('config.yaml'))\n"
+                        "eval(data['from_header'])\n")
+
+    fr = SourceFetchResult(ok=True, kind="zip-url", local_path=str(tmp_path))
+
+    monkeypatch.setattr(websource, "detect_tech_stack", lambda lpath: "python")
+    monkeypatch.setattr(websource, "find_rce_sinks", lambda local_path, tech: [
+        VulnSink(file=str(src_file), line=3, snippet="eval(data['from_header'])",
+                 param="from_header", sink="eval", tech="python", confidence=3),
+    ])
+
+    captured = {}
+    class _FakeLLM:
+        def available(self):
+            return True
+        def chat(self, messages, json_mode=True):
+            captured["prompt"] = messages[1].content
+            return _json.dumps({
+                "dockerfile_body": "FROM python:3.11\nRUN pip install gammapy==1.2\n",
+                "poc_cmd": "python poc.py",
+                "crash_patterns": ["PWNED"],
+                "reasoning": "eval() on attacker-controlled FITS header",
+            })
+
+    inv = Investigation(cve_id="CVE-2099-00001", vuln_class="code-injection",
+                        description="eval() on FITS header data", is_gap=True)
+    # endpoint presente para que la rama RCE generica anterior (linea ~9567, que tambien
+    # matchea "code-injection" pero exige "not notes.get('endpoint')") no intercepte antes
+    # de llegar a la rama especifica de eval()-sobre-datos-de-fichero bajo prueba.
+    inv.llm_notes = {"source_url": "https://pypi.org/project/gammapy", "affected_version": "1.2.0",
+                     "endpoint": "N/A"}
+
+    _hueco_code_analysis(inv, fr, _FakeLLM(), lambda m: None, True)
+
+    assert "gammapy" in captured["prompt"]
+    assert "1.2.0" in captured["prompt"]
+    assert inv.llm_notes.get("dockerfile_body")
+    assert inv.llm_notes.get("poc_cmd") == "python poc.py"

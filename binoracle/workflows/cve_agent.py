@@ -10122,7 +10122,8 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                     )),
                     Message("user", (
                         f"CVE: {inv.cve_id}\n"
-                        f"Paquete: {inv.plugin_name or '?'} version vulnerable: {inv.affected_versions or '?'}\n"
+                        f"Paquete: {inv.llm_notes.get('source_url') or '?'} version vulnerable: "
+                        f"{inv.llm_notes.get('affected_version') or '?'}\n"
                         f"Descripcion: {(inv.description or '')[:400]}\n\n"
                         f"Codigo con eval() detectado:\n```python\n{snippet[:3000]}\n```\n\n"
                         "Genera dockerfile_body y poc.py para verificar la inyeccion de codigo."
