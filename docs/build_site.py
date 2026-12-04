@@ -252,34 +252,39 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
 }
 /* Collapse/expand the right-hand page TOC -- a reader who doesn't need it can
    shrink the column down to just its header, without a page reload. Pure CSS
-   + a one-line inline toggle (no page-wide JS file needed for this). */
+   + the fixed .doc-toggles buttons below (no page-wide JS file needed). */
 .doc-toc-header {
   display: flex; align-items: center; justify-content: space-between;
   padding-right: 14px;
 }
-.toc-toggle {
-  background: none; border: none; color: var(--muted); cursor: pointer;
-  font-size: 11px; line-height: 1; padding: 6px 8px; margin-top: 10px;
-  transition: transform .15s, color .15s;
-}
-.toc-toggle:hover { color: var(--tx); }
-.doc-toc.collapsed { width: auto; }
-.doc-toc.collapsed .doc-toc-links { display: none; }
-.doc-toc.collapsed .toc-toggle { transform: rotate(0deg); }
-.doc-toc:not(.collapsed) .toc-toggle { transform: rotate(90deg); }
+/* Collapsed means gone, not shrunk: a reader who hits "hide" gets the full
+   width back, not a thin header strip still eating a column. The two fixed
+   buttons below (.doc-toggles, always on screen regardless of either aside's
+   state) are the only way back in once a bar is hidden. */
+.doc-toc.collapsed, .doc-sidebar.collapsed { display: none; }
 /* Same collapse treatment for the left nav sidebar -- a reader who just wants
-   the page content can shrink it down to its header too. */
+   the page content can hide it entirely too. */
 .doc-sidebar-header {
   display: flex; align-items: center; justify-content: space-between;
   padding-right: 14px;
 }
-.doc-sidebar.collapsed { width: auto; border-right-color: transparent; }
-.doc-sidebar.collapsed .doc-sidebar-links { display: none; }
-.doc-sidebar.collapsed .toc-toggle { transform: rotate(0deg); }
-.doc-sidebar:not(.collapsed) .toc-toggle { transform: rotate(90deg); }
 @media (max-width: 1280px) {
   .doc-toc { display: none; }
 }
+/* Persistent show/hide controls for both columns -- fixed to the viewport so
+   they stay reachable even while the column they control is hidden. */
+.doc-toggles {
+  position: fixed; top: calc(var(--nav-h) + 14px); left: 0; right: 0;
+  display: flex; justify-content: space-between;
+  padding: 0 16px; pointer-events: none; z-index: 30;
+}
+.doc-toggle-btn {
+  pointer-events: auto;
+  background: var(--bg); border: 1px solid var(--brd); color: var(--muted);
+  border-radius: 999px; padding: 6px 14px; font-size: 12px; cursor: pointer;
+  transition: color .15s, border-color .15s;
+}
+.doc-toggle-btn:hover { color: var(--tx); border-color: var(--acc); }
 .doc-sidebar a {
   display: block; padding: 6px 22px;
   font-size: 13.5px; color: var(--muted); text-decoration: none;
@@ -1356,9 +1361,6 @@ def wiki_sidebar(current, lang="en"):
         f'{lang_toggle}'
         f'<div class="doc-sidebar-header">'
         f'<p class="sidebar-section">{nav_lbl}</p>'
-        f'<button class="toc-toggle" type="button" '
-        f'onclick="document.getElementById(\'doc-sidebar\').classList.toggle(\'collapsed\')" '
-        f'aria-label="Toggle navigation">▸</button>'
         f'</div>\n'
         f'<div class="doc-sidebar-links">'
         f'{nav_html}'
@@ -1373,14 +1375,24 @@ def wiki_sidebar(current, lang="en"):
         f'<aside class="doc-toc" id="doc-toc">\n'
         f'<div class="doc-toc-header">'
         f'<p class="sidebar-section">{sec_lbl}</p>'
-        f'<button class="toc-toggle" type="button" '
-        f'onclick="document.getElementById(\'doc-toc\').classList.toggle(\'collapsed\')" '
-        f'aria-label="Toggle page navigation">▸</button>'
         f'</div>\n'
         f'<div class="doc-toc-links">{toc_html}</div>'
         f'</aside>'
     ) if toc_html else ""
-    return nav_aside + toc_aside
+    # Fixed show/hide buttons for both columns, independent of either aside's
+    # own DOM state (position: fixed), so there's always a way back in once a
+    # bar is hidden -- not just a way to hide it.
+    toggles = (
+        f'<div class="doc-toggles">'
+        f'<button class="doc-toggle-btn" type="button" '
+        f'onclick="document.getElementById(\'doc-sidebar\').classList.toggle(\'collapsed\')" '
+        f'aria-label="Toggle navigation">{nav_lbl} ▾</button>'
+        + (f'<button class="doc-toggle-btn" type="button" '
+           f'onclick="document.getElementById(\'doc-toc\').classList.toggle(\'collapsed\')" '
+           f'aria-label="Toggle page navigation">{sec_lbl} ▾</button>' if toc_html else '')
+        + f'</div>'
+    )
+    return toggles + nav_aside + toc_aside
 
 # ---------------------------------------------------------------------------
 # Landing page (English wiki home)
