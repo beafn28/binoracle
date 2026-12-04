@@ -4891,8 +4891,22 @@ def test_coredump_reads_signal_registers_mappings():
                 resource.setrlimit(resource.RLIMIT_CORE, (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
             except Exception:
                 pass
-        subprocess.run([binp], input=b"A" * 120, cwd=d, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, preexec_fn=_preexec, timeout=20)
+        try:
+            subprocess.run([binp], input=b"A" * 120, cwd=d, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, preexec_fn=_preexec, timeout=20)
+        except OSError as e:
+            # Fix: samples/bin/ret2win es un ELF x86-64 real (ver samples/build.sh) -- en un
+            # host que no sea Linux/x86-64 (confirmado en vivo: macOS arm64) el kernel no puede
+            # ejecutarlo en absoluto ("Exec format error", errno 8), sin pasar siquiera por
+            # Docker/QEMU aqui. No es un bug del inspector de coredumps -- es la MISMA clase de
+            # limitacion que otros tests de este fichero ya degradan honestamente (ver
+            # test_autosrop_aarch64_applicability_and_honesty). Se detecta especificamente
+            # ENOEXEC (errno 8) para no esconder un fallo real distinto detras del skip.
+            import errno as _errno
+            if getattr(e, "errno", None) == _errno.ENOEXEC:
+                pytest.skip("samples/bin/ret2win es ELF x86-64; este host no puede "
+                           "ejecutarlo nativamente (no es Linux/x86-64)")
+            raise
         cores = [os.path.join(d, f) for f in os.listdir(d) if f == "core" or f.startswith("core.")]
         if not cores:
             pytest.skip("el entorno no vuelca cores a cwd (core_pattern)")
