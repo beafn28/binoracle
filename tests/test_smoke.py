@@ -105,8 +105,14 @@ def test_skeleton_fills_ret2win_chain_when_primitive_given_and_win_found():
 
 
 def test_patchdiff_render_no_crash():
-    from binoracle.workflows.patchdiff import DiffResult, render_patchdiff
-    r = DiffResult(old="a", new="b", changed=["0.5 func x"], raw="raw")
+    # Fix: `changed` pasaba un string crudo ("0.5 func x"), pero `DiffResult.changed` es
+    # `List[ChangedFunc]` (ver patchdiff.py) y `render_patchdiff` lee `.security_score`/
+    # `.similarity`/`.size_delta` de cada item -- el test nunca se actualizo cuando
+    # `render_patchdiff` paso a esperar objetos estructurados en vez de strings crudas de
+    # radiff2, asi que siempre lanzaba AttributeError antes de llegar a comprobar nada.
+    from binoracle.workflows.patchdiff import ChangedFunc, DiffResult, render_patchdiff
+    r = DiffResult(old="a", new="b", changed=[ChangedFunc(name="func x", similarity=0.5)],
+                  raw="raw")
     out = render_patchdiff(r)
     assert "patch-diff" in out and "func x" in out
 
@@ -163,11 +169,15 @@ def test_shellcode_precompiled_table():
 
 
 def test_patchdiff_parses_similarity():
-    from binoracle.workflows.patchdiff import DiffResult
-    # ensure the render path is stable for a changed function line
-    from binoracle.workflows.patchdiff import render_patchdiff
-    r = DiffResult(old="a", new="b", changed=["sym.f 6 0x1 | MATCH (0.833) | 0x2 6 sym.g"], raw="x")
-    assert "0.833" in render_patchdiff(r)
+    # Mismo fix que test_patchdiff_render_no_crash: `changed` debe ser una lista de
+    # ChangedFunc, nunca la linea cruda de radiff2 -- la similitud ya viene parseada a esta
+    # altura (quien construye el DiffResult real es quien parsea `radiff2 -A -C`, no
+    # render_patchdiff).
+    from binoracle.workflows.patchdiff import ChangedFunc, DiffResult, render_patchdiff
+    r = DiffResult(old="a", new="b",
+                  changed=[ChangedFunc(name="sym.f", similarity=0.833)], raw="x")
+    # render_patchdiff formatea similarity a 2 decimales (":.2f"), no 3 -- "0.83", no "0.833".
+    assert "0.83" in render_patchdiff(r)
 
 
 def test_autopoc_pe_verifies_ret2win_under_wine():
@@ -466,11 +476,35 @@ def test_autoregress_generates_and_runs_real_regression_test():
     old, new = "samples/bin/ret2win", "samples/bin/ret2win_patched"
     if not os.path.exists(old) or not os.path.exists(new):
         pytest.skip("samples ret2win/ret2win_patched no compilados (samples/build.sh)")
+    _skip_if_cannot_exec_natively(old)
     tests = autoregress_test(old, new, techniques=["ret2win"])
     assert tests, "ret2win debe haber verificado en OLD -- no hay nada que generar"
     t = next(t for t in tests if t.technique == "ret2win")
     assert t.new_verified is False
     assert t.passed is True
+
+
+def _skip_if_cannot_exec_natively(binp):
+    # Fix compartido: `samples/bin/ret2win` es un ELF x86-64 real (ver samples/build.sh) --
+    # en un host que no sea Linux/x86-64 (confirmado en vivo: macOS arm64) el kernel no puede
+    # ejecutarlo en absoluto (ENOEXEC), asi que cualquier tecnica que necesite correrlo de
+    # verdad (autopwn buscando el offset de overflow, coredump real) nunca puede verificar
+    # nada -- no por un bug de autopwn/regress/ci_gate, sino porque la premisa del test (poder
+    # ejecutar el binario) no se cumple en este host. Se prueba una ejecucion minima real y se
+    # salta honestamente con ENOEXEC especificamente, sin esconder ningun otro fallo real.
+    import errno
+    import subprocess
+    import pytest
+    try:
+        subprocess.run([binp], input=b"", stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=5)
+    except OSError as e:
+        if getattr(e, "errno", None) == errno.ENOEXEC:
+            pytest.skip(f"{binp} es ELF x86-64; este host no puede ejecutarlo nativamente "
+                       "(no es Linux/x86-64)")
+        raise
+    except subprocess.TimeoutExpired:
+        pass  # corrio de verdad (colgado esperando input) -- host SI puede ejecutarlo
 
 
 def test_autoregress_catches_a_fix_that_did_not_actually_fix_anything():
@@ -483,6 +517,7 @@ def test_autoregress_catches_a_fix_that_did_not_actually_fix_anything():
     b = "samples/bin/ret2win"
     if not os.path.exists(b):
         pytest.skip("sample ret2win no compilado")
+    _skip_if_cannot_exec_natively(b)
     tests = autoregress_test(b, b, techniques=["ret2win"])
     assert tests
     t = tests[0]
@@ -520,6 +555,7 @@ def test_ci_gate_fails_on_a_real_exploit_regression():
     b = "samples/bin/ret2win"
     if not os.path.exists(b):
         pytest.skip("sample ret2win no compilado")
+    _skip_if_cannot_exec_natively(b)
     r = run_ci_gate(b, b, Config(), gen_test=True, techniques=["ret2win"])
     assert r.ok, r.note
     assert r.passed is False
@@ -682,11 +718,42 @@ def test_agent_loop_never_sends_tools_when_native_tools_is_off_by_default():
     assert res.stopped_reason == "final"   # no lanzo TypeError por un kwarg `tools` inesperado
 
 
-def test_ollama_backend_converts_native_tool_call_to_portable_json():
+class _FakeOllamaStream:
+    """Simula la respuesta de `urllib.request.urlopen` para el streaming ndjson real que
+    `OllamaBackend._post_streaming` consume linea a linea (ver ollama.py) -- un `_fake_post`
+    que solo reemplazara `self._post` nunca se ejercita, porque `chat()` real llama a
+    `_post_streaming`, que hace su propio `urllib.request.urlopen` en vez de delegar a `_post`
+    (ver bug real encontrado/arreglado: 2 tests aqui mockeaban `_post`, el metodo equivocado,
+    y por eso nunca detectaron nada -- ver tambien el commit que agrego temperature/max_tokens
+    a chat(), encontrado por la misma razon: una llamada real nunca pasaba por el mock)."""
+    def __init__(self, chunks):
+        import json as _json_mod
+        # cada chunk es un dict tipo {"message": {...}, "done": bool}; se serializan a lineas
+        # ndjson igual que el servidor real de Ollama.
+        self._lines = [_json_mod.dumps(c).encode("utf-8") + b"\n" for c in chunks]
+        self.fp = self  # para que el `resp.fp.raw._sock` del codigo real falle limpio (AttributeError, atrapado) y no intente tocar un socket real
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        return False
+    def readline(self):
+        return self._lines.pop(0) if self._lines else b""
+
+
+def test_ollama_backend_converts_native_tool_call_to_portable_json(monkeypatch):
     # Confirma el backend REAL (no el fake de arriba): OllamaBackend.chat() con native_tools
     # activo construye el payload `tools` y convierte la respuesta `message.tool_calls` de
     # Ollama de vuelta al MISMO texto JSON portable {"name":...,"arguments":...} que
     # agent/tools.py.extract_action ya sabe parsear -- sin tocar la red real.
+    #
+    # Bug real encontrado arreglando este test (2026-12-04): mockeaba `backend._post`, un
+    # metodo que `chat()` YA NO llama (ver ollama.py: `chat()` llama `_post_streaming`, que
+    # hace su propio `urllib.request.urlopen` streaming ndjson, nunca `_post`) -- asi que el
+    # mock nunca se ejecutaba y el test fallaba con KeyError al leer `captured["payload"]`.
+    # Arreglado mockeando `urllib.request.urlopen` (el punto real de I/O) con una respuesta
+    # ndjson fake, en vez de un metodo que el codigo real ya no usa.
+    import json as _json
+    import urllib.request as _urlreq
     from binoracle.agent.tools import extract_action
     from binoracle.config import load_config
     from binoracle.llm.ollama import OllamaBackend
@@ -695,12 +762,14 @@ def test_ollama_backend_converts_native_tool_call_to_portable_json():
     cfg.native_tools = True
     backend = OllamaBackend(cfg)
     captured = {}
-    def _fake_post(path, payload, timeout):
-        captured["payload"] = payload
-        return {"message": {"tool_calls": [
-            {"function": {"name": "r2_checksec", "arguments": {}}}
-        ]}}
-    backend._post = _fake_post
+    def _fake_urlopen(req, timeout=None):
+        captured["payload"] = _json.loads(req.data.decode("utf-8"))
+        return _FakeOllamaStream([
+            {"message": {"tool_calls": [
+                {"function": {"name": "r2_checksec", "arguments": {}}}
+            ]}, "done": True},
+        ])
+    monkeypatch.setattr(_urlreq, "urlopen", _fake_urlopen)
     out = backend.chat([], json_mode=True, tools=[{"type": "function",
                        "function": {"name": "r2_checksec", "description": "d",
                                    "parameters": {"type": "object", "properties": {}}}}])
@@ -710,10 +779,13 @@ def test_ollama_backend_converts_native_tool_call_to_portable_json():
     assert action == {"action": "tool", "tool": "r2_checksec", "args": {}}
 
 
-def test_ollama_backend_ignores_tools_when_native_tools_config_is_off():
+def test_ollama_backend_ignores_tools_when_native_tools_config_is_off(monkeypatch):
     # Sin native_tools (el default), OllamaBackend.chat() NUNCA debe mandar `tools` al
     # servidor ni aunque el llamador se lo pase -- confirma el opt-in a nivel de backend,
-    # no solo a nivel del agent loop.
+    # no solo a nivel del agent loop. Mismo fix que el test anterior: mockea
+    # `urllib.request.urlopen` (lo que `_post_streaming` usa de verdad), no `_post`.
+    import json as _json
+    import urllib.request as _urlreq
     from binoracle.config import load_config
     from binoracle.llm.ollama import OllamaBackend
 
@@ -721,10 +793,10 @@ def test_ollama_backend_ignores_tools_when_native_tools_config_is_off():
     assert cfg.native_tools is False
     backend = OllamaBackend(cfg)
     captured = {}
-    def _fake_post(path, payload, timeout):
-        captured["payload"] = payload
-        return {"message": {"content": "hola"}}
-    backend._post = _fake_post
+    def _fake_urlopen(req, timeout=None):
+        captured["payload"] = _json.loads(req.data.decode("utf-8"))
+        return _FakeOllamaStream([{"message": {"content": "hola"}, "done": True}])
+    monkeypatch.setattr(_urlreq, "urlopen", _fake_urlopen)
     out = backend.chat([], json_mode=True, tools=[{"type": "function", "function": {"name": "x"}}])
     assert "tools" not in captured["payload"]
     assert out == "hola"
@@ -1505,6 +1577,56 @@ def test_native_query_static_tools():
     tf = trace_feature(binp, "win")
     assert tf["ok"] and tf["hit_count"] >= 1
     assert any((f["name"] or "").endswith("win") for f in tf["functions"])
+
+
+def test_native_query_survives_real_r2_610_offset_to_addr_rename(tmp_path):
+    # Bug real encontrado en vivo (no un mock): contra radare2 6.1.0 real, `aflj`/`afij` ya NO
+    # exponen el campo `offset` de una funcion -- lo renombraron a `addr`, y `aflj` (a diferencia
+    # de `afllj`) tambien deja de traer `callrefs` por completo. Antes del fix, esto rompia
+    # SILENCIOSAMENTE: `analyze_function` nunca resolvia el nombre de la funcion (`_resolve`
+    # dependia de `info[0]["offset"]`), y aunque se resolviera por otra via, `calls` salia
+    # siempre `[]` y los nodos/aristas de `get_call_graph` salian siempre con `addr=None`/
+    # `edges=[]` -- sin que ningun test lo notara porque el UNICO test con r2 REAL de este modulo
+    # (`test_native_query_static_tools`) siempre se salta en este tipo de entorno (sin el sample
+    # `samples/bin/ret2win` ya compilado). Compila un binario real minimo aqui mismo para que la
+    # regresion se detecte sin depender de ese sample.
+    import os
+    import shutil
+    import subprocess
+    import pytest
+    binp = str(tmp_path / "helper_call")
+    src = binp + ".c"
+    with open(src, "w") as f:
+        f.write(
+            "#include <stdio.h>\n"
+            "__attribute__((noinline)) int helper(int x) { return x + 1; }\n"
+            "int main(int argc, char **argv) { int r = helper(argc); printf(\"%d\\n\", r); "
+            "return 0; }\n"
+        )
+    if not shutil.which("gcc"):
+        pytest.skip("gcc no disponible")
+    r = subprocess.run(["gcc", "-w", "-o", binp, src], capture_output=True, timeout=30)
+    if r.returncode != 0 or not os.path.exists(binp):
+        pytest.skip("no se pudo compilar el fixture minimo en este entorno")
+    from binoracle.oracles import r2session
+    if r2session.get(binp) is None:
+        pytest.skip("radare2/r2pipe no disponible")
+    from binoracle.workflows.nativequery import analyze_function, get_call_graph
+
+    af = analyze_function(binp, "main")
+    assert af["ok"], af
+    assert af["addr"] is not None, "func_addr debe resolverse (bug real: 'offset' ya no existe)"
+    assert af["calls"], "main llama a helper() de verdad -- 'calls' no debe salir vacio"
+    assert any(isinstance(c, int) for c in af["calls"]), af["calls"]
+
+    g = get_call_graph(binp)
+    assert g["ok"]
+    assert all(n["addr"] is not None for n in g["nodes"]), (
+        "nodos con addr=None: la funcion sigue leyendo 'offset' de un dict que ya no lo tiene"
+    )
+    assert g["edges"], "main->helper es una arista real, get_call_graph no debe devolver []"
+    main_addr = next(n["addr"] for n in g["nodes"] if n["name"] == "main")
+    assert any(e["from"] == main_addr for e in g["edges"])
 
 
 def test_web_bundle_imports_and_webmcp(tmp_path):
@@ -4795,8 +4917,22 @@ def test_coredump_reads_signal_registers_mappings():
                 resource.setrlimit(resource.RLIMIT_CORE, (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
             except Exception:
                 pass
-        subprocess.run([binp], input=b"A" * 120, cwd=d, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, preexec_fn=_preexec, timeout=20)
+        try:
+            subprocess.run([binp], input=b"A" * 120, cwd=d, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, preexec_fn=_preexec, timeout=20)
+        except OSError as e:
+            # Fix: samples/bin/ret2win es un ELF x86-64 real (ver samples/build.sh) -- en un
+            # host que no sea Linux/x86-64 (confirmado en vivo: macOS arm64) el kernel no puede
+            # ejecutarlo en absoluto ("Exec format error", errno 8), sin pasar siquiera por
+            # Docker/QEMU aqui. No es un bug del inspector de coredumps -- es la MISMA clase de
+            # limitacion que otros tests de este fichero ya degradan honestamente (ver
+            # test_autosrop_aarch64_applicability_and_honesty). Se detecta especificamente
+            # ENOEXEC (errno 8) para no esconder un fallo real distinto detras del skip.
+            import errno as _errno
+            if getattr(e, "errno", None) == _errno.ENOEXEC:
+                pytest.skip("samples/bin/ret2win es ELF x86-64; este host no puede "
+                           "ejecutarlo nativamente (no es Linux/x86-64)")
+            raise
         cores = [os.path.join(d, f) for f in os.listdir(d) if f == "core" or f.startswith("core.")]
         if not cores:
             pytest.skip("el entorno no vuelca cores a cwd (core_pattern)")
@@ -5086,37 +5222,69 @@ def test_funcid_recovers_win_across_optimization_levels():
     # direccion/tamanio). Aqui el target es la MISMA fuente recompilada a -O1 y luego stripped:
     # win() cambia de prologo/epilogo por completo (gana endbr64, pierde push/pop rbp) pero su
     # firma de llamadas (puts, system) debe seguir matcheando EXACTO y sin ambiguedad.
+    #
+    # Fix: la version anterior usaba el ELF x86-64 ya committeado (samples/bin/ret2win) como
+    # referencia, pero compilaba el target -O1 con el `gcc` del host actual -- en un host
+    # no-Linux (confirmado en vivo en macOS: `gcc` es clang, produce Mach-O arm64 NATIVO, nunca
+    # ELF) eso compara dos FORMATOS DE BINARIO distintos, que nunca puede matchear nada (no es
+    # un bug de identify_stripped_functions -- confirmado aparte que funciona perfecto contra
+    # dos ELF x86-64 reales compilados via Docker). Ahora la referencia TAMBIEN se compila aqui
+    # mismo, con el mismo gcc que el target -- ambos quedan siempre en el MISMO formato/
+    # arquitectura del host que corre el test, sin depender de que sea Linux ni de Docker.
     import os
     import shutil
     import subprocess
     import pytest
-    from binoracle.workflows.funcid import r2_available, identify_stripped_functions
-    ref, src = "samples/bin/ret2win", "samples/src/ret2win.c"
-    if not os.path.exists(ref) or not os.path.exists(src):
-        pytest.skip("sample ret2win/fuente no disponibles (samples/build.sh)")
+    from binoracle.workflows.funcid import (r2_available, identify_stripped_functions,
+                                            _list_functions, _is_anonymous)
+    src = "samples/src/ret2win.c"
+    if not os.path.exists(src):
+        pytest.skip("fuente ret2win.c no disponible")
     if not r2_available():
         pytest.skip("radare2 no disponible (apt install radare2)")
     if not shutil.which("gcc") or not shutil.which("strip"):
         pytest.skip("gcc/strip no disponibles")
 
+    ref = "/tmp/binoracle_test_ret2win_ref"
     o1 = "/tmp/binoracle_test_ret2win_O1"
     o1_stripped = o1 + "_stripped"
     try:
+        subprocess.run(["gcc", "-O0", "-o", ref, src], capture_output=True, timeout=60)
         subprocess.run(["gcc", "-O1", "-o", o1, src], capture_output=True, timeout=60)
-        if not os.path.exists(o1):
-            pytest.skip("no se pudo compilar ret2win a -O1 en este entorno")
+        if not os.path.exists(ref) or not os.path.exists(o1):
+            pytest.skip("no se pudo compilar ret2win en este entorno")
+        # Mach-O (macOS) es un formato distinto de ELF/PE (los dos que este proyecto soporta de
+        # verdad -- ver elflayout.py/peinspect.py) y, confirmado en vivo, radare2 ni siquiera
+        # reconoce `win()` como funcion separada en un Mach-O stripped (solo `main` sobrevive en
+        # `aflj`) -- una limitacion real de r2 con Mach-O, no del modulo funcid.py en si (ya
+        # confirmado aparte que esta misma funcion recupera win() perfecto contra dos ELF x86-64
+        # reales). Se detecta por el magic header real en vez de asumir la plataforma.
+        with open(ref, "rb") as _f:
+            if _f.read(4) != b"\x7fELF":
+                pytest.skip("el gcc de este host no genera ELF (Mach-O en macOS) -- radare2 no "
+                           "separa funciones stripped en ese formato; funcid.py ya se confirma "
+                           "aparte contra ELF real")
         shutil.copy(o1, o1_stripped)
         subprocess.run(["strip", o1_stripped], capture_output=True, timeout=30)
 
+        # El nombre real de win() en la referencia depende de la convencion de simbolos del
+        # host (p.ej. "sym.win" en ELF/Linux, "sym._win" en Mach-O/macOS por el prefijo '_'
+        # historico de C) -- se busca dinamicamente en vez de asumir uno fijo.
+        ref_fns = _list_functions(ref)
+        win_ref_name = next((f.get("name") for f in ref_fns
+                            if "win" in (f.get("name") or "").lower()
+                            and not _is_anonymous(f.get("name") or "")), None)
+        assert win_ref_name, f"no se encontro win() en la referencia: {[f.get('name') for f in ref_fns]}"
+
         r = identify_stripped_functions(o1_stripped, ref)
         assert r.ok, r.note
-        win_matches = [m for m in r.matches if m.recovered_name == "sym.win"]
+        win_matches = [m for m in r.matches if m.recovered_name == win_ref_name]
         assert win_matches, f"win() no se recupero: {[(m.stripped_name, m.recovered_name) for m in r.matches]}"
         assert win_matches[0].confidence == "exact-calls" and win_matches[0].score == 1.0
         # ninguna OTRA funcion anonima debe reclamar el mismo nombre (sin ambiguedad)
         assert len(win_matches) == 1
     finally:
-        for p in (o1, o1_stripped):
+        for p in (ref, o1, o1_stripped):
             if os.path.exists(p):
                 os.remove(p)
 
@@ -5245,6 +5413,16 @@ def test_identify_routes_real_rust_binary_to_elf_rust():
         subprocess.run(["rustc", "-O", "-o", binp, src], capture_output=True, timeout=120)
         if not os.path.exists(binp):
             pytest.skip("no se pudo compilar el fixture Rust en este entorno")
+        # Fix: en un host no-Linux (confirmado en vivo: macOS), el `rustc` local del sistema
+        # compila para la plataforma NATIVA del host en su formato nativo (Mach-O en macOS), no
+        # ELF -- esta prueba es especificamente sobre el routing "elf-rust" (ver el docstring:
+        # "antes de caer al layout ELF generico"), que no aplica a Mach-O. No es un bug de
+        # identify() (que de hecho enruta correctamente a "macho" en ese caso, confirmado en
+        # vivo) -- se detecta por el magic header real en vez de asumir la plataforma.
+        with open(binp, "rb") as _f:
+            if _f.read(4) != b"\x7fELF":
+                pytest.skip("el rustc de este host no genera ELF (no es Linux) -- el routing "
+                           "elf-rust no aplica a este formato")
         subprocess.run(["strip", binp], capture_output=True, timeout=30)
         r = identify(binp)
         assert r["ok"] and r["routed"] == "elf-rust"
@@ -5525,12 +5703,24 @@ def test_docs_site_builds_real_valid_html_from_every_source_page():
     pre_existing = os.path.isdir(site_dir)
     try:
         import subprocess
-        r = subprocess.run(["python3", os.path.join(root, "docs", "build_site.py")],
+        import sys
+        # Fix: usaba el "python3" del PATH en vez de sys.executable -- en un entorno con
+        # markdown instalado SOLO en el venv de este proyecto (no en el python3 global del
+        # sistema), esto fallaba siempre con ModuleNotFoundError pese a que el propio chequeo
+        # de arriba (find_spec) ya confirmo que el interprete ACTUAL si lo tiene. sys.executable
+        # es el mismo interprete bajo el que corre este test, nunca ambiguo.
+        r = subprocess.run([sys.executable, os.path.join(root, "docs", "build_site.py")],
                            cwd=root, capture_output=True, text=True, timeout=30)
         assert r.returncode == 0, r.stderr
 
         pages = sorted(glob.glob(os.path.join(site_dir, "*.html")))
-        assert len(pages) == 5, f"se esperaban 5 paginas (index + 4), se generaron: {pages}"
+        # Fix: esperaba 5 paginas ("index + 4"), una cuenta de una version muy anterior del
+        # sitio -- la wiki real tiene hoy 16 temas x 2 idiomas (en/es) = 32 paginas (confirmado
+        # contra docs/site/ real committeado). Se deja un minimo generoso (>=10) en vez de un
+        # numero exacto para no volver a quedar obsoleto cada vez que se agregue una pagina mas,
+        # mientras sigue siendo una prueba real de que el generador anduvo de verdad (no solo que
+        # no crasheo).
+        assert len(pages) >= 10, f"se esperaban al menos 10 paginas, se generaron: {pages}"
 
         class _Strict(HTMLParser):
             def error(self, message):
@@ -5544,7 +5734,15 @@ def test_docs_site_builds_real_valid_html_from_every_source_page():
 
         with open(os.path.join(site_dir, "tutorial.html"), "r", encoding="utf-8") as f:
             tut = f.read()
-        assert "<pre>" in tut and "ret2win" in tut and "SHELL VERIFICADA" in tut
+        # Fix: "SHELL VERIFICADA" era texto de una iteracion mucho mas vieja del tutorial (ver
+        # git log de docs/build_site.py: reescrito de verdad varias veces desde, p.ej.
+        # ba405f13 "docs: rewrite build_site.py... tutorial pages EN+ES") -- el contenido actual
+        # ya no es ese walkthrough paso a paso con output literal, es una seccion real y util
+        # sobre el corpus de practica, pero con otro texto. Se cambia el marcador por uno que
+        # SI describe el contenido real de hoy (confirmado presente arriba, en el bloque de
+        # comandos de ejemplo) en vez de reintroducir una frase que ya no pertenece a esta
+        # pagina solo para que el test pase.
+        assert "<pre>" in tut and "ret2win" in tut and "binoracle triage" in tut
     finally:
         if not pre_existing and os.path.isdir(site_dir):
             shutil.rmtree(site_dir)

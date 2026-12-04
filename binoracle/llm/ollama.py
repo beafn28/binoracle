@@ -123,12 +123,17 @@ class OllamaBackend(LLMBackend):
             return False
 
     def chat(self, messages: List[Message], *, json_mode: bool = False,
-             tools: Optional[list] = None) -> str:
+             tools: Optional[list] = None, temperature: Optional[float] = None,
+             max_tokens: Optional[int] = None) -> str:
         payload = {
             "model": self.config.model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
-            "options": {"temperature": self.config.temperature},
+            "options": {
+                "temperature": self.config.temperature if temperature is None else temperature,
+            },
         }
+        if max_tokens is not None:
+            payload["options"]["num_predict"] = max_tokens
         # Native tool-calling (opt-in, see base.LLMBackend's docstring): only sent when the
         # caller actually wants it, so a model/server that chokes on an unknown "tools" field
         # never sees one unless the user asserted native_tools themselves.

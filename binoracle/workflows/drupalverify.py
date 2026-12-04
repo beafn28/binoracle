@@ -330,7 +330,22 @@ def _try_drupal_oauth(base_url: str, step: Callable) -> Optional[str]:
 
     Returns 'Bearer <access_token>' or None. Only relevant when the target has the
     Simple OAuth / OAuth2 contrib module installed (common on API-first Drupal sites).
-    Tries client_credentials grant first, then password grant with the lab admin account.
+
+    SOLO client_credentials grant. Habia tambien un intento de "password grant" con la cuenta
+    admin del laboratorio (scope=administrator) que se elimino por dos razones (encontrado en
+    revision 2026-12-02, nunca llego a ejecutarse de verdad en ningun test):
+      1) Estaba roto de forma estructural -- el body nunca incluia el parametro `password=` (ni
+         la funcion recibia `admin_pass` como argumento), asi que cualquier servidor OAuth2 real
+         lo habria rechazado siempre con 400 invalid_request. Nunca pudo devolver un token.
+      2) Aunque hubiera funcionado, el token resultante habria estado scopeado como
+         ADMINISTRADOR -- aplicarlo despues a la sesion del atacante de BAJO PRIVILEGIO
+         (sub_sess, ver _bootstrap_drupal_lab) habria corrompido toda la prueba de account-
+         takeover: el "atacante" ya seria admin por la cabecera Bearer, sin importar si el
+         endpoint objetivo es realmente vulnerable -- un falso positivo sistemico esperando a
+         que el bug (1) se arreglase sin arreglar tambien esto.
+    El bearer de client_credentials SI es seguro de reusar (no esta ligado a ningun usuario ni
+    privilegio especifico, solo a un cliente OAuth generico) -- ver donde se consume en
+    _bootstrap_drupal_lab.
     """
     import json as _j
     _common_client_ids = ["drupal", "default", "api_client", "oauth2_client", "rest_api"]
@@ -339,7 +354,6 @@ def _try_drupal_oauth(base_url: str, step: Callable) -> Optional[str]:
 
     for ep in _token_endpoints:
         url = base_url.rstrip("/") + ep
-        # Try client_credentials grant
         for cid in _common_client_ids:
             for csecret in _common_secrets:
                 try:
@@ -356,23 +370,6 @@ def _try_drupal_oauth(base_url: str, step: Callable) -> Optional[str]:
                             return f"Bearer {t}"
                 except Exception:
                     continue
-        # Try password grant with lab admin credentials
-        for cid in _common_client_ids:
-            try:
-                body = (f"grant_type=password&username=binoracle_admin"
-                        f"&client_id={cid}&client_secret=drupal"
-                        f"&scope=administrator")
-                r = _http_request("POST", url, data=body,
-                                  headers={"Content-Type": "application/x-www-form-urlencoded"},
-                                  timeout=8)
-                if r.status_code == 200:
-                    data = _j.loads(r.text or "{}")
-                    t = data.get("access_token") or ""
-                    if t:
-                        step(f"  drupalverify: OAuth2 Bearer token (password grant, {cid})")
-                        return f"Bearer {t}"
-            except Exception:
-                continue
     return None
 
 
@@ -520,8 +517,18 @@ def _bootstrap_drupal_lab(lab: "_Lab", module_source_dir: str, slug: str, step,
 
     admin_sess = _drupal_login(base_url, admin_user, admin_pass)
 
-    # Try Simple OAuth Bearer token as supplemental auth (non-fatal if absent)
+    # Try Simple OAuth Bearer token as supplemental auth (non-fatal if absent). Fix (2026-12-02):
+    # esto se calculaba y se guardaba en oauth_bearer, pero ningun verify_drupal_* lo leia jamas
+    # -- las ~50 peticiones HTTP que cuesta probar cada combinacion de client_id/secret se tiraban
+    # siempre a la basura. Ahora, si se obtiene un token, se añade como cabecera `Authorization`
+    # por defecto a sub_sess (la sesion del atacante de bajo privilegio): como es un token
+    # client_credentials (no ligado a ningun usuario/privilegio, ver docstring de
+    # _try_drupal_oauth), es seguro de sumar sin alterar el significado de la prueba -- solo
+    # ayuda quando el endpoint objetivo exige autenticacion OAuth ademas de o en vez de la cookie
+    # de sesion (comun en sitios Drupal API-first con REST/JSON:API protegido por Simple OAuth).
     _oauth_bearer = _try_drupal_oauth(base_url, step)
+    if _oauth_bearer:
+        sub_sess.headers["Authorization"] = _oauth_bearer
 
     return _DrupalLabSession(lab=lab, base_url=base_url, admin_user=admin_user,
                              admin_pass=admin_pass, sub_user=sub_user, sub_pass=sub_pass,
@@ -590,9 +597,22 @@ def verify_drupal_account_takeover(
         step(f"enviando la peticion -- sesion de '{boot.sub_user}' (bajo privilegio) contra "
              f"{m} {endpoint}, apuntando al uid={admin_uid}...")
         try:
+            # Fix real encontrado por code-review (2026-12-04): el bearer OAuth
+            # client_credentials que _bootstrap_drupal_lab puede adjuntar como header por
+            # defecto de sub_sess (ver su comentario) se asumio seguro por no estar ligado a
+            # ningun USUARIO -- pero SI puede estar ligado a un SCOPE elevado si el sitio real
+            # configuro ese cliente OAuth con privilegios de servicio (un patron real de Simple
+            # OAuth). Para ESTA prueba en particular, cuya premisa ENTERA es que la sesion
+            # ataca con privilegio BAJO, un bearer asi contaminaria el resultado: el ataque
+            # "funcionaria" por tener de hecho un token con privilegio real, no por la
+            # vulnerabilidad de autorizacion que se esta verificando -- un falso positivo real,
+            # no solo teorico. Se excluye explicitamente el header Authorization de ESTA
+            # peticion en concreto (headers=None lo quita para esta llamada sin tocar el resto
+            # de usos de sub_sess, que si pueden necesitarlo para alcanzar el endpoint).
             resp = boot.sub_sess.request(m, boot.base_url + endpoint,
                                data=payload if m != "GET" else None,
-                               params=payload if m == "GET" else None, timeout=20)
+                               params=payload if m == "GET" else None, timeout=20,
+                               headers={"Authorization": None})
             res.evidence["status_code_respuesta"] = resp.status_code
             step("capturando pantalla: petición atacante enviada al endpoint...")
             _atk_png = _screenshot_response(boot.base_url + endpoint, m, resp.status_code, (resp.text or "")[:2000])

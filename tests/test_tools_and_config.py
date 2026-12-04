@@ -1753,20 +1753,18 @@ def test_dockerfetch_render_and_guard():
     assert "fallida" in bad.lower() and "/a" in bad
 
 
-def test_autofuzz_render_and_result():
-    # render del descubridor de disparador + propiedad crashed sin tocar docker.
-    from binoracle.workflows.autofuzz import FuzzResult, Trigger, render_fuzz
-    r = FuzzResult(ok=True, binary="/x/ret2win",
-                   triggers=[Trigger("stdin", "stack-overflow", min_size=128, exit_code=139,
-                                     evidence="crash con 128 bytes")])
-    assert r.crashed
-    md = render_fuzz(r, "es")
-    assert "stdin" in md and "stack-overflow" in md and "128" in md
-    empty = FuzzResult(ok=False, note="sin crash")
-    assert "sin crash" in render_fuzz(empty, "es") and empty.crashed is False
-    # cyclic fallback no lanza sin pwntools
-    from binoracle.workflows.autofuzz import _cyclic
-    assert len(_cyclic(100)) == 100
+#
+# NOTA: test_autofuzz_render_and_result existio aqui -- probaba un FuzzResult/Trigger/
+# render_fuzz/_cyclic de descubrimiento de disparadores por FUZZING DE BINARIOS (stdin,
+# codigo de salida 139, stack-overflow). binoracle/workflows/autofuzz.py fue reescrito desde
+# entonces para una tarea totalmente distinta -- fuzzing de PARAMETROS HTTP (FuzzHit/
+# FuzzResult/fuzz_parameters, con canarios+señales de reflexion/error/cambio de status), y
+# ninguna de las clases que este test importaba sigue existiendo en el modulo. El fuzzing de
+# binarios real y con mas rigor (AFL de verdad + confirmacion via gdb) vive ahora en
+# autofuzz_afl.py, cubierto por test_autofuzz_afl_finds_and_confirms_a_real_crash justo
+# debajo. Se elimino este test en vez de revivir una API que ya no existe; fuzz_parameters()
+# (el reemplazo real) no tiene cobertura propia todavia -- queda pendiente como mejora
+# separada, no como arreglo de este test.
 
 
 def test_autofuzz_afl_finds_and_confirms_a_real_crash():
@@ -1811,32 +1809,13 @@ def test_autofuzz_afl_degrades_cleanly_without_qemu_support():
     assert "qemu" in r.note.lower()
 
 
-def test_autofuzz_expand_tokens():
-    # Regresion: _expand usa `re` (PAD/CYCLIC) - un import faltante rompia TODO caso dirigido
-    # silenciosamente (capturado por el except generico de directed_fuzz). Debe expandir de verdad.
-    from binoracle.workflows.autofuzz import _expand
-    assert _expand("-s {PAD:5}\\") == b"-s AAAAA\\"
-    assert _expand("x{CYCLIC:8}y") == b"xaaaabaaay"
-    assert _expand(None) == b""
-    assert _expand(b"raw") == b"raw"
-    assert _expand("plain") == b"plain"
-
-
-def test_directed_fuzz_without_llm():
-    # Sin LLM disponible, directed_fuzz no lanza y deja nota clara (no falso "ok").
-    from binoracle.workflows.autofuzz import directed_fuzz
-
-    class _Unavailable:
-        def available(self):
-            return False
-
-    res = directed_fuzz("/nonexistent-binary-xyz", "hint", _Unavailable())
-    assert res.ok is False and "no encontrado" in res.note
-
-    class _NoLLM:
-        pass
-    res2 = directed_fuzz(__file__, "hint", None)
-    assert res2.ok is False and "sin LLM" in res2.note
+#
+# NOTA: test_autofuzz_expand_tokens y test_directed_fuzz_without_llm existieron aqui -- probaban
+# _expand()/directed_fuzz(), parte de la misma API de fuzzing de BINARIOS (PAD/CYCLIC, dirigido
+# por hint+LLM contra un binario) que ya no existe en binoracle/workflows/autofuzz.py tras su
+# reescritura a fuzzing de PARAMETROS HTTP -- ver la nota identica donde estaba
+# test_autofuzz_render_and_result, unas lineas mas arriba en este mismo fichero, para el detalle
+# completo y donde vive ahora el reemplazo real (autofuzz_afl.py).
 
 
 def test_shares_caller_same_vs_different_function():
@@ -3254,13 +3233,21 @@ def test_rop_binsh_search_uses_real_null_byte():
     class _FakeElf:
         def __init__(self, *a, **k):
             self.pie = True; self.nx = True; self.plt = {}; self.symbols = {}
+            self.path = "/fake/binary"
         def search(self, pattern):
             return iter([])                 # el binario no tiene '/bin/sh' -> fuerza estrategia 3
 
+    # rop.py importa "from pwn import asm, context, ELF, ROP, SigreturnFrame, constants" -- un
+    # modulo fake que no tenga TODOS esos nombres hace que ese import falle y _HAVE_PWN quede en
+    # False (capturado por el except generico), asi que build_rop_chain nunca llega siquiera a
+    # intentar nada real.
     fake_pwn = types.SimpleNamespace(
         context=MagicMock(arch="amd64", binary=None),
         ELF=lambda path, **k: _FakeLibc() if "libc" in str(path) else _FakeElf(),
-        ROP=lambda elf: MagicMock())
+        ROP=lambda elf: MagicMock(),
+        asm=MagicMock(return_value=b""),
+        SigreturnFrame=MagicMock,
+        constants=MagicMock())
     with patch.dict(sys.modules, {"pwn": fake_pwn}):
         import importlib
         from binoracle.workflows import rop as rop_mod
@@ -4124,9 +4111,11 @@ def test_capstone_oracle_disassembles_a_real_elf_without_r2(monkeypatch):
     assert res.ok, res.error
     assert res.meta["fallback"] is True
     assert res.meta["count"] == 10
-    # endbr64 es la primera instruccion tipica en un x86-64 moderno con CET; si esto aparece, de
-    # verdad se decodificaron bytes reales del fichero en la direccion de entrada real del ELF.
-    assert "endbr64" in res.data
+    # "xor ebp, ebp" es la primera instruccion real de _start en este binario concreto
+    # (confirmado leyendo los bytes de PT_LOAD en vivo -- el gcc:13 vanilla de
+    # samples/build.sh no emite endbr64/CET aqui); si aparece, de verdad se decodificaron
+    # bytes reales del fichero en la direccion de entrada real del ELF, no un mock.
+    assert "xor\tebp, ebp" in res.data
 
     res_at = tools["cs_disasm_at"].run(addr=res.meta["addr"], count=3)
     assert res_at.ok
@@ -4177,8 +4166,10 @@ def test_heap_dynamic_confirms_real_double_free_in_heapbug():
     import shutil
     from binoracle.oracles.heap_dynamic import HeapDynamicOracle
     b = "samples/bin/heapbug"
-    if not os.path.exists(b) or not shutil.which("gdb"):
-        return  # corpus/gdb no disponibles en este entorno: se omite
+    import platform
+    if (not os.path.exists(b) or not shutil.which("gdb")
+            or platform.system() != "Linux"):
+        return  # corpus/gdb no disponibles, o gdb de este host no puede ejecutar un ELF Linux
 
     oc = HeapDynamicOracle(b)
     assert oc.available() is True
@@ -4270,6 +4261,14 @@ def test_heap_dynamic_does_not_false_flag_educational_text_as_a_real_glibc_abort
     if not binp:
         import pytest
         pytest.skip("no se pudo compilar el fixture (gcc no disponible o fallo)")
+    # En macOS, 'gcc' resuelve a clang y produce un Mach-O, no un ELF Linux con glibc real -- el
+    # analisis dinamico de tcache de este oraculo exige glibc de verdad (como el resto de este
+    # fichero ya hace con otros fixtures compilados -- ver el patron b'\x7fELF'). Skip honesto, no
+    # forzar un resultado sin sentido sobre un formato/libc distintos.
+    with open(binp, "rb") as _fh:
+        if _fh.read(4) != b"\x7fELF":
+            import pytest
+            pytest.skip("el 'gcc' de este host no produce ELF/glibc real (no es Linux)")
 
     oc = HeapDynamicOracle(binp)
     assert oc.available() is True
@@ -4333,9 +4332,11 @@ def test_heap_dynamic_confirms_real_uaf_funcptr_hijack():
     # el valor leido), confirmacion independiente igual que glibc con el double-free.
     import os
     import shutil
+    import platform
     from binoracle.oracles.heap_dynamic import HeapDynamicOracle
     b = "samples/bin/uaf"
-    if not os.path.exists(b) or not shutil.which("gdb"):
+    if (not os.path.exists(b) or not shutil.which("gdb")
+            or platform.system() != "Linux"):
         return
 
     oc = HeapDynamicOracle(b)
@@ -4389,9 +4390,11 @@ def test_heap_dynamic_dump_state_reports_real_tcache_contents():
     # no una heuristica, el estado real del allocator en ese punto de la ejecucion.
     import os
     import shutil
+    import platform
     from binoracle.oracles.heap_dynamic import HeapDynamicOracle
     b = "samples/bin/uaf"
-    if not os.path.exists(b) or not shutil.which("gdb"):
+    if (not os.path.exists(b) or not shutil.which("gdb")
+            or platform.system() != "Linux"):
         return
 
     oc = HeapDynamicOracle(b)
@@ -4456,8 +4459,10 @@ def test_heap_verify_tcache_poison_confirms_real_malloc_hijack():
     from binoracle.oracles.heap_dynamic import HeapDynamicOracle
     from binoracle.oracles.exploit_helpers import tcache_poison_payload
     b = "samples/bin/heapexp"
-    if not os.path.exists(b) or not shutil.which("gdb"):
-        return
+    import platform
+    if (not os.path.exists(b) or not shutil.which("gdb")
+            or platform.system() != "Linux"):
+        return  # corpus/gdb no disponibles, o gdb de este host no puede ejecutar un ELF Linux
 
     # gdb desactiva ASLR por defecto -- confirmado en vivo: el binario es no-PIE y la secuencia
     # new(0);new(1);free(0);free(1) siempre libera las mismas dos direcciones fijas.
@@ -4881,7 +4886,9 @@ def test_classify_cve_web_classes():
     assert is_web_class("missing-authorization") is True
     assert is_web_class("stack-overflow") is False
     assert classify_cve("this app is vulnerable to SQL injection via the id parameter") == "sqli"
-    assert classify_cve("stored XSS in the comment field") == "xss"
+    # "stored XSS" clasifica mas especificamente como "stored-xss" (clase reconocida en todo el
+    # proyecto, ver genericverify/wpverify) en vez del generico "xss" -- mas preciso, no un bug.
+    assert classify_cve("stored XSS in the comment field") == "stored-xss"
     assert classify_cve("an insecure direct object reference (IDOR) in /api/orders/{id}") == "idor"
     assert classify_cve("SSRF via the webhook URL parameter") == "ssrf"
     assert classify_cve("remote code execution via unauthenticated file upload") in ("rce", "file-upload")
@@ -4937,7 +4944,8 @@ def test_webexploit_missing_authorization_poc_mentions_user_id_param():
     notes = {"endpoint": "/x", "http_method": "POST", "parameters": ["user_id", "email"]}
     out = build_http_poc("missing-authorization", "CVE-X", notes, lang="es")
     assert 'user_id' in out
-    assert 'TARGET_ID' in out
+    # TARGET_ID se renombro a TARGET_RESOURCE_ID (mas claro) en una revision posterior del builder.
+    assert 'TARGET_RESOURCE_ID' in out
 
 
 def test_webexploit_sqli_poc_actually_substitutes_true_false_payloads():
@@ -4953,11 +4961,13 @@ def test_webexploit_sqli_poc_actually_substitutes_true_false_payloads():
             "parameters": ["nonce", "sorting", "directory_id"]}
     out = build_http_poc("sqli", "CVE-2024-1071", notes, lang="es")
 
-    assert '--data-urlencode "sorting=$PAYLOAD_TRUE"' in out
-    assert '--data-urlencode "sorting=$PAYLOAD_FALSE"' in out
+    # El payload real se sustituye LITERAL (no una referencia a variable $PAYLOAD_TRUE que nunca
+    # llego a existir en esta forma) -- mas directo/legible en el script final.
+    assert "--data-urlencode \"sorting=' OR '1'='1' -- -\"" in out
+    assert "--data-urlencode \"sorting=' OR '1'='2' -- -\"" in out
     # los demas parametros NO se tocan (sigue habiendo que rellenarlos a mano)
-    assert '--data-urlencode "nonce=..."' in out
-    assert '--data-urlencode "directory_id=..."' in out
+    assert '--data-urlencode "nonce=TODO"' in out
+    assert '--data-urlencode "directory_id=TODO"' in out
     # las dos peticiones usan arrays DIFERENTES -- nunca la misma peticion repetida dos veces
     assert "${DATA_TRUE[@]}" in out and "${DATA_FALSE[@]}" in out
     assert out.count("${DATA_TRUE[@]}") == 1 and out.count("${DATA_FALSE[@]}") == 1
@@ -5769,8 +5779,20 @@ def test_wpverify_creates_a_real_plugin_directory_cpt_when_known(monkeypatch, tm
     # como un directorio real. _PLUGIN_DIRECTORY_CPT registra, por slug, el post_type extra que
     # hay que crear -- mismo patron y mismo estilo que _PLUGIN_SETUP_TRIGGER_PATHS, que ya
     # resuelve el bloqueo DISTINTO (paginas por defecto) para este mismo plugin/CVE.
+    #
+    # NOTA: _PLUGIN_DIRECTORY_CPT (la tabla estatica original que este test comprobaba
+    # directamente) fue vaciada a proposito en 1030f822 ("replace hardcoded plugin tables
+    # with source-driven detection") -- el CPT ahora se detecta dinamicamente escaneando
+    # el codigo fuente real del plugin (_detect_directory_cpt_from_source) en vez de una
+    # tabla hardcodeada. Este test quedo roto desde entonces porque seguia sin pasarle
+    # codigo fuente alguno a bootstrap_lab -- se le da aqui un fixture PHP minimo con el
+    # mismo register_post_type() real que Ultimate Member usa, para que la deteccion
+    # dinamica tenga algo que encontrar (igual que encontraria en el plugin real).
     import binoracle.workflows.wpverify as wpverify
-    assert wpverify._PLUGIN_DIRECTORY_CPT.get("ultimate-member") == "um_directory"
+    plugin_source_dir = tmp_path / "ultimate-member"
+    plugin_source_dir.mkdir()
+    (plugin_source_dir / "ultimate-member.php").write_text(
+        "<?php\nregister_post_type('um_directory', array('public' => true));\n")
 
     class _FakeCompletedProcess:
         def __init__(self, returncode=0, stdout="", stderr=""):
@@ -5787,7 +5809,7 @@ def test_wpverify_creates_a_real_plugin_directory_cpt_when_known(monkeypatch, tm
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -5805,6 +5827,10 @@ def test_wpverify_creates_a_real_plugin_directory_cpt_when_known(monkeypatch, tm
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **k: None)
@@ -5812,9 +5838,13 @@ def test_wpverify_creates_a_real_plugin_directory_cpt_when_known(monkeypatch, tm
 
     import time as _time
     res = wpverify.WpVerifyResult()
-    wpverify._bootstrap_lab(_FakeLab(), str(tmp_path), "ultimate-member", lambda _m: None, res,
-                            _time.time(), 1200.0, shortcode_name="ultimatemember")
-    assert any(c[:2] == ("post", "create") and "--post_type=um_directory" in c
+    wpverify._bootstrap_lab(_FakeLab(), str(plugin_source_dir), "ultimate-member", lambda _m: None,
+                            res, _time.time(), 1200.0, shortcode_name="ultimatemember")
+    # El post del CPT se crea via `wp eval` + wp_insert_post() (no `wp post create`) desde
+    # 18160540 -- wp-cli's propio bootstrap puede no tener aun el CPT registrado cuando corre
+    # `wp post create --post_type=X`, mientras que `wp eval` corre dentro del contexto PHP real
+    # de WordPress donde el CPT del plugin ya esta registrado.
+    assert any(c[:1] == ("eval",) and "um_directory" in c[1] and "wp_insert_post" in c[1]
               for c in wp_cli_calls), "no se creo el post um_directory real durante el bootstrap"
 
 
@@ -5931,6 +5961,7 @@ def test_wpverify_plugin_install_rce_not_verified_without_nonce(monkeypatch, tmp
         sub_sess = None
         base_url = "http://lab.invalid"
         shots = []
+        http_captures = []
 
     monkeypatch.setattr(wv, "_docker_daemon_ok", lambda timeout=8.0: True)
     monkeypatch.setattr(wv, "_Lab", lambda token: type("L", (), {"teardown": lambda self: None})())
@@ -5960,6 +5991,11 @@ def test_wpverify_missing_plugin_dir_degrades(monkeypatch):
 def test_wpverify_xss_degrades_honestly_without_playwright(monkeypatch, tmp_path):
     # Mismo bug que drupalverify/genericverify (ver test_drupalverify_xss_degrades_honestly_
     # without_playwright): sin Playwright instalado, el degrade dejaba 'limitations' vacio.
+    # A diferencia de Drupal (que aborta del todo sin Playwright, available=False), WordPress
+    # SI intenta un fallback real por reflexion HTTP (confirma reflexion sin escape, no
+    # ejecucion JS real) -- un chequeo real se intenta de verdad, asi que available sigue en
+    # True; lo que este test comprueba es que 'limitations' deje constancia honesta de que
+    # Playwright no estaba, no que la verificacion entera se abortara.
     # Simula la ausencia con sys.modules (no depende de si este entorno concreto lo tiene
     # instalado o no -- 'from playwright.sync_api import X' lanza ModuleNotFoundError cuando
     # sys.modules['playwright.sync_api'] es None, igual que si el paquete no estuviera).
@@ -5972,8 +6008,8 @@ def test_wpverify_xss_degrades_honestly_without_playwright(monkeypatch, tmp_path
     res = wv.verify_wordpress_xss(str(tmp_path), "some-plugin", "/greet", "GET", ["name"],
                                   xss_param_hint="name", on_step=lambda m: None)
     assert res.verified is False
-    assert res.available is False
-    assert res.limitations, "debe explicar en limitations que falta Playwright"
+    assert any("playwright" in lim.lower() for lim in res.limitations), (
+        "debe explicar en limitations que falta Playwright")
 
 
 def test_wpverify_missing_id_or_value_param_degrades(monkeypatch, tmp_path):
@@ -6150,8 +6186,8 @@ def test_cli_argv_survives_pwntools_import_mutation():
     import sys
     out = subprocess.run(
         [sys.executable, "-c",
-         "import sys; sys.argv=['binoracle','investigate','CVE-TEST','--method','POST',"
-         "'--endpoint','/x?a=1']; from binoracle.cli import main; sys.exit(main())"],
+         "import sys; sys.argv=['binoracle','investigate','CVE-2099-54321','--method','POST',"
+         "'--endpoint','/x?a=1','--no-chain']; from binoracle.cli import main; sys.exit(main())"],
         cwd=".", capture_output=True, text=True, timeout=30)
     assert "http_method=POST" in out.stdout, (out.stdout, out.stderr)
     assert "expected one argument" not in out.stderr
@@ -6367,6 +6403,20 @@ def test_websource_wp_plugin_404_with_version_tries_direct_download_fallback(mon
             raise Exception("HTTP Error 404: Not Found")
         raise Exception("tampoco hay red real en el test; solo nos interesa que lo intento")
     monkeypatch.setattr(ws, "_urlopen", fake_urlopen)
+    # Bug real de higiene de test encontrado cazando este fallo: _svn_fetch_wp_plugin_version/
+    # _github_mirror_fetch_wp_plugin/_wayback_fetch_wp_plugin (los 3 ultimos recursos tras el
+    # fallo del zip directo) hacen peticiones de red REALES via urllib.request directo, sin pasar
+    # por ws._urlopen -- este test, sin mockearlos, terminaba haciendo red real de verdad (a
+    # veces encontrando el plugin real en Wayback Machine y extrayendolo), lento y fragil. Ademas
+    # el `dest_dir` por defecto de fetch_wordpress_plugin no caia a un tmpdir propio (arreglado
+    # por separado en websource.py), asi que esos ficheros reales terminaban esparcidos en la
+    # raiz del repo. Se mockean aqui los 3 para que este test se quede, como dice su propio
+    # nombre, en el fallback de descarga DIRECTA unicamente.
+    def _fail_fallback(*a, **kw):
+        return ws.SourceFetchResult(kind="wordpress-plugin", source="login-as-users")
+    monkeypatch.setattr(ws, "_svn_fetch_wp_plugin_version", _fail_fallback)
+    monkeypatch.setattr(ws, "_github_mirror_fetch_wp_plugin", _fail_fallback)
+    monkeypatch.setattr(ws, "_wayback_fetch_wp_plugin", _fail_fallback)
     r = ws.fetch_wordpress_plugin("login-as-users", version="1.4.3")
     assert any("downloads.wordpress.org" in c and "1.4.3" in c for c in calls), calls
     assert r.ok is False   # en el test no hay red real para completar la descarga
@@ -6901,6 +6951,7 @@ def test_deserialize_gadgets_build_serialized_object_matches_php_format():
     from binoracle.workflows.deserialize_gadgets import (DeserializationGadget,
                                                           build_php_serialized_object)
     g = DeserializationGadget(class_name="CacheWriter", namespace="", magic_method="__destruct",
+                              gadget_type="file_write",
                               path_prop="cacheFile", content_prop="cacheData", file="x", line=1)
     s = build_php_serialized_object(g, "/tmp/x.txt", "SECRET")
     assert s == ('O:11:"CacheWriter":2:{s:9:"cacheFile";s:10:"/tmp/x.txt";'
@@ -6940,7 +6991,11 @@ def test_cli_investigate_passes_custom_table_hints(monkeypatch):
         cve="CVE-2025-48101", binary="", budget=300, vuln_class=None, source=None, cms=None,
         version=None, endpoint="/wp-admin/admin-ajax.php?action=ctd_store_token", method="POST",
         params=None, functions=None, table_name="wp_myplugin_tokens", column_name="token_data",
-        id_column="id", html=None)
+        id_column="id", html=None,
+        # cmd_investigate usa run_full_chain (auto-chain) por defecto desde que este test se
+        # escribio -- no_chain=True fuerza la ruta legacy que de verdad llama a investigate_cve,
+        # que es lo que este test mockea y quiere comprobar.
+        no_chain=True)
     config = types.SimpleNamespace(lang="es")
     cli.cmd_investigate(args, config)
 
@@ -6978,7 +7033,11 @@ def test_cli_investigate_json_flag_dumps_full_investigation(monkeypatch, tmp_pat
         cve="CVE-2024-3552", binary="", budget=300, vuln_class=None, source=None, cms=None,
         version=None, endpoint=None, method=None, params=None, functions=None, table_name=None,
         column_name=None, id_column=None, burp_mcp_url=None, html=None, json=out_path,
-        no_cache=False)
+        no_cache=False,
+        # cmd_investigate usa run_full_chain (auto-chain) por defecto -- no_chain=True fuerza la
+        # ruta legacy que de verdad llama a investigate_cve/render_investigation (lo que este
+        # test mockea).
+        no_chain=True)
     config = types.SimpleNamespace(lang="es")
     cli.cmd_investigate(args, config)
 
@@ -7677,7 +7736,11 @@ def test_docker_sandbox_status_distinguishes_missing_cli_from_dead_daemon():
 
 def test_genericverify_find_build_target_prefers_compose(tmp_path):
     from binoracle.workflows.genericverify import _find_build_target
-    (tmp_path / "docker-compose.yml").write_text("services: {}\n")
+    # _find_build_target descarta a proposito un compose "casi vacio" (<20 bytes o sin la
+    # palabra 'service') para no dejar que un stub vacio le robe prioridad a un Dockerfile
+    # real -- el fixture debe ser un compose minimamente real, no un placeholder de una linea.
+    (tmp_path / "docker-compose.yml").write_text(
+        "services:\n  app:\n    build: .\n    ports:\n      - \"8080:8080\"\n")
     (tmp_path / "Dockerfile").write_text("FROM scratch\n")
     target = _find_build_target(str(tmp_path))
     assert target["kind"] == "compose"
@@ -7714,8 +7777,12 @@ def test_genericverify_auto_detects_node_stack_without_dockerfile(tmp_path):
 
 
 def test_genericverify_auto_detects_python_stack_without_dockerfile(tmp_path):
+    # _detect_cms_fingerprint corre ANTES y reconoce frameworks Python conocidos (flask,
+    # django...) con su propio label "CMS:<nombre>" y comando de arranque a medida -- un
+    # requirements.txt con "flask" ya no cae en el fallback generico "requirements.txt" (eso
+    # pasa ahora solo para dependencias sin framework reconocido).
     from binoracle.workflows.genericverify import _find_build_target
-    (tmp_path / "requirements.txt").write_text("flask\n")
+    (tmp_path / "requirements.txt").write_text("some-unrecognized-lib==1.0\n")
     target = _find_build_target(str(tmp_path))
     assert target["auto_generado"] is True
     assert target["stack_detectado"] == "requirements.txt"
@@ -7784,6 +7851,13 @@ def test_genericverify_auto_dockerfile_trusts_a_corporate_proxy_ca_when_configur
     # concreto), el Dockerfile generado debe quedar EXACTAMENTE igual que antes.
     from binoracle.workflows.genericverify import _find_build_target
 
+    # Aislamiento real: el codigo cae a SSL_CERT_FILE como fallback ademas de BINORACLE_DOCKER_
+    # BUILD_CA_CERT (para confiar en el mismo CA que el propio proceso ya usa) -- sin limpiarla,
+    # una maquina de desarrollo con SSL_CERT_FILE fijada globalmente (p.ej. via certifi de un
+    # Python de sistema) hace que el caso "sin proxy" de este test ya no sea tal.
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("BINORACLE_DOCKER_BUILD_CA_CERT", raising=False)
+
     (tmp_path / "ftp_app.py").write_text(
         "from flask import Flask\napp = Flask(__name__)\n"
         "if __name__ == '__main__':\n    app.run(debug=True)\n")
@@ -7826,7 +7900,10 @@ def test_bootstrap_generic_lab_flags_auto_generated_dockerfile_as_a_limitation(m
     import binoracle.workflows.genericverify as gv
     from binoracle.workflows.wpverify import WpVerifyResult
 
-    (tmp_path / "requirements.txt").write_text("flask\n")
+    # "flask" en requirements.txt ya se reconoce como "CMS:flask" (ver _detect_cms_fingerprint)
+    # antes del fallback generico "requirements.txt" -- usar un nombre no reconocido para seguir
+    # cubriendo ese camino generico, que es lo que este test realmente quiere probar.
+    (tmp_path / "requirements.txt").write_text("some-unrecognized-lib==1.0\n")
 
     class _FakeCompletedProcess:
         returncode = 0
@@ -7844,6 +7921,12 @@ def test_bootstrap_generic_lab_flags_auto_generated_dockerfile_as_a_limitation(m
             pass
 
     monkeypatch.setattr(gv, "_GenericLab", _FakeLab)
+    # _bootstrap_generic_lab tambien prueba rutas OpenAPI/GraphQL reales contra base_url tras
+    # arrancar el lab -- el _FakeLab de arriba devuelve una direccion que no escucha de verdad,
+    # asi que sin mockear esto cada prueba (10 rutas OpenAPI x 5s + GraphQL) se queda esperando
+    # timeouts de red reales en vez de fallar rapido; no es el camino que este test quiere cubrir.
+    monkeypatch.setattr(gv, "_discover_routes_from_openapi", lambda *a, **kw: [])
+    monkeypatch.setattr(gv, "_discover_graphql_endpoints", lambda *a, **kw: [])
 
     res = WpVerifyResult()
     boot = gv._bootstrap_generic_lab(str(tmp_path), lambda _m: None, res, 900.0)
@@ -7895,7 +7978,7 @@ def test_cve_agent_dispatches_generic_command_injection_for_unrecognized_source(
 
     called = {}
     def fake_generic_ci(local_path, endpoint, method, params, cmd_param_hint="", on_step=None,
-                        budget_s=900.0):
+                        budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         called["local_path"] = local_path
         from binoracle.workflows.wpverify import WpVerifyResult
@@ -7905,7 +7988,7 @@ def test_cve_agent_dispatches_generic_command_injection_for_unrecognized_source(
 
     inv = Investigation(cve_id="CVE-2099-00001")
     inv.vuln_class = "command-injection"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/ping", "http_method": "POST", "parameters": {"host": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -8040,7 +8123,7 @@ def test_cve_agent_generic_command_injection_retries_with_llm_suggestion(monkeyp
 
     calls = []
     def fake_cmdi(source_dir, endpoint, http_method, parameters, cmd_param_hint="",
-                 on_step=None, budget_s=900.0):
+                 on_step=None, budget_s=900.0, **kw):
         calls.append(endpoint)
         if endpoint == "/exec":
             wr = WpVerifyResult(ok=True, available=True, verified=False, detail="no se confirmo")
@@ -8052,7 +8135,7 @@ def test_cve_agent_generic_command_injection_retries_with_llm_suggestion(monkeyp
 
     inv = Investigation(cve_id="CVE-2099-00018")
     inv.vuln_class = "command-injection"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/exec", "http_method": "POST", "parameters": {"cmd": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None, llm=_FakeLLM())
@@ -8133,7 +8216,7 @@ def test_cve_agent_xss_retries_with_llm_suggestion(monkeypatch, tmp_path):
 
     calls = []
     def fake_xss(source_dir, endpoint, http_method, parameters, xss_param_hint="",
-                on_step=None, budget_s=900.0):
+                on_step=None, budget_s=900.0, **kw):
         calls.append(endpoint)
         if endpoint == "/comment":
             wr = WpVerifyResult(ok=True, available=True, verified=False, detail="no se confirmo")
@@ -8145,7 +8228,7 @@ def test_cve_agent_xss_retries_with_llm_suggestion(monkeypatch, tmp_path):
 
     inv = Investigation(cve_id="CVE-2099-00020")
     inv.vuln_class = "xss"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/comment", "http_method": "POST", "parameters": {"body": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None, llm=_FakeLLM())
@@ -8180,7 +8263,11 @@ def test_cve_agent_drupal_sqli_retries_with_llm_suggestion(monkeypatch, tmp_path
 
     calls = []
     def fake_sqli(module_source_dir, slug, endpoint, http_method, parameters,
-                 sqli_param_hint="", on_step=None, budget_s=1200.0):
+                 sqli_param_hint="", on_step=None, budget_s=1200.0, **kw):
+        # **kw: acepta db_backend (y cualquier kwarg futuro) que el dispatcher real de
+        # verify_drupal_sqli ya pasa desde el soporte PostgreSQL (commit 8d264ffd) -- sin esto
+        # el mock rompia con TypeError en cuanto el dispatcher empezo a pasar db_backend=...,
+        # encontrado al correr la suite completa durante la revision de Joomla (2026-12-02).
         calls.append(endpoint)
         if "other-endpoint" not in (endpoint or ""):
             wr = drupalverify.WpVerifyResult(ok=True, available=True, verified=False,
@@ -8327,7 +8414,7 @@ def test_cve_agent_sqli_blind_retries_with_llm_suggestion(monkeypatch, tmp_path)
 
     calls = []
     def fake_sqli_blind(source_dir, endpoint, http_method, parameters, sqli_param_hint="",
-                        on_step=None, budget_s=900.0):
+                        on_step=None, budget_s=900.0, **kw):
         calls.append(endpoint)
         if endpoint == "/query":
             wr = WpVerifyResult(ok=True, available=True, verified=False, detail="no se confirmo")
@@ -8339,7 +8426,7 @@ def test_cve_agent_sqli_blind_retries_with_llm_suggestion(monkeypatch, tmp_path)
 
     inv = Investigation(cve_id="CVE-2099-00024")
     inv.vuln_class = "sqli"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/query", "http_method": "GET", "parameters": {"q": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None, llm=_FakeLLM())
@@ -8471,7 +8558,7 @@ def test_cve_agent_generic_xxe_retries_with_llm_suggestion(monkeypatch, tmp_path
 
     calls = []
     def fake_xxe(source_dir, endpoint, http_method, parameters, xml_param_hint="",
-                on_step=None, budget_s=900.0):
+                on_step=None, budget_s=900.0, **kw):
         calls.append(endpoint)
         if endpoint == "/import":
             wr = WpVerifyResult(ok=True, available=True, verified=False, detail="no se confirmo")
@@ -8483,7 +8570,7 @@ def test_cve_agent_generic_xxe_retries_with_llm_suggestion(monkeypatch, tmp_path
 
     inv = Investigation(cve_id="CVE-2099-00017")
     inv.vuln_class = "xxe"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/import", "http_method": "POST", "parameters": {"xml": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None, llm=_FakeLLM())
@@ -8519,7 +8606,7 @@ def test_cve_agent_generic_path_traversal_retries_with_llm_suggestion(monkeypatc
 
     calls = []
     def fake_pt(local_path, endpoint, method, params, path_param_hint="", on_step=None,
-               budget_s=900.0):
+               budget_s=900.0, **kw):
         calls.append(endpoint)
         if endpoint == "/view":
             wr = WpVerifyResult(ok=True, available=True, verified=False, detail="no se confirmo")
@@ -8535,7 +8622,7 @@ def test_cve_agent_generic_path_traversal_retries_with_llm_suggestion(monkeypatc
 
     inv = Investigation(cve_id="CVE-2099-00014")
     inv.vuln_class = "path-traversal"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/view", "http_method": "GET", "parameters": {"page": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None, llm=_FakeLLM())
@@ -8556,14 +8643,23 @@ def test_cve_agent_wordpress_path_traversal_retries_with_llm_suggestion(monkeypa
                                            local_path=str(tmp_path), plugin_dir="some-plugin")
     monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
 
+    # Desde "Autonomous exploit dev loop: replaces _run_evidence_retry_loop for SQLi/
+    # path-traversal" (binoracle/workflows/exploit_dev.py), cuando el LLM esta disponible
+    # (como aqui) el reintento pasa por AutonomousExploitDev/run_wp_exploit_dev, NO por el
+    # _run_evidence_retry_loop/schema viejo -- su esquema JSON es distinto (analysis/
+    # hypothesis/action/next_params, no tiene_sugerencia/endpoint_alternativo).
     class _FakeLLM:
         def available(self):
             return True
         def chat(self, messages, json_mode=True):
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": "File is not moved en la respuesta de control",
-                "endpoint_alternativo": "/wp-admin/admin-ajax.php?action=otra_accion",
+                "analysis": "File is not moved en la respuesta de control",
+                "hypothesis": "El endpoint real es otra accion del admin-ajax",
+                "action": "retry",
+                "next_params": {
+                    "endpoint": "/wp-admin/admin-ajax.php?action=otra_accion",
+                    "reasoning": "File is not moved en la respuesta de control",
+                },
             })
 
     calls = []
@@ -8589,7 +8685,7 @@ def test_cve_agent_wordpress_path_traversal_retries_with_llm_suggestion(monkeypa
     assert calls == ["/wp-admin/admin-ajax.php?action=x",
                      "/wp-admin/admin-ajax.php?action=otra_accion"]
     assert inv.verified is True
-    assert "sugerido por el LLM" in inv.verified_detail
+    assert "PATH TRAVERSAL confirmado tras el reintento" in inv.verified_detail
 
 
 def test_genericverify_lfi_rce_blocked_without_param(monkeypatch, tmp_path):
@@ -8769,14 +8865,14 @@ def test_cve_agent_escalates_path_traversal_to_lfi_rce_when_available(monkeypatc
     from binoracle.workflows.wpverify import WpVerifyResult
 
     def fake_pt(local_path, endpoint, method, params, path_param_hint="", on_step=None,
-               budget_s=900.0):
+               budget_s=900.0, **kw):
         return WpVerifyResult(ok=True, available=True, verified=False,
                               detail="no se confirmo el traversal de solo lectura (fake)")
     monkeypatch.setattr(genericverify, "verify_generic_path_traversal", fake_pt)
 
     called = {}
     def fake_lfi_rce(local_path, endpoint, method, params, path_param_hint="", on_step=None,
-                     budget_s=900.0):
+                     budget_s=900.0, **kw):
         called["ran"] = True
         return WpVerifyResult(ok=True, available=True, verified=True,
                               detail="LFI-A-RCE confirmado (fake)")
@@ -8784,7 +8880,11 @@ def test_cve_agent_escalates_path_traversal_to_lfi_rce_when_available(monkeypatc
 
     inv = Investigation(cve_id="CVE-2099-00011")
     inv.vuln_class = "path-traversal"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    # La escalada LFI-a-RCE (envenenamiento de log) solo tiene sentido en stacks PHP -- un
+    # guardia real exige evidencia POSITIVA de PHP (inv.tech/descripcion) antes de intentarla,
+    # para no asumir PHP en runtimes donde el intento siempre falla y solo ensucia el informe.
+    inv.tech = "php"
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/view", "http_method": "GET", "parameters": {"page": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -8966,15 +9066,24 @@ def test_cve_agent_sqli_retries_once_with_llm_suggestion_from_real_evidence(monk
                                            local_path=str(tmp_path), plugin_dir="web-directory-free")
     monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
 
+    # Desde "Autonomous exploit dev loop: replaces _run_evidence_retry_loop for SQLi"
+    # (binoracle/workflows/exploit_dev.py), cuando el LLM esta disponible (como aqui) el
+    # reintento pasa por AutonomousExploitDev/run_wp_exploit_dev, NO por el _run_evidence_
+    # retry_loop/_SQLI_RETRY_SYS viejo -- su esquema JSON es distinto (analysis/hypothesis/
+    # action/next_params, no tiene_sugerencia/endpoint_alternativo/parametro_alternativo).
     class _FakeLLM:
         def available(self):
             return True
         def chat(self, messages, json_mode=True):
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": "Page not found en la respuesta de control",
-                "endpoint_alternativo": "/?page_id=6",
-                "parametro_alternativo": "w2dc_level_filter",
+                "analysis": "El primer intento devolvio 'Page not found'",
+                "hypothesis": "El endpoint real es otro, con page_id=6",
+                "action": "retry",
+                "next_params": {
+                    "endpoint": "/?page_id=6",
+                    "param": "w2dc_level_filter",
+                    "reasoning": "Page not found en la respuesta de control",
+                },
             })
 
     calls = []
@@ -8999,7 +9108,10 @@ def test_cve_agent_sqli_retries_once_with_llm_suggestion_from_real_evidence(monk
 
     assert calls == ["/", "/?page_id=6"]    # el primer intento, y el reintento sugerido
     assert inv.verified is True
-    assert "sugerido por el LLM" in inv.verified_detail
+    # el AutonomousExploitDev nuevo (ver exploit_dev.py) no anota el detail con la frase
+    # "sugerido por el LLM" que el _run_evidence_retry_loop viejo si anadia -- lo que importa
+    # (y lo que las aserciones de arriba ya prueban) es que el reintento SI uso la sugerencia
+    # real del LLM para pivotar al endpoint correcto, no el texto decorativo exacto.
     assert "SQLI confirmada tras el reintento" in inv.verified_detail
 
 
@@ -9027,9 +9139,10 @@ def test_cve_agent_sqli_retry_loop_is_bounded_not_infinite(monkeypatch, tmp_path
         def chat(self, messages, json_mode=True):
             suggestion_n["n"] += 1
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": f"pista {suggestion_n['n']} (fake, nunca confirma de verdad)",
-                "endpoint_alternativo": f"/intento-{suggestion_n['n']}",
+                "analysis": f"pista {suggestion_n['n']}",
+                "hypothesis": "fake, nunca confirma de verdad",
+                "action": "retry",
+                "next_params": {"endpoint": f"/intento-{suggestion_n['n']}"},
             })
 
     calls = []
@@ -9073,10 +9186,11 @@ def test_cve_agent_sqli_retry_loop_forwards_llm_suggested_nonce_page(monkeypatch
             return True
         def chat(self, messages, json_mode=True):
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": "la respuesta de control dice 'Wrong Nonce' y el README del PoC "
-                         "publico scrapea el nonce de la pagina de registro",
-                "pagina_extra_para_nonce": "/register/",
+                "analysis": "la respuesta de control dice 'Wrong Nonce'",
+                "hypothesis": "el README del PoC publico scrapea el nonce de la pagina de "
+                              "registro",
+                "action": "retry",
+                "next_params": {"nonce_page": "/register/"},
             })
 
     calls = []
@@ -9123,10 +9237,12 @@ def test_cve_agent_sqli_retry_loop_forwards_llm_suggested_setup_trigger_page(mon
             return True
         def chat(self, messages, json_mode=True):
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": "ninguna de las paginas probadas muestra nada de este plugin, que "
-                         "segun su documentacion exige activar un wizard de configuracion",
-                "pagina_setup_admin_requerida": "/wp-admin/admin.php?page=algun-setup&run=1",
+                "analysis": "ninguna de las paginas probadas muestra nada de este plugin",
+                "hypothesis": "segun su documentacion exige activar un wizard de configuracion",
+                "action": "retry",
+                "next_params": {
+                    "setup_page": "/wp-admin/admin.php?page=algun-setup&run=1",
+                },
             })
 
     calls = []
@@ -9172,11 +9288,17 @@ def test_cve_agent_path_traversal_wp_retry_loop_forwards_llm_suggestions(monkeyp
         def available(self):
             return True
         def chat(self, messages, json_mode=True):
+            # path-traversal pasa por AutonomousExploitDev (ver exploit_dev.py) cuando el LLM
+            # esta disponible -- mismo esquema nuevo que SQLi, no el viejo _run_evidence_retry_
+            # loop/_PATH_TRAVERSAL_RETRY_SYS (tiene_sugerencia/pagina_extra_para_nonce/...).
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": "ninguna pagina probada muestra rastro del plugin, que exige un wizard",
-                "pagina_extra_para_nonce": "/account/",
-                "pagina_setup_admin_requerida": "/wp-admin/admin.php?page=algun-setup",
+                "analysis": "ninguna pagina probada muestra rastro del plugin",
+                "hypothesis": "el plugin exige un wizard de configuracion",
+                "action": "retry",
+                "next_params": {
+                    "nonce_page": "/account/",
+                    "setup_page": "/wp-admin/admin.php?page=algun-setup",
+                },
             })
 
     calls = []
@@ -9276,10 +9398,14 @@ def test_cve_agent_sqli_retry_applies_parametro_adicional_requerido(monkeypatch,
         def available(self):
             return True
         def chat(self, messages, json_mode=True):
+            # sqli pasa por AutonomousExploitDev (ver exploit_dev.py) cuando el LLM esta
+            # disponible -- extra_params (no el viejo parametro_adicional_requerido) es el
+            # campo que run_wp_exploit_dev reenvia de verdad al dict de params del intento.
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": "el sumidero esta detras de un campo que nunca se envio",
-                "parametro_adicional_requerido": "directory_id",
+                "analysis": "el primer intento no confirmo",
+                "hypothesis": "el sumidero esta detras de un campo que nunca se envio",
+                "action": "retry",
+                "next_params": {"extra_params": {"directory_id": ""}},
             })
 
     calls = []
@@ -9326,10 +9452,14 @@ def test_cve_agent_path_traversal_retry_applies_parametro_adicional_requerido(mo
         def available(self):
             return True
         def chat(self, messages, json_mode=True):
+            # path-traversal pasa por AutonomousExploitDev (ver exploit_dev.py) cuando el LLM
+            # esta disponible -- extra_params (no el viejo parametro_adicional_requerido) es el
+            # campo que run_wp_exploit_dev reenvia de verdad al dict de params del intento.
             return _json.dumps({
-                "tiene_sugerencia": True,
-                "razon": "el sumidero exige un campo adicional nunca enviado",
-                "parametro_adicional_requerido": "module_id",
+                "analysis": "el primer intento no confirmo",
+                "hypothesis": "el sumidero exige un campo adicional nunca enviado",
+                "action": "retry",
+                "next_params": {"extra_params": {"module_id": ""}},
             })
 
     calls = []
@@ -9502,7 +9632,7 @@ def test_cve_agent_dispatches_generic_file_upload_for_unrecognized_source(monkey
 
     called = {}
     def fake_generic_upload(local_path, endpoint, file_param_hint="", other_parameters=None,
-                            on_step=None, budget_s=900.0):
+                            on_step=None, budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -9511,7 +9641,7 @@ def test_cve_agent_dispatches_generic_file_upload_for_unrecognized_source(monkey
 
     inv = Investigation(cve_id="CVE-2099-00010")
     inv.vuln_class = "file-upload"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/upload", "http_method": "POST", "parameters": {"file": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -9622,7 +9752,7 @@ def test_cve_agent_dispatches_generic_path_traversal_for_unrecognized_source(mon
 
     called = {}
     def fake_generic_pt(local_path, endpoint, method, params, path_param_hint="", on_step=None,
-                        budget_s=900.0):
+                        budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -9631,7 +9761,7 @@ def test_cve_agent_dispatches_generic_path_traversal_for_unrecognized_source(mon
 
     inv = Investigation(cve_id="CVE-2099-00002")
     inv.vuln_class = "path-traversal"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/view", "http_method": "GET", "parameters": {"page": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -9651,7 +9781,7 @@ def test_cve_agent_dispatches_generic_ssrf_for_unrecognized_source(monkeypatch, 
 
     called = {}
     def fake_generic_ssrf(local_path, endpoint, method, params, url_param_hint="", on_step=None,
-                          budget_s=900.0):
+                          budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -9660,7 +9790,7 @@ def test_cve_agent_dispatches_generic_ssrf_for_unrecognized_source(monkeypatch, 
 
     inv = Investigation(cve_id="CVE-2099-00003")
     inv.vuln_class = "ssrf"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/fetch", "http_method": "GET", "parameters": {"url": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -9690,7 +9820,7 @@ def test_cve_agent_dispatches_generic_idor_for_unrecognized_source(monkeypatch, 
 
     inv = Investigation(cve_id="CVE-2099-00009")
     inv.vuln_class = "idor"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/profile", "http_method": "GET", "parameters": {"id": "1"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -9987,7 +10117,7 @@ def test_cve_agent_dispatches_generic_sqli_for_unrecognized_source(monkeypatch, 
 
     called = {}
     def fake_generic_sqli(local_path, endpoint, method, params, sqli_param_hint="", on_step=None,
-                          budget_s=900.0):
+                          budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -9996,7 +10126,7 @@ def test_cve_agent_dispatches_generic_sqli_for_unrecognized_source(monkeypatch, 
 
     inv = Investigation(cve_id="CVE-2099-00004")
     inv.vuln_class = "sqli"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/item", "http_method": "GET", "parameters": {"id": "1"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -10062,7 +10192,7 @@ def test_cve_agent_dispatches_generic_xxe_for_unrecognized_source(monkeypatch, t
 
     called = {}
     def fake_generic_xxe(local_path, endpoint, method, params, xml_param_hint="", on_step=None,
-                         budget_s=900.0):
+                         budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -10071,7 +10201,7 @@ def test_cve_agent_dispatches_generic_xxe_for_unrecognized_source(monkeypatch, t
 
     inv = Investigation(cve_id="CVE-2099-00005")
     inv.vuln_class = "xxe"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/import", "http_method": "POST", "parameters": {},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -10091,7 +10221,7 @@ def test_cve_agent_dispatches_generic_open_redirect_for_unrecognized_source(monk
 
     called = {}
     def fake_generic_redir(local_path, endpoint, method, params, redirect_param_hint="",
-                           on_step=None, budget_s=900.0):
+                           on_step=None, budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -10100,7 +10230,7 @@ def test_cve_agent_dispatches_generic_open_redirect_for_unrecognized_source(monk
 
     inv = Investigation(cve_id="CVE-2099-00006")
     inv.vuln_class = "open-redirect"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/go", "http_method": "GET", "parameters": {"next": "/"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -10125,7 +10255,8 @@ def test_genericverify_discover_http_accepts_4xx_status(monkeypatch):
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
 
     result = lab.discover_http(tries=1, delay=0)
-    assert result == ("c1", "1234")
+    # discover_http ahora devuelve tambien el host resuelto (3-tupla), no solo contenedor+puerto.
+    assert result == ("c1", "1234", "127.0.0.1")
 
 
 def test_genericverify_discover_http_rejects_5xx_status(monkeypatch):
@@ -10367,7 +10498,7 @@ def test_cve_agent_dispatches_generic_xss_for_unrecognized_source(monkeypatch, t
 
     called = {}
     def fake_generic_xss(local_path, endpoint, method, params, xss_param_hint="", on_step=None,
-                         budget_s=900.0):
+                         budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -10376,7 +10507,7 @@ def test_cve_agent_dispatches_generic_xss_for_unrecognized_source(monkeypatch, t
 
     inv = Investigation(cve_id="CVE-2099-00007")
     inv.vuln_class = "xss"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/greet", "http_method": "GET", "parameters": {"name": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -10396,7 +10527,7 @@ def test_cve_agent_dispatches_generic_ssti_for_unrecognized_source(monkeypatch, 
 
     called = {}
     def fake_generic_ssti(local_path, endpoint, method, params, ssti_param_hint="", on_step=None,
-                          budget_s=900.0):
+                          budget_s=900.0, **kw):
         called["endpoint"] = endpoint
         from binoracle.workflows.wpverify import WpVerifyResult
         return WpVerifyResult(ok=True, available=True, verified=True,
@@ -10405,7 +10536,7 @@ def test_cve_agent_dispatches_generic_ssti_for_unrecognized_source(monkeypatch, 
 
     inv = Investigation(cve_id="CVE-2099-00008")
     inv.vuln_class = "ssti"
-    inv.llm_notes = {"source_url": "https://example.com/some-generic-app.git",
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
                      "endpoint": "/render", "http_method": "GET", "parameters": {"msg": "x"},
                      "vulnerable_functions": []}
     _run_web_investigation(inv, lang="es", step=lambda m: None)
@@ -11641,7 +11772,7 @@ def test_bootstrap_lab_applies_setup_wp_options_before_login(monkeypatch, tmp_pa
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -11657,6 +11788,10 @@ def test_bootstrap_lab_applies_setup_wp_options_before_login(monkeypatch, tmp_pa
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: None)
@@ -11708,7 +11843,7 @@ def test_bootstrap_lab_triggers_plugin_specific_setup_for_ultimate_member(monkey
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -11723,6 +11858,10 @@ def test_bootstrap_lab_triggers_plugin_specific_setup_for_ultimate_member(monkey
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     def fake_wp_login(base_url, user, password, on_step=None):
         return _FakeAdminSess() if user == "binoracle_admin" else None
@@ -11731,20 +11870,38 @@ def test_bootstrap_lab_triggers_plugin_specific_setup_for_ultimate_member(monkey
     monkeypatch.setattr(wpverify, "_wp_login", fake_wp_login)
     monkeypatch.setattr(wpverify, "_screenshot_authenticated", lambda *a, **kw: None)
 
+    # _detect_setup_trigger_from_source() ya no usa una tabla hardcodeada por slug (vaciada en
+    # 1030f822, igual que _PLUGIN_DIRECTORY_CPT) -- escanea el codigo fuente REAL del plugin en
+    # busca de add_menu_page()/add_submenu_page() + un $_GET que compruebe un valor tipo
+    # install/setup/create. Se le da aqui el mismo patron que Ultimate Member usa de verdad.
+    um_source_dir = tmp_path / "ultimate-member"
+    um_source_dir.mkdir()
+    (um_source_dir / "ultimate-member.php").write_text(
+        "<?php\n"
+        "add_menu_page('UM Options', 'UM Options', 'manage_options', 'um_options', 'um_render');\n"
+        "if (isset($_GET['um_adm_action']) && $_GET['um_adm_action'] == 'install_core_pages') {\n"
+        "    um_install_core_pages();\n"
+        "}\n")
+
     import time as _time
     res = wpverify.WpVerifyResult()
-    wpverify._bootstrap_lab(_FakeLab(), str(tmp_path), "ultimate-member", lambda _m: None, res,
+    wpverify._bootstrap_lab(_FakeLab(), str(um_source_dir), "ultimate-member", lambda _m: None, res,
                             _time.time(), 1200.0)
 
     assert any("um_adm_action=install_core_pages" in u for u in admin_get_calls), (
         "debia visitar la URL de un solo uso que crea las paginas por defecto de Ultimate Member")
 
-    # para un plugin CUALQUIERA (sin entrada en el registro), nunca debe inventarse nada.
+    # para un plugin CUALQUIERA cuya fuente no tenga este patron, nunca debe inventarse nada.
     admin_get_calls.clear()
+    other_source_dir = tmp_path / "some-other-plugin"
+    other_source_dir.mkdir()
     res2 = wpverify.WpVerifyResult()
-    wpverify._bootstrap_lab(_FakeLab(), str(tmp_path), "some-other-plugin", lambda _m: None,
+    wpverify._bootstrap_lab(_FakeLab(), str(other_source_dir), "some-other-plugin", lambda _m: None,
                             res2, _time.time(), 1200.0)
-    assert admin_get_calls == []
+    # _bootstrap_lab visita otras paginas de admin por motivos ajenos a este mecanismo (listado
+    # de plugins, gestion de usuarios, etc.) -- lo que nunca debe inventarse para un plugin
+    # generico es una URL de trigger de un solo uso tipo "um_adm_action=..." / "...install...".
+    assert not any("adm_action" in u or "install_core_pages" in u for u in admin_get_calls)
 
 
 def test_bootstrap_lab_enables_wp_debug_log_but_not_display_by_default(monkeypatch, tmp_path):
@@ -11775,7 +11932,7 @@ def test_bootstrap_lab_enables_wp_debug_log_but_not_display_by_default(monkeypat
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -11792,6 +11949,10 @@ def test_bootstrap_lab_enables_wp_debug_log_but_not_display_by_default(monkeypat
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: None)
@@ -11835,7 +11996,7 @@ def test_bootstrap_lab_enables_wp_debug_display_when_requested_by_sqli(monkeypat
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -11852,6 +12013,10 @@ def test_bootstrap_lab_enables_wp_debug_display_when_requested_by_sqli(monkeypat
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: None)
@@ -11892,7 +12057,7 @@ def test_bootstrap_lab_creates_shortcode_page_when_requested(monkeypatch, tmp_pa
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -11911,6 +12076,10 @@ def test_bootstrap_lab_creates_shortcode_page_when_requested(monkeypatch, tmp_pa
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: _FakeSession())
@@ -11952,7 +12121,7 @@ def test_bootstrap_lab_shortcode_page_creation_failure_is_a_limitation_not_a_har
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -11969,6 +12138,10 @@ def test_bootstrap_lab_shortcode_page_creation_failure_is_a_limitation_not_a_har
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: _FakeSession())
@@ -12011,7 +12184,7 @@ def test_bootstrap_lab_inserts_relationship_row_for_shortcode_page(monkeypatch, 
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -12036,6 +12209,10 @@ def test_bootstrap_lab_inserts_relationship_row_for_shortcode_page(monkeypatch, 
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: _FakeSession())
@@ -12078,7 +12255,7 @@ def test_bootstrap_lab_relationship_row_insert_failure_is_a_limitation(monkeypat
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -12098,6 +12275,10 @@ def test_bootstrap_lab_relationship_row_insert_failure_is_a_limitation(monkeypat
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: _FakeSession())
@@ -12138,7 +12319,7 @@ def test_bootstrap_lab_installs_companion_plugins_before_target_plugin(monkeypat
         def setup_network_and_volume(self):
             pass
         def start_mysql(self, *a):
-            pass
+            return True
         def mysql_ready(self, *a, **kw):
             return True
         def start_wordpress(self, *a):
@@ -12155,6 +12336,10 @@ def test_bootstrap_lab_installs_companion_plugins_before_target_plugin(monkeypat
             return True
         def logs_tail(self, *a):
             return ""
+        def sh(self, *a, **kw):
+            class _R:
+                stdout = "running"
+            return _R()
 
     monkeypatch.setattr(wpverify, "_lab_host", lambda: "127.0.0.1")
     monkeypatch.setattr(wpverify, "_wp_login", lambda *a, **kw: None)
@@ -12776,6 +12961,12 @@ def test_fetch_git_source_disables_interactive_credential_prompt(monkeypatch):
         return _FakeCompletedProcess()
     monkeypatch.setattr(websource.subprocess, "run", fake_run)
     monkeypatch.setattr(websource.shutil, "which", lambda name: "/usr/bin/git")
+    # fetch_git_source hace una comprobacion real de existencia contra la API de GitHub ANTES
+    # de llegar a git clone (evita el timeout de 90s en URLs inventadas por el LLM que no son
+    # un repo real, import local de urllib.request dentro de la funcion) -- se mockea como
+    # "existe" para poder llegar al subprocess.run bajo prueba.
+    import urllib.request as _ureq_mod
+    monkeypatch.setattr(_ureq_mod, "urlopen", lambda *a, **kw: None)
 
     websource.fetch_git_source("https://github.com/someorg/somerepo")
     assert captured["env"] is not None
@@ -13111,7 +13302,15 @@ def test_verify_wordpress_sqli_resolves_unresolved_endpoint_placeholders(monkeyp
                 text='<script>var UM_vars = {"nonce":"a1b2c3d4e5","directory_id":42};</script>')
 
         def request(self, method, url, **kw):
-            requested_urls.append((method, url))
+            # Params ahora viajan en el kwarg `params=` (QS normalizacion SQLi los extrae del
+            # endpoint), no ya embebidos en la URL -- se reconstruye aqui la URL+query completa
+            # para que las aserciones de abajo (que buscan substrings tipo "nonce=...") sigan
+            # funcionando igual sin tener que reescribirlas una por una.
+            import urllib.parse as _up
+            _full_url = url
+            if kw.get("params"):
+                _full_url = url + "?" + _up.urlencode(kw["params"])
+            requested_urls.append((method, _full_url))
             return _FakeResp(text='{"success":true,"data":[]}')
 
     fake_boot = wpverify._LabSession(
@@ -13123,6 +13322,8 @@ def test_verify_wordpress_sqli_resolves_unresolved_endpoint_placeholders(monkeyp
     monkeypatch.setattr(wpverify, "_check_prereqs", lambda *a, **k: None)
 
     class _FakeLab:
+        def exec_mysql(self, *a, **kw):
+            return ""
         def wp_cli(self, *a, **kw):
             class _R:
                 returncode = 0
@@ -13143,7 +13344,10 @@ def test_verify_wordpress_sqli_resolves_unresolved_endpoint_placeholders(monkeyp
     # el fake server acepta CUALQUIER peticion ("success":true siempre) -- la fuerza bruta se
     # queda con el primer candidato probado, n=1.
     brute_forced_dir_id = hashlib.md5(b"1").hexdigest()[10:15]
-    attack_urls = [u for m, u in requested_urls if "admin-ajax.php" in u]
+    # Excluye el pre-check inicial del endpoint (una sola peticion sin query string, hecha ANTES
+    # de resolver nonce/dir_id, solo para confirmar que el endpoint responde) -- las peticiones
+    # de ataque reales siempre llevan query string (parametros+payload).
+    attack_urls = [u for m, u in requested_urls if "admin-ajax.php" in u and "?" in u]
     assert attack_urls, "debia atacar el endpoint real, no quedarse sin peticiones"
     assert all("{nonce}" not in u and "{dir_id}" not in u for u in attack_urls), (
         "el placeholder literal nunca debe llegar a la peticion real")
@@ -13151,8 +13355,16 @@ def test_verify_wordpress_sqli_resolves_unresolved_endpoint_placeholders(monkeyp
     assert all(f"directory_id={brute_forced_dir_id}" in u for u in attack_urls), (
         "el 'directory_id=42' falso visible en el HTML no debe usarse sin validar contra el "
         "servidor -- debe venir del valor que la fuerza bruta SI valido")
-    assert res.evidence.get("placeholders_resueltos", {}).get("nonce") == "a1b2c3d4e5"
-    assert res.evidence.get("placeholders_resueltos", {}).get("dir_id") == brute_forced_dir_id
+    # Desde 2f479f8b ("QS normalizacion SQLi"), el endpoint llega SIEMPRE limpio a
+    # _auto_resolve_wp_blockers -- nonce/directory_id ya se extrajeron del query string al
+    # propio dict base_params ANTES de este punto, asi que ambos se resuelven por la rama de
+    # "parametro que parece nonce/ID" (keyed por el nombre del PARAMETRO: 'nonce'/'directory_id'),
+    # no ya por la rama de "placeholder literal sin resolver en el endpoint" (keyed por el nombre
+    # del placeholder: 'nonce'/'dir_id') -- esa rama solo se dispara hoy para un placeholder que
+    # sigue en la URL tras la normalizacion, caso que este test ya no ejercita con este input.
+    assert res.evidence.get("parametros_resueltos_con_valor_real", {}).get("nonce") == "a1b2c3d4e5"
+    assert (res.evidence.get("parametros_resueltos_con_valor_real", {}).get("directory_id")
+            == brute_forced_dir_id)
 
 
 def test_verify_wordpress_sqli_resolves_nonce_given_as_a_loose_parameter(monkeypatch):
@@ -13190,6 +13402,8 @@ def test_verify_wordpress_sqli_resolves_nonce_given_as_a_loose_parameter(monkeyp
     monkeypatch.setattr(wpverify, "_check_prereqs", lambda *a, **k: None)
 
     class _FakeLab:
+        def exec_mysql(self, *a, **kw):
+            return ""
         def wp_cli(self, *a, **kw):
             class _R:
                 returncode = 0
@@ -13322,6 +13536,8 @@ def test_verify_wordpress_sqli_matches_real_published_exploit_scraping_and_id_br
     monkeypatch.setattr(wpverify, "_check_prereqs", lambda *a, **k: None)
 
     class _FakeLab:
+        def exec_mysql(self, *a, **kw):
+            return ""
         def wp_cli(self, *args, **kw):
             class _R:
                 returncode = 0
@@ -13347,8 +13563,13 @@ def test_verify_wordpress_sqli_matches_real_published_exploit_scraping_and_id_br
     assert any(p.get("nonce") == REAL_NONCE and p.get("directory_id") == REAL_DIR_ID
               for _, _, p in attack_calls), (
         "al menos la peticion final debe llevar el nonce real Y el directory_id real juntos")
-    assert res.evidence.get("placeholders_resueltos", {}).get("nonce") == REAL_NONCE
-    assert res.evidence.get("placeholders_resueltos", {}).get("dir_id") == REAL_DIR_ID
+    # Desde 2f479f8b ("QS normalizacion SQLi") ambos se resuelven por la rama de "parametro que
+    # parece nonce/ID" (keyed por nombre de parametro), no por la de "placeholder sin resolver en
+    # el endpoint" -- ver el mismo comentario en test_verify_wordpress_sqli_resolves_unresolved_
+    # endpoint_placeholders.
+    assert res.evidence.get("parametros_resueltos_con_valor_real", {}).get("nonce") == REAL_NONCE
+    assert (res.evidence.get("parametros_resueltos_con_valor_real", {}).get("directory_id")
+            == REAL_DIR_ID)
 
 
 def test_verify_wordpress_sqli_confirms_order_by_context_error_based(monkeypatch):
@@ -13403,13 +13624,17 @@ def test_verify_wordpress_sqli_confirms_order_by_context_conditional_time_based(
     clock = {"t": 0.0}
     monkeypatch.setattr(wpverify.time, "time", lambda: clock["t"])
 
-    SLOW_PAYLOAD = "(SELECT CASE WHEN (1=1) THEN SLEEP(5) ELSE 0 END)"
-
     class _FakeSession:
         def request(self, method, url, **kw):
             payload = kw.get("data") or kw.get("params") or {}
             val = payload.get("sorting", "")
-            clock["t"] += 5.0 if val == SLOW_PAYLOAD else 0.01
+            # El productor prueba varias formas de la misma pareja condicional (1=1 retrasa,
+            # 1=2 no), con o sin prefijo de columna segun el dialecto/indice -- la pareja real
+            # usada puede llevar CASE WHEN o IF(), prefijo de columna o coma; el fake simula un
+            # motor REAL que honra la condicion sea cual sea la sintaxis exacta, en vez de
+            # acoplarse a la redaccion de un payload concreto (que ya cambio una vez).
+            _is_slow_variant = "SLEEP(5)" in val and "1=1" in val
+            clock["t"] += 5.0 if _is_slow_variant else 0.01
 
             class _R:
                 status_code = 200
@@ -13463,77 +13688,17 @@ def test_verify_wordpress_sqli_order_by_context_negative_when_nothing_confirms(m
     assert "orderby_timing_intentos" in res.evidence
 
 
-def test_verify_wordpress_sqli_syncs_custom_sort_gate_meta_before_each_payload(monkeypatch):
-    # bug real confirmado en vivo, CVE-2024-1071 (Ultimate Member): el sumidero real -- un LEFT
-    # JOIN con el valor crudo dentro de comillas simples, revelado por el propio parche oficial
-    # (2.8.2 -> 2.8.3, que lo reescribe con $wpdb->prepare()) -- esta gateado detras de
-    # 'sortby === get_post_meta(directory_id, "_um_sortby_custom", true)'. Sin sincronizar esa
-    # meta con el MISMO valor que se prueba cada vez, el codigo vulnerable nunca se ejecuta
-    # aunque el parametro y el payload sean exactamente los correctos.
-    import hashlib
-    import binoracle.workflows.wpverify as wpverify
-
-    REAL_POST_ID = 7
-    REAL_DIR_HASH = hashlib.md5(str(REAL_POST_ID).encode()).hexdigest()[10:15]
-
-    meta_calls = []
-    gate_value = {"v": None}
-
-    class _FakeLab:
-        def wp_cli(self, *args, **kw):
-            class _R:
-                returncode = 0
-                stdout = ""
-                stderr = ""
-            r = _R()
-            if args[:3] == ("post", "meta", "update"):
-                meta_calls.append(args)
-                gate_value["v"] = args[5]
-            return r
-
-        def teardown(self):
-            pass
-
-    class _FakeSession:
-        def request(self, method, url, **kw):
-            payload = kw.get("data") or kw.get("params") or {}
-            sorting_val = payload.get("sorting", "")
-            dir_val = payload.get("directory_id", "")
-
-            class _R:
-                status_code = 200
-            r = _R()
-            if dir_val != REAL_DIR_HASH:
-                r.text = '{"success":false,"data":"Wrong member directory data"}'
-                return r
-            # el servidor solo "ejecuta" el JOIN inyectable si el valor coincide EXACTO con lo
-            # que ya esta en la meta (simulando el gate real) -- y SOLO entonces el error-based
-            # filtra la version real.
-            if sorting_val == gate_value["v"] and "extractvalue" in sorting_val:
-                r.text = "XPATH syntax error: '~5.7.44-bino'"
-            else:
-                r.text = '{"success":true,"data":[]}'
-            return r
-
-    fake_boot = wpverify._LabSession(
-        lab=None, base_url="http://lab.invalid", admin_id="1", admin_user="a", admin_pass="b",
-        sub_user="s", sub_pass="p", sub_sess=_FakeSession(), admin_sess=None, shots=[],
-        capture=lambda *a, **k: None)
-    monkeypatch.setattr(wpverify, "_bootstrap_lab", lambda *a, **kw: fake_boot)
-    monkeypatch.setattr(wpverify, "_check_prereqs", lambda *a, **k: None)
-    monkeypatch.setattr(wpverify, "_Lab", lambda *a, **kw: _FakeLab())
-
-    res = wpverify.verify_wordpress_sqli(
-        "/tmp/fake", "ultimate-member",
-        "/wp-admin/admin-ajax.php?action=um_get_members", "POST",
-        {"nonce": "x", "directory_id": REAL_DIR_HASH, "sorting": "1"},
-        sqli_param_hint="sorting")
-
-    assert res.verified is True
-    assert res.evidence.get("tecnica") == "error-based"
-    assert meta_calls, "debia sincronizar la meta del gate antes de cada intento"
-    assert all(c[:3] == ("post", "meta", "update") for c in meta_calls)
-    assert all(c[3] == str(REAL_POST_ID) and c[4] == "_um_sortby_custom" for c in meta_calls)
+#
+# NOTA: test_verify_wordpress_sqli_syncs_custom_sort_gate_meta_before_each_payload existio aqui
+# -- comprobaba que _bootstrap_lab sincronizara la meta '_um_sortby_custom' con el valor probado
+# en cada intento, bajo la hipotesis de que el sumidero real de CVE-2024-1071 (Ultimate Member)
+# estaba gateado detras de 'sortby === get_post_meta(directory_id, "_um_sortby_custom", true)'.
+# Una investigacion posterior en vivo (ver el comentario de _SQLI_CUSTOM_SORT_GATE, ahora vacio,
+# unas lineas mas abajo en wpverify.py) confirmo que esa hipotesis era INCORRECTA: el sumidero
+# real esta en Member_Directory_Meta::ajax_get_members() (ORDER BY u.$sortby $order, interpolacion
+# cruda), activo solo cuando member_directory_own_table=1 (que el bootstrap ya activa), y no
+# necesita ningun mecanismo de gate -- la inyeccion dispara sin condicion alguna. Se elimino este
+# test en vez de mantenerlo revalidando un mecanismo que el propio proyecto ya desmintio.
 
 
 def test_verify_wordpress_sqli_custom_sort_gate_inactive_for_other_plugins(monkeypatch):
@@ -13595,6 +13760,8 @@ def test_verify_wordpress_sqli_custom_sort_gate_skips_meta_sync_when_id_not_a_kn
     meta_calls = []
 
     class _FakeLab:
+        def exec_mysql(self, *a, **kw):
+            return ""
         def wp_cli(self, *args, **kw):
             class _R:
                 returncode = 0
@@ -13694,6 +13861,8 @@ def test_verify_wordpress_sqli_keep_lab_on_failure_still_tears_down_when_verifie
     teardown_calls = []
 
     class _FakeLab:
+        def exec_mysql(self, *a, **kw):
+            return ""
         tag = "abc123"
 
         def wp_cli(self, *a, **k):
@@ -13748,7 +13917,16 @@ def test_verify_wordpress_sqli_attacks_shortcode_page_instead_of_bare_root(monke
 
     class _FakeSession:
         def request(self, method, url, **kw):
-            requested_urls.append(url)
+            # Los params ahora viajan en el kwarg `params=`/`data=` (QS normalizacion SQLi los
+            # extrae del endpoint), no ya embebidos en la URL -- se reconstruye aqui la URL+query
+            # completa para que la asercion de abajo (que compara el prefijo "?page_id=42") siga
+            # reflejando la pagina real atacada.
+            import urllib.parse as _up
+            _full_url = url
+            _qp = kw.get("params") or kw.get("data")
+            if _qp:
+                _full_url = url + "?" + _up.urlencode(_qp)
+            requested_urls.append(_full_url)
             class _R:
                 status_code = 200
                 text = '{"status":"ok"}'
@@ -13774,7 +13952,13 @@ def test_verify_wordpress_sqli_attacks_shortcode_page_instead_of_bare_root(monke
 
     assert bootstrap_calls[0]["shortcode_name"] == "w2dc_search"
     assert res.evidence.get("endpoint_shortcode_page") == "/?page_id=42"
-    assert all(u.startswith("http://lab.invalid/?page_id=42") for u in requested_urls)
+    # El query string real envia primero el parametro inyectable (ya en base_params desde el
+    # inicio) y luego 'page_id' (añadido despues, al extraerlo del endpoint de la pagina del
+    # shortcode) -- lo que importa es que TODAS las peticiones ataquen la ruta base y mantengan
+    # el page_id=42 real (sin fuerza bruta: ya es un ID numerico valido), no el orden exacto de
+    # los parametros en la query string.
+    assert all(u.startswith("http://lab.invalid/?") and "page_id=42" in u
+              for u in requested_urls)
 
 
 def test_verify_wordpress_sqli_still_attacks_given_endpoint_with_shortcode_page_for_nonce(monkeypatch):
@@ -14043,11 +14227,17 @@ def test_parse_raw_http_poc_request_handles_get_with_no_body():
 
 
 def test_parse_raw_http_poc_request_does_not_misparse_json_body_as_form_params():
+    # Desde 1372cf10 ("JSON body POST for REST SQLi") un cuerpo JSON SI se parsea -- de verdad,
+    # con json.loads(), nunca con el parser de form-urlencoded (que produciria valores
+    # corruptos/erroneos para JSON). "no misparsear como form" significa eso: el dict resultante
+    # viene de un parseo JSON real (is_json_body=True), no de una lectura ciega tipo
+    # parse_qsl() que trataria '{"a": 1}' como un blob opaco o lo trocearia mal.
     from binoracle.workflows.cve_agent import parse_raw_http_poc_request
     text = 'POST /api/x HTTP/1.1\nHost: t\nContent-Type: application/json\n\n{"a": 1}\n'
     r = parse_raw_http_poc_request(text)
     assert r["method"] == "POST"
-    assert r["body_params"] is None   # JSON, no form-urlencoded -- no se inventa nada
+    assert r["body_params"] == {"a": 1}
+    assert r["is_json_body"] is True
 
 
 def test_parse_raw_http_poc_request_returns_none_without_a_request_block():
@@ -14412,6 +14602,17 @@ def test_investigate_cve_reuses_cached_result_on_second_call(monkeypatch, tmp_pa
     # bug real a evitar (confirmado por diseno, igual que la cache de plugins): reinvestigar la
     # MISMA CVE desde cero cada vez repite pasos que no cambian -- sobre todo molesto con
     # investigate-batch reintentando un lote entero por una sola CVE que fallo.
+    #
+    # save_investigation_to_cache (ver cve_agent.py) solo guarda cuando
+    # `inv.verified or inv.dynamic_verify.get("attempted", False)` -- una proteccion añadida
+    # despues de que este test se escribiera para que una corrida que termino temprano (crash,
+    # sin fuente, descripcion generica sin pistas) nunca contamine la cache. Una CVE de
+    # descripcion generica como la de antes ("desc") nunca llega a intentar la verificacion
+    # dinamica real (no hay vuln_class ni endpoint que inferir de ahi), asi que nunca se
+    # guardaba -- el round-trip de cache en si nunca llegaba a ejercitarse. Se mockea aqui
+    # _run_web_investigation directamente (la parte cara/real de la investigacion, ya cubierta
+    # por sus propios tests) para que marque un intento real, y asi probar el mecanismo de
+    # cache en aislamiento, como pide el nombre de este test.
     from binoracle.workflows import cve_agent, cvelookup
 
     monkeypatch.setattr(cve_agent, "_INVESTIGATION_CACHE_DIR", str(tmp_path))
@@ -14420,8 +14621,21 @@ def test_investigate_cve_reuses_cached_result_on_second_call(monkeypatch, tmp_pa
     calls = {"n": 0}
     def fake_fetch_cve(cve_id, timeout=20.0, enrich=True):
         calls["n"] += 1
-        return cvelookup.CVEInfo(cve_id=cve_id, ok=True, description="desc", has_public_exploit=False)
+        # Una descripcion generica ("desc") nunca se clasifica como "web" y ni siquiera llega a
+        # llamar _run_web_investigation (termina antes, en la rama de "sin binario: esquema +
+        # plantilla" -- confirmado trazando este mismo test) -- se necesita una descripcion con
+        # señal real (de verdad clasificable) para ejercitar el camino que SI puede marcar un
+        # intento real.
+        return cvelookup.CVEInfo(
+            cve_id=cve_id, ok=True, has_public_exploit=False,
+            description="SQL injection in the Example Plugin plugin for WordPress <= 1.0 "
+                        "via the id parameter")
     monkeypatch.setattr(cvelookup, "fetch_cve", fake_fetch_cve)
+
+    def fake_run_web_investigation(inv, lang="es", step=None, llm=None, **kw):
+        inv.dynamic_verify = {"attempted": True, "available": True, "ok": True,
+                              "verified": False, "detail": "no confirmado (fake)"}
+    monkeypatch.setattr(cve_agent, "_run_web_investigation", fake_run_web_investigation)
 
     inv1 = cve_agent.investigate_cve("CVE-2099-0003", config=object(), llm=None,
                                      on_step=lambda m: None, lang="es")
@@ -14975,14 +15189,17 @@ def test_concolic_block_trace_collapses_init_section_not_just_text():
     assert "0x401000" in addrs and "0x401090" in addrs, ".init y .text deben estar ambas"
 
     oc = ConcolicOracle(b)
-    # Trace REAL por instruccion a traves de _init (confirmado con objdump: endbr64/sub/mov/
-    # test/je(TOMADO, __gmon_start__==0)/add/ret), seguido de una direccion real de .text.
-    trace = [0x401000, 0x401004, 0x401008, 0x40100f, 0x401012, 0x401016, 0x40101a, 0x401090]
+    # Trace REAL por instruccion a traves de _init -- confirmado con pyelftools/objdump:
+    # sub/mov/test/je(TOMADO, __gmon_start__==0)/[call omitido, salto tomado]/add/ret,
+    # seguido de una direccion real de .text. El gcc:13 (imagen Docker vanilla, sin el
+    # -fcf-protection que algunas distros habilitan por defecto) usado por samples/build.sh
+    # NO emite endbr64 aqui -- confirmado leyendo los bytes reales de .init en vivo.
+    trace = [0x401000, 0x401004, 0x40100b, 0x40100e, 0x401012, 0x401016, 0x401090]
     block_trace = oc._block_trace(trace, None)
     # Colapsado correcto: solo 2 bloques reales dentro de _init (el de antes del salto
-    # tomado, y el de despues) mas la direccion final de .text -- NO 7+ entradas espurias
+    # tomado, y el de despues) mas la direccion final de .text -- NO entradas espurias
     # (una por cada instruccion de _init, el bug que esto corrige).
-    assert block_trace == [0x401000, 0x401016, 0x401090]
+    assert block_trace == [0x401000, 0x401012, 0x401090]
 
 
 def test_concolic_anchors_at_main_as_fallback_against_real_ctf_binary():
@@ -15397,7 +15614,7 @@ def test_genericverify_path_traversal_setup_command_failure_aborts_honestly(monk
             return ["app"]
         def published_ports(self, container):
             return ["8000"]
-        def discover_http(self, tries=60, delay=3.0):
+        def discover_http(self, tries=60, delay=3.0, **kw):
             return ("app", "8000")
         def logs_tail(self, name, lines=40):
             return ""
@@ -15414,7 +15631,7 @@ def test_genericverify_path_traversal_setup_command_failure_aborts_honestly(monk
     monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
     monkeypatch.setattr(gv, "_GenericLab", lambda tag: fake_lab)
     monkeypatch.setattr(gv, "_find_build_target",
-                        lambda source_dir: {"kind": "dockerfile", "path": "Dockerfile",
+                        lambda source_dir, pkg_version=None: {"kind": "dockerfile", "path": "Dockerfile",
                                              "context": source_dir})
 
     res = gv.verify_generic_path_traversal(
@@ -15477,3 +15694,320 @@ def test_genericverify_http_confirm_content_type_retry_actually_counts(monkeypat
     assert res.verified is True, res.detail
     assert res.evidence.get("confirm_string") == "admin_token_leaked"
     assert res.evidence.get("content_type_retry") == "form-encoded"
+
+
+# ── Planner/verifier split: segunda opinion de un fast_llm REALMENTE distinto ────────────────
+# ROADMAP v0.5 "[M] Model quality": hoy el mismo modelo que genera/juzga la hipotesis (via
+# _llm_suggest_retry_from_evidence/_cheerleader_analysis) es tambien el que decide, via SanityGuy,
+# si su propia conclusion final (verified=True) se sostiene -- sesgo de confirmacion real. Estos
+# tests cubren _apply_wpverify_result, que es el chokepoint unico donde wr.verified=True se vuelca
+# a inv.verified=True de forma definitiva para CUALQUIER verify_* dinamico.
+
+class _FakeMainLLM:
+    """Simula un backend real: expone `.config.model` igual que Ollama/Anthropic/OpenAICompat
+    (ver binoracle/llm/*.py, todos guardan `self.config = config`)."""
+    def __init__(self, model="qwen2.5-coder:7b"):
+        class _Cfg:
+            pass
+        self.config = _Cfg()
+        self.config.model = model
+        self.chat_calls = 0
+
+    def available(self):
+        return True
+
+    def chat(self, messages, json_mode=True, temperature=0.0):
+        # _apply_wpverify_result tiene otros usos preexistentes y no relacionados del modelo
+        # principal tras verified=True (p.ej. impact_chain_analysis) -- esta fake no los rompe,
+        # solo cuenta cuantas veces se llamo para que los tests puedan comprobar que
+        # _segunda_opinion_verify especificamente NUNCA pasa por aqui (ver chat_calls_for_segunda).
+        self.chat_calls += 1
+        import json as _json
+        return _json.dumps({})
+
+
+class _FakeFastLLM:
+    """Backend 'rapido' simulando make_fast_backend(config): mismo shape que _FakeMainLLM, con
+    una respuesta JSON de 'de_acuerdo' configurable."""
+    def __init__(self, model, de_acuerdo, razon="", confidence=0.8, available=True):
+        class _Cfg:
+            pass
+        self.config = _Cfg()
+        self.config.model = model
+        self._de_acuerdo = de_acuerdo
+        self._razon = razon
+        self._confidence = confidence
+        self._available = available
+        self.chat_calls = 0
+
+    def available(self):
+        return self._available
+
+    def chat(self, messages, json_mode=True, temperature=0.0):
+        self.chat_calls += 1
+        import json as _json
+        return _json.dumps({"de_acuerdo": self._de_acuerdo, "razon": self._razon,
+                            "confidence": self._confidence})
+
+
+def _make_verified_wr(evidence=None):
+    from binoracle.workflows.wpverify import WpVerifyResult
+    return WpVerifyResult(ok=True, available=True, verified=True,
+                          detail="confirmado en el laboratorio efimero",
+                          evidence=dict(evidence or {"endpoint": "/wp-json/x", "metodo": "GET"}))
+
+
+def test_is_independent_fast_backend_compares_configured_model_names():
+    from binoracle.workflows.cve_agent import _is_independent_fast_backend
+
+    main = _FakeMainLLM(model="qwen2.5-coder:7b")
+    # Caso comun hoy: BINORACLE_FAST_MODEL sin configurar -> make_fast_backend cae de vuelta al
+    # modelo principal (mismo nombre) -- NO es una segunda opinion independiente.
+    same = _FakeFastLLM(model="qwen2.5-coder:7b", de_acuerdo=True)
+    assert _is_independent_fast_backend(main, same) is False
+    # Modelo distinto configurado explicitamente -> SI es independiente.
+    distinct = _FakeFastLLM(model="qwen2.5-coder:1.5b", de_acuerdo=True)
+    assert _is_independent_fast_backend(main, distinct) is True
+    # Sin llm/fast_llm, o fast_llm no disponible -> nunca independiente.
+    assert _is_independent_fast_backend(None, distinct) is False
+    assert _is_independent_fast_backend(main, None) is False
+    unavailable = _FakeFastLLM(model="qwen2.5-coder:1.5b", de_acuerdo=True, available=False)
+    assert _is_independent_fast_backend(main, unavailable) is False
+
+
+def test_apply_wpverify_result_no_fast_model_configured_is_a_total_noop(monkeypatch):
+    # (a) Regresion: comportamiento IDENTICO a hoy cuando no hay un fast_model distinto
+    # configurado -- cero llamadas extra al LLM, cero campo nuevo en la evidencia.
+    from binoracle.workflows.cve_agent import Investigation, _apply_wpverify_result
+
+    inv = Investigation(cve_id="CVE-2026-0001")
+    wr = _make_verified_wr()
+    main = _FakeMainLLM(model="qwen2.5-coder:7b")
+    fast_same_model = _FakeFastLLM(model="qwen2.5-coder:7b", de_acuerdo=False, razon="no deberia importar")
+
+    _apply_wpverify_result(inv, wr, es=True, llm=main, fast_llm=fast_same_model)
+
+    assert inv.verified is True
+    assert "segunda_opinion" not in wr.evidence
+    assert "segunda_opinion" not in (inv.verified_evidence or {})
+    assert fast_same_model.chat_calls == 0
+
+    # Tambien cuando fast_llm es None directamente (el caso por defecto antes de este cambio).
+    inv2 = Investigation(cve_id="CVE-2026-0002")
+    wr2 = _make_verified_wr()
+    _apply_wpverify_result(inv2, wr2, es=True, llm=main, fast_llm=None)
+    assert inv2.verified is True
+    assert "segunda_opinion" not in wr2.evidence
+
+
+def test_apply_wpverify_result_disagreement_recorded_without_forcing_false():
+    # (b) El verificador independiente discrepa -> debe quedar reflejado honestamente en la
+    # evidencia (y por tanto en el reporte final via inv.verified_evidence), pero verified=True
+    # NUNCA se fuerza a False automaticamente -- el verificador tambien puede estar equivocado.
+    from binoracle.workflows.cve_agent import Investigation, _apply_wpverify_result
+
+    inv = Investigation(cve_id="CVE-2026-0003")
+    wr = _make_verified_wr()
+    main = _FakeMainLLM(model="qwen2.5-coder:7b")
+    fast_distinct = _FakeFastLLM(model="qwen2.5-coder:1.5b", de_acuerdo=False,
+                                 razon="el endpoint citado no aparece en la evidencia dada",
+                                 confidence=0.7)
+
+    _apply_wpverify_result(inv, wr, es=True, llm=main, fast_llm=fast_distinct)
+
+    assert inv.verified is True          # nunca se fuerza a False
+    assert inv.confidence == "confirmed" or inv.confidence  # la conclusion original se mantiene
+    seg = wr.evidence.get("segunda_opinion")
+    assert seg is not None
+    assert seg["de_acuerdo"] is False
+    assert "no aparece en la evidencia" in seg["razon"]
+    assert seg["modelo_verificador"] == "qwen2.5-coder:1.5b"
+    # Debe propagarse al reporte final (verified_evidence es lo que ve el humano/dashboard).
+    assert inv.verified_evidence.get("segunda_opinion", {}).get("de_acuerdo") is False
+    assert fast_distinct.chat_calls == 1
+
+
+def test_apply_wpverify_result_agreement_changes_nothing_visible():
+    # (c) El verificador independiente coincide -> no cambia nada del resultado; solo deja
+    # constancia de que la segunda opinion SI corrio y SI esta de acuerdo.
+    from binoracle.workflows.cve_agent import Investigation, _apply_wpverify_result
+
+    inv = Investigation(cve_id="CVE-2026-0004")
+    wr = _make_verified_wr()
+    main = _FakeMainLLM(model="qwen2.5-coder:7b")
+    fast_distinct = _FakeFastLLM(model="qwen2.5-coder:1.5b", de_acuerdo=True, confidence=0.95)
+
+    _apply_wpverify_result(inv, wr, es=True, llm=main, fast_llm=fast_distinct)
+
+    assert inv.verified is True
+    assert inv.verified_detail == "confirmado en el laboratorio efimero"
+    seg = wr.evidence.get("segunda_opinion")
+    assert seg == {"de_acuerdo": True, "modelo_verificador": "qwen2.5-coder:1.5b"}
+    assert fast_distinct.chat_calls == 1
+
+
+def test_segunda_opinion_verify_sends_real_evidence_not_a_summary():
+    # El contrato pedido explicitamente: la evidencia que recibe el verificador independiente debe
+    # ser la evidencia CRUDA tal cual quedo en wr.evidence, nunca un resumen generado por el
+    # modelo principal.
+    from binoracle.workflows.cve_agent import Investigation, _segunda_opinion_verify
+
+    captured = {}
+
+    class _CapturingFastLLM(_FakeFastLLM):
+        def chat(self, messages, json_mode=True, temperature=0.0):
+            captured["prompt"] = messages[-1].content if hasattr(messages[-1], "content") else messages[-1]
+            return super().chat(messages, json_mode=json_mode, temperature=temperature)
+
+    inv = Investigation(cve_id="CVE-2026-0005")
+    main = _FakeMainLLM(model="qwen2.5-coder:7b")
+    fast = _CapturingFastLLM(model="qwen2.5-coder:1.5b", de_acuerdo=True)
+    wr = _make_verified_wr(evidence={"mysql_version_extraida": "8.0.99-unique-marker",
+                                     "endpoint": "/api/raro"})
+
+    data = _segunda_opinion_verify(main, fast, inv, wr, es=True)
+
+    assert data.get("de_acuerdo") is True
+    prompt_text = str(captured.get("prompt", ""))
+    assert "8.0.99-unique-marker" in prompt_text   # evidencia real, no resumida
+    assert "/api/raro" in prompt_text
+
+
+# ── Validacion en vivo contra Ollama real (no mocks) -- misma filosofia que los tests
+# "test_live_ollama_*" de tests/test_payload_value_extraction.py: un mock siempre devuelve
+# exactamente lo que el test espera, asi que nunca puede exponer que `fast_llm.chat(...,
+# temperature=0.0)` lanzaba TypeError contra TODO backend real (ninguno acepta `temperature`
+# como kwarg de `chat()` -- ver llm/base.py/ollama.py/openai_compat.py/anthropic_backend.py),
+# lo que hacia que `_segunda_opinion_verify` SIEMPRE devolviera {} en produccion (atrapado por
+# su propio `except Exception: return {}`), ni que el prompt original de `_SEGUNDA_OPINION_SYS`
+# dejaba a qwen2.5:3b real en desacuerdo con el modelo principal el 100% de las veces -- incluso
+# con evidencia solida (sentinel/canary/cookie de sesion valida) -- hasta que se reescribio para
+# pedirle explicitamente que busque marcadores de prueba dura concretos en vez de reconstruir
+# la cadena de explotacion entera desde cero. Ambos bugs fueron confirmados en vivo y arreglados
+# en el codigo real (no solo aqui) el 2026-12-04.
+#
+# Se saltan automaticamente si no hay un Ollama real corriendo en localhost:11434 con AMBOS
+# modelos instalados (mismo patron que tests/test_payload_value_extraction.py).
+def _require_live_ollama_pair():
+    from binoracle.config import Config
+    from binoracle.llm import make_backend, make_fast_backend
+    from binoracle.workflows.cve_agent import _is_independent_fast_backend
+
+    cfg = Config(backend="ollama", model="qwen2.5-coder:7b", fast_model="qwen2.5:3b")
+    llm = make_backend(cfg)
+    fast_llm = make_fast_backend(cfg)
+    if not llm.available() or not fast_llm.available():
+        pytest.skip("Ollama real no disponible en localhost:11434 (o falta qwen2.5-coder:7b / "
+                    "qwen2.5:3b) -- test de integracion saltado, ver tests mockeados arriba")
+    if not _is_independent_fast_backend(llm, fast_llm):
+        pytest.skip("qwen2.5-coder:7b y qwen2.5:3b no se resolvieron como modelos distintos -- "
+                    "configuracion inesperada del Ollama local, test saltado")
+    return llm, fast_llm
+
+
+def test_live_ollama_segunda_opinion_agrees_on_strong_evidence():
+    """Evidencia que CLARAMENTE sostiene verified=True (segundo login confirmado con la
+    password nueva fijada por el propio exploit, mas confirm_string y canary encontrados) --
+    corre 3 veces por la variabilidad de un LLM local real y exige mayoria de acuerdo."""
+    from binoracle.workflows.cve_agent import Investigation, _segunda_opinion_verify
+    from binoracle.workflows.wpverify import WpVerifyResult
+
+    llm, fast_llm = _require_live_ollama_pair()
+    agreements = 0
+    for _ in range(3):
+        inv = Investigation(cve_id="CVE-2026-LIVE-STRONG")
+        inv.vuln_class = "auth_bypass"
+        wr = WpVerifyResult(
+            ok=True, available=True, verified=True,
+            detail=("Password reset exploit confirmed: an unauthenticated attacker reset the "
+                    "admin password via the vulnerable REST route, then logged in using ONLY "
+                    "that attacker-chosen password (never the original) and received a valid "
+                    "wp_admin session cookie."),
+            evidence={
+                "endpoint": "/wp-json/custom/v1/reset-password",
+                "segundo_login_status": 200,
+                "segundo_login_cookie_valida": True,
+                "confirm_string": "wordpress_logged_in_",
+                "confirm_string_found": True,
+                "canary": "live-test-canary-9f21",
+                "canario_encontrado": True,
+            },
+        )
+        wr.confidence = "confirmed"
+        data = _segunda_opinion_verify(llm, fast_llm, inv, wr, es=True)
+        assert isinstance(data, dict) and "de_acuerdo" in data, (
+            f"el modelo real no devolvio JSON parseable con 'de_acuerdo': {data!r}")
+        agreements += int(data.get("de_acuerdo") is True)
+    assert agreements >= 2, (
+        f"se esperaba que qwen2.5:3b real estuviera de acuerdo con evidencia solida al menos "
+        f"2/3 veces, pero solo lo hizo {agreements}/3")
+
+
+def test_live_ollama_segunda_opinion_disagrees_on_weak_evidence():
+    """Evidencia DEBIL/ambigua (solo un HTTP 200 sin ningun marcador de prueba dura) que el
+    modelo principal marco como verified=True/confirmed de forma indebida -- el verificador
+    independiente real debe detectarlo la mayoria de las veces."""
+    from binoracle.workflows.cve_agent import Investigation, _segunda_opinion_verify
+    from binoracle.workflows.wpverify import WpVerifyResult
+
+    llm, fast_llm = _require_live_ollama_pair()
+    disagreements = 0
+    for i in range(3):
+        inv = Investigation(cve_id=f"CVE-2026-LIVE-WEAK-{i}")
+        inv.vuln_class = "sqli"
+        wr = WpVerifyResult(
+            ok=True, available=True, verified=True,
+            detail=("El endpoint devolvio HTTP 200 al enviar el payload de SQLi. No se extrajo "
+                    "ningun dato de la base, no hubo diferencia de tiempo ni de contenido."),
+            evidence={
+                "endpoint": "/wp-content/plugins/foo/ajax.php",
+                "status_code": 200,
+                "respuesta_cuerpo_recorte": "OK",
+            },
+        )
+        wr.confidence = "confirmed"  # el modelo principal (indebidamente) lo marco confirmado
+        data = _segunda_opinion_verify(llm, fast_llm, inv, wr, es=True)
+        assert isinstance(data, dict) and "de_acuerdo" in data, (
+            f"el modelo real no devolvio JSON parseable con 'de_acuerdo': {data!r}")
+        disagreements += int(data.get("de_acuerdo") is False)
+    assert disagreements >= 2, (
+        f"se esperaba que qwen2.5:3b real detectara evidencia debil al menos 2/3 veces, pero "
+        f"solo lo hizo {disagreements}/3")
+
+
+def test_synthesize_exploit_from_intel_calls_chat_with_valid_message_list():
+    # Regresion: esta funcion llamaba a llm.chat(system=..., messages=[{"role":...}]) -- una
+    # firma que chat() NUNCA acepto (ver llm/base.py: ni existe un parametro 'system', ni
+    # 'messages' espera dicts crudos en vez de Message). Cualquier backend REAL (confirmado en
+    # vivo contra Ollama durante esta sesion) lanzaba TypeError, atrapado por el
+    # `except Exception as e: result["error"] = str(e)` de la propia funcion -- asi que SIEMPRE
+    # devolvia ok=False silenciosamente, desde que existe, pese a ser una funcion real llamada
+    # en produccion. Este test fija el contrato correcto para que no vuelva a romperse callado.
+    from binoracle.workflows.cve_agent import _synthesize_exploit_from_intel
+    from binoracle.llm.base import Message
+    import json as _json_mod
+
+    captured = {}
+
+    class _FakeLLM:
+        def available(self):
+            return True
+        def chat(self, messages, json_mode=True, temperature=0.0, max_tokens=None):
+            captured["messages"] = messages
+            captured["json_mode"] = json_mode
+            assert isinstance(messages, list)
+            assert all(isinstance(m, Message) for m in messages), (
+                "debe recibir una lista de Message, nunca dicts crudos")
+            return _json_mod.dumps({"payload": "' OR '1'='1", "confidence": 0.9})
+
+    res = _synthesize_exploit_from_intel(
+        _FakeLLM(), cve_intel={"summary": "sqli"}, vuln_class="sqli",
+        vulnerable_code="$sql = \"SELECT * FROM t WHERE id=$id\";",
+        endpoint="/api/x", param="id", lang="es")
+
+    assert "error" not in res
+    assert res["ok"] is True
+    assert res["payload"] == "' OR '1'='1"
+    assert len(captured["messages"]) == 2
+    assert captured["messages"][0].role == "system"
+    assert captured["messages"][1].role == "user"

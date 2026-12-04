@@ -2802,7 +2802,7 @@ def render_investigation_page(markdown: str, script: str = "", cve: str = "targe
         _st  = verified_ev.get("status_code_respuesta")
         _rb  = str(verified_ev.get("respuesta_cuerpo_recorte") or "")
         _bu  = str(verified_ev.get("base_url") or "")
-        if _ep and (_pl or _rb or inv.verified):
+        if _ep and (_pl or _rb or getattr(inv, "verified", False)):
             import urllib.parse as _up
             _url = _bu + _ep
             _param = (verified_ev.get("sqli_param") or verified_ev.get("path_param")
@@ -3108,7 +3108,7 @@ def render_investigation_page(markdown: str, script: str = "", cve: str = "targe
     # Bloque adicional con los datos extraídos/prueba clave: siempre visible
     # aunque los screenshots no muestren el exploit claramente.
     extraction_section = ""
-    if inv.verified and verified_ev:
+    if getattr(inv, "verified", False) and verified_ev:
         _vclass = str(getattr(inv, "vuln_class", "") or "").lower()
         _proof_rows = []
         def _prow(label_es, label_en, val, highlight=False):
@@ -3200,7 +3200,7 @@ def render_investigation_page(markdown: str, script: str = "", cve: str = "targe
     # ── Synthetic confirmation screenshot for verified CVEs with no confirmation shot ──
     # If verified but no shot caption matches a confirmation keyword, generate one
     # from verified_evidence fields — covers ALL classes (command-injection, SSRF, SSTI, etc.)
-    if inv.verified and verified_ev:
+    if getattr(inv, "verified", False) and verified_ev:
         _has_confirm = any(
             any(x in (s.get("caption_es") or "").lower() + " " + (s.get("caption_en") or "").lower()
                 for x in ("confirmada", "confirmed", "verificado", "verified",
@@ -3412,7 +3412,7 @@ def render_investigation_page(markdown: str, script: str = "", cve: str = "targe
                             r'(~?)(\d+\.\d+\.\d+)',
                             lambda m: f'{m.group(1)}<mark class="hl">{m.group(2)}</mark>',
                             _rb_esc, count=1)
-                    _st_cls_sv = "s2xx" if _sv_status.startswith("2") else "s4xx"
+                    _st_cls_sv = "s2xx" if str(_sv_status).startswith("2") else "s4xx"
                     _synthetic_viewer = (
                         f'<div class="synth-viewer">'
                         f'<div class="synth-bar">'
@@ -3540,7 +3540,7 @@ def render_investigation_page(markdown: str, script: str = "", cve: str = "targe
 
     # ── Sección de pasos de reproducción (curl + docker verify) ─────────────
     repro_section = ""
-    if inv.verified and verified_ev:
+    if getattr(inv, "verified", False) and verified_ev:
         import shlex as _shlex
         _vc_r  = str(getattr(inv, "vuln_class", "") or "").lower()
         _ep_r  = str(verified_ev.get("endpoint") or "")
@@ -4609,8 +4609,17 @@ code,pre,kbd{font-family:'JetBrains Mono','Fira Code',ui-monospace,monospace}
   .shot-cmd,.step-cmd{background:#f1f5f9!important;color:#111827!important}
   /* ── Screenshots / evidence ── */
   .shot-card,.step-card{break-inside:avoid;page-break-inside:avoid;margin-bottom:8pt!important;overflow:visible!important}
-  .shot-img{max-height:220pt!important;object-fit:contain!important;width:auto!important;max-width:100%!important}
-  .step-screenshot{max-height:180pt!important;object-fit:contain!important;width:auto!important;max-width:100%!important;page-break-inside:avoid}
+  /* Bug real: con width:auto + max-height fija, una captura ANCHA (las sinteticas de
+     _generate_exploit_screenshot son 1200x650, apaisadas) se encogia a un ancho mucho
+     menor que el de la tarjeta -- sin margin:auto, quedaba pegada a la izquierda con un
+     hueco vacio enorme a la derecha dentro de la misma tarjeta (confirmado en vivo,
+     CVE-2025-29927_report-2.pdf). width:100% deja que la imagen llene la tarjeta como en
+     pantalla; max-height sigue de limite de seguridad solo para capturas inusualmente
+     altas (y ahi SI centra, via margin:auto). */
+  .shot-img{width:100%!important;height:auto!important;max-height:280pt!important;
+    object-fit:contain!important;display:block!important;margin:0 auto!important}
+  .step-screenshot{width:100%!important;height:auto!important;max-height:280pt!important;
+    object-fit:contain!important;page-break-inside:avoid;display:block!important;margin:0 auto!important}
   img{max-width:100%!important;display:block!important}
   /* ── Other cards ── */
   .tc-card{break-inside:avoid;page-break-inside:avoid}

@@ -1371,9 +1371,17 @@ def _auto_resolve_wp_blockers(boot: "_LabSession", lab: "_Lab", slug: str, http_
             step(f"'{dir_id_param}' no estaba en los parámetros -- añadido para "
                  f"que la fuerza bruta de IDs ofuscados lo resuelva")
 
+    # Bug real: un param id-like cuyo valor YA es un numero llano no-vacio (p.ej. 'page_id=42'
+    # venido literal de shortcode_page_path, un post/page ID normal de WordPress) no necesita
+    # el esquema de fuerza bruta de hash truncado (pensado especificamente para el 'directory_id'
+    # ofuscado de Ultimate Member, confirmado en vivo en CVE-2024-1071) -- forzarlo igual gasta
+    # hasta 100 peticiones HTTP reales por investigacion probando candidatos que ni falta hacian,
+    # y si por azar el servidor fake/real aceptara alguno, sobreescribiria un ID ya valido con uno
+    # inventado. Solo se brute-forcea cuando el valor actual esta vacio o no es un numero llano.
     other_id_params = [k for k in base_params
                        if k != exclude_param and k not in nonce_like_keys
-                       and any(h in k.lower() for h in ("id", "dir"))]
+                       and any(h in k.lower() for h in ("id", "dir"))
+                       and not str(base_params.get(k, "")).strip().isdigit()]
     remaining_placeholders = [ph for ph in re.findall(r"\{(\w+)\}", endpoint or "")
                               if any(h in ph.lower() for h in ("id", "dir"))]
     # If _bootstrap_lab already computed the directory hash via MySQL, use it directly for
@@ -4147,6 +4155,10 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
 
     r = lab.wp_cli("user", "create", sub_user, "subscriber@binoracle-lab.invalid",
                    f"--role={required_role}", f"--user_pass={sub_pass}", timeout=30)
+    # Bug real: se leia mas abajo (fuera de este `if`) sin inicializar aqui -- el camino
+    # feliz (usuario creado a la primera, r.returncode == 0) nunca entraba al bloque que
+    # lo asigna, y UnboundLocalError reventaba toda creacion de usuario exitosa.
+    _user_has_fatal = False
     if r.returncode != 0:
         _user_err = (r.stderr or r.stdout or "").strip()
         # Retry with --skip-plugins when the active plugin crashes WP-CLI during

@@ -45,7 +45,8 @@ class LLMBackend:
         raise NotImplementedError
 
     def chat(self, messages: List[Message], *, json_mode: bool = False,
-             tools: Optional[list] = None) -> str:  # pragma: no cover - overridden
+             tools: Optional[list] = None, temperature: Optional[float] = None,
+             max_tokens: Optional[int] = None) -> str:  # pragma: no cover - overridden
         """Return the model's reply. When json_mode is set, the backend constrains the
         output to a single valid JSON value (Ollama `format:json` / OpenAI
         `response_format`), which the agent loop uses to stop small models from wrapping
@@ -59,7 +60,19 @@ class LLMBackend:
         tool-call response back into the portable `{"name": ..., "arguments": {...}}` JSON
         text `agent/tools.py.extract_action` already understands, rather than returning some
         new shape -- so `tools` only changes HOW the model is asked to act, never the shape
-        of what `chat()` hands back."""
+        of what `chat()` hands back.
+
+        `temperature`/`max_tokens`: per-call overrides for a handful of callers (judge/grading
+        passes like `_segunda_opinion_verify`, `_sanity_guy_check`) that want a specific,
+        deterministic setting regardless of `config.temperature` -- e.g. temperature=0.0 for a
+        verifier that must not editorialize. Bug found via live validation against a real
+        Ollama backend (not a mock): several call sites in workflows/cve_agent.py already
+        passed `temperature=`/`max_tokens=` to `chat()` expecting this, but no concrete backend
+        accepted those kwargs, so every one of those calls raised TypeError, was silently
+        swallowed by a broad `except Exception`, and always no-opped. Left unset (None), each
+        backend falls back to its previous behavior (`config.temperature`, no explicit token
+        cap for ollama/openai-compat, 4096 for anthropic) so every OTHER existing caller is
+        unaffected."""
         raise NotImplementedError
 
     def info(self) -> str:

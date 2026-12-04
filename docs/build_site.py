@@ -100,7 +100,7 @@ body {
   height: var(--nav-h);
   background: rgba(8,11,18,.88); backdrop-filter: blur(14px) saturate(140%);
   border-bottom: 1px solid var(--brd);
-  display: flex; align-items: center; gap: 0;
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 16px;
   padding: 0 22px;
 }
 .nav::before {
@@ -119,6 +119,10 @@ body {
 .nav-brand:hover { color: var(--acc); }
 .nav-links {
   display: flex; align-items: center; gap: 2px; flex-shrink: 0;
+  justify-self: center;
+}
+.nav-right {
+  display: flex; align-items: center; gap: 14px; justify-self: end;
 }
 .nav-links a {
   color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500;
@@ -132,7 +136,7 @@ body {
 /* Search */
 .nav-search-wrap {
   position: relative; display: flex; align-items: center;
-  margin-left: 14px; flex: 1; max-width: 270px;
+  width: 240px;
 }
 .s-ico {
   position: absolute; left: 11px; color: var(--muted);
@@ -541,7 +545,7 @@ footer {
 @media (max-width: 900px) {
   .doc-sidebar { display: none; }
   .doc-content { padding: 24px 20px 60px; }
-  .nav-search-wrap { max-width: 180px; }
+  .nav-search-wrap { width: 160px; }
   .hero { padding: 26px 22px 24px; }
 }
 @media (max-width: 600px) {
@@ -729,16 +733,18 @@ def nav(current="index", lang_other=None):
   <div class="nav-links">
     {items}
   </div>
-  <div class="nav-search-wrap" id="nav-search-wrap">
-    <span class="s-ico">{s_ico_svg}</span>
-    <input type="search" id="nav-search-input" placeholder="Search docs..." autocomplete="off" aria-label="Search docs" spellcheck="false">
-    <span class="s-kbd"><kbd>⌘</kbd><kbd>K</kbd></span>
-    <div id="search-results"></div>
+  <div class="nav-right">
+    <div class="nav-search-wrap" id="nav-search-wrap">
+      <span class="s-ico">{s_ico_svg}</span>
+      <input type="search" id="nav-search-input" placeholder="Search docs..." autocomplete="off" aria-label="Search docs" spellcheck="false">
+      <span class="s-kbd"><kbd>⌘</kbd><kbd>K</kbd></span>
+      <div id="search-results"></div>
+    </div>
+    {lang_html}
+    <a class="nav-gh" href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">
+      {ico('github')} GitHub
+    </a>
   </div>
-  {lang_html}
-  <a class="nav-gh" href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">
-    {ico('github')} GitHub
-  </a>
 </nav>
 <script>
 (function(){{

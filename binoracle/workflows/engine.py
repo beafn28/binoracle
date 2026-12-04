@@ -1947,31 +1947,41 @@ class ExploitReasoningEngine:
             }
 
         if hyp.chain == "AUTH_GATE_FIRED":
-            return {
-                "endpoint_alternativo": None,
-                "parametro_alternativo": None,
-                "razon": (
-                    f"ExploitReasoningEngine [{hyp.chain} "
-                    f"conf={hyp.confidence:.0%}]: {hyp.fix_hint}"
-                ),
-            }
+            # Bug real encontrado en vivo (2026-12, durante la paridad Joomla): este devolvia un
+            # dict con endpoint_alternativo=None y parametro_alternativo=None -- NO accionable,
+            # pero al ser un dict no vacio es "truthy". El llamador (_run_evidence_retry_loop en
+            # cve_agent.py) solo compara `if _ere_sug:` antes de aceptarlo como sugerencia y
+            # saltarse al LLM por completo (_ere_skipped_llm=True) -- nunca comprueba que la
+            # sugerencia traiga algo que realmente cambie el proximo intento. Resultado: en
+            # CUALQUIER investigacion donde la respuesta de control matchee un patron de
+            # auth-gate (ya sea Drupal, WordPress, Joomla o generico), el reintento se abortaba
+            # SIEMPRE en el primer intento con "LLM repite combinacion ya probada" -- sin haber
+            # cambiado nada, y sin dejar que el LLM (que SI puede proponer un endpoint/parametro
+            # real) interviniera. Confirmado reproduciendo el escenario exacto del test
+            # test_cve_agent_drupal_sqli_retries_with_llm_suggestion de forma aislada.
+            # Mismo criterio que el docstring de esta funcion YA DECIA aplicar a
+            # RESOURCE_NOT_FOUND/INJECTION_CONTEXT (aunque RESOURCE_NOT_FOUND en realidad NO lo
+            # hacia -- ver el fix identico unas lineas mas abajo, encontrado por code-review):
+            # cuando ERE no tiene un fix DETERMINISTA que aplicar (aqui solo tiene un fix_hint
+            # descriptivo, "usa una sesion anonima o escala de rol", que ningun campo de la
+            # sugerencia traduce en una accion real), se devuelve None para que el llamador
+            # caiga de vuelta al LLM, que si puede razonar un endpoint/parametro alternativo
+            # concreto a partir de la evidencia.
+            return None
 
         if hyp.chain == "RESOURCE_NOT_FOUND":
-            # Provide a hint that the LLM should look up a real ID in the DB
-            # and use that as the value for the resource param (e.g. directory_id,
-            # event_id, post_id). The LLM retry system will include this in the
-            # evidence so the LLM knows to pivot to a valid ID value.
-            return {
-                "endpoint_alternativo": None,
-                "parametro_alternativo": None,
-                "razon": (
-                    f"ExploitReasoningEngine [{hyp.chain} "
-                    f"conf={hyp.confidence:.0%}]: {hyp.fix_hint}. "
-                    f"El endpoint requiere un ID de recurso REAL de la DB — "
-                    f"consulta las tablas del plugin (ej. SELECT MIN(id) FROM wp_<tabla>) "
-                    f"e inyecta ese valor como parametro."
-                ),
-            }
+            # Bug real encontrado por code-review (2026-12-04), de la MISMA familia que
+            # AUTH_GATE_FIRED arriba: este devolvia un dict con endpoint_alternativo=None y
+            # parametro_alternativo=None -- el docstring de esta funcion YA DECIA que
+            # RESOURCE_NOT_FOUND debia devolver None (igual que INJECTION_CONTEXT, "chains
+            # donde el LLM aporta mas valor que una regla fija"), pero la implementacion real
+            # nunca lo hacia -- devolvia este dict no-accionable, que el llamador acepta como
+            # sugerencia valida por ser un dict no vacio (`if _ere_sug:`) y se salta al LLM,
+            # abortando el reintento en el primer intento sin haber cambiado nada. El
+            # comentario que se agrego al arreglar AUTH_GATE_FIRED decia incorrectamente "mismo
+            # criterio que YA se aplica a RESOURCE_NOT_FOUND" -- este caso en realidad seguia
+            # roto; corregido aqui tambien.
+            return None
 
         # INJECTION_CONTEXT: LLM knows the specific context — defer to it
         return None

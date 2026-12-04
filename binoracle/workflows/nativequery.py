@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 
 from ..oracles import r2session
+from ..oracles import deception_detector as decep
 
 
 def _j(binary: str, cmd: str, timeout: float = 90.0):
@@ -33,10 +34,31 @@ def _no_r2() -> dict:
                     "r2 desensambla, no ejecuta el binario"}
 
 
+def _norm_fn(d):
+    """radare2 6.1.0 (y versiones recientes) renombraron el campo de direccion de entrada de una
+    funcion de 'offset' a 'addr' en `aflj`/`afij` -- confirmado en vivo contra binarios reales
+    compilados (ELF y Mach-O) para este modulo, no supuesto. Todo el resto de este archivo sigue
+    leyendo 'offset' (y asi lo esperan tambien los tests sinteticos de deception_detector), asi
+    que normalizamos aqui, en el unico punto donde se parsean estos dicts, en vez de tocar cada
+    consumidor. Mutacion in-place deliberada (barata, y el dict ya es nuestro, recien parseado de
+    JSON)."""
+    if isinstance(d, dict) and "offset" not in d and "addr" in d:
+        d["offset"] = d["addr"]
+    return d
+
+
 def _functions(binary: str):
-    """All analyzed functions: list of {offset,name,size,nbbs,callrefs}. None if r2 absent."""
-    fns = _j(binary, "aflj")
-    return fns if isinstance(fns, list) else None
+    """All analyzed functions: list of {offset,name,size,nbbs,callrefs}. None if r2 absent.
+
+    Usa `afllj` (modo verbose) y NO `aflj`: en radare2 6.1.0 `aflj` deja de incluir `callrefs`
+    por completo (confirmado en vivo; la ayuda de r2 describe `afllj` como "alias to aflj" pero
+    en la practica es el unico de los dos que trae `callrefs`/`datarefs` por funcion, que es lo
+    que `get_call_graph`/`call_path` y las señales de deception necesitan para las aristas del
+    grafo de llamadas)."""
+    fns = _j(binary, "afllj") or _j(binary, "aflj")
+    if not isinstance(fns, list):
+        return None
+    return [_norm_fn(f) for f in fns if isinstance(f, dict)]
 
 
 def _resolve(binary: str, name_or_addr: str):
@@ -50,8 +72,10 @@ def _resolve(binary: str, name_or_addr: str):
     elif s.isdigit():
         return int(s)
     info = _j(binary, f"afij @ {s}")
-    if isinstance(info, list) and info and isinstance(info[0], dict) and "offset" in info[0]:
-        return info[0]["offset"]
+    if isinstance(info, list) and info and isinstance(info[0], dict):
+        _norm_fn(info[0])
+        if "offset" in info[0]:
+            return info[0]["offset"]
     for f in _functions(binary) or []:
         if f.get("name") == s or f.get("name", "").endswith("." + s):
             return f.get("offset")
@@ -67,17 +91,33 @@ def analyze_function(binary: str, func: str) -> dict:
         return {"ok": False, "available": True, "tool": "native_query",
                 "note": f"funcion no encontrada: {func}"}
     info = _j(binary, f"afij @ {addr}") or []
-    meta = info[0] if isinstance(info, list) and info else {}
+    meta = _norm_fn(info[0]) if isinstance(info, list) and info and isinstance(info[0], dict) else {}
     dis = _j(binary, f"pdfj @ {addr}") or {}
     ops = []
     for op in (dis.get("ops") or [])[:400]:
         if op.get("disasm") is not None:
-            ops.append({"addr": op.get("offset"), "disasm": op.get("disasm"),
+            # radare2 6.1.0's pdfj ops use 'addr', not 'offset', for an instruction's own address
+            # (same rename as aflj/afij -- confirmed in vivo); fall back to it so this per-op
+            # address is still populated instead of silently coming out as None.
+            ops.append({"addr": op.get("offset", op.get("addr")), "disasm": op.get("disasm"),
                         "bytes": op.get("bytes"), "type": op.get("type")})
-    callrefs = [c for c in (meta.get("callrefs") or []) if c.get("type") in ("call", "CALL")]
+    # `afij` ya NO trae `callrefs` en radare2 6.1.0 (confirmado en vivo: el campo desaparecio
+    # por completo de la info de una sola funcion, a diferencia de `afllj` que si lo mantiene
+    # para el listado global -- ver `_functions()`). Se obtienen por separado con `afxj` (xrefs
+    # DESDE esta funcion), que si sigue disponible y con la misma forma {type, from, to}.
+    xrefs_from = _j(binary, f"afxj @ {addr}") or []
+    callrefs = [c for c in xrefs_from if isinstance(c, dict) and c.get("type") in ("call", "CALL")]
+    # Señal anti-analisis (BLA counter-REA, ver oracles/deception_detector.py): sobre el MISMO
+    # desensamblado que acabamos de pedir, sin ningun I/O adicional -- barata y siempre presente
+    # cuando aplica, para que el analista la vea junto a la evidencia normal de esta funcion.
+    tarpit_signal = decep.detect_opaque_predicate_signal(
+        meta.get("name", func), meta.get("offset", addr), meta.get("nbbs"), meta.get("cc"),
+        meta.get("size"), ops)
+    deception_signals = [tarpit_signal.to_dict()] if tarpit_signal else []
     return {"ok": True, "available": True, "tool": "native_query", "func": meta.get("name", func),
             "addr": meta.get("offset", addr), "size": meta.get("size"), "nbbs": meta.get("nbbs"),
-            "calls": [c.get("addr") for c in callrefs][:60], "disasm": ops,
+            "calls": [c.get("to", c.get("addr")) for c in callrefs][:60], "disasm": ops,
+            "deception_signals": deception_signals,
             "limitations": ["desensamblado estatico de radare2; no se ejecuta el binario"]}
 
 
@@ -99,8 +139,65 @@ def get_call_graph(binary: str, limit: int = 400) -> dict:
                 edges.append({"from": src, "to": c.get("addr")})
             if len(edges) >= limit * 8:
                 break
+    edges = edges[:limit * 8]
+
+    # Señales anti-analisis globales (BLA counter-REA, ver oracles/deception_detector.py). Se
+    # calculan aqui (y no en analyze_function) porque las 3 necesitan el grafo COMPLETO, no una
+    # funcion aislada: honeypot/shadow-logic necesita la adyacencia real; architecture mirage
+    # necesita strings+imports del binario entero; chaff necesita el conjunto alcanzable desde el
+    # entry point. El coste extra es acotado: una llamada a izzj/iij (ya baratas, usadas en otras
+    # consultas de este mismo modulo) mas, como mucho, 15 xrefs puntuales (select_sensitive_strings
+    # ya limita cuantas strings se resuelven) -- mismo orden de magnitud que trace_feature().
+    deception_signals = []
+    try:
+        strings = _j(binary, "izzj") or []
+        string_values = [s.get("string") or "" for s in strings if isinstance(s, dict)]
+        imports = _j(binary, "iij") or []
+        import_names = [i.get("name") or "" for i in imports if isinstance(i, dict)]
+
+        sensitive_funcs = []
+        for cand in decep.select_sensitive_strings(strings):
+            xrefs = _j(binary, f"axtj @ {cand['vaddr']}") or []
+            for x in xrefs if isinstance(xrefs, list) else []:
+                if not isinstance(x, dict):
+                    continue
+                fcn_addr = x.get("fcn_addr")
+                if fcn_addr is None and x.get("fcn_name"):
+                    fcn_addr = next((o for o, n in byaddr.items() if n == x.get("fcn_name")), None)
+                if fcn_addr is not None:
+                    sensitive_funcs.append({"addr": fcn_addr, "keyword": cand["keyword"],
+                                            "snippet": cand["text"]})
+
+        # Bug real encontrado en vivo (binario x86-64 real, no mock): `next(... in ("main",
+        # "entry0", "sym.main") ...)` NO prioriza "main" sobre "entry0" como el orden de la
+        # tupla sugiere -- `next()` recorre `fns` en el orden en que r2 lo devuelve (orden de
+        # direccion), asi que si `entry0` aparece antes que `main` en ese listado (normal: su
+        # direccion es menor) se queda con `entry0`. Y `entry0`/`_start` NUNCA llama a `main`
+        # por una arista ESTATICA directa (pasa por `__libc_start_main`, dinamico, fuera del
+        # grafo): el BFS de `detect_chaff_clusters` entonces no alcanza NADA, ni siquiera las
+        # funciones que SI llama `main` de verdad, y chaff genuinamente alcanzable se reportaba
+        # como "unreachable". Prioriza `main`/`sym.main` explicitamente; `entry0` queda como
+        # ultimo recurso solo si no hay ningun `main` en el binario (p.ej. una libreria).
+        by_name = {f.get("name"): f.get("offset") for f in fns}
+        entry_addr = by_name.get("main") or by_name.get("sym.main") or by_name.get("entry0")
+
+        deception_signals += [s.to_dict() for s in
+                              decep.detect_tarpit_candidates_from_metadata(fns)]
+        deception_signals += [s.to_dict() for s in
+                              decep.detect_semantic_honeypot_signals(fns, edges, sensitive_funcs)]
+        deception_signals += [s.to_dict() for s in
+                              decep.detect_architecture_mirage_signals(string_values, import_names)]
+        deception_signals += [s.to_dict() for s in
+                              decep.detect_chaff_clusters(fns, edges, entry_addr=entry_addr)]
+    except Exception:
+        # Degradacion honesta: si algo falla calculando las señales (p.ej. un r2 raro que no
+        # soporta algun comando JSON), el grafo de llamadas normal se devuelve igual -- estas
+        # señales son evidencia ADICIONAL, nunca deben poder romper la consulta principal.
+        pass
+
     return {"ok": True, "available": True, "tool": "native_query",
-            "function_count": len(fns), "nodes": nodes, "edges": edges[:limit * 8],
+            "function_count": len(fns), "nodes": nodes, "edges": edges,
+            "deception_signals": deception_signals[:40],
             "limitations": ["grafo de llamadas estatico (radare2); llamadas indirectas pueden faltar"]}
 
 
@@ -131,7 +228,7 @@ def address_name(binary: str, addr: str) -> dict:
         except ValueError:
             return {"ok": False, "available": True, "tool": "native_query", "note": f"direccion invalida: {addr}"}
     info = _j(binary, f"afij @ {a}") or []
-    meta = info[0] if isinstance(info, list) and info else {}
+    meta = _norm_fn(info[0]) if isinstance(info, list) and info and isinstance(info[0], dict) else {}
     flag = (r2session.cmd_timeout(binary, f"fd @ {a}") or "").strip()
     return {"ok": True, "available": True, "tool": "native_query", "addr": a,
             "function": meta.get("name"), "function_addr": meta.get("offset"),
@@ -322,6 +419,14 @@ def render_native_query(kind: str, r: dict) -> str:
                    f"exports={r.get('export_count')} secciones={r.get('section_count')}")
         for s in (r.get("sections") or [])[:14]:
             out.append(f"  - {s.get('name')} ({s.get('size')} B, {s.get('perm')})")
+    signals = r.get("deception_signals") or []
+    if signals:
+        out.append("\n## señales anti-analisis (BLA counter-REA; evidencia ADICIONAL, no un veredicto)")
+        for ds in signals[:20]:
+            out.append(f"- [{ds['kind']} | confianza: {ds['confidence']}] {ds['target']}")
+            for ev in ds.get("evidence", []):
+                out.append(f"    - {ev}")
+            out.append(f"    -> {ds.get('recommendation')}")
     for lim in r.get("limitations", []):
         out.append(f"\n_limite: {lim}_")
     return "\n".join(out)
