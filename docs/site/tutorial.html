@@ -748,12 +748,12 @@ curl -fsSL https://ollama.com/install.sh | sh
 ollama pull qwen2.5-coder:7b</code></pre>
 
     <h3>Set environment variables</h3>
-    <pre><code>export BINORACLE_BACKEND=openai
+    <pre><code>export BINORACLE_BACKEND=openai   # wire protocol name only -- points at Ollama below, not OpenAI's API
 export BINORACLE_BASE_URL=http://127.0.0.1:11434/v1
 export BINORACLE_MODEL=qwen2.5-coder:7b
 export BINORACLE_LANG=en    # report language: en or es</code></pre>
 
-    <p>Add these to your shell profile (<code>~/.bashrc</code>, <code>~/.zshrc</code>) to persist them across sessions.</p>
+    <p>Add these to your shell profile (<code>~/.bashrc</code>, <code>~/.zshrc</code>) to persist them across sessions. <code>BACKEND=openai</code> here just names the wire protocol Ollama speaks locally at <code>127.0.0.1:11434</code> -- nothing is sent to OpenAI's service, and no API key or internet connection is needed.</p>
 
     <h3>System requirements</h3>
     <table>

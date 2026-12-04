@@ -1437,7 +1437,7 @@ curl -fsSL https://ollama.com/install.sh | sh
 ollama pull qwen2.5-coder:7b
 
 # 3. Configure the LLM backend
-export BINORACLE_BACKEND=openai
+export BINORACLE_BACKEND=openai   # wire protocol name only -- points at Ollama below, not OpenAI's API
 export BINORACLE_BASE_URL=http://127.0.0.1:11434/v1
 export BINORACLE_MODEL=qwen2.5-coder:7b
 
@@ -1730,11 +1730,11 @@ pip install -e ".[all]"         # every optional backend</code></pre>
       </tbody>
     </table>
     <pre><code># Local Ollama (recommended, fully offline)
-export BINORACLE_BACKEND=openai
+export BINORACLE_BACKEND=openai   # "openai" names the wire protocol Ollama speaks locally, not OpenAI's service
 export BINORACLE_BASE_URL=http://127.0.0.1:11434/v1
 export BINORACLE_MODEL=qwen2.5-coder:7b
 
-# OpenAI-compatible cloud backend (optional)
+# OpenAI-compatible cloud backend (optional, NOT used by the Ollama setup above)
 export BINORACLE_BASE_URL=https://api.openai.com/v1
 export BINORACLE_API_KEY=sk-...
 export BINORACLE_MODEL=gpt-4o-mini
@@ -1966,7 +1966,7 @@ curl -fsSL https://ollama.com/install.sh | sh
 ollama pull qwen2.5-coder:7b
 
 # 3. Configurar el backend LLM
-export BINORACLE_BACKEND=openai
+export BINORACLE_BACKEND=openai   # solo el nombre del protocolo -- apunta a Ollama local, no a la API de OpenAI
 export BINORACLE_BASE_URL=http://127.0.0.1:11434/v1
 export BINORACLE_MODEL=qwen2.5-coder:7b
 
@@ -2259,11 +2259,11 @@ pip install -e ".[all]"         # todos los backends opcionales</code></pre>
       </tbody>
     </table>
     <pre><code># LLM local via Ollama (recomendado, completamente offline)
-export BINORACLE_BACKEND=openai
+export BINORACLE_BACKEND=openai   # "openai" nombra el protocolo que habla Ollama en local, no el servicio de OpenAI
 export BINORACLE_BASE_URL=http://127.0.0.1:11434/v1
 export BINORACLE_MODEL=qwen2.5-coder:7b
 
-# Backend en la nube compatible con OpenAI (opcional)
+# Backend en la nube compatible con OpenAI (opcional, NO el de Ollama de arriba)
 export BINORACLE_BASE_URL=https://api.openai.com/v1
 export BINORACLE_API_KEY=sk-...
 export BINORACLE_MODEL=gpt-4o-mini
@@ -2580,12 +2580,12 @@ curl -fsSL https://ollama.com/install.sh | sh
 ollama pull qwen2.5-coder:7b</code></pre>
 
     <h3>Set environment variables</h3>
-    <pre><code>export BINORACLE_BACKEND=openai
+    <pre><code>export BINORACLE_BACKEND=openai   # wire protocol name only -- points at Ollama below, not OpenAI's API
 export BINORACLE_BASE_URL=http://127.0.0.1:11434/v1
 export BINORACLE_MODEL=qwen2.5-coder:7b
 export BINORACLE_LANG=en    # report language: en or es</code></pre>
 
-    <p>Add these to your shell profile (<code>~/.bashrc</code>, <code>~/.zshrc</code>) to persist them across sessions.</p>
+    <p>Add these to your shell profile (<code>~/.bashrc</code>, <code>~/.zshrc</code>) to persist them across sessions. <code>BACKEND=openai</code> here just names the wire protocol Ollama speaks locally at <code>127.0.0.1:11434</code> -- nothing is sent to OpenAI's service, and no API key or internet connection is needed.</p>
 
     <h3>System requirements</h3>
     <table>
@@ -2793,12 +2793,12 @@ curl -fsSL https://ollama.com/install.sh | sh
 ollama pull qwen2.5-coder:7b</code></pre>
 
     <h3>Variables de entorno</h3>
-    <pre><code>export BINORACLE_BACKEND=openai
+    <pre><code>export BINORACLE_BACKEND=openai   # solo el nombre del protocolo -- apunta a Ollama local, no a la API de OpenAI
 export BINORACLE_BASE_URL=http://127.0.0.1:11434/v1
 export BINORACLE_MODEL=qwen2.5-coder:7b
 export BINORACLE_LANG=es    # idioma del informe: es o en</code></pre>
 
-    <p>Añade estas líneas a tu perfil de shell (<code>~/.bashrc</code>, <code>~/.zshrc</code>) para que persistan entre sesiones.</p>
+    <p>Añade estas líneas a tu perfil de shell (<code>~/.bashrc</code>, <code>~/.zshrc</code>) para que persistan entre sesiones. <code>BACKEND=openai</code> aqui solo nombra el protocolo que Ollama habla en local en <code>127.0.0.1:11434</code> -- no se envía nada a OpenAI, y no hace falta clave API ni conexión a internet.</p>
 
     <h3>Requisitos del sistema</h3>
     <table>

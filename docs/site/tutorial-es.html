@@ -747,12 +747,12 @@ curl -fsSL https://ollama.com/install.sh | sh
 ollama pull qwen2.5-coder:7b</code></pre>
 
     <h3>Variables de entorno</h3>
-    <pre><code>export BINORACLE_BACKEND=openai
+    <pre><code>export BINORACLE_BACKEND=openai   # solo el nombre del protocolo -- apunta a Ollama local, no a la API de OpenAI
 export BINORACLE_BASE_URL=http://127.0.0.1:11434/v1
 export BINORACLE_MODEL=qwen2.5-coder:7b
 export BINORACLE_LANG=es    # idioma del informe: es o en</code></pre>
 
-    <p>Añade estas líneas a tu perfil de shell (<code>~/.bashrc</code>, <code>~/.zshrc</code>) para que persistan entre sesiones.</p>
+    <p>Añade estas líneas a tu perfil de shell (<code>~/.bashrc</code>, <code>~/.zshrc</code>) para que persistan entre sesiones. <code>BACKEND=openai</code> aqui solo nombra el protocolo que Ollama habla en local en <code>127.0.0.1:11434</code> -- no se envía nada a OpenAI, y no hace falta clave API ni conexión a internet.</p>
 
     <h3>Requisitos del sistema</h3>
     <table>

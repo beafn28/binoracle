@@ -763,7 +763,7 @@ curl -fsSL https://ollama.com/install.sh | sh
 ollama pull qwen2.5-coder:7b
 
 # 3. Configure the LLM backend
-export BINORACLE_BACKEND=openai
+export BINORACLE_BACKEND=openai   # wire protocol name only -- points at Ollama below, not OpenAI's API
 export BINORACLE_BASE_URL=http://127.0.0.1:11434/v1
 export BINORACLE_MODEL=qwen2.5-coder:7b
 
@@ -1133,11 +1133,11 @@ pip install -e ".[all]"         # every optional backend</code></pre>
       </tbody>
     </table>
     <pre><code># Local Ollama (recommended, fully offline)
-export BINORACLE_BACKEND=openai
+export BINORACLE_BACKEND=openai   # "openai" names the wire protocol Ollama speaks locally, not OpenAI's service
 export BINORACLE_BASE_URL=http://127.0.0.1:11434/v1
 export BINORACLE_MODEL=qwen2.5-coder:7b
 
-# OpenAI-compatible cloud backend (optional)
+# OpenAI-compatible cloud backend (optional, NOT used by the Ollama setup above)
 export BINORACLE_BASE_URL=https://api.openai.com/v1
 export BINORACLE_API_KEY=sk-...
 export BINORACLE_MODEL=gpt-4o-mini
