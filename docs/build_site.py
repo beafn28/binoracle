@@ -1504,7 +1504,7 @@ def index_page():
       </div>
       <div class="doc-metrics">
         <div class="doc-metric"><div class="metric-value">20+</div><div class="metric-label">CVE classes</div></div>
-        <div class="doc-metric"><div class="metric-value">50+</div><div class="metric-label">Exploit families</div></div>
+        <div class="doc-metric"><div class="metric-value">50+</div><div class="metric-label">Exploit techniques</div></div>
         <div class="doc-metric"><div class="metric-value">10</div><div class="metric-label">Binary formats</div></div>
         <div class="doc-metric"><div class="metric-value">~100</div><div class="metric-label">MCP tools</div></div>
         <div class="doc-metric"><div class="metric-value">40+</div><div class="metric-label">Practice samples</div></div>
@@ -2033,7 +2033,7 @@ def docs_es_page():
       </div>
       <div class="doc-metrics">
         <div class="doc-metric"><div class="metric-value">20+</div><div class="metric-label">Clases CVE</div></div>
-        <div class="doc-metric"><div class="metric-value">50+</div><div class="metric-label">Familias de exploit</div></div>
+        <div class="doc-metric"><div class="metric-value">50+</div><div class="metric-label">Técnicas de exploit</div></div>
         <div class="doc-metric"><div class="metric-value">10</div><div class="metric-label">Formatos binarios</div></div>
         <div class="doc-metric"><div class="metric-value">~100</div><div class="metric-label">Herramientas MCP</div></div>
         <div class="doc-metric"><div class="metric-value">40+</div><div class="metric-label">Muestras de práctica</div></div>
