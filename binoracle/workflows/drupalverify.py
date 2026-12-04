@@ -85,6 +85,7 @@ class _Lab:
         self.postgres = f"binoracle-drupalverify-{tag}-pgdb"
         self.drupal = f"binoracle-drupalverify-{tag}-cms"
         self._created: List[tuple] = []
+        self._last_run_error = ""   # stderr/stdout real del ultimo "docker run" fallido
 
     def sh(self, *args, timeout=60.0, input_text=None):
         return _run(["docker"] + list(args), timeout=timeout, input_text=input_text)
@@ -126,12 +127,21 @@ class _Lab:
             raise RuntimeError(f"docker network create failed: {_net_err}")
         self._created.append(("network", self.net))
 
-    def start_mysql(self, root_pw: str, db_pw: str):
-        self.sh("run", "-d", "--name", self.mysql, "--network", self.net, "--platform", "linux/amd64",
+    def start_mysql(self, root_pw: str, db_pw: str) -> bool:
+        # "docker run" puede fallar de entrada (429 de Docker Hub, disco lleno, conflicto de
+        # nombre...) sin que el contenedor llegue a existir -- sin esta comprobacion el fallo
+        # quedaba enmascarado y mysql_ready() agotaba su timeout completo (~7.5 min) para acabar
+        # reportando el generico "MySQL no respondio a tiempo" (mismo bug que start_mysql en
+        # wpverify.py, corregido con el mismo patron).
+        r = self.sh("run", "-d", "--name", self.mysql, "--network", self.net, "--platform", "linux/amd64",
                "-e", f"MYSQL_ROOT_PASSWORD={root_pw}", "-e", "MYSQL_DATABASE=drupal",
                "-e", "MYSQL_USER=drupal", "-e", f"MYSQL_PASSWORD={db_pw}", _MYSQL_IMAGE,
                timeout=90)
+        if r.returncode != 0:
+            self._last_run_error = (r.stderr or r.stdout or "").strip()[:300]
+            return False
         self._created.append(("container", self.mysql))
+        return True
 
     def mysql_ready(self, db_pw: str, tries: int = 150, delay: float = 3.0) -> bool:
         # mismo margen generoso que wpverify.py: InnoDB bajo emulacion (Apple Silicon) puede
@@ -144,13 +154,19 @@ class _Lab:
             time.sleep(delay)
         return False
 
-    def start_postgres(self, db_pw: str):
-        self.sh("run", "-d", "--name", self.postgres, "--network", self.net,
+    def start_postgres(self, db_pw: str) -> bool:
+        # mismo fallo-silencioso que start_mysql (ver su comentario) -- aqui tambien se comprueba
+        # el returncode del "docker run" antes de dar el contenedor por creado.
+        r = self.sh("run", "-d", "--name", self.postgres, "--network", self.net,
                "--platform", "linux/amd64",
                "-e", "POSTGRES_DB=drupal", "-e", "POSTGRES_USER=drupal",
                "-e", f"POSTGRES_PASSWORD={db_pw}", _POSTGRES_IMAGE,
                timeout=90)
+        if r.returncode != 0:
+            self._last_run_error = (r.stderr or r.stdout or "").strip()[:300]
+            return False
         self._created.append(("container", self.postgres))
+        return True
 
     def postgres_ready(self, tries: int = 150, delay: float = 3.0) -> bool:
         for _ in range(tries):
@@ -431,14 +447,18 @@ def _bootstrap_drupal_lab(lab: "_Lab", module_source_dir: str, slug: str, step,
          f"aislado en Docker (red propia)...")
     lab.setup_network()
     if _use_pg:
-        lab.start_postgres(db_pw)
+        if not lab.start_postgres(db_pw):
+            res.detail = f"PostgreSQL no se pudo arrancar: {lab._last_run_error}"
+            return None
         if not lab.postgres_ready():
             res.detail = "PostgreSQL no respondio a tiempo"
             res.logs.append("docker logs (postgres):\n" + lab.logs_tail(lab.postgres))
             return None
         step("PostgreSQL listo; arrancando Drupal...")
     else:
-        lab.start_mysql(root_pw, db_pw)
+        if not lab.start_mysql(root_pw, db_pw):
+            res.detail = f"MySQL no se pudo arrancar: {lab._last_run_error}"
+            return None
         if not lab.mysql_ready(db_pw):
             res.detail = "MySQL no respondio a tiempo"
             res.logs.append("docker logs (mysql):\n" + lab.logs_tail(lab.mysql))
@@ -816,7 +836,9 @@ def verify_drupal_exposure(
 
         step("levantando laboratorio Drupal+MySQL aislado en Docker (red propia)...")
         lab.setup_network()
-        lab.start_mysql(root_pw, db_pw)
+        if not lab.start_mysql(root_pw, db_pw):
+            res.detail = f"MySQL no se pudo arrancar: {lab._last_run_error}"
+            return res
         if not lab.mysql_ready(db_pw):
             res.detail = "MySQL no respondio a tiempo"
             return res

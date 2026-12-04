@@ -95,6 +95,7 @@ class _Lab:
         self.mysql = f"binoracle-joomlaverify-{tag}-db"
         self.joomla = f"binoracle-joomlaverify-{tag}-cms"
         self._created: List[tuple] = []
+        self._last_run_error = ""   # stderr/stdout real del ultimo "docker run" fallido
 
     def sh(self, *args, timeout=60.0, input_text=None, input_bytes=None):
         return _run(["docker"] + list(args), timeout=timeout, input_text=input_text,
@@ -113,13 +114,21 @@ class _Lab:
             raise RuntimeError(f"docker network create failed: {_net_err}")
         self._created.append(("network", self.net))
 
-    def start_mysql(self, root_pw: str, db_pw: str):
+    def start_mysql(self, root_pw: str, db_pw: str) -> bool:
+        # "docker run" puede fallar de entrada sin que el contenedor llegue a existir -- mismo
+        # bug corregido con el mismo patron en wpverify.py/drupalverify.py: comprobar el
+        # returncode aqui evita que mysql_ready() agote su timeout completo reportando un
+        # generico "no respondio a tiempo" cuando el motivo real era, p.ej., un 429 de Docker Hub.
         self.db_pw = db_pw   # recordada para mysql_query() -- ver su docstring
-        self.sh("run", "-d", "--name", self.mysql, "--network", self.net, "--platform", "linux/amd64",
+        r = self.sh("run", "-d", "--name", self.mysql, "--network", self.net, "--platform", "linux/amd64",
                "-e", f"MYSQL_ROOT_PASSWORD={root_pw}", "-e", "MYSQL_DATABASE=joomla",
                "-e", "MYSQL_USER=joomla", "-e", f"MYSQL_PASSWORD={db_pw}", _MYSQL_IMAGE,
                timeout=90)
+        if r.returncode != 0:
+            self._last_run_error = (r.stderr or r.stdout or "").strip()[:300]
+            return False
         self._created.append(("container", self.mysql))
+        return True
 
     def mysql_ready(self, db_pw: str, tries: int = 150, delay: float = 3.0) -> bool:
         for _ in range(tries):
@@ -321,7 +330,9 @@ def _bootstrap_joomla_lab(lab: "_Lab", ext_source_dir: str, slug: str, step,
 
     step("levantando laboratorio Joomla+MySQL aislado en Docker (red propia)...")
     lab.setup_network()
-    lab.start_mysql(root_pw, db_pw)
+    if not lab.start_mysql(root_pw, db_pw):
+        res.detail = f"MySQL no se pudo arrancar: {lab._last_run_error}"
+        return None
     if not lab.mysql_ready(db_pw):
         res.detail = "MySQL no respondio a tiempo"
         res.logs.append("docker logs (mysql):\n" + lab.logs_tail(lab.mysql))
@@ -842,6 +853,7 @@ class _LegacySqlHarnessLab:
         self.php = f"binoracle-legacysqli-{tag}-php"
         self.db_pw = ""
         self._created: List[tuple] = []
+        self._last_run_error = ""   # stderr/stdout real del ultimo "docker run" fallido
 
     def sh(self, *args, timeout=60.0):
         return _run(["docker"] + list(args), timeout=timeout)
@@ -859,13 +871,19 @@ class _LegacySqlHarnessLab:
             raise RuntimeError(f"docker network create failed: {_net_err}")
         self._created.append(("network", self.net))
 
-    def start_mysql(self, db_pw: str):
+    def start_mysql(self, db_pw: str) -> bool:
+        # mismo bug/fix que _Lab.start_mysql arriba: comprobar el returncode evita agotar el
+        # timeout completo de mysql_ready() cuando el "docker run" fallo de entrada.
         self.db_pw = db_pw
-        self.sh("run", "-d", "--name", self.mysql, "--network", self.net, "--platform", "linux/amd64",
+        r = self.sh("run", "-d", "--name", self.mysql, "--network", self.net, "--platform", "linux/amd64",
                "-e", f"MYSQL_ROOT_PASSWORD={db_pw}", "-e", "MYSQL_DATABASE=legacysqli",
                "-e", "MYSQL_USER=legacysqli", "-e", f"MYSQL_PASSWORD={db_pw}", _MYSQL_IMAGE,
                timeout=90)
+        if r.returncode != 0:
+            self._last_run_error = (r.stderr or r.stdout or "").strip()[:300]
+            return False
         self._created.append(("container", self.mysql))
+        return True
 
     def mysql_ready(self, tries: int = 100, delay: float = 3.0) -> bool:
         for _ in range(tries):
@@ -876,10 +894,14 @@ class _LegacySqlHarnessLab:
             time.sleep(delay)
         return False
 
-    def start_php(self):
-        self.sh("run", "-d", "--name", self.php, "--network", self.net, "--platform", "linux/amd64",
+    def start_php(self) -> bool:
+        r = self.sh("run", "-d", "--name", self.php, "--network", self.net, "--platform", "linux/amd64",
                _PHP_CLI_IMAGE, "sleep", "infinity", timeout=90)
+        if r.returncode != 0:
+            self._last_run_error = (r.stderr or r.stdout or "").strip()[:300]
+            return False
         self._created.append(("container", self.php))
+        return True
 
     def php_mysqli_ready(self, timeout: float = 90.0) -> bool:
         r = self.sh("exec", self.php, "sh", "-c",
@@ -1028,12 +1050,16 @@ def verify_joomla_legacy_module_sqli_cookie(
         step("levantando laboratorio aislado (solo MySQL + PHP-CLI, SIN Joomla) para ejecutar "
              "el codigo real de la extension fuera del CMS...")
         lab.setup_network()
-        lab.start_mysql(secrets.token_urlsafe(16))
+        if not lab.start_mysql(secrets.token_urlsafe(16)):
+            res.detail = f"MySQL no se pudo arrancar: {lab._last_run_error}"
+            return res
         if not lab.mysql_ready():
             res.detail = "MySQL no respondio a tiempo"
             return res
         step("MySQL listo; arrancando PHP-CLI e instalando mysqli...")
-        lab.start_php()
+        if not lab.start_php():
+            res.detail = f"PHP-CLI no se pudo arrancar: {lab._last_run_error}"
+            return res
         if not lab.php_mysqli_ready():
             res.detail = "no se pudo instalar la extension mysqli en el contenedor PHP-CLI"
             return res

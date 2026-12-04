@@ -1527,6 +1527,7 @@ class _Lab:
         self.wp = f"binoracle-wpverify-{tag}-wp"
         self._created: List[str] = []
         self._db_env: List[str] = []   # -e flags reusados por wp_cli() (ver nota en wp_cli)
+        self._last_run_error = ""   # stderr/stdout real del ultimo "docker run" fallido
 
     def sh(self, *args, timeout=60.0, input_text=None):
         return _run(["docker"] + list(args), timeout=timeout, input_text=input_text)
@@ -1549,13 +1550,24 @@ class _Lab:
         self.sh("volume", "create", self.vol, timeout=30)
         self._created.append(("volume", self.vol))
 
-    def start_mysql(self, root_pw: str, db_pw: str):
-        self.sh("run", "-d", "--name", self.mysql, "--network", self.net,
+    def start_mysql(self, root_pw: str, db_pw: str) -> bool:
+        # "docker run" puede fallar de entrada (imagen no se pudo *pull*-ear -- p.ej. 429 de
+        # Docker Hub, "No space left on device", nombre de contenedor en conflicto...) sin que
+        # el contenedor llegue a existir nunca. Antes no se comprobaba el returncode aqui: el
+        # fallo quedaba enmascarado y mysql_ready() esperaba su timeout completo (hasta ~7.5 min)
+        # para acabar reportando el generico "MySQL no respondio a tiempo", sin ninguna pista del
+        # motivo real. Devolver False de inmediato con el stderr real evita esa espera inutil y
+        # da al analista el error de Docker de verdad.
+        r = self.sh("run", "-d", "--name", self.mysql, "--network", self.net,
                "--cpus", "1.5", "--memory", "320m", "--pids-limit", "200",
                "-e", f"MYSQL_ROOT_PASSWORD={root_pw}", "-e", "MYSQL_DATABASE=wordpress",
                "-e", "MYSQL_USER=wordpress", "-e", f"MYSQL_PASSWORD={db_pw}", _MYSQL_IMAGE,
                timeout=90)
+        if r.returncode != 0:
+            self._last_run_error = (r.stderr or r.stdout or "").strip()[:300]
+            return False
         self._created.append(("container", self.mysql))
+        return True
 
     def mysql_ready(self, db_pw: str, tries: int = 150, delay: float = 3.0) -> bool:
         # tries*delay ~ 7.5 min por defecto: en Mac Apple Silicon, mysql:5.7 (sin imagen arm64)
@@ -3006,7 +3018,11 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
         res.detail = f"docker network create falló: {_net_err}"
         step(f"[ERROR] {_net_err} -- limpia redes huérfanas con: docker network prune -f")
         return None
-    lab.start_mysql(root_pw, db_pw)
+    if not lab.start_mysql(root_pw, db_pw):
+        step(f"ERROR: 'docker run' del contenedor MySQL fallo de entrada: {lab._last_run_error}")
+        res.detail = f"MySQL no se pudo arrancar: {lab._last_run_error}"
+        res.evidence["screenshots"] = shots
+        return None
     if not lab.mysql_ready(db_pw):
         step("ERROR: MySQL no respondio a tiempo -- contenedor MySQL no paso el healthcheck "
              "dentro del limite (posible contención de Docker si hay varios labs simultáneos)")
