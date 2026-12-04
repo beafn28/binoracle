@@ -137,7 +137,7 @@ def run_chain(cve_ids: List[str],
               out_dir: str = ".") -> ChainResult:
     """Run a multi-CVE exploit chain in dependency order."""
     from .cvelookup import fetch_cve
-    from .cve_agent import run_cve_investigation
+    from .cve_agent import investigate_cve
 
     def step(msg: str):
         if on_step:
@@ -173,17 +173,38 @@ def run_chain(cve_ids: List[str],
         step(f"[chain] stage {s.role} — investigating {s.cve_id}...")
         t_stage = time.time()
         try:
-            inv = run_cve_investigation(
+            # Bug real: run_cve_investigation nunca existio en cve_agent.py (ImportError
+            # inmediato al entrar a esta funcion, confirmado en vivo -- `binoracle cve-chain`
+            # crasheaba con cualquier CVE). La funcion real es investigate_cve(), con una
+            # firma completamente distinta: sin store/out_dir/extra_context, y su valor de
+            # retorno (Investigation) no tiene report_path. Este fichero (cve_chain.py) solo
+            # se toco una vez en toda su historia -- se escribio contra una API que nunca
+            # se completo, nadie volvio a probarlo despues.
+            _lang_cc = getattr(config, "lang", "es") if config is not None else "es"
+            step(f"  [{s.cve_id}] precondicion de la cadena: {s.precondition}")
+            inv = investigate_cve(
                 s.cve_id,
                 config=config,
-                store=store,
+                lang=_lang_cc,
                 on_step=lambda msg, _cid=s.cve_id: step(f"  [{_cid}] {msg}"),
-                out_dir=out_dir,
-                extra_context=f"Chain context — precondition: {s.precondition}",
             )
             s.verified = getattr(inv, "verified", False)
             s.vuln_class = getattr(inv, "vuln_class", "") or s.vuln_class
-            s.report_path = getattr(inv, "report_path", "") or ""
+            if out_dir:
+                try:
+                    import os as _os_cc
+                    from .cve_agent import render_investigation
+                    from ..report.html import render_investigation_page
+                    _md_full = render_investigation(inv, _lang_cc)
+                    _html_path = _os_cc.path.join(out_dir, f"{s.cve_id}.html")
+                    with open(_html_path, "w", encoding="utf-8") as _hf:
+                        _hf.write(render_investigation_page(
+                            _md_full, script=getattr(inv, "developed_script", ""),
+                            cve=s.cve_id, lang=_lang_cc,
+                            poc_kind=getattr(inv, "poc_kind", "pwntools"), inv=inv))
+                    s.report_path = _html_path
+                except Exception as _rep_e:
+                    step(f"  [{s.cve_id}] no se pudo escribir el informe HTML: {_rep_e}")
             s.summary = (
                 f"{s.cve_id} ({s.role}): "
                 + (f"verified={s.verified}, class={s.vuln_class}" if s.vuln_class

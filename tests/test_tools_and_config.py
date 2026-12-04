@@ -16341,3 +16341,42 @@ def test_fetch_pypi_npm_gem_packages_set_resolved_version(monkeypatch, tmp_path)
     r3 = ws.fetch_gem_package("some-gem")
     assert r3.ok, r3.note
     assert r3.resolved_version == "7.8.9"
+
+
+def test_run_chain_investigates_each_stage_and_writes_a_real_report(monkeypatch, tmp_path):
+    # Bug real: run_chain() (binoracle cve-chain, comando CLI real) llamaba a
+    # cve_agent.run_cve_investigation, que nunca existio -- ImportError inmediato en cuanto
+    # se entraba a la funcion, confirmado en vivo reproduciendo `binoracle cve-chain CVE-X`.
+    # cve_chain.py solo se toco una vez en toda su historia: se escribio contra una API
+    # (store=/out_dir=/extra_context=, y un valor de retorno con .report_path) que nunca
+    # coincidio con investigate_cve(), la funcion real -- firma distinta, y Investigation no
+    # tiene report_path. Arreglado para llamar a investigate_cve() con sus argumentos reales
+    # y generar el informe HTML por etapa con el mismo mecanismo que usa el CLI para una CVE
+    # suelta (render_investigation + render_investigation_page), en vez de esperar que
+    # investigate_cve lo haga por su cuenta.
+    from binoracle.workflows import cve_chain, cvelookup
+    from binoracle.workflows.cve_agent import Investigation
+    import binoracle.workflows.cve_agent as _ca_mod
+
+    def fake_fetch_cve(cve_id, timeout=20.0, enrich=True):
+        return cvelookup.CVEInfo(cve_id=cve_id, ok=True,
+                                 description="Remote code execution via unauthenticated upload")
+    monkeypatch.setattr(cvelookup, "fetch_cve", fake_fetch_cve)
+
+    calls = []
+    def fake_investigate_cve(cve_id, config=None, lang="es", on_step=None, **kw):
+        calls.append(cve_id)
+        return Investigation(cve_id=cve_id, verified=True, vuln_class="rce", description="fake")
+    monkeypatch.setattr(_ca_mod, "investigate_cve", fake_investigate_cve)
+
+    result = cve_chain.run_chain(["CVE-2024-0001", "CVE-2024-0002"], on_step=lambda m: None,
+                                 out_dir=str(tmp_path))
+
+    assert calls == ["CVE-2024-0001", "CVE-2024-0002"]
+    assert len(result.stages) == 2
+    for s in result.stages:
+        assert s.verified is True
+        assert s.report_path == str(tmp_path / f"{s.cve_id}.html")
+        assert (tmp_path / f"{s.cve_id}.html").exists()
+        assert "EXPLOIT VERIFICADO" in (tmp_path / f"{s.cve_id}.html").read_text(encoding="utf-8") or \
+               s.cve_id in (tmp_path / f"{s.cve_id}.html").read_text(encoding="utf-8")
