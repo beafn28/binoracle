@@ -668,7 +668,12 @@ def _detect_recursive_functions(reg, limit: int = 10) -> list[str]:
         found = []
         for name in names[:limit]:
             dr = disasm.run(target=name)
-            if dr.ok and re.search(rf"\bcall\s+{re.escape(name)}\b", dr.data):
+            # Fix: solo reconocia el mnemonico x86 "call" -- en un binario ARM/AArch64 real
+            # (confirmado en vivo: radare2 desensambla una llamada recursiva como
+            # "bl sym._fib", nunca "call") esto nunca podia matchear nada, asi que el detector
+            # de auto-recursion quedaba ciego en cualquier binario ARM. "bl"/"blx" son los
+            # mnemonicos reales de branch-and-link de ARM (32-bit y AArch64) para una llamada.
+            if dr.ok and re.search(rf"\b(?:call|bl|blx)\s+{re.escape(name)}\b", dr.data):
                 found.append(name)
         return found
     except Exception:
