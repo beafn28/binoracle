@@ -5003,7 +5003,7 @@ def mcp_tools_page():
   <h2 id="setup">Setup</h2>
   <p>Start the MCP server:</p>
   <pre><code>binoracle mcp</code></pre>
-  <p>The server communicates over <strong>stdio</strong> and implements the <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">MCP specification</a>. No network port is opened: the client process spawns binoracle as a subprocess and communicates via stdin/stdout pipes.</p>
+  <p>The server communicates over <strong>stdio</strong> and implements the <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">MCP specification</a> directly, over JSON-RPC 2.0 and with no dependency on any external MCP package. No network port is opened: the client process spawns binoracle as a subprocess and communicates via stdin/stdout pipes.</p>
 
   <h2 id="claude-desktop">Claude Desktop</h2>
   <p>Add binoracle to <code>~/.claude/claude_desktop_config.json</code>:</p>
@@ -5025,6 +5025,7 @@ def mcp_tools_page():
     <li>"Triage the binary at /path/to/binary and find vulnerabilities"</li>
     <li>"Decompile the main function of /tmp/challenge"</li>
     <li>"Analyse this firmware image: /tmp/router.bin"</li>
+    <li>"Investigate this CVE chain: CVE-2024-1071 and CVE-2024-27956"</li>
   </ul>
 
   <h2 id="vscode">VS Code (Continue)</h2>
@@ -5141,6 +5142,7 @@ def mcp_tools_es_page():
 }}</code></pre>
   <p>Reinicia Claude Desktop. Verás aparecer las herramientas de binoracle en el selector de herramientas. Ahora puedes pedirle a Claude cosas como:</p>
   <ul>
+    <li>"Investiga la CVE-2024-1071 y dame el informe HTML"</li>
     <li>"Haz triage del binario en /ruta/al/binario y busca vulnerabilidades"</li>
     <li>"Decompila la función main de /tmp/challenge"</li>
     <li>"Analiza este firmware: /tmp/router.bin"</li>
