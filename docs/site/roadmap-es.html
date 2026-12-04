@@ -175,6 +175,15 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
   display: flex; min-height: calc(100vh - var(--nav-h));
 }
 
+/* Visual column order (nav | content | page TOC) is set here with `order`,
+   independent of HTML source order -- wiki_sidebar() emits the nav aside and
+   the TOC aside back-to-back as one string ahead of <main>, so every page
+   function that embeds {wiki_sidebar(...)} right before <main> keeps working
+   unchanged; only the CSS decides where each one actually renders. */
+.doc-sidebar { order: 1; }
+.doc-content { order: 2; }
+.doc-toc { order: 3; }
+
 /* ── Sidebar ───────────────────────────────────────────── */
 .doc-sidebar {
   width: var(--sb-w); flex-shrink: 0;
@@ -183,6 +192,37 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
   padding: 28px 0 40px;
   border-right: 1px solid var(--brd);
   scrollbar-width: thin; scrollbar-color: var(--brd2) transparent;
+}
+/* Right-hand "On this page" column: narrower than the nav sidebar, border on
+   the other side, hidden below a width where it would crowd the content
+   (matches typical docs-site breakpoints; nav + content keep working fine
+   alone at that width). */
+.doc-toc {
+  width: 220px; flex-shrink: 0;
+  position: sticky; top: var(--nav-h);
+  height: calc(100vh - var(--nav-h)); overflow-y: auto;
+  padding: 28px 0 40px;
+  border-left: 1px solid var(--brd);
+  scrollbar-width: thin; scrollbar-color: var(--brd2) transparent;
+}
+.doc-toc a {
+  display: block; padding: 6px 22px;
+  font-size: 13px; color: var(--muted); text-decoration: none;
+  border-left: 2px solid transparent;
+  transition: color .15s, border-color .15s, background .15s;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.doc-toc a:hover { color: var(--tx); background: rgba(255,255,255,.02); }
+.doc-toc a.toc-sub {
+  padding-left: 34px; font-size: 12px; color: var(--muted); opacity: .82;
+  position: relative;
+}
+.doc-toc a.toc-sub::before {
+  content: ''; position: absolute; left: 22px; top: 0; bottom: 0;
+  width: 1px; background: var(--brd2);
+}
+@media (max-width: 1280px) {
+  .doc-toc { display: none; }
 }
 .doc-sidebar a {
   display: block; padding: 6px 22px;
@@ -676,15 +716,6 @@ document.addEventListener('click',function(e){
 
 <div class="doc-layout">
   <aside class="doc-sidebar">
-<p class="sidebar-section">En esta página</p>
-<a href="#v02">v0.2</a>
-<a href="#v03">v0.3</a>
-<a href="#v04">v0.4</a>
-<a href="#v05">v0.5</a>
-<a href="#cve-engine-status">Motor de verificación CVE</a>
-<a href="#cross-cutting">Calidad transversal</a>
-<a href="#out-of-scope">Fuera de alcance</a>
-<hr class="sidebar-sep">
 <p class="sidebar-section">Navegación</p>
 <p class="sidebar-group">Empieza aquí</p>
 <a href="index-es.html">Inicio</a>
@@ -710,6 +741,15 @@ document.addEventListener('click',function(e){
 <p class="sidebar-section">Enlaces</p>
 <a href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">GitHub ↗</a>
 <a href="https://github.com/beafn28/binoracle/issues" target="_blank" rel="noopener">Issues ↗</a>
+</aside><aside class="doc-toc">
+<p class="sidebar-section">En esta página</p>
+<a href="#v02">v0.2</a>
+<a href="#v03">v0.3</a>
+<a href="#v04">v0.4</a>
+<a href="#v05">v0.5</a>
+<a href="#cve-engine-status">Motor de verificación CVE</a>
+<a href="#cross-cutting">Calidad transversal</a>
+<a href="#out-of-scope">Fuera de alcance</a>
 </aside>
   <main class="doc-content">
     <h1>Hoja de Ruta</h1>

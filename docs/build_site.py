@@ -209,6 +209,15 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
   display: flex; min-height: calc(100vh - var(--nav-h));
 }
 
+/* Visual column order (nav | content | page TOC) is set here with `order`,
+   independent of HTML source order -- wiki_sidebar() emits the nav aside and
+   the TOC aside back-to-back as one string ahead of <main>, so every page
+   function that embeds {wiki_sidebar(...)} right before <main> keeps working
+   unchanged; only the CSS decides where each one actually renders. */
+.doc-sidebar { order: 1; }
+.doc-content { order: 2; }
+.doc-toc { order: 3; }
+
 /* ── Sidebar ───────────────────────────────────────────── */
 .doc-sidebar {
   width: var(--sb-w); flex-shrink: 0;
@@ -217,6 +226,37 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
   padding: 28px 0 40px;
   border-right: 1px solid var(--brd);
   scrollbar-width: thin; scrollbar-color: var(--brd2) transparent;
+}
+/* Right-hand "On this page" column: narrower than the nav sidebar, border on
+   the other side, hidden below a width where it would crowd the content
+   (matches typical docs-site breakpoints; nav + content keep working fine
+   alone at that width). */
+.doc-toc {
+  width: 220px; flex-shrink: 0;
+  position: sticky; top: var(--nav-h);
+  height: calc(100vh - var(--nav-h)); overflow-y: auto;
+  padding: 28px 0 40px;
+  border-left: 1px solid var(--brd);
+  scrollbar-width: thin; scrollbar-color: var(--brd2) transparent;
+}
+.doc-toc a {
+  display: block; padding: 6px 22px;
+  font-size: 13px; color: var(--muted); text-decoration: none;
+  border-left: 2px solid transparent;
+  transition: color .15s, border-color .15s, background .15s;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.doc-toc a:hover { color: var(--tx); background: rgba(255,255,255,.02); }
+.doc-toc a.toc-sub {
+  padding-left: 34px; font-size: 12px; color: var(--muted); opacity: .82;
+  position: relative;
+}
+.doc-toc a.toc-sub::before {
+  content: ''; position: absolute; left: 22px; top: 0; bottom: 0;
+  width: 1px; background: var(--brd2);
+}
+@media (max-width: 1280px) {
+  .doc-toc { display: none; }
 }
 .doc-sidebar a {
   display: block; padding: 6px 22px;
@@ -1186,11 +1226,6 @@ def wiki_sidebar(current, lang="en"):
     else:
         sec_lbl, nav_lbl, lnk_lbl = "En esta página", "Navegación", "Enlaces"
 
-    toc_block = (
-        f'<p class="sidebar-section">{sec_lbl}</p>\n{toc_html}'
-        f'<hr class="sidebar-sep">\n'
-    ) if toc_html else ""
-
     # Grouped so the sidebar reads as sections, not one long flat list:
     # each group gets its own small heading under "Navigation".
     if lang == "en":
@@ -1255,10 +1290,15 @@ def wiki_sidebar(current, lang="en"):
             cls = ' class="active"' if key == current else ""
             nav_html += f'<a href="{href}"{cls}>{label}</a>\n'
 
-    return (
+    # Two separate <aside> siblings, not one stacked column: the site-wide navigation
+    # stays on the left, and this page's own header TOC moves to its own column on the
+    # right (CSS `order` on .doc-layout's flex children puts it there regardless of HTML
+    # source order, so every page-building function that embeds {wiki_sidebar(...)} right
+    # before <main> keeps working unchanged -- both asides just travel together as one
+    # string from this single call site).
+    nav_aside = (
         f'<aside class="doc-sidebar">\n'
         f'{lang_toggle}'
-        f'{toc_block}'
         f'<p class="sidebar-section">{nav_lbl}</p>\n'
         f'{nav_html}'
         f'<hr class="sidebar-sep">\n'
@@ -1267,6 +1307,12 @@ def wiki_sidebar(current, lang="en"):
         f'<a href="https://github.com/beafn28/binoracle/issues" target="_blank" rel="noopener">Issues ↗</a>\n'
         f'</aside>'
     )
+    toc_aside = (
+        f'<aside class="doc-toc">\n'
+        f'<p class="sidebar-section">{sec_lbl}</p>\n{toc_html}'
+        f'</aside>'
+    ) if toc_html else ""
+    return nav_aside + toc_aside
 
 # ---------------------------------------------------------------------------
 # Landing page (English wiki home)
