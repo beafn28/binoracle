@@ -4285,7 +4285,7 @@ def cve_chains_page():
   <ol>
     <li>Fetches each CVE's NVD description and classifies its role (<code>web_rce</code>, <code>lateral</code>, <code>local_privesc</code>, <code>persistence</code>, or <code>other</code>) from keyword signals in that description.</li>
     <li>Sorts the stages into attack order by role (web RCE first, persistence last), regardless of the order you passed them in.</li>
-    <li>Assigns each stage a <strong>precondition</strong> (the previous stage's postcondition, or a role-appropriate default for the first stage) and investigates it with the same engine <code>binoracle investigate</code> uses (NVD lookup, LLM hypothesis, source grounding, Docker verification), passing the precondition as extra context.</li>
+    <li>Assigns each stage a <strong>precondition</strong> (the previous stage's postcondition, or a role-appropriate default for the first stage) and investigates it with the same engine <code>binoracle investigate</code> uses (NVD lookup, LLM hypothesis, source grounding, Docker verification). The precondition is logged as a progress message for the narrative, but each stage's investigation still runs independently — it is not fed back into the investigation itself.</li>
     <li>Builds a markdown <strong>narrative</strong> across all stages with their verified/error status, and writes each stage's own per-CVE HTML report under <code>--out</code>.</li>
   </ol>
 
@@ -4411,7 +4411,7 @@ def cve_chains_es_page():
   <ol>
     <li>Obtiene la descripción NVD de cada CVE y clasifica su rol (<code>web_rce</code>, <code>lateral</code>, <code>local_privesc</code>, <code>persistence</code> u <code>other</code>) a partir de señales de palabras clave en esa descripción.</li>
     <li>Ordena las etapas en orden de ataque según el rol (RCE web primero, persistencia al final), sin importar el orden en que las pasaste.</li>
-    <li>Asigna a cada etapa una <strong>precondición</strong> (la postcondición de la etapa anterior, o un valor por defecto apropiado al rol para la primera etapa) y la investiga con el mismo motor que usa <code>binoracle investigate</code> (consulta NVD, hipótesis del LLM, grounding en el código fuente, verificación en Docker), pasando la precondición como contexto extra.</li>
+    <li>Asigna a cada etapa una <strong>precondición</strong> (la postcondición de la etapa anterior, o un valor por defecto apropiado al rol para la primera etapa) y la investiga con el mismo motor que usa <code>binoracle investigate</code> (consulta NVD, hipótesis del LLM, grounding en el código fuente, verificación en Docker). La precondición se registra como mensaje de progreso para la narrativa, pero cada etapa se investiga de forma independiente — no se reintroduce en la investigación en sí.</li>
     <li>Construye una <strong>narrativa</strong> en markdown a través de todas las etapas con su estado verificado/error, y escribe el informe HTML propio de cada etapa bajo <code>--out</code>.</li>
   </ol>
 
