@@ -682,11 +682,42 @@ def test_agent_loop_never_sends_tools_when_native_tools_is_off_by_default():
     assert res.stopped_reason == "final"   # no lanzo TypeError por un kwarg `tools` inesperado
 
 
-def test_ollama_backend_converts_native_tool_call_to_portable_json():
+class _FakeOllamaStream:
+    """Simula la respuesta de `urllib.request.urlopen` para el streaming ndjson real que
+    `OllamaBackend._post_streaming` consume linea a linea (ver ollama.py) -- un `_fake_post`
+    que solo reemplazara `self._post` nunca se ejercita, porque `chat()` real llama a
+    `_post_streaming`, que hace su propio `urllib.request.urlopen` en vez de delegar a `_post`
+    (ver bug real encontrado/arreglado: 2 tests aqui mockeaban `_post`, el metodo equivocado,
+    y por eso nunca detectaron nada -- ver tambien el commit que agrego temperature/max_tokens
+    a chat(), encontrado por la misma razon: una llamada real nunca pasaba por el mock)."""
+    def __init__(self, chunks):
+        import json as _json_mod
+        # cada chunk es un dict tipo {"message": {...}, "done": bool}; se serializan a lineas
+        # ndjson igual que el servidor real de Ollama.
+        self._lines = [_json_mod.dumps(c).encode("utf-8") + b"\n" for c in chunks]
+        self.fp = self  # para que el `resp.fp.raw._sock` del codigo real falle limpio (AttributeError, atrapado) y no intente tocar un socket real
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        return False
+    def readline(self):
+        return self._lines.pop(0) if self._lines else b""
+
+
+def test_ollama_backend_converts_native_tool_call_to_portable_json(monkeypatch):
     # Confirma el backend REAL (no el fake de arriba): OllamaBackend.chat() con native_tools
     # activo construye el payload `tools` y convierte la respuesta `message.tool_calls` de
     # Ollama de vuelta al MISMO texto JSON portable {"name":...,"arguments":...} que
     # agent/tools.py.extract_action ya sabe parsear -- sin tocar la red real.
+    #
+    # Bug real encontrado arreglando este test (2026-12-04): mockeaba `backend._post`, un
+    # metodo que `chat()` YA NO llama (ver ollama.py: `chat()` llama `_post_streaming`, que
+    # hace su propio `urllib.request.urlopen` streaming ndjson, nunca `_post`) -- asi que el
+    # mock nunca se ejecutaba y el test fallaba con KeyError al leer `captured["payload"]`.
+    # Arreglado mockeando `urllib.request.urlopen` (el punto real de I/O) con una respuesta
+    # ndjson fake, en vez de un metodo que el codigo real ya no usa.
+    import json as _json
+    import urllib.request as _urlreq
     from binoracle.agent.tools import extract_action
     from binoracle.config import load_config
     from binoracle.llm.ollama import OllamaBackend
@@ -695,12 +726,14 @@ def test_ollama_backend_converts_native_tool_call_to_portable_json():
     cfg.native_tools = True
     backend = OllamaBackend(cfg)
     captured = {}
-    def _fake_post(path, payload, timeout):
-        captured["payload"] = payload
-        return {"message": {"tool_calls": [
-            {"function": {"name": "r2_checksec", "arguments": {}}}
-        ]}}
-    backend._post = _fake_post
+    def _fake_urlopen(req, timeout=None):
+        captured["payload"] = _json.loads(req.data.decode("utf-8"))
+        return _FakeOllamaStream([
+            {"message": {"tool_calls": [
+                {"function": {"name": "r2_checksec", "arguments": {}}}
+            ]}, "done": True},
+        ])
+    monkeypatch.setattr(_urlreq, "urlopen", _fake_urlopen)
     out = backend.chat([], json_mode=True, tools=[{"type": "function",
                        "function": {"name": "r2_checksec", "description": "d",
                                    "parameters": {"type": "object", "properties": {}}}}])
@@ -710,10 +743,13 @@ def test_ollama_backend_converts_native_tool_call_to_portable_json():
     assert action == {"action": "tool", "tool": "r2_checksec", "args": {}}
 
 
-def test_ollama_backend_ignores_tools_when_native_tools_config_is_off():
+def test_ollama_backend_ignores_tools_when_native_tools_config_is_off(monkeypatch):
     # Sin native_tools (el default), OllamaBackend.chat() NUNCA debe mandar `tools` al
     # servidor ni aunque el llamador se lo pase -- confirma el opt-in a nivel de backend,
-    # no solo a nivel del agent loop.
+    # no solo a nivel del agent loop. Mismo fix que el test anterior: mockea
+    # `urllib.request.urlopen` (lo que `_post_streaming` usa de verdad), no `_post`.
+    import json as _json
+    import urllib.request as _urlreq
     from binoracle.config import load_config
     from binoracle.llm.ollama import OllamaBackend
 
@@ -721,10 +757,10 @@ def test_ollama_backend_ignores_tools_when_native_tools_config_is_off():
     assert cfg.native_tools is False
     backend = OllamaBackend(cfg)
     captured = {}
-    def _fake_post(path, payload, timeout):
-        captured["payload"] = payload
-        return {"message": {"content": "hola"}}
-    backend._post = _fake_post
+    def _fake_urlopen(req, timeout=None):
+        captured["payload"] = _json.loads(req.data.decode("utf-8"))
+        return _FakeOllamaStream([{"message": {"content": "hola"}, "done": True}])
+    monkeypatch.setattr(_urlreq, "urlopen", _fake_urlopen)
     out = backend.chat([], json_mode=True, tools=[{"type": "function", "function": {"name": "x"}}])
     assert "tools" not in captured["payload"]
     assert out == "hola"
