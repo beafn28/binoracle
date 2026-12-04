@@ -19755,109 +19755,6 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # de esos guardias) -- si eso pasa, sacar de la cache el scaffold que se acaba de meter.
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "ssrf"), None)
-            # Fallback generico: cualquier clase web con confirm_string + (docker_image o
-            # dockerfile_body) + endpoint -- envia la peticion HTTP y busca confirm_string.
-            # Cubre CVEs como Drupal install.php RCE (confirm_string='Choose language'),
-            # backends que responden diferente cuando son vulnerables, etc.
-            # Guard: skip if already verified by an earlier path in this chain (e.g. the
-            # path-traversal canary in a separate if block above). Without this guard a
-            # second Docker lab would spin up, possibly crash, and overwrite the success.
-            elif (not plugin_dir
-                  and not inv.verified
-                  and (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image"))
-                  and notes.get("confirm_string") and notes.get("endpoint")
-                  and (notes.get("docker_image") or notes.get("dockerfile_body"))
-                  # Skip for vuln_classes with their own dedicated, more rigorous verifier
-                  # downstream (e.g. werkzeug-debug's verify_generic_werkzeug_debug_rce,
-                  # which requires REAL code execution, not just a string match). Confirmed
-                  # live: CVE-2024-34069's confirm_string was the exact text of the
-                  # RuntimeError raised to trigger the debug page — it ALWAYS appears on
-                  # Werkzeug's exception traceback regardless of whether RCE was achieved,
-                  # so this generic check set inv.verified=True here, and the real RCE
-                  # attempt's later failure (no else-branch in _apply_wpverify_result) could
-                  # never undo it.
-                  # Same exclusion for cors-misconfiguration: CVE-2025-53092's analyst-
-                  # written mock server JSON response includes a descriptive field
-                  # ("cors_policy": "reflect-all-origins") that ALWAYS appears in the body
-                  # regardless of whether Origin is actually reflected in
-                  # Access-Control-Allow-Origin — the generic confirm_string match can't
-                  # tell "this text describes the vuln class" from "this text proves the
-                  # vuln", only verify_generic_cors_misconfig (which inspects the actual
-                  # CORS response headers) can. TODO: this whack-a-mole pattern (a badly
-                  # chosen confirm_string lets the weak generic fallback fire before the
-                  # correct dedicated verifier, and _apply_wpverify_result has no path to
-                  # revert a stale True) will keep recurring for any vuln_class with its own
-                  # downstream verifier; the real fix is structural, not another entry here.
-                  and inv.vuln_class not in ("werkzeug-debug", "debug-console-rce",
-                                             "flask-debug", "debugger-rce",
-                                             "cors-misconfiguration", "cors-misconfig",
-                                             "cors", "cors-reflection")):
-                from .genericverify import verify_generic_http_confirm
-                _hc_local_path_str = str(fr.local_path) if fr.local_path else ""
-                _hc_ep = notes.get("endpoint")
-                _hc_method = notes.get("http_method") or "GET"
-                _hc_confirm = notes.get("confirm_string") or ""
-                _hc_patched = notes.get("patched_patterns") or None
-                _hc_hdrs = notes.get("custom_headers") or None
-                _hc_df = _notes_dockerfile(notes)
-                _hc_ef = notes.get("extra_files") or None
-                _hc_setup_cmds = notes.get("setup_cmds") or None
-                if fr.local_path:
-                    _inject_custom_docker_lab(_hc_local_path_str, notes, step)
-                _hc_confirm_short = _hc_confirm[:40]
-                step(("intentando verificacion DINAMICA GENERICA -- HTTP confirm "
-                     f"(buscando {_hc_confirm_short!r} en {_hc_ep})..." if es else
-                     "attempting GENERIC DYNAMIC verification -- HTTP confirm "
-                     f"(looking for {_hc_confirm_short!r} in {_hc_ep})..."))
-                # Route parameters: GET→query_params, POST+json_body→JSON, POST→form-encoded
-                _hc_params = notes.get("parameters") or None
-                _hc_is_get = (_hc_method or "GET").upper() == "GET"
-                _hc_query_params = _hc_params if (_hc_is_get and isinstance(_hc_params, dict)) else None
-                _hc_post_data = (
-                    _hc_params if (not _hc_is_get and isinstance(_hc_params, dict)) else None
-                )
-                # Ensure JSON content type when json_body is set for POST
-                if _hc_post_data and notes.get("json_body"):
-                    _hc_hdrs = dict(_hc_hdrs or {})
-                    _hc_hdrs.setdefault("Content-Type", "application/json")
-                _hc_docker_image = notes.get("docker_image") or ""
-                _hc_extra_wait = _auto_setup_wait_s(_hc_docker_image, _hc_df)
-                _hc_auth_required = _notes_auth_required(notes)
-                wr = verify_generic_http_confirm(
-                    _hc_local_path_str, _hc_ep, _hc_method,
-                    confirm_string=_hc_confirm, patched_patterns=_hc_patched,
-                    on_step=step, budget_s=budget_s, custom_headers=_hc_hdrs,
-                    post_data=_hc_post_data, query_params=_hc_query_params,
-                    dockerfile_body=_hc_df, extra_files=_hc_ef,
-                    setup_commands=_hc_setup_cmds,
-                    docker_image=_hc_docker_image,
-                    setup_wait_extra_s=_hc_extra_wait,
-                    vuln_class=inv.vuln_class or "",
-                    auth_required=_hc_auth_required)
-                # Retry loop: if first attempt failed, let LLM suggest endpoint/param changes
-                if not wr.verified and llm is not None and getattr(llm, "available", lambda: False)():
-                    def _attempt_hc_retry(ep: str, _param: str) -> Any:
-                        _post = dict(_hc_post_data) if _hc_post_data else None
-                        _get = dict(_hc_query_params) if _hc_query_params else None
-                        return verify_generic_http_confirm(
-                            _hc_local_path_str, ep, _hc_method,
-                            confirm_string=_hc_confirm, patched_patterns=_hc_patched,
-                            on_step=step, budget_s=budget_s, custom_headers=_hc_hdrs,
-                            post_data=_post, query_params=_get,
-                            dockerfile_body=_hc_df, extra_files=_hc_ef,
-                            setup_commands=_hc_setup_cmds,
-                            docker_image=_hc_docker_image,
-                            setup_wait_extra_s=_hc_extra_wait,
-                            vuln_class=inv.vuln_class or "",
-                            auth_required=_hc_auth_required)
-                    wr = _run_evidence_retry_loop(
-                        llm, step, es, _GENERIC_RETRY_SYS,
-                        _RESPUESTA_CUERPO_EVIDENCE_KEYS,
-                        _attempt_hc_retry, wr,
-                        _hc_ep, "",
-                        technique_label=f"http-confirm ({inv.vuln_class or 'generic'})",
-                        inv=inv)
-                _apply_wpverify_result(inv, wr, es, llm)
             # mismo laboratorio efimero, para XSS/SSTI/XXE/open-redirect/file-upload/CSRF -- ver
             # _apply_wpverify_result() mas abajo, que vuelca el resultado en inv/blockers igual que
             # los bloques anteriores (evita repetir el mismo volcado 6 veces mas). Cada clase trae
@@ -22775,6 +22672,102 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_hrs_df, extra_files=_hrs_ext,
                     setup_commands=_hrs_sc)
+                _apply_wpverify_result(inv, wr, es, llm)
+            # Fallback generico: cualquier clase web con confirm_string + (docker_image o
+            # dockerfile_body) + endpoint -- envia la peticion HTTP y busca confirm_string.
+            # Cubre CVEs como Drupal install.php RCE (confirm_string='Choose language'),
+            # backends que responden diferente cuando son vulnerables, etc.
+            # Guard: skip if already verified by an earlier path in this chain (e.g. the
+            # path-traversal canary in a separate if block above). Without this guard a
+            # second Docker lab would spin up, possibly crash, and overwrite the success.
+            # Posicion DELIBERADA: ULTIMO elif de toda esta cadena (antes vivia justo tras el
+            # bloque SSRF, mucho mas arriba). Este fallback es DEBIL -- solo busca
+            # confirm_string en el cuerpo de la respuesta, sin inspeccionar nada especifico de
+            # la clase -- asi que si vivia antes de los ~40 bloques dedicados de esta misma
+            # cadena (XSS, SSTI, XXE, CSRF, IDOR, deserialization, jwt-bypass,
+            # nosql-injection, cors-misconfiguration, werkzeug-debug, ...) les robaba el turno
+            # a todos ellos en cuanto notes tuviera confirm_string+endpoint+docker, sin
+            # importar si ese confirm_string realmente PROBABA la clase o solo la DESCRIBIA.
+            # Confirmado en vivo con CVE-2024-34069 (confirm_string = texto del RuntimeError,
+            # SIEMPRE presente en el traceback de Werkzeug exista o no RCE real) y
+            # CVE-2025-53092 (el JSON de un mock de analista describia la clase CORS sin
+            # probarla). El parche anterior excluia esos 2 vuln_class a mano en la condicion,
+            # pero dejaba expuestos los otros ~38 verificadores dedicados de la cadena al
+            # mismo problema. Moverlo al final (en vez de mantener una lista de exclusion)
+            # lo arregla para TODOS los vuln_class a la vez, presentes y futuros, sin
+            # hardcodear ninguno: por ser elif, si una clase ya tiene su propio bloque mas
+            # arriba en la cadena, ese bloque ya se ejecuto (y fijo inv.verified o no) y este
+            # fallback generico ni se evalua para esa clase.
+            elif (not plugin_dir
+                  and not inv.verified
+                  and (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image"))
+                  and notes.get("confirm_string") and notes.get("endpoint")
+                  and (notes.get("docker_image") or notes.get("dockerfile_body"))):
+                from .genericverify import verify_generic_http_confirm
+                _hc_local_path_str = str(fr.local_path) if fr.local_path else ""
+                _hc_ep = notes.get("endpoint")
+                _hc_method = notes.get("http_method") or "GET"
+                _hc_confirm = notes.get("confirm_string") or ""
+                _hc_patched = notes.get("patched_patterns") or None
+                _hc_hdrs = notes.get("custom_headers") or None
+                _hc_df = _notes_dockerfile(notes)
+                _hc_ef = notes.get("extra_files") or None
+                _hc_setup_cmds = notes.get("setup_cmds") or None
+                if fr.local_path:
+                    _inject_custom_docker_lab(_hc_local_path_str, notes, step)
+                _hc_confirm_short = _hc_confirm[:40]
+                step(("intentando verificacion DINAMICA GENERICA -- HTTP confirm "
+                     f"(buscando {_hc_confirm_short!r} en {_hc_ep})..." if es else
+                     "attempting GENERIC DYNAMIC verification -- HTTP confirm "
+                     f"(looking for {_hc_confirm_short!r} in {_hc_ep})..."))
+                # Route parameters: GET→query_params, POST+json_body→JSON, POST→form-encoded
+                _hc_params = notes.get("parameters") or None
+                _hc_is_get = (_hc_method or "GET").upper() == "GET"
+                _hc_query_params = _hc_params if (_hc_is_get and isinstance(_hc_params, dict)) else None
+                _hc_post_data = (
+                    _hc_params if (not _hc_is_get and isinstance(_hc_params, dict)) else None
+                )
+                # Ensure JSON content type when json_body is set for POST
+                if _hc_post_data and notes.get("json_body"):
+                    _hc_hdrs = dict(_hc_hdrs or {})
+                    _hc_hdrs.setdefault("Content-Type", "application/json")
+                _hc_docker_image = notes.get("docker_image") or ""
+                _hc_extra_wait = _auto_setup_wait_s(_hc_docker_image, _hc_df)
+                _hc_auth_required = _notes_auth_required(notes)
+                wr = verify_generic_http_confirm(
+                    _hc_local_path_str, _hc_ep, _hc_method,
+                    confirm_string=_hc_confirm, patched_patterns=_hc_patched,
+                    on_step=step, budget_s=budget_s, custom_headers=_hc_hdrs,
+                    post_data=_hc_post_data, query_params=_hc_query_params,
+                    dockerfile_body=_hc_df, extra_files=_hc_ef,
+                    setup_commands=_hc_setup_cmds,
+                    docker_image=_hc_docker_image,
+                    setup_wait_extra_s=_hc_extra_wait,
+                    vuln_class=inv.vuln_class or "",
+                    auth_required=_hc_auth_required)
+                # Retry loop: if first attempt failed, let LLM suggest endpoint/param changes
+                if not wr.verified and llm is not None and getattr(llm, "available", lambda: False)():
+                    def _attempt_hc_retry(ep: str, _param: str) -> Any:
+                        _post = dict(_hc_post_data) if _hc_post_data else None
+                        _get = dict(_hc_query_params) if _hc_query_params else None
+                        return verify_generic_http_confirm(
+                            _hc_local_path_str, ep, _hc_method,
+                            confirm_string=_hc_confirm, patched_patterns=_hc_patched,
+                            on_step=step, budget_s=budget_s, custom_headers=_hc_hdrs,
+                            post_data=_post, query_params=_get,
+                            dockerfile_body=_hc_df, extra_files=_hc_ef,
+                            setup_commands=_hc_setup_cmds,
+                            docker_image=_hc_docker_image,
+                            setup_wait_extra_s=_hc_extra_wait,
+                            vuln_class=inv.vuln_class or "",
+                            auth_required=_hc_auth_required)
+                    wr = _run_evidence_retry_loop(
+                        llm, step, es, _GENERIC_RETRY_SYS,
+                        _RESPUESTA_CUERPO_EVIDENCE_KEYS,
+                        _attempt_hc_retry, wr,
+                        _hc_ep, "",
+                        technique_label=f"http-confirm ({inv.vuln_class or 'generic'})",
+                        inv=inv)
                 _apply_wpverify_result(inv, wr, es, llm)
         else:
             step(f"no se pudo obtener el codigo: {fr.note}" if es else
