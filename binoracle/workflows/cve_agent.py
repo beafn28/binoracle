@@ -7900,6 +7900,14 @@ def _synthesize_exploit_from_intel(
     elif _vc in ("cache-poisoning", "web-cache-poisoning", "cache-deception",
                  "web-cache-deception"):
         _vc_normalized = "cache-poisoning"
+    elif _vc in ("cryptographic-failure", "weak-crypto", "weak-cryptography",
+                 "insufficient-randomness", "weak-random", "insecure-randomness",
+                 "predictable-token", "weak-encryption", "insufficient-entropy",
+                 "predictable-salt", "missing-salt", "weak-prng"):
+        # Sin spec dedicada en _CLASS_SPECS todavia -- "account-takeover" es la mas cercana
+        # (ambas giran en torno a tokens predecibles emitidos por el servidor), mejor que
+        # caer en la spec de "sqli" por el fallback de mas abajo.
+        _vc_normalized = "account-takeover"
 
     spec = _CLASS_SPECS.get(_vc_normalized, _CLASS_SPECS.get("sqli"))  # fallback to sqli spec
 
@@ -22485,6 +22493,39 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     dockerfile_body=_ic_df, extra_files=_ic_ext,
                     docker_image=notes.get("docker_image") or "",
                     setup_commands=_ic_sc)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            # --- Cryptographic weakness (CWE-326/327/330/338/759/760): "cryptographic-failure"
+            # esta en CWE_TO_VULN_CLASS pero, hasta este cambio, no tenia NINGUNA ruta de
+            # verificacion dinamica -- cualquier hallazgo con esa clase caia directo al
+            # veredicto del LLM sin verificar (viola la regla de que solo dynamic_verify.verified
+            # fija el veredicto). Confirmado observando los tokens/codigos REALES que el lab
+            # emite (secuencia aritmetica o valor estatico reutilizado), no por inferir que la
+            # app "usa" tal o tal algoritmo -- ver verify_generic_cryptographic_weakness.
+            elif (not plugin_dir and
+                  inv.vuln_class in ("cryptographic-failure", "weak-crypto", "weak-cryptography",
+                                     "insufficient-randomness", "weak-random", "insecure-randomness",
+                                     "predictable-token", "weak-encryption", "insufficient-entropy",
+                                     "predictable-salt", "missing-salt", "weak-prng") and
+                  (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image"))):
+                from .genericverify import verify_generic_cryptographic_weakness
+                _cw_ep  = notes.get("endpoint") or ""
+                _cw_method = notes.get("http_method") or "POST"
+                _cw_payload = notes.get("parameters") if isinstance(notes.get("parameters"), dict) else None
+                _cw_df  = _notes_dockerfile(notes)
+                _cw_ext = notes.get("extra_files") or None
+                _cw_sc  = notes.get("setup_cmds") or notes.get("setup_commands") or None
+                _inject_custom_docker_lab(str(fr.local_path) if fr.local_path else "", notes, step)
+                step(("intentando verificacion DINAMICA GENERICA -- debilidad criptografica "
+                     "(tokens/codigos reales emitidos por el lab)..." if es else
+                     "attempting GENERIC DYNAMIC verification -- cryptographic weakness "
+                     "(real tokens/codes issued by the lab)..."))
+                wr = verify_generic_cryptographic_weakness(
+                    str(fr.local_path) if fr.local_path else "",
+                    _cw_ep, _cw_method, _cw_payload,
+                    on_step=step, budget_s=budget_s,
+                    dockerfile_body=_cw_df, extra_files=_cw_ext,
+                    docker_image=notes.get("docker_image") or "",
+                    setup_commands=_cw_sc)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # JWT bypass: alg:none + weak secret
             # Mismo patron que CORS: fr.local_path puede ser None si el repo no se descargo,

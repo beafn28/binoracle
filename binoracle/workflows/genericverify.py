@@ -16154,3 +16154,234 @@ def verify_generic_insecure_cookie(
         step("desmontando el laboratorio generico...")
         if lab is not None:
             lab.teardown()
+
+
+# ---------------------------------------------------------------------------
+# verify_generic_cryptographic_weakness
+# ---------------------------------------------------------------------------
+
+# Endpoints candidatos genericos que suelen emitir un valor "criptografico" nuevo por
+# peticion (token de reset, codigo CSRF, codigo de verificacion...) cuando el analista
+# no especifico uno concreto -- mismo patron que _COOKIE_LOGIN_ENDPOINTS mas arriba,
+# nunca atado a una app/CVE concreta.
+_CRYPTO_TOKEN_ENDPOINTS = ("/api/auth/forgot-password", "/forgot-password",
+                          "/api/password/forgot", "/api/csrf", "/api/csrf-token",
+                          "/csrf-token", "/api/auth/csrf")
+
+# Nombres de parametro/clave que suelen contener el valor "criptografico" emitido por el
+# servidor (token de reset/verificacion/CSRF/API key...) dentro de un cuerpo JSON/HTML.
+_CRYPTO_TOKEN_KEY_RE = re.compile(
+    r'["\']?(?:token|reset_token|verification_code|verify_code|csrf_token|csrftoken|'
+    r'xsrf_token|api_key|apikey|auth_code|confirmation_code|otp|code)["\']?\s*[:=]\s*'
+    r'["\']?([A-Za-z0-9_\-\.]{4,128})["\']?', re.IGNORECASE)
+
+
+def _shannon_entropy_per_char(s: str) -> float:
+    """Entropia de Shannon (bits/caracter) de `s`. 0.0 para cadena vacia o de un solo
+    caracter repetido. Heuristica PURA -- nunca por si sola fija verified=True (ver regla
+    del motor: solo evidencia dinamica dura, nunca una metrica estadistica, fija el
+    veredicto); solo se usa para degradar a 'plausible'."""
+    if not s:
+        return 0.0
+    import math
+    counts: dict = {}
+    for ch in s:
+        counts[ch] = counts.get(ch, 0) + 1
+    n = len(s)
+    ent = 0.0
+    for c in counts.values():
+        p = c / n
+        ent -= p * math.log2(p)
+    return ent
+
+
+def _extract_crypto_token(body: str, headers: dict, location: str) -> str:
+    """Extrae el primer valor con pinta de token/codigo/secreto de una respuesta HTTP --
+    cuerpo JSON/HTML, cabecera Set-Cookie, o Location (redireccion con ?token=...). Vacio
+    si no se encuentra ninguno."""
+    m = _CRYPTO_TOKEN_KEY_RE.search(body or "")
+    if m:
+        return m.group(1)
+    set_cookie = (headers or {}).get("set-cookie", "") or ""
+    m2 = re.search(r'(?:session|sess|auth|token|sid)[\w_-]*\s*=\s*([A-Za-z0-9%._\-]{6,128})',
+                   set_cookie, re.IGNORECASE)
+    if m2:
+        return m2.group(1)
+    if location:
+        m3 = re.search(r'[?&](?:token|code|key)=([A-Za-z0-9_\-\.]{4,128})', location)
+        if m3:
+            return m3.group(1)
+    return ""
+
+
+def verify_generic_cryptographic_weakness(
+    source_dir: str,
+    endpoint: str = "",
+    http_method: str = "POST",
+    request_payload: Optional[dict] = None,
+    on_step: Optional[Callable[[str], None]] = None,
+    budget_s: float = 900.0,
+    dockerfile_body: str = "", extra_files: Optional[dict] = None,
+    setup_commands: Optional[List[str]] = None,
+    docker_image: str = "",
+    sample_size: int = 8,
+) -> WpVerifyResult:
+    """Verifica debilidad criptografica en valores emitidos por el servidor -- tokens de
+    reset/verificacion, codigos CSRF, claves de API... (CWE-326/327/330/338/759/760: cifrado
+    debil, entropia insuficiente, sal ausente/predecible) EN el lab Docker real, no por
+    inferencia estatica de que la app "usa" tal o tal algoritmo.
+
+    Mecanismo (igual de valido para CUALQUIER stack: no depende de un lenguaje/framework
+    concreto, solo de observar los valores que el servidor realmente emite):
+    1) Levanta el lab efimero.
+    2) Dispara `endpoint` repetidamente (variando un identificador por intento, p.ej. email,
+       para que cada peticion genere un valor NUEVO y no reutilice uno cacheado) y recolecta
+       el token/codigo emitido en cada respuesta (cuerpo, Set-Cookie o Location).
+    3) Con >=3 muestras distintas, analiza el patron:
+       a) SECUENCIA ARITMETICA (delta constante entre muestras numericas consecutivas) ->
+          contador predecible -- CONFIRMADO (verified=True): se OBSERVO directamente en el
+          lab real, no se infirio.
+       b) VALOR IDENTICO repetido pese a variar el identificador de entrada -> token
+          estatico/sal fija reutilizada -- CONFIRMADO (verified=True) por la misma razon.
+       c) Si ninguno de los dos patrones duros aparece, degrada a 'plausible' (nunca
+          verified=True) usando solo la entropia de Shannon promedio como indicio de PRNG
+          debil -- heuristica estadistica, no prueba dura.
+    Si el endpoint no emite ningun valor reconocible, o Docker no esta disponible, devuelve
+    inconclusive/available=False sin fijar ningun veredicto."""
+    import secrets as _sec
+    step = on_step or (lambda _m: None)
+    res = WpVerifyResult()
+    if not _docker_daemon_ok():
+        res.available = False
+        res.detail = "sin daemon Docker alcanzable"
+        res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
+        return res
+
+    boot = _bootstrap_generic_lab(source_dir, step, res, budget_s,
+                                   dockerfile_body=dockerfile_body, extra_files=extra_files,
+                                   docker_image=docker_image, setup_commands=setup_commands)
+    if boot is None:
+        return res
+    lab, base_url, container = boot
+    try:
+        m = (http_method or "POST").upper().split("/")[0].strip() or "POST"
+        candidates = [endpoint] if endpoint else []
+        for ep in _CRYPTO_TOKEN_ENDPOINTS:
+            if ep not in candidates:
+                candidates.append(ep)
+
+        samples: List[str] = []
+        used_endpoint = ""
+        tried: List[dict] = []
+        for ep in candidates:
+            samples = []
+            for _i in range(max(3, sample_size)):
+                _ident = f"binoracle_{_sec.token_hex(4)}@binoracle.test"
+                _payload = dict(request_payload or {})
+                if not _payload:
+                    _payload = {"email": _ident, "username": _ident}
+                try:
+                    r = _http_request(m, base_url.rstrip("/") + ep, data=_payload, timeout=15)
+                except Exception as e:
+                    tried.append({"endpoint": ep, "error": str(e)})
+                    break
+                body = r.text if hasattr(r, "text") else ""
+                hdrs = {k.lower(): v for k, v in (getattr(r, "headers", {}) or {}).items()}
+                loc = hdrs.get("location", "")
+                tok = _extract_crypto_token(body, hdrs, loc)
+                if tok:
+                    samples.append(tok)
+                time.sleep(0.3)  # evita que tokens basados en timestamp caigan en el mismo segundo
+            tried.append({"endpoint": ep, "samples_recolectadas": len(samples)})
+            if len(samples) >= 3:
+                used_endpoint = ep
+                break
+
+        res.evidence["intentos"] = tried
+        if len(samples) < 3:
+            res.ok = True
+            res.confidence = "inconclusive"
+            res.detail = ("no se recolectaron suficientes muestras de token/codigo emitidas "
+                          "por el servidor (se necesitan >=3) -- ningun endpoint probado "
+                          "devolvio un valor reconocible como token/codigo/secreto")
+            return res
+
+        res.ok = True
+        res.evidence.update({"endpoint": used_endpoint, "muestras": samples})
+        step(f"  {len(samples)} muestras recolectadas de {used_endpoint}: {samples}")
+
+        # (a) secuencia aritmetica -- todas las muestras son numericas y la diferencia entre
+        # consecutivas es constante y no nula.
+        _numeric = []
+        for s in samples:
+            digits = re.sub(r"\D", "", s)
+            if digits and digits == s:
+                _numeric.append(int(digits))
+        if len(_numeric) == len(samples) and len(_numeric) >= 3:
+            deltas = [b - a for a, b in zip(_numeric, _numeric[1:], strict=True)]
+            if len(set(deltas)) == 1 and deltas[0] != 0:
+                res.verified = True
+                res.confidence = "confirmed"
+                res.detail = (f"TOKEN SECUENCIAL CONFIRMADO: {used_endpoint} emitio "
+                              f"{len(samples)} valores consecutivos con delta constante "
+                              f"{deltas[0]} entre ellos ({_numeric}) -- un atacante puede "
+                              f"predecir el siguiente valor sin necesitar fuerza bruta.")
+                step(f"VERIFICADO (cryptographic-weakness): secuencia aritmetica con "
+                     f"delta={deltas[0]} observada en el lab real")
+                _add_exploit_evidence(
+                    res=res, method=m, url=base_url.rstrip("/") + used_endpoint,
+                    resp_or_body=str(samples), highlight=str(samples[-1]),
+                    caption_es=f"TOKEN SECUENCIAL CONFIRMADO: delta constante {deltas[0]} "
+                               f"entre {len(samples)} valores emitidos por el servidor real.",
+                    caption_en=f"SEQUENTIAL TOKEN CONFIRMED: constant delta {deltas[0]} "
+                               f"across {len(samples)} values issued by the real server.",
+                )
+                return res
+
+        # (b) valor identico pese a variar la entrada -- token estatico/sal fija reutilizada.
+        if len(set(samples)) == 1:
+            res.verified = True
+            res.confidence = "confirmed"
+            res.detail = (f"TOKEN ESTATICO CONFIRMADO: {used_endpoint} emitio el MISMO valor "
+                          f"{samples[0]!r} en {len(samples)} peticiones con identificadores de "
+                          f"entrada distintos -- indica un valor hardcodeado o una sal fija "
+                          f"(CWE-760), no un valor derivado de forma aleatoria por peticion.")
+            step("VERIFICADO (cryptographic-weakness): valor identico reutilizado en el lab real")
+            _add_exploit_evidence(
+                res=res, method=m, url=base_url.rstrip("/") + used_endpoint,
+                resp_or_body=str(samples), highlight=samples[0],
+                caption_es=f"TOKEN ESTATICO CONFIRMADO: {samples[0]!r} repetido en "
+                           f"{len(samples)} peticiones distintas.",
+                caption_en=f"STATIC TOKEN CONFIRMED: {samples[0]!r} repeated across "
+                           f"{len(samples)} distinct requests.",
+            )
+            return res
+
+        # (c) sin patron duro -- solo heuristica de entropia, nunca fija verified=True.
+        avg_len = sum(len(s) for s in samples) / len(samples)
+        avg_entropy = sum(_shannon_entropy_per_char(s) for s in samples) / len(samples)
+        res.evidence.update({"longitud_promedio": avg_len, "entropia_promedio_bits": avg_entropy})
+        if avg_entropy < 3.0 and avg_len < 32:
+            res.confidence = "plausible"
+            res.detail = (f"{used_endpoint} emite valores sin patron secuencial/estatico "
+                          f"obvio, pero con entropia baja ({avg_entropy:.2f} bits/caracter, "
+                          f"longitud media {avg_len:.0f}) -- indicio de PRNG debil, sin "
+                          f"confirmacion dura (no se demostro prediccion real del siguiente "
+                          f"valor).")
+        else:
+            res.confidence = "plausible"
+            res.detail = (f"{used_endpoint} emite {len(samples)} valores distintos sin "
+                          f"secuencia ni repeticion detectable y con entropia razonable "
+                          f"({avg_entropy:.2f} bits/caracter) -- no se encontro evidencia de "
+                          f"debilidad criptografica explotable en esta prueba.")
+        return res
+    except subprocess.TimeoutExpired as e:
+        res.detail = _diagnose_infra_error(e, source_dir)
+        return res
+    except Exception as e:
+        res.detail = f"error inesperado en verify_generic_cryptographic_weakness: {e}"
+        return res
+    finally:
+        step("desmontando el laboratorio generico...")
+        if lab is not None:
+            lab.teardown()
