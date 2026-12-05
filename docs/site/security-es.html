@@ -24,7 +24,7 @@
   };
 })();
 </script>
-<title>Modelo de Seguridad: documentación binoracle</title>
+<title>Modelo de seguridad: documentación binoracle</title>
 <meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
@@ -781,12 +781,12 @@ var idx=[
   {title:"Hoja de Ruta (ES)",href:"roadmap-es.html",kw:["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"],icon:"layers",desc:"Funcionalidades planeadas v0.2-v0.5"},
   {title:"Arquitectura (ES)",href:"architecture-es.html",kw:["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"],icon:"cpu",desc:"Componentes, oráculos, MCP, workflows"},
   {title:"Cadenas de CVEs (ES)",href:"cve-chains-es.html",kw:["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"],icon:"shield",desc:"Encadenado de varios CVEs, cadenas de exploit"},
-  {title:"Análisis de Firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
-  {title:"Exploits de Kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
+  {title:"Análisis de firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
+  {title:"Exploits de kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
   {title:"Fine-tuning LoRA (ES)",href:"finetune-es.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"],icon:"cpu",desc:"Fine-tuning LoRA con datos de seguridad"},
   {title:"Herramientas MCP (ES)",href:"mcp-tools-es.html",kw:["mcp", "herramientas", "claude desktop", "vscode", "servidor", "api"],icon:"server",desc:"Herramientas MCP para Claude Desktop / VS Code"},
   {title:"Interfaz Web (ES)",href:"web-ui-es.html",kw:["interfaz web", "web ui", "laboratorio de binarios", "exploit dev", "logs en vivo"],icon:"layers",desc:"Exploit Dev + Laboratorio de binarios, logs en vivo"},
-  {title:"Modelo de Seguridad (ES)",href:"security-es.html",kw:["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"],icon:"lock",desc:"Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE"},
+  {title:"Modelo de seguridad (ES)",href:"security-es.html",kw:["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"],icon:"lock",desc:"Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE"},
   {title:"Preguntas Frecuentes (ES)",href:"faq-es.html",kw:["faq", "preguntas frecuentes", "pago", "api key", "docker", "windows", "mac", "linux", "mcp", "cve-chain"],icon:"check",desc:"APIs de pago, Docker, alcance legal, plataformas, MCP"},
 ];
 var inp=document.getElementById('nav-search-input');
@@ -877,19 +877,19 @@ document.addEventListener('click',function(e){
 <p class="sidebar-group">Referencia</p>
 <a href="architecture-es.html">Arquitectura</a>
 <a href="reference-es.html">Referencia</a>
-<a href="security-es.html" class="active">Modelo de Seguridad</a>
+<a href="security-es.html" class="active">Modelo de seguridad</a>
 <a href="deployment-es.html">Despliegue</a>
 <a href="contributing-es.html">Contribuir</a>
 <p class="sidebar-group">Profundización</p>
 <a href="cve-chains-es.html">Cadenas de CVEs</a>
 <a href="firmware-es.html">Firmware</a>
-<a href="kernel-exploits-es.html">Exploits de Kernel</a>
+<a href="kernel-exploits-es.html">Exploits de kernel</a>
 <a href="finetune-es.html">Fine-tuning</a>
 <a href="mcp-tools-es.html">Herramientas MCP</a>
-<a href="web-ui-es.html">Interfaz Web</a>
+<a href="web-ui-es.html">Interfaz web</a>
 <p class="sidebar-group">Proyecto</p>
 <a href="roadmap-es.html">Hoja de ruta</a>
-<a href="faq-es.html">Preguntas Frecuentes</a>
+<a href="faq-es.html">Preguntas frecuentes</a>
 <a href="troubleshooting-es.html">Solución de problemas</a>
 <a href="changelog-es.html">Changelog</a>
 <hr class="sidebar-sep">
@@ -899,15 +899,15 @@ document.addEventListener('click',function(e){
 </div></aside><aside class="doc-toc" id="doc-toc">
 <div class="doc-toc-header"><p class="sidebar-section">En esta página</p></div>
 <div class="doc-toc-links"><a href="#overview">Visión general</a>
-<a href="#isolation">Aislamiento de Laboratorios</a>
+<a href="#isolation">Aislamiento de laboratorios</a>
 <a href="#no-false-positives">Sin Falsos Positivos</a>
-<a href="#data-local">Datos y Local por Defecto</a>
-<a href="#cve-intel">Inteligencia CVE Pública</a>
-<a href="#authorized-use">Solo Uso Autorizado</a>
+<a href="#data-local">Datos y local por defecto</a>
+<a href="#cve-intel">Inteligencia CVE pública</a>
+<a href="#authorized-use">Solo uso autorizado</a>
 </div></aside>
-<main class="doc-content" style="max-width:860px"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index-es.html">Inicio</a><span class="crumb-sep">/</span><span class="crumb-group">Referencia</span><span class="crumb-sep">/</span><span class="crumb-current" aria-current="page">Modelo de Seguridad</span></nav>
+<main class="doc-content" style="max-width:860px"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index-es.html">Inicio</a><span class="crumb-sep">/</span><span class="crumb-group">Referencia</span><span class="crumb-sep">/</span><span class="crumb-current" aria-current="page">Modelo de seguridad</span></nav>
   
-  <h1 id="overview">Modelo de Seguridad</h1>
+  <h1 id="overview">Modelo de seguridad</h1>
   <p class="page-lead">binoracle es una herramienta de investigación de seguridad ofensiva: construye y ejecuta exploits reales. Esta página explica qué está realmente aislado, qué significa de verdad "verificado", qué datos toca, de dónde viene su inteligencia de CVEs, y el límite de contra qué está pensado usarse — cada afirmación está respaldada por el código que la implementa, no es una declaración de política genérica.</p>
 
   <h2 id="isolation">Aislamiento de los Laboratorios</h2>
@@ -936,7 +936,7 @@ document.addEventListener('click',function(e){
   </table></div>
   <p><code>verified = True</code> solo se establece a partir del resultado de una ejecución real de laboratorio contra el contenedor aislado descrito arriba — nunca a partir de la propia confianza declarada por el LLM, ni de un simple pattern-matching sobre la descripción de un PoC. Esta es una disciplina de ingeniería que el proyecto aplica activamente, no una garantía matemática: varios bugs de falso positivo concretos (una cadena de confirmación que coincidía sin importar si el exploit funcionaba de verdad, una heurística de bypass de cabecera que se disparaba de más con peticiones de navegador normales) se encontraron y arreglaron en la propia historia de este proyecto — ver <a href="troubleshooting-es.html#engine">Solución de Problemas → Motor / Verificación</a> para los bugs y arreglos concretos. Trata cualquier resultado "verificado" con un campo de evidencia de baja confianza o inconsistente con la misma sospecha con la que lo tratan los propios mantenedores del proyecto.</p>
 
-  <h2 id="data-local">Manejo de Datos y Local por Defecto</h2>
+  <h2 id="data-local">Manejo de datos y local por defecto</h2>
   <p>La configuración por defecto corre enteramente en tu propia máquina: el backend de LLM es una instancia local de <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> sirviendo <code>qwen2.5-coder</code> sobre su propio formato de cable compatible con OpenAI en <code>127.0.0.1:11434</code> — ninguna petición sale de la máquina. El backend también es configurable (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>): si lo apuntas explícitamente a un endpoint en la nube —una API compatible con OpenAI, o <code>BINORACLE_BACKEND=anthropic</code> con el extra opcional <code>anthropic</code> instalado— y aportas tu propia API key, binoracle la usará. Eso es una configuración que el operador elige voluntariamente; nunca es el valor por defecto, y nada de lo que trae binoracle de fábrica llama a una API de pago por sí mismo.</p>
   <p>Todo lo que se escribe a disco se queda en local, y nada de ello se sube a ningún sitio por parte de binoracle:</p>
   <div class="table-wrap"><table>
@@ -966,7 +966,7 @@ document.addEventListener('click',function(e){
   </table></div>
   <p>Esta es toda la superficie de red saliente del pipeline de investigación de CVEs. Todo lo que ocurre después —reproducir un PoC, ejecutar un exploit— sucede dentro del laboratorio aislado descrito arriba, nunca contra la internet pública.</p>
 
-  <h2 id="authorized-use">Solo Uso Autorizado</h2>
+  <h2 id="authorized-use">Solo uso autorizado</h2>
   <p>La frase <strong>"SOLO USO AUTORIZADO"</strong> aparece a través de los módulos ofensivos —<code>cve_chain.py</code>, <code>kernel_exploit.py</code>, <code>firmware.py</code>, <code>libfuzzer_corpus.py</code>, <code>finetune.py</code>, <code>poc_pipeline.py</code>— y en las propias descripciones de herramientas del servidor MCP (<code>mcp_server.py</code>), tanto como docstring de módulo como incrustada directamente en los informes y esqueletos de exploit generados.</p>
   <div class="doc-callout warning">
     <strong>Qué cubre esto realmente.</strong> La superficie de objetivo real de binoracle, por cómo está construida la herramienta: contenedores Docker efímeros que tú mismo provisionas localmente (todo verificador de CVE web/CMS), binarios/kernels/firmware que ya posees y ejecutas en tu propia VM o contenedor, y entornos de CTF/laboratorio. No está construida para —y en el pipeline de CVE no— escanear ni atacar a un tercero real arbitrario a través de internet sin que tú primero le proporciones un objetivo: una fuente de paquete, un binario, una imagen Docker. El texto del aviso en sí es informativo, escrito en cada informe y esqueleto de exploit generado como recordatorio del alcance previsto; el único lugar que lo respalda con una comprobación real en tiempo de ejecución es la puerta <code>phpestate --url</code> descrita arriba. Trata cualquier otro aviso de "uso autorizado" de este proyecto por lo que es: una declaración de alcance previsto, no un bloqueo técnico — mantenerte dentro de él depende de ti.

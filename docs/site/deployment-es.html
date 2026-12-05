@@ -781,12 +781,12 @@ var idx=[
   {title:"Hoja de Ruta (ES)",href:"roadmap-es.html",kw:["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"],icon:"layers",desc:"Funcionalidades planeadas v0.2-v0.5"},
   {title:"Arquitectura (ES)",href:"architecture-es.html",kw:["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"],icon:"cpu",desc:"Componentes, oráculos, MCP, workflows"},
   {title:"Cadenas de CVEs (ES)",href:"cve-chains-es.html",kw:["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"],icon:"shield",desc:"Encadenado de varios CVEs, cadenas de exploit"},
-  {title:"Análisis de Firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
-  {title:"Exploits de Kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
+  {title:"Análisis de firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
+  {title:"Exploits de kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
   {title:"Fine-tuning LoRA (ES)",href:"finetune-es.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"],icon:"cpu",desc:"Fine-tuning LoRA con datos de seguridad"},
   {title:"Herramientas MCP (ES)",href:"mcp-tools-es.html",kw:["mcp", "herramientas", "claude desktop", "vscode", "servidor", "api"],icon:"server",desc:"Herramientas MCP para Claude Desktop / VS Code"},
   {title:"Interfaz Web (ES)",href:"web-ui-es.html",kw:["interfaz web", "web ui", "laboratorio de binarios", "exploit dev", "logs en vivo"],icon:"layers",desc:"Exploit Dev + Laboratorio de binarios, logs en vivo"},
-  {title:"Modelo de Seguridad (ES)",href:"security-es.html",kw:["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"],icon:"lock",desc:"Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE"},
+  {title:"Modelo de seguridad (ES)",href:"security-es.html",kw:["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"],icon:"lock",desc:"Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE"},
   {title:"Preguntas Frecuentes (ES)",href:"faq-es.html",kw:["faq", "preguntas frecuentes", "pago", "api key", "docker", "windows", "mac", "linux", "mcp", "cve-chain"],icon:"check",desc:"APIs de pago, Docker, alcance legal, plataformas, MCP"},
 ];
 var inp=document.getElementById('nav-search-input');
@@ -877,19 +877,19 @@ document.addEventListener('click',function(e){
 <p class="sidebar-group">Referencia</p>
 <a href="architecture-es.html">Arquitectura</a>
 <a href="reference-es.html">Referencia</a>
-<a href="security-es.html">Modelo de Seguridad</a>
+<a href="security-es.html">Modelo de seguridad</a>
 <a href="deployment-es.html" class="active">Despliegue</a>
 <a href="contributing-es.html">Contribuir</a>
 <p class="sidebar-group">Profundización</p>
 <a href="cve-chains-es.html">Cadenas de CVEs</a>
 <a href="firmware-es.html">Firmware</a>
-<a href="kernel-exploits-es.html">Exploits de Kernel</a>
+<a href="kernel-exploits-es.html">Exploits de kernel</a>
 <a href="finetune-es.html">Fine-tuning</a>
 <a href="mcp-tools-es.html">Herramientas MCP</a>
-<a href="web-ui-es.html">Interfaz Web</a>
+<a href="web-ui-es.html">Interfaz web</a>
 <p class="sidebar-group">Proyecto</p>
 <a href="roadmap-es.html">Hoja de ruta</a>
-<a href="faq-es.html">Preguntas Frecuentes</a>
+<a href="faq-es.html">Preguntas frecuentes</a>
 <a href="troubleshooting-es.html">Solución de problemas</a>
 <a href="changelog-es.html">Changelog</a>
 <hr class="sidebar-sep">
@@ -899,13 +899,13 @@ document.addEventListener('click',function(e){
 </div></aside><aside class="doc-toc" id="doc-toc">
 <div class="doc-toc-header"><p class="sidebar-section">En esta página</p></div>
 <div class="doc-toc-links"><a href="#overview">Visión general</a>
-<a href="#local">Ejecución Local</a>
-<a href="#ci">Integración Continua</a>
+<a href="#local">Ejecución local</a>
+<a href="#ci">Integración continua</a>
 <a href="#pages">Despliegue de GitHub Pages</a>
 </div></aside>
 <main class="doc-content" style="max-width:860px"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index-es.html">Inicio</a><span class="crumb-sep">/</span><span class="crumb-group">Referencia</span><span class="crumb-sep">/</span><span class="crumb-current" aria-current="page">Despliegue</span></nav>
   
-  <h1 id="overview">Despliegue y Operación</h1>
+  <h1 id="overview">Despliegue y operación</h1>
   <p class="page-lead">binoracle es una herramienta CLI local, no un servicio alojado: "despliegue" aquí significa ejecutarlo en tu propia máquina, más los pipelines propios de CI y publicación de docs del proyecto.</p>
 
   <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
@@ -969,11 +969,11 @@ document.addEventListener('click',function(e){
   </div>
   <p style="font-size:.82rem;color:var(--muted);text-align:center;margin-top:.25rem">Figura 1. Los dos modelos de despliegue independientes: tu propia máquina (donde binoracle realmente corre) y los pipelines propios de CI/Pages de GitHub de este proyecto (que nunca tocan un objetivo real).</p>
 
-  <h2 id="local">Ejecución Local</h2>
+  <h2 id="local">Ejecución local</h2>
   <p>Todo corre en la máquina desde la que lo invocas: el proceso CLI, las llamadas al LLM (a una instancia local de Ollama), y los laboratorios Docker que levanta por cada investigación. No hay componente de servidor que desplegar salvo la interfaz web opcional (<code>binoracle web</code>), que se enlaza a <code>localhost:8000</code> por defecto y está pensada para uso local o de LAN, no exposición pública.</p>
   <p>El logging es a stdout/stderr por defecto; <code>BINORACLE_FORCE_COLOR</code> fuerza color ANSI cuando la salida no es una TTY (útil al canalizar a través de otra herramienta que aun así quiere salida con color).</p>
 
-  <h2 id="ci">Integración Continua</h2>
+  <h2 id="ci">Integración continua</h2>
   <p><code>.github/workflows/ci.yml</code> ejecuta la suite de tests en cada push que toque <code>binoracle/**</code>, <code>tests/**</code>, el propio fichero de CI, o <code>pyproject.toml</code>/<code>setup.cfg</code>, tanto en pushes directos (cualquier rama) como en pull requests, más un disparador manual <code>workflow_dispatch</code>. Los cambios solo-docs se saltan esto.</p>
   <p>El runner instala herramientas de sistema reales que la suite de tests ejercita dinámicamente, no solo paquetes Python. Cada una se añadió tras encontrar y confirmar en vivo un hueco concreto: <code>radare2</code>, <code>gdb</code> (los oráculos de confirmación de double-free/UAF en heap se condicionan a <code>shutil.which("gdb")</code>), <code>wine</code> (verificación ret2win de PE), y <code>gcc-mingw-w64-x86-64</code> (compilar la muestra de práctica Windows con el mismo toolchain usado en verificación local, en vez de caer silenciosamente a uno distinto vía Docker). El paso de instalación reintenta hasta 3 veces con backoff, y luego cae a <code>apt-get install --fix-missing</code> si los mirrors siguen inestables.</p>
   <p>Dependencias Python: <code>pip install -e ".[elf,dev,web,pwn,symbolic,frida]" r2pipe cvss olefile</code>. Los extras opcionales importan porque varios oráculos (cadenas de exploit basadas en pwntools, ejecución simbólica con angr, instrumentación dinámica con Frida) se auto-protegen con import-guard y se saltan silenciosamente sus propios tests cuando el paquete no está instalado.</p>

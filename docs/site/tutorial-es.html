@@ -781,12 +781,12 @@ var idx=[
   {title:"Hoja de Ruta (ES)",href:"roadmap-es.html",kw:["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"],icon:"layers",desc:"Funcionalidades planeadas v0.2-v0.5"},
   {title:"Arquitectura (ES)",href:"architecture-es.html",kw:["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"],icon:"cpu",desc:"Componentes, oráculos, MCP, workflows"},
   {title:"Cadenas de CVEs (ES)",href:"cve-chains-es.html",kw:["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"],icon:"shield",desc:"Encadenado de varios CVEs, cadenas de exploit"},
-  {title:"Análisis de Firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
-  {title:"Exploits de Kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
+  {title:"Análisis de firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
+  {title:"Exploits de kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
   {title:"Fine-tuning LoRA (ES)",href:"finetune-es.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"],icon:"cpu",desc:"Fine-tuning LoRA con datos de seguridad"},
   {title:"Herramientas MCP (ES)",href:"mcp-tools-es.html",kw:["mcp", "herramientas", "claude desktop", "vscode", "servidor", "api"],icon:"server",desc:"Herramientas MCP para Claude Desktop / VS Code"},
   {title:"Interfaz Web (ES)",href:"web-ui-es.html",kw:["interfaz web", "web ui", "laboratorio de binarios", "exploit dev", "logs en vivo"],icon:"layers",desc:"Exploit Dev + Laboratorio de binarios, logs en vivo"},
-  {title:"Modelo de Seguridad (ES)",href:"security-es.html",kw:["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"],icon:"lock",desc:"Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE"},
+  {title:"Modelo de seguridad (ES)",href:"security-es.html",kw:["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"],icon:"lock",desc:"Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE"},
   {title:"Preguntas Frecuentes (ES)",href:"faq-es.html",kw:["faq", "preguntas frecuentes", "pago", "api key", "docker", "windows", "mac", "linux", "mcp", "cve-chain"],icon:"check",desc:"APIs de pago, Docker, alcance legal, plataformas, MCP"},
 ];
 var inp=document.getElementById('nav-search-input');
@@ -877,19 +877,19 @@ document.addEventListener('click',function(e){
 <p class="sidebar-group">Referencia</p>
 <a href="architecture-es.html">Arquitectura</a>
 <a href="reference-es.html">Referencia</a>
-<a href="security-es.html">Modelo de Seguridad</a>
+<a href="security-es.html">Modelo de seguridad</a>
 <a href="deployment-es.html">Despliegue</a>
 <a href="contributing-es.html">Contribuir</a>
 <p class="sidebar-group">Profundización</p>
 <a href="cve-chains-es.html">Cadenas de CVEs</a>
 <a href="firmware-es.html">Firmware</a>
-<a href="kernel-exploits-es.html">Exploits de Kernel</a>
+<a href="kernel-exploits-es.html">Exploits de kernel</a>
 <a href="finetune-es.html">Fine-tuning</a>
 <a href="mcp-tools-es.html">Herramientas MCP</a>
-<a href="web-ui-es.html">Interfaz Web</a>
+<a href="web-ui-es.html">Interfaz web</a>
 <p class="sidebar-group">Proyecto</p>
 <a href="roadmap-es.html">Hoja de ruta</a>
-<a href="faq-es.html">Preguntas Frecuentes</a>
+<a href="faq-es.html">Preguntas frecuentes</a>
 <a href="troubleshooting-es.html">Solución de problemas</a>
 <a href="changelog-es.html">Changelog</a>
 <hr class="sidebar-sep">
@@ -1072,7 +1072,7 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
   }
 }</code></pre>
 
-    <p>Herramientas MCP clave: <code>triage</code>, <code>hunt</code>, <code>primitives</code>, <code>analyze_chains</code>, <code>rop_arsenal</code>, <code>autopwn</code>, <code>decompile_native</code>, <code>identify_artifact</code>, <code>investigate_cve</code>, <code>scan</code>, <code>scan_iocs</code>, <code>inspect_elf_layout</code>, <code>inspect_pe</code>, <code>inspect_apk</code>, <code>inspect_dotnet_assembly</code>, <code>inspect_wasm_artifact</code>, <code>inspect_sqlite_database</code>, <code>inspect_evm_bytecode</code>, <code>autofuzz_afl</code>, <code>dynamic_adb</code>, <code>cve_chain</code>, <code>kernel_exploit_chain</code>, <code>firmware_analyze</code>. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para la tabla completa.</p>
+    <p>Herramientas MCP clave: <code>triage</code>, <code>hunt</code>, <code>primitives</code>, <code>analyze_chains</code>, <code>rop_arsenal</code>, <code>autopwn</code>, <code>decompile_native</code>, <code>identify_artifact</code>, <code>investigate_cve</code>, <code>scan</code>, <code>scan_iocs</code>, <code>inspect_elf_layout</code>, <code>inspect_pe</code>, <code>inspect_apk</code>, <code>inspect_dotnet_assembly</code>, <code>inspect_wasm_artifact</code>, <code>inspect_sqlite_database</code>, <code>inspect_evm_bytecode</code>, <code>autofuzz_afl</code>, <code>dynamic_adb</code>, <code>cve_chain</code>, <code>kernel_exploit_chain</code>, <code>firmware_analyze</code>. Ver la <a href="mcp-tools-es.html">Referencia de herramientas MCP</a> para la tabla completa.</p>
 
     <h2 id="informes">6. Informes</h2>
     <p>Cada investigación CVE genera un informe HTML con:</p>

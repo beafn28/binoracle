@@ -24,7 +24,7 @@
   };
 })();
 </script>
-<title>Análisis de Firmware: documentación binoracle</title>
+<title>Análisis de firmware: documentación binoracle</title>
 <meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
@@ -781,12 +781,12 @@ var idx=[
   {title:"Hoja de Ruta (ES)",href:"roadmap-es.html",kw:["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"],icon:"layers",desc:"Funcionalidades planeadas v0.2-v0.5"},
   {title:"Arquitectura (ES)",href:"architecture-es.html",kw:["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"],icon:"cpu",desc:"Componentes, oráculos, MCP, workflows"},
   {title:"Cadenas de CVEs (ES)",href:"cve-chains-es.html",kw:["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"],icon:"shield",desc:"Encadenado de varios CVEs, cadenas de exploit"},
-  {title:"Análisis de Firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
-  {title:"Exploits de Kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
+  {title:"Análisis de firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
+  {title:"Exploits de kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
   {title:"Fine-tuning LoRA (ES)",href:"finetune-es.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"],icon:"cpu",desc:"Fine-tuning LoRA con datos de seguridad"},
   {title:"Herramientas MCP (ES)",href:"mcp-tools-es.html",kw:["mcp", "herramientas", "claude desktop", "vscode", "servidor", "api"],icon:"server",desc:"Herramientas MCP para Claude Desktop / VS Code"},
   {title:"Interfaz Web (ES)",href:"web-ui-es.html",kw:["interfaz web", "web ui", "laboratorio de binarios", "exploit dev", "logs en vivo"],icon:"layers",desc:"Exploit Dev + Laboratorio de binarios, logs en vivo"},
-  {title:"Modelo de Seguridad (ES)",href:"security-es.html",kw:["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"],icon:"lock",desc:"Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE"},
+  {title:"Modelo de seguridad (ES)",href:"security-es.html",kw:["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"],icon:"lock",desc:"Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE"},
   {title:"Preguntas Frecuentes (ES)",href:"faq-es.html",kw:["faq", "preguntas frecuentes", "pago", "api key", "docker", "windows", "mac", "linux", "mcp", "cve-chain"],icon:"check",desc:"APIs de pago, Docker, alcance legal, plataformas, MCP"},
 ];
 var inp=document.getElementById('nav-search-input');
@@ -877,19 +877,19 @@ document.addEventListener('click',function(e){
 <p class="sidebar-group">Referencia</p>
 <a href="architecture-es.html">Arquitectura</a>
 <a href="reference-es.html">Referencia</a>
-<a href="security-es.html">Modelo de Seguridad</a>
+<a href="security-es.html">Modelo de seguridad</a>
 <a href="deployment-es.html">Despliegue</a>
 <a href="contributing-es.html">Contribuir</a>
 <p class="sidebar-group">Profundización</p>
 <a href="cve-chains-es.html">Cadenas de CVEs</a>
 <a href="firmware-es.html" class="active">Firmware</a>
-<a href="kernel-exploits-es.html">Exploits de Kernel</a>
+<a href="kernel-exploits-es.html">Exploits de kernel</a>
 <a href="finetune-es.html">Fine-tuning</a>
 <a href="mcp-tools-es.html">Herramientas MCP</a>
-<a href="web-ui-es.html">Interfaz Web</a>
+<a href="web-ui-es.html">Interfaz web</a>
 <p class="sidebar-group">Proyecto</p>
 <a href="roadmap-es.html">Hoja de ruta</a>
-<a href="faq-es.html">Preguntas Frecuentes</a>
+<a href="faq-es.html">Preguntas frecuentes</a>
 <a href="troubleshooting-es.html">Solución de problemas</a>
 <a href="changelog-es.html">Changelog</a>
 <hr class="sidebar-sep">
@@ -899,18 +899,18 @@ document.addEventListener('click',function(e){
 </div></aside><aside class="doc-toc" id="doc-toc">
 <div class="doc-toc-header"><p class="sidebar-section">En esta página</p></div>
 <div class="doc-toc-links"><a href="#overview">Visión general</a>
-<a href="#layers">Capas del Firmware</a>
+<a href="#layers">Capas del firmware</a>
 <a href="#extraction">Extracción</a>
-<a href="#analysis">Análisis de Binarios</a>
+<a href="#analysis">Análisis de binarios</a>
 <a href="#mitigations">Mitigaciones</a>
-<a href="#use-cases">Casos de Uso</a>
+<a href="#use-cases">Casos de uso</a>
 </div></aside>
 <main class="doc-content" style="max-width:860px"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index-es.html">Inicio</a><span class="crumb-sep">/</span><span class="crumb-group">Profundización</span><span class="crumb-sep">/</span><span class="crumb-current" aria-current="page">Firmware</span></nav>
   
-  <h1 id="overview">Análisis de Firmware</h1>
+  <h1 id="overview">Análisis de firmware</h1>
   <p class="page-lead">binoracle puede analizar imágenes de firmware de dispositivos IoT, routers, sistemas embebidos y plataformas basadas en UEFI. Detecta el formato, extrae el sistema de archivos (o el volumen UEFI), y escanea estáticamente el resultado buscando credenciales, binarios SUID, servicios expuestos y configuración de kernel arriesgada, antes de que entregues cualquier binario individual que encuentre a las herramientas normales de RE de binarios de binoracle.</p>
 
-  <h2 id="layers">Capas del Firmware</h2>
+  <h2 id="layers">Capas del firmware</h2>
   <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
     <svg viewBox="0 0 500 280" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-height:280px;font-family:system-ui,sans-serif">
   <rect x="10" y="10" width="480" height="260" rx="10" fill="#161b22" stroke="#30363d"/>
@@ -949,7 +949,7 @@ Opciones:
     <strong>Requisito:</strong> la extracción es <em>caller-supplied</em>: <code>unsquashfs</code> (squashfs-tools), <code>jefferson</code>, <code>binwalk</code> y el paquete Python <code>uefi_firmware</code> deben estar instalados para sus respectivos formatos. Una herramienta ausente degrada solo esa ruta de extracción, no hace fallar el comando.
   </div>
 
-  <h2 id="analysis">Escaneo del Rootfs</h2>
+  <h2 id="analysis">Escaneo del rootfs</h2>
   <p>Una vez que hay un sistema de archivos en disco, <code>_scan_rootfs()</code> lo recorre y reporta:</p>
   <ul>
     <li><strong>Versión de kernel / BusyBox</strong>: leída de las cadenas <code>Linux version</code> / <code>BusyBox v...</code> embebidas en <code>vmlinuz</code> / <code>busybox</code>.</li>
@@ -970,7 +970,7 @@ binoracle hunt ./extraido/squashfs-root/usr/sbin/httpd
 # Volumen de firmware UEFI
 binoracle firmware bios_image.fd --out ./uefi_extraido</code></pre>
 
-  <h2 id="mitigations">Mitigaciones en Sistemas Embebidos</h2>
+  <h2 id="mitigations">Mitigaciones en sistemas embebidos</h2>
   <p>El firmware embebido suele carecer de mitigaciones de explotación modernas. <code>binoracle triage</code> sobre un ELF extraído individual reporta:</p>
   <div class="table-wrap"><table>
     <thead><tr><th>Mitigación</th><th>Qué significa</th><th>Estado típico en embebidos</th></tr></thead>
@@ -983,7 +983,7 @@ binoracle firmware bios_image.fd --out ./uefi_extraido</code></pre>
   </table></div>
   <p>Cuando las mitigaciones están ausentes, un desbordamiento de pila encontrado por <code>hunt</code> en un binario sin NX, sin canary y sin ASLR es correspondientemente más fácil de verificar y explotar con <code>autopwn</code>.</p>
 
-  <h2 id="use-cases">Casos de Uso</h2>
+  <h2 id="use-cases">Casos de uso</h2>
   <h3>Credenciales hardcodeadas en routers</h3>
   <p>Muchos routers embeben credenciales o hashes de contraseña directamente en sus archivos de configuración del rootfs o en <code>etc/passwd</code>/<code>etc/shadow</code>. El escaneo de rootfs de binoracle marca estos como hallazgos <code>hardcoded_cred</code> sin necesidad de desensamblar nada.</p>
 

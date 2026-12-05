@@ -781,12 +781,12 @@ var idx=[
   {title:"Hoja de Ruta (ES)",href:"roadmap-es.html",kw:["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"],icon:"layers",desc:"Funcionalidades planeadas v0.2-v0.5"},
   {title:"Arquitectura (ES)",href:"architecture-es.html",kw:["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"],icon:"cpu",desc:"Componentes, oráculos, MCP, workflows"},
   {title:"Cadenas de CVEs (ES)",href:"cve-chains-es.html",kw:["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"],icon:"shield",desc:"Encadenado de varios CVEs, cadenas de exploit"},
-  {title:"Análisis de Firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
-  {title:"Exploits de Kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
+  {title:"Análisis de firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
+  {title:"Exploits de kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
   {title:"Fine-tuning LoRA (ES)",href:"finetune-es.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"],icon:"cpu",desc:"Fine-tuning LoRA con datos de seguridad"},
   {title:"Herramientas MCP (ES)",href:"mcp-tools-es.html",kw:["mcp", "herramientas", "claude desktop", "vscode", "servidor", "api"],icon:"server",desc:"Herramientas MCP para Claude Desktop / VS Code"},
   {title:"Interfaz Web (ES)",href:"web-ui-es.html",kw:["interfaz web", "web ui", "laboratorio de binarios", "exploit dev", "logs en vivo"],icon:"layers",desc:"Exploit Dev + Laboratorio de binarios, logs en vivo"},
-  {title:"Modelo de Seguridad (ES)",href:"security-es.html",kw:["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"],icon:"lock",desc:"Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE"},
+  {title:"Modelo de seguridad (ES)",href:"security-es.html",kw:["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"],icon:"lock",desc:"Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE"},
   {title:"Preguntas Frecuentes (ES)",href:"faq-es.html",kw:["faq", "preguntas frecuentes", "pago", "api key", "docker", "windows", "mac", "linux", "mcp", "cve-chain"],icon:"check",desc:"APIs de pago, Docker, alcance legal, plataformas, MCP"},
 ];
 var inp=document.getElementById('nav-search-input');
@@ -877,19 +877,19 @@ document.addEventListener('click',function(e){
 <p class="sidebar-group">Referencia</p>
 <a href="architecture-es.html">Arquitectura</a>
 <a href="reference-es.html">Referencia</a>
-<a href="security-es.html">Modelo de Seguridad</a>
+<a href="security-es.html">Modelo de seguridad</a>
 <a href="deployment-es.html">Despliegue</a>
 <a href="contributing-es.html">Contribuir</a>
 <p class="sidebar-group">Profundización</p>
 <a href="cve-chains-es.html">Cadenas de CVEs</a>
 <a href="firmware-es.html">Firmware</a>
-<a href="kernel-exploits-es.html">Exploits de Kernel</a>
+<a href="kernel-exploits-es.html">Exploits de kernel</a>
 <a href="finetune-es.html">Fine-tuning</a>
 <a href="mcp-tools-es.html">Herramientas MCP</a>
-<a href="web-ui-es.html">Interfaz Web</a>
+<a href="web-ui-es.html">Interfaz web</a>
 <p class="sidebar-group">Proyecto</p>
 <a href="roadmap-es.html">Hoja de ruta</a>
-<a href="faq-es.html">Preguntas Frecuentes</a>
+<a href="faq-es.html">Preguntas frecuentes</a>
 <a href="troubleshooting-es.html" class="active">Solución de problemas</a>
 <a href="changelog-es.html">Changelog</a>
 <hr class="sidebar-sep">
@@ -900,12 +900,12 @@ document.addEventListener('click',function(e){
 <div class="doc-toc-header"><p class="sidebar-section">En esta página</p></div>
 <div class="doc-toc-links"><a href="#overview">Visión general</a>
 <a href="#engine">Motor / Verificación</a>
-<a href="#reports">Informes y Capturas</a>
+<a href="#reports">Informes y capturas</a>
 <a href="#docker">Docker</a>
 </div></aside>
 <main class="doc-content" style="max-width:860px"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index-es.html">Inicio</a><span class="crumb-sep">/</span><span class="crumb-group">Proyecto</span><span class="crumb-sep">/</span><span class="crumb-current" aria-current="page">Solución de problemas</span></nav>
   
-  <h1 id="overview">Solución de Problemas / FAQ</h1>
+  <h1 id="overview">Solución de problemas / FAQ</h1>
   <p class="page-lead">Problemas reales encontrados y arreglados en la propia historia de este proyecto, no consejos genéricos.</p>
 
   <h2 id="engine">Motor / Verificación</h2>
@@ -919,7 +919,7 @@ document.addEventListener('click',function(e){
   <h3>Un chequeo de bypass de cabecera o de falta de autenticación tiene éxito para una vulnerabilidad que no tiene nada que ver con cabeceras ni autenticación</h3>
   <p>La heurística que decidía "esta cabecera personalizada parece un mecanismo de bypass de auth que merece probarse" no excluía las cabeceras estándar que cualquier navegador moderno envía automáticamente (<code>Sec-Fetch-*</code>, <code>Priority</code>, <code>Te</code>), así que cualquier CVE cuya prueba de concepto se capturó de una petición de navegador real podía disparar un sondeo de bypass de auth no relacionado, que luego coincidía con una señal demasiado laxa (la palabra "admin" apareciendo en cualquier parte de un cuerpo de respuesta tras seguir una redirección, lo cual incluye páginas de login normales).</p>
 
-  <h2 id="reports">Informes y Capturas de Pantalla</h2>
+  <h2 id="reports">Informes y capturas de Pantalla</h2>
 
   <h3>Un informe dice "Playwright no disponible en este contenedor" pero Playwright está claramente instalado</h3>
   <p>El código de captura de pantalla tenía dos bloques silenciosos <code>except Exception: return None</code>: uno alrededor de la importación de Playwright, otro alrededor del propio intento de captura con un timeout de 30 segundos. Ambos tragaban la excepción real, así que "no disponible" se convirtió en un mensaje genérico para varias causas posibles distintas (una instalación realmente ausente, un desajuste de revisión de Chromium, un timeout bajo carga concurrente, un fallo de cookie/navegación). Arreglado para registrar la excepción real en vez de adivinar por el síntoma; si te topas con esto tras el arreglo, el log dirá qué pasó de verdad.</p>

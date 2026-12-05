@@ -24,7 +24,7 @@
   };
 })();
 </script>
-<title>Referencia de Herramientas MCP: documentación binoracle</title>
+<title>Referencia de herramientas MCP: documentación binoracle</title>
 <meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
@@ -781,12 +781,12 @@ var idx=[
   {title:"Hoja de Ruta (ES)",href:"roadmap-es.html",kw:["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"],icon:"layers",desc:"Funcionalidades planeadas v0.2-v0.5"},
   {title:"Arquitectura (ES)",href:"architecture-es.html",kw:["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"],icon:"cpu",desc:"Componentes, oráculos, MCP, workflows"},
   {title:"Cadenas de CVEs (ES)",href:"cve-chains-es.html",kw:["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"],icon:"shield",desc:"Encadenado de varios CVEs, cadenas de exploit"},
-  {title:"Análisis de Firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
-  {title:"Exploits de Kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
+  {title:"Análisis de firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
+  {title:"Exploits de kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
   {title:"Fine-tuning LoRA (ES)",href:"finetune-es.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"],icon:"cpu",desc:"Fine-tuning LoRA con datos de seguridad"},
   {title:"Herramientas MCP (ES)",href:"mcp-tools-es.html",kw:["mcp", "herramientas", "claude desktop", "vscode", "servidor", "api"],icon:"server",desc:"Herramientas MCP para Claude Desktop / VS Code"},
   {title:"Interfaz Web (ES)",href:"web-ui-es.html",kw:["interfaz web", "web ui", "laboratorio de binarios", "exploit dev", "logs en vivo"],icon:"layers",desc:"Exploit Dev + Laboratorio de binarios, logs en vivo"},
-  {title:"Modelo de Seguridad (ES)",href:"security-es.html",kw:["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"],icon:"lock",desc:"Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE"},
+  {title:"Modelo de seguridad (ES)",href:"security-es.html",kw:["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"],icon:"lock",desc:"Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE"},
   {title:"Preguntas Frecuentes (ES)",href:"faq-es.html",kw:["faq", "preguntas frecuentes", "pago", "api key", "docker", "windows", "mac", "linux", "mcp", "cve-chain"],icon:"check",desc:"APIs de pago, Docker, alcance legal, plataformas, MCP"},
 ];
 var inp=document.getElementById('nav-search-input');
@@ -877,19 +877,19 @@ document.addEventListener('click',function(e){
 <p class="sidebar-group">Referencia</p>
 <a href="architecture-es.html">Arquitectura</a>
 <a href="reference-es.html">Referencia</a>
-<a href="security-es.html">Modelo de Seguridad</a>
+<a href="security-es.html">Modelo de seguridad</a>
 <a href="deployment-es.html">Despliegue</a>
 <a href="contributing-es.html">Contribuir</a>
 <p class="sidebar-group">Profundización</p>
 <a href="cve-chains-es.html">Cadenas de CVEs</a>
 <a href="firmware-es.html">Firmware</a>
-<a href="kernel-exploits-es.html">Exploits de Kernel</a>
+<a href="kernel-exploits-es.html">Exploits de kernel</a>
 <a href="finetune-es.html">Fine-tuning</a>
 <a href="mcp-tools-es.html" class="active">Herramientas MCP</a>
-<a href="web-ui-es.html">Interfaz Web</a>
+<a href="web-ui-es.html">Interfaz web</a>
 <p class="sidebar-group">Proyecto</p>
 <a href="roadmap-es.html">Hoja de ruta</a>
-<a href="faq-es.html">Preguntas Frecuentes</a>
+<a href="faq-es.html">Preguntas frecuentes</a>
 <a href="troubleshooting-es.html">Solución de problemas</a>
 <a href="changelog-es.html">Changelog</a>
 <hr class="sidebar-sep">
@@ -900,7 +900,7 @@ document.addEventListener('click',function(e){
 <div class="doc-toc-header"><p class="sidebar-section">En esta página</p></div>
 <div class="doc-toc-links"><a href="#overview">Visión general</a>
 <a href="#setup">Configuración</a>
-<a href="#tools-list">Referencia de Herramientas</a>
+<a href="#tools-list">Referencia de herramientas</a>
 <a href="#scan-internals" class="toc-sub">Cómo funciona scan</a>
 <a href="#claude-desktop">Claude Desktop</a>
 <a href="#vscode">VS Code</a>
@@ -908,7 +908,7 @@ document.addEventListener('click',function(e){
 </div></aside>
 <main class="doc-content" style="max-width:860px"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index-es.html">Inicio</a><span class="crumb-sep">/</span><span class="crumb-group">Profundización</span><span class="crumb-sep">/</span><span class="crumb-current" aria-current="page">Herramientas MCP</span></nav>
   
-  <h1 id="overview">Referencia de Herramientas MCP</h1>
+  <h1 id="overview">Referencia de herramientas MCP</h1>
   <p class="page-lead">binoracle expone cada capacidad como una herramienta MCP (Model Context Protocol). Conecta Claude Desktop, VS Code con Continue, Zed, o cualquier cliente compatible con MCP para ejecutar el pipeline completo de investigación de exploits de binoracle desde tu asistente de IA.</p>
 
   <h2 id="setup">Configuración</h2>
@@ -952,7 +952,7 @@ document.addEventListener('click',function(e){
 }</code></pre>
   <p>Tras añadirlo, Continue descubrirá automáticamente todas las herramientas de binoracle. Usa <code>@binoracle</code> en el chat de Continue para acotar las llamadas a herramientas.</p>
 
-  <h2 id="tools-list">Referencia de Herramientas</h2>
+  <h2 id="tools-list">Referencia de herramientas</h2>
   <div class="table-wrap"><table>
     <thead><tr><th>Herramienta</th><th>Parámetros</th><th>Descripción</th></tr></thead>
     <tbody><tr><td><code>triage</code></td><td><code style="font-size:.8em">binary: str</code></td><td>Hechos fundamentados del binario: arquitectura, mitigaciones (NX/PIE/canary/RELRO), símbolos, superficie de ataque. Solo lectura, sin modelo.</td></tr>

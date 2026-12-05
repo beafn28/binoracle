@@ -781,12 +781,12 @@ var idx=[
   {title:"Hoja de Ruta (ES)",href:"roadmap-es.html",kw:["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"],icon:"layers",desc:"Funcionalidades planeadas v0.2-v0.5"},
   {title:"Arquitectura (ES)",href:"architecture-es.html",kw:["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"],icon:"cpu",desc:"Componentes, oráculos, MCP, workflows"},
   {title:"Cadenas de CVEs (ES)",href:"cve-chains-es.html",kw:["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"],icon:"shield",desc:"Encadenado de varios CVEs, cadenas de exploit"},
-  {title:"Análisis de Firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
-  {title:"Exploits de Kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
+  {title:"Análisis de firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
+  {title:"Exploits de kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
   {title:"Fine-tuning LoRA (ES)",href:"finetune-es.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"],icon:"cpu",desc:"Fine-tuning LoRA con datos de seguridad"},
   {title:"Herramientas MCP (ES)",href:"mcp-tools-es.html",kw:["mcp", "herramientas", "claude desktop", "vscode", "servidor", "api"],icon:"server",desc:"Herramientas MCP para Claude Desktop / VS Code"},
   {title:"Interfaz Web (ES)",href:"web-ui-es.html",kw:["interfaz web", "web ui", "laboratorio de binarios", "exploit dev", "logs en vivo"],icon:"layers",desc:"Exploit Dev + Laboratorio de binarios, logs en vivo"},
-  {title:"Modelo de Seguridad (ES)",href:"security-es.html",kw:["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"],icon:"lock",desc:"Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE"},
+  {title:"Modelo de seguridad (ES)",href:"security-es.html",kw:["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"],icon:"lock",desc:"Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE"},
   {title:"Preguntas Frecuentes (ES)",href:"faq-es.html",kw:["faq", "preguntas frecuentes", "pago", "api key", "docker", "windows", "mac", "linux", "mcp", "cve-chain"],icon:"check",desc:"APIs de pago, Docker, alcance legal, plataformas, MCP"},
 ];
 var inp=document.getElementById('nav-search-input');
@@ -877,19 +877,19 @@ document.addEventListener('click',function(e){
 <p class="sidebar-group">Referencia</p>
 <a href="architecture-es.html" class="active">Arquitectura</a>
 <a href="reference-es.html">Referencia</a>
-<a href="security-es.html">Modelo de Seguridad</a>
+<a href="security-es.html">Modelo de seguridad</a>
 <a href="deployment-es.html">Despliegue</a>
 <a href="contributing-es.html">Contribuir</a>
 <p class="sidebar-group">Profundización</p>
 <a href="cve-chains-es.html">Cadenas de CVEs</a>
 <a href="firmware-es.html">Firmware</a>
-<a href="kernel-exploits-es.html">Exploits de Kernel</a>
+<a href="kernel-exploits-es.html">Exploits de kernel</a>
 <a href="finetune-es.html">Fine-tuning</a>
 <a href="mcp-tools-es.html">Herramientas MCP</a>
-<a href="web-ui-es.html">Interfaz Web</a>
+<a href="web-ui-es.html">Interfaz web</a>
 <p class="sidebar-group">Proyecto</p>
 <a href="roadmap-es.html">Hoja de ruta</a>
-<a href="faq-es.html">Preguntas Frecuentes</a>
+<a href="faq-es.html">Preguntas frecuentes</a>
 <a href="troubleshooting-es.html">Solución de problemas</a>
 <a href="changelog-es.html">Changelog</a>
 <hr class="sidebar-sep">
@@ -900,15 +900,15 @@ document.addEventListener('click',function(e){
 <div class="doc-toc-header"><p class="sidebar-section">En esta página</p></div>
 <div class="doc-toc-links"><a href="#overview">Visión general</a>
 <a href="#components">Componentes</a>
-<a href="#diagram">Diagrama de Arquitectura</a>
-<a href="#data-flow">Flujo de Datos</a>
+<a href="#diagram">Diagrama de arquitectura</a>
+<a href="#data-flow">Flujo de datos</a>
 <a href="#cli-layer">Capa CLI</a>
-<a href="#agent-layer">Capa de Agente</a>
-<a href="#oracle-layer">Capa de Oráculos</a>
+<a href="#agent-layer">Capa de agente</a>
+<a href="#oracle-layer">Capa de oráculos</a>
 <a href="#web-verify">Verificación Genérica de Vulnerabilidades Web</a>
-<a href="#rag-layer">Base de Conocimiento (RAG)</a>
-<a href="#report-layer">Capa de Informes</a>
-<a href="#store">Almacén de Sesión</a>
+<a href="#rag-layer">Base de conocimiento (RAG)</a>
+<a href="#report-layer">Capa de informes</a>
+<a href="#store">Almacén de sesión</a>
 <a href="#mcp-layer">Servidor MCP</a>
 </div></aside>
 <main class="doc-content" style="max-width:860px"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index-es.html">Inicio</a><span class="crumb-sep">/</span><span class="crumb-group">Referencia</span><span class="crumb-sep">/</span><span class="crumb-current" aria-current="page">Arquitectura</span></nav>
@@ -949,7 +949,7 @@ document.addEventListener('click',function(e){
   <text x="295" y="195" text-anchor="middle" fill="#f85149" font-size="13" font-weight="700">Informe / HTML</text>
   <text x="295" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">report/html.py</text>
   <rect x="420" y="170" width="150" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
-  <text x="495" y="195" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Almacén de Sesión</text>
+  <text x="495" y="195" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Almacén de sesión</text>
   <text x="495" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">store/session.py</text>
   <rect x="620" y="170" width="150" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
   <text x="695" y="195" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">RAG / KB</text>
@@ -991,13 +991,13 @@ document.addEventListener('click',function(e){
       <tr><td>Workflows</td><td>workflows/*.py</td><td>Workflows de RE de binarios: autopwn, cveplan, wpverify, drupalverify, firmware, kernel, finetune…</td></tr>
       <tr><td>Oráculos</td><td>oracles/*.py</td><td>Extracción de datos fundamentada: radare2 (<code>static_r2.py</code>), angr (<code>symbolic_angr.py</code>), fallback de capstone, metadata ELF/PE (<code>elf_meta.py</code>, <code>pe_meta.py</code>), debugger dinámico/Frida</td></tr>
       <tr><td>Informe</td><td>report/html.py</td><td>Generación de informes HTML autocontenidos (CVE, binario, dataset)</td></tr>
-      <tr><td>Almacén de Sesión</td><td>store/session.py</td><td>Almacén por binario respaldado por SQLite para hechos fundamentados y <code>Finding</code>s verificados, de modo que re-ejecutar binoracle sobre el mismo objetivo sea incremental</td></tr>
+      <tr><td>Almacén de sesión</td><td>store/session.py</td><td>Almacén por binario respaldado por SQLite para hechos fundamentados y <code>Finding</code>s verificados, de modo que re-ejecutar binoracle sobre el mismo objetivo sea incremental</td></tr>
       <tr><td>RAG / KB</td><td>rag.py + kb/</td><td>Generación aumentada por recuperación: busca en la base de conocimiento en markdown contexto de técnica</td></tr>
       <tr><td>Servidor MCP</td><td>mcp_server.py</td><td>Expone cada herramienta como un endpoint MCP para Claude Desktop / VS Code / Zed</td></tr>
     </tbody>
   </table></div>
 
-  <h2 id="diagram">Diagrama de Arquitectura</h2>
+  <h2 id="diagram">Diagrama de arquitectura</h2>
   <p>El diagrama de arriba muestra dos pipelines principales que recorren la arquitectura:</p>
   <ol>
     <li><strong>Pipeline de CVE:</strong> CLI → Agente CVE → Oráculos + LLM + Docker → Informe + Almacén</li>
@@ -1005,7 +1005,7 @@ document.addEventListener('click',function(e){
   </ol>
   <p>Ambos pipelines comparten el mismo backend LLM, el almacén de sesión, el corpus RAG y el generador de informes HTML. El servidor MCP envuelve cada herramienta y la expone a asistentes de IA como Claude.</p>
 
-  <h2 id="data-flow">Flujo de Datos</h2>
+  <h2 id="data-flow">Flujo de datos</h2>
   <p>Cuando ejecutas <code>binoracle cve CVE-2024-1234 -o report.html</code>, sucede lo siguiente:</p>
   <ol>
     <li><strong>cli.py</strong> parsea el comando y llama a <code>cmd_cve(args, config)</code>.</li>
@@ -1032,17 +1032,17 @@ binoracle mcp</code></pre>
   <p>Cada handler de subcomando (<code>cmd_investigate</code>, <code>cmd_firmware</code>, …) es una función simple que recibe <code>(args, config)</code> y no devuelve nada. El código de salida se fija con <code>sys.exit()</code> solo ante errores explícitos.</p>
   <p>El objeto <code>config</code> se construye a partir de variables de entorno y <code>~/.config/binoracle/config.toml</code>. No se requiere ningún archivo de configuración: se aplican valores por defecto razonables para todo salvo la URL del backend LLM.</p>
 
-  <h2 id="agent-layer">Capa de Agente</h2>
+  <h2 id="agent-layer">Capa de agente</h2>
   <p><code>workflows/cve_agent.py</code> es, de lejos, el archivo más grande del proyecto (~24.000 líneas). Contiene:</p>
   <ul>
     <li>El dataclass <code>Investigation</code>: el modelo de datos central de una investigación de CVE.</li>
-    <li><code>investigate_cve()</code>: el orquestador principal del pipeline de pasada única (ver <a href="#data-flow">Flujo de Datos</a>). Es una función simple, no una clase. Todo el estado vive en el objeto <code>Investigation</code> pasado por referencia a través de los helpers.</li>
+    <li><code>investigate_cve()</code>: el orquestador principal del pipeline de pasada única (ver <a href="#data-flow">Flujo de datos</a>). Es una función simple, no una clase. Todo el estado vive en el objeto <code>Investigation</code> pasado por referencia a través de los helpers.</li>
     <li>No hay una función pública limpia por cada paso: la mayor parte del trabajo real vive en helpers privados con prefijo <code>_</code>, uno por ecosistema &mdash; p. ej. <code>_scaffold_pip_lab()</code>, <code>_scaffold_npm_lab()</code>, <code>_scaffold_maven_lab()</code>, <code>_scaffold_gem_lab()</code>, <code>_scaffold_go_lab()</code>, <code>_scaffold_rust_lab()</code>, <code>_scaffold_dotnet_lab()</code>, <code>_scaffold_php_lab()</code>, <code>_scaffold_httpd_lab()</code> para la etapa del laboratorio Docker. <code>fetch_public_poc_source()</code> descarga un PoC público y <code>_attach_grounded_source_snippets()</code> hace la fundamentación en el código fuente. <code>render_investigation()</code> es la única función pública limpia que queda, para renderizar el informe final en markdown.</li>
     <li>La cache de investigaciones (lectura/escritura de JSON en <code>~/.cache/binoracle/investigations/</code>).</li>
   </ul>
   <p>El agente nunca llama a la CLI ni al servidor MCP. Solo conoce el dataclass <code>Investigation</code> y las funciones de paso. Esto lo mantiene testeable de forma aislada.</p>
 
-  <h2 id="oracle-layer">Capa de Oráculos</h2>
+  <h2 id="oracle-layer">Capa de oráculos</h2>
   <p>Los oráculos son envoltorios finos sobre herramientas externas que devuelven datos estructurados:</p>
   <ul>
     <li><code>oracles/r2session.py</code>: gestiona sesiones r2pipe contra un binario, ejecutando comandos de radare2 y cacheando resultados durante la vida del binario.</li>
@@ -1079,7 +1079,7 @@ binoracle mcp</code></pre>
   </table></div>
   <p>En cuanto se logra una confirmación a nivel HTTP, <code>_try_weaponize_generic()</code> hace un intento más por convertirla en evidencia de impacto, en vez de quedarse en "el servidor se comportó de forma distinta": para SSTI sustituye el payload aritmético por uno de ejecución de <code>id</code>, para SQLi intenta una extracción error-based de <code>version()</code>, y para path-traversal/LFI intenta leer <code>/proc/version</code>. Nunca lanza una excepción y deja <code>technique: "none"</code> si nada funciona, de modo que un informe nunca termina afirmando una escalada que en realidad no ocurrió. Por separado, para las clases <code>missing-authorization</code>/<code>auth-bypass</code>/<code>broken-access-control</code>/<code>idor</code> específicamente, un bypass confirmado dispara <code>_escalate_missing_auth_impact()</code> para sondear qué puede hacer de verdad el endpoint ahora desprotegido.</p>
 
-  <h2 id="rag-layer">Base de Conocimiento (RAG)</h2>
+  <h2 id="rag-layer">Base de conocimiento (RAG)</h2>
   <p><code>rag.py</code> indexa <code>binoracle/kb/**/*.md</code> (cheat sheets curados más skills de pwn/ingeniería inversa de CTF importadas) y recupera los fragmentos más relevantes para una consulta o para los hechos verificados de un binario. El LLM (en <code>audit</code>, <code>enrich</code>, <code>primitives</code>) consulta este índice para razonar a partir de técnica real documentada en lugar de generar de memoria. La recuperación no es verdad: los fragmentos son material de referencia, la verificación sigue viniendo de los oráculos.</p>
   <p>La recuperación corre en capas híbridas, el núcleo determinista y solo con stdlib, el resto opcional con fallback elegante si el modelo local no responde:</p>
   <ul>
@@ -1091,7 +1091,7 @@ binoracle mcp</code></pre>
   </ul>
   <p>Consúltala directamente desde la CLI con <code>binoracle kb &lt;consulta&gt;</code>, comprueba el estado de las capas con <code>binoracle rag</code>, o indexa una carpeta nueva de skills/docs con <code>binoracle learn &lt;dir&gt;</code>.</p>
 
-  <h2 id="report-layer">Capa de Informes</h2>
+  <h2 id="report-layer">Capa de informes</h2>
   <p><code>report/html.py</code> (~6000 líneas) genera tres tipos de informes HTML autocontenidos:</p>
   <ul>
     <li><strong>Informe de RE de binarios</strong> (<code>render_html()</code>): dashboard de KPIs, tabla de hallazgos, panel de mitigaciones, funciones decompiladas, superficie de ataque.</li>
@@ -1100,11 +1100,11 @@ binoracle mcp</code></pre>
   </ul>
   <p>Todos los informes son <em>autocontenidos</em>: las fuentes se cargan desde Google Fonts, todo lo demás va inline o embebido en base64. No se necesita conexión a internet para abrir un informe guardado.</p>
 
-  <h2 id="store">Almacén de Sesión</h2>
+  <h2 id="store">Almacén de sesión</h2>
   <p><code>store/session.py</code> provee un almacén por binario respaldado por SQLite (<code>sessions.sqlite</code> bajo <code>.binoracle/</code> por defecto, o <code>BINORACLE_STATE_DIR</code>). Cada <code>Finding</code> es un dataclass con título, severidad, veredicto, evidencia y ubicación, indexado por un hash del contenido del binario, de modo que re-ejecutar binoracle sobre el mismo objetivo sea incremental en vez de empezar de cero.</p>
 
   <h2 id="mcp-layer">Servidor MCP</h2>
-  <p><code>mcp_server.py</code> (~1600 líneas) expone el análisis fundamentado de binoracle y sus workflows de desarrollo de exploits (autorizados) como herramientas MCP (119 de ellas, desde triage de binarios hasta investigación autónoma de una sola CVE, escaneo estático de directorios, y generación de cadenas de exploit de firmware y kernel). Implementa el protocolo MCP JSON-RPC 2.0 directamente sobre stdio <strong>sin dependencia externa del paquete MCP</strong>, acorde al diseño de binoracle con pocas dependencias. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para un listado curado.</p>
+  <p><code>mcp_server.py</code> (~1600 líneas) expone el análisis fundamentado de binoracle y sus workflows de desarrollo de exploits (autorizados) como herramientas MCP (119 de ellas, desde triage de binarios hasta investigación autónoma de una sola CVE, escaneo estático de directorios, y generación de cadenas de exploit de firmware y kernel). Implementa el protocolo MCP JSON-RPC 2.0 directamente sobre stdio <strong>sin dependencia externa del paquete MCP</strong>, acorde al diseño de binoracle con pocas dependencias. Ver la <a href="mcp-tools-es.html">Referencia de herramientas MCP</a> para un listado curado.</p>
   <p>Arranca el servidor con:</p>
   <pre><code>binoracle mcp</code></pre>
 

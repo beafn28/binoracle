@@ -849,12 +849,12 @@ SEARCH_INDEX = [
     ("Hoja de Ruta (ES)", "roadmap-es.html", ["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"]),
     ("Arquitectura (ES)", "architecture-es.html", ["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"]),
     ("Cadenas de CVEs (ES)", "cve-chains-es.html", ["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"]),
-    ("Análisis de Firmware (ES)", "firmware-es.html", ["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"]),
-    ("Exploits de Kernel (ES)", "kernel-exploits-es.html", ["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"]),
+    ("Análisis de firmware (ES)", "firmware-es.html", ["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"]),
+    ("Exploits de kernel (ES)", "kernel-exploits-es.html", ["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"]),
     ("Fine-tuning LoRA (ES)", "finetune-es.html", ["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"]),
     ("Herramientas MCP (ES)", "mcp-tools-es.html", ["mcp", "herramientas", "claude desktop", "vscode", "servidor", "api"]),
     ("Interfaz Web (ES)", "web-ui-es.html", ["interfaz web", "web ui", "laboratorio de binarios", "exploit dev", "logs en vivo"]),
-    ("Modelo de Seguridad (ES)", "security-es.html", ["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"]),
+    ("Modelo de seguridad (ES)", "security-es.html", ["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"]),
     ("Preguntas Frecuentes (ES)", "faq-es.html", ["faq", "preguntas frecuentes", "pago", "api key", "docker", "windows", "mac", "linux", "mcp", "cve-chain"]),
 ]
 
@@ -1184,21 +1184,21 @@ NAV_GROUPS = {
         ("Referencia", [
             ("architecture",     "architecture-es.html",      "Arquitectura"),
             ("reference",        "reference-es.html",         "Referencia"),
-            ("security",         "security-es.html",          "Modelo de Seguridad"),
+            ("security",         "security-es.html",          "Modelo de seguridad"),
             ("deployment",       "deployment-es.html",        "Despliegue"),
             ("contributing",     "contributing-es.html",      "Contribuir"),
         ]),
         ("Profundización", [
             ("cve-chains",       "cve-chains-es.html",        "Cadenas de CVEs"),
             ("firmware",         "firmware-es.html",          "Firmware"),
-            ("kernel-exploits",  "kernel-exploits-es.html",   "Exploits de Kernel"),
+            ("kernel-exploits",  "kernel-exploits-es.html",   "Exploits de kernel"),
             ("finetune",         "finetune-es.html",          "Fine-tuning"),
             ("mcp-tools",        "mcp-tools-es.html",         "Herramientas MCP"),
-            ("web-ui",           "web-ui-es.html",            "Interfaz Web"),
+            ("web-ui",           "web-ui-es.html",            "Interfaz web"),
         ]),
         ("Proyecto", [
             ("roadmap",          "roadmap-es.html",           "Hoja de ruta"),
-            ("faq",              "faq-es.html",               "Preguntas Frecuentes"),
+            ("faq",              "faq-es.html",               "Preguntas frecuentes"),
             ("troubleshooting",  "troubleshooting-es.html",   "Solución de problemas"),
             ("changelog",        "changelog-es.html",         "Changelog"),
         ]),
@@ -1349,15 +1349,15 @@ def wiki_sidebar(current, lang="en"):
             ] if lang == "en" else [
                 ("#overview",     "Visión general"),
                 ("#components",   "Componentes"),
-                ("#diagram",      "Diagrama de Arquitectura"),
-                ("#data-flow",    "Flujo de Datos"),
+                ("#diagram",      "Diagrama de arquitectura"),
+                ("#data-flow",    "Flujo de datos"),
                 ("#cli-layer",    "Capa CLI"),
-                ("#agent-layer",  "Capa de Agente"),
-                ("#oracle-layer", "Capa de Oráculos"),
+                ("#agent-layer",  "Capa de agente"),
+                ("#oracle-layer", "Capa de oráculos"),
                 ("#web-verify",   "Verificación Genérica de Vulnerabilidades Web"),
-                ("#rag-layer",    "Base de Conocimiento (RAG)"),
-                ("#report-layer", "Capa de Informes"),
-                ("#store",        "Almacén de Sesión"),
+                ("#rag-layer",    "Base de conocimiento (RAG)"),
+                ("#report-layer", "Capa de informes"),
+                ("#store",        "Almacén de sesión"),
                 ("#mcp-layer",    "Servidor MCP"),
             ]
         ),
@@ -1393,9 +1393,9 @@ def wiki_sidebar(current, lang="en"):
                 ("#llm-backend",    "Backend LLM"),
                 ("#docker-lab",     "Docker / Laboratorio"),
                 ("#augmented",      "Reversing Aumentado"),
-                ("#budgets",        "Presupuestos y Límites"),
+                ("#budgets",        "Presupuestos y límites"),
                 ("#rag",            "RAG"),
-                ("#reporting",      "Informes y Envío"),
+                ("#reporting",      "Informes y envío"),
                 ("#misc",           "Misc / Sistema"),
             ]
         ),
@@ -1407,8 +1407,8 @@ def wiki_sidebar(current, lang="en"):
                 ("#pages",     "GitHub Pages Deploy"),
             ] if lang == "en" else [
                 ("#overview",  "Visión general"),
-                ("#local",     "Ejecución Local"),
-                ("#ci",        "Integración Continua"),
+                ("#local",     "Ejecución local"),
+                ("#ci",        "Integración continua"),
                 ("#pages",     "Despliegue de GitHub Pages"),
             ]
         ),
@@ -1421,8 +1421,8 @@ def wiki_sidebar(current, lang="en"):
                 ("#conventions", "Conventions"),
             ] if lang == "en" else [
                 ("#overview",    "Visión general"),
-                ("#structure",   "Estructura del Repositorio"),
-                ("#setup",       "Configuración de Desarrollo"),
+                ("#structure",   "Estructura del repositorio"),
+                ("#setup",       "Configuración de desarrollo"),
                 ("#tests",       "Ejecutar los Tests"),
                 ("#conventions", "Convenciones"),
             ]
@@ -1436,7 +1436,7 @@ def wiki_sidebar(current, lang="en"):
             ] if lang == "en" else [
                 ("#overview", "Visión general"),
                 ("#engine",   "Motor / Verificación"),
-                ("#reports",  "Informes y Capturas"),
+                ("#reports",  "Informes y capturas"),
                 ("#docker",   "Docker"),
             ]
         ),
@@ -1456,10 +1456,10 @@ def wiki_sidebar(current, lang="en"):
                 ("#overview",     "Visión general"),
                 ("#what-is",      "Qué son las cadenas de CVEs"),
                 ("#pipeline",     "Pipeline de la Cadena"),
-                ("#diagram",      "Diagrama de Flujo"),
-                ("#command",      "Referencia de Comandos"),
+                ("#diagram",      "Diagrama de flujo"),
+                ("#command",      "Referencia de comandos"),
                 ("#examples",     "Ejemplos"),
-                ("#output",       "Formato de Salida"),
+                ("#output",       "Formato de salida"),
             ]
         ),
         "firmware": (
@@ -1472,11 +1472,11 @@ def wiki_sidebar(current, lang="en"):
                 ("#use-cases",    "Use Cases"),
             ] if lang == "en" else [
                 ("#overview",     "Visión general"),
-                ("#layers",       "Capas del Firmware"),
+                ("#layers",       "Capas del firmware"),
                 ("#extraction",   "Extracción"),
-                ("#analysis",     "Análisis de Binarios"),
+                ("#analysis",     "Análisis de binarios"),
                 ("#mitigations",  "Mitigaciones"),
-                ("#use-cases",    "Casos de Uso"),
+                ("#use-cases",    "Casos de uso"),
             ]
         ),
         "kernel-exploits": (
@@ -1487,8 +1487,8 @@ def wiki_sidebar(current, lang="en"):
                 ("#examples",     "Examples"),
             ] if lang == "en" else [
                 ("#overview",     "Visión general"),
-                ("#techniques",   "Catálogo de Primitivas"),
-                ("#command",      "Referencia de Comandos"),
+                ("#techniques",   "Catálogo de primitivas"),
+                ("#command",      "Referencia de comandos"),
                 ("#examples",     "Ejemplos"),
             ]
         ),
@@ -1503,10 +1503,10 @@ def wiki_sidebar(current, lang="en"):
             ] if lang == "en" else [
                 ("#overview",     "Visión general"),
                 ("#architecture", "Arquitectura LoRA"),
-                ("#dataset",      "Generación del Dataset"),
+                ("#dataset",      "Generación del dataset"),
                 ("#command",      "Comando finetune"),
                 ("#jsonl",        "Formato JSONL"),
-                ("#workflow",     "Flujo Completo"),
+                ("#workflow",     "Flujo completo"),
             ]
         ),
         "mcp-tools": (
@@ -1521,7 +1521,7 @@ def wiki_sidebar(current, lang="en"):
             ] if lang == "en" else [
                 ("#overview",     "Visión general"),
                 ("#setup",        "Configuración"),
-                ("#tools-list",   "Referencia de Herramientas"),
+                ("#tools-list",   "Referencia de herramientas"),
                 ("#scan-internals","↳ Cómo funciona scan"),
                 ("#claude-desktop","Claude Desktop"),
                 ("#vscode",       "VS Code"),
@@ -1539,8 +1539,8 @@ def wiki_sidebar(current, lang="en"):
                 ("#overview",     "Visión general"),
                 ("#start",        "Arrancar la Interfaz"),
                 ("#exploit-dev",  "Exploit Dev"),
-                ("#binary-lab",   "Laboratorio de Binarios"),
-                ("#all-tools",    "Referencia de Pestañas"),
+                ("#binary-lab",   "Laboratorio de binarios"),
+                ("#all-tools",    "Referencia de pestañas"),
             ]
         ),
         "security": (
@@ -1553,11 +1553,11 @@ def wiki_sidebar(current, lang="en"):
                 ("#authorized-use",    "Authorized Use Only"),
             ] if lang == "en" else [
                 ("#overview",           "Visión general"),
-                ("#isolation",          "Aislamiento de Laboratorios"),
+                ("#isolation",          "Aislamiento de laboratorios"),
                 ("#no-false-positives", "Sin Falsos Positivos"),
-                ("#data-local",         "Datos y Local por Defecto"),
-                ("#cve-intel",          "Inteligencia CVE Pública"),
-                ("#authorized-use",    "Solo Uso Autorizado"),
+                ("#data-local",         "Datos y local por defecto"),
+                ("#cve-intel",          "Inteligencia CVE pública"),
+                ("#authorized-use",    "Solo uso autorizado"),
             ]
         ),
         "faq": (
@@ -2912,7 +2912,7 @@ def roadmap_es_page():
 <div class="doc-layout">
   {wiki_sidebar("roadmap", "es")}
   <main class="doc-content">
-    <h1>Hoja de Ruta</h1>
+    <h1>Hoja de ruta</h1>
     <p class="page-lead">Dirección para las versiones posteriores a la 0.1.0. Cada punto se publica como una ruta de ataque verificada, nunca como un prompt.</p>
 
     <div class="rm-principles" style="margin:0 0 1.25rem;">
@@ -3312,7 +3312,7 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
   }}
 }}</code></pre>
 
-    <p>Herramientas MCP clave: <code>triage</code>, <code>hunt</code>, <code>primitives</code>, <code>analyze_chains</code>, <code>rop_arsenal</code>, <code>autopwn</code>, <code>decompile_native</code>, <code>identify_artifact</code>, <code>investigate_cve</code>, <code>scan</code>, <code>scan_iocs</code>, <code>inspect_elf_layout</code>, <code>inspect_pe</code>, <code>inspect_apk</code>, <code>inspect_dotnet_assembly</code>, <code>inspect_wasm_artifact</code>, <code>inspect_sqlite_database</code>, <code>inspect_evm_bytecode</code>, <code>autofuzz_afl</code>, <code>dynamic_adb</code>, <code>cve_chain</code>, <code>kernel_exploit_chain</code>, <code>firmware_analyze</code>. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para la tabla completa.</p>
+    <p>Herramientas MCP clave: <code>triage</code>, <code>hunt</code>, <code>primitives</code>, <code>analyze_chains</code>, <code>rop_arsenal</code>, <code>autopwn</code>, <code>decompile_native</code>, <code>identify_artifact</code>, <code>investigate_cve</code>, <code>scan</code>, <code>scan_iocs</code>, <code>inspect_elf_layout</code>, <code>inspect_pe</code>, <code>inspect_apk</code>, <code>inspect_dotnet_assembly</code>, <code>inspect_wasm_artifact</code>, <code>inspect_sqlite_database</code>, <code>inspect_evm_bytecode</code>, <code>autofuzz_afl</code>, <code>dynamic_adb</code>, <code>cve_chain</code>, <code>kernel_exploit_chain</code>, <code>firmware_analyze</code>. Ver la <a href="mcp-tools-es.html">Referencia de herramientas MCP</a> para la tabla completa.</p>
 
     <h2 id="informes">6. Informes</h2>
     <p>Cada investigación CVE genera un informe HTML con:</p>
@@ -3596,7 +3596,7 @@ def architecture_es_page():
   <text x="295" y="195" text-anchor="middle" fill="#f85149" font-size="13" font-weight="700">Informe / HTML</text>
   <text x="295" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">report/html.py</text>
   <rect x="420" y="170" width="150" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
-  <text x="495" y="195" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Almacén de Sesión</text>
+  <text x="495" y="195" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Almacén de sesión</text>
   <text x="495" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">store/session.py</text>
   <rect x="620" y="170" width="150" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
   <text x="695" y="195" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">RAG / KB</text>
@@ -3648,13 +3648,13 @@ def architecture_es_page():
       <tr><td>Workflows</td><td>workflows/*.py</td><td>Workflows de RE de binarios: autopwn, cveplan, wpverify, drupalverify, firmware, kernel, finetune…</td></tr>
       <tr><td>Oráculos</td><td>oracles/*.py</td><td>Extracción de datos fundamentada: radare2 (<code>static_r2.py</code>), angr (<code>symbolic_angr.py</code>), fallback de capstone, metadata ELF/PE (<code>elf_meta.py</code>, <code>pe_meta.py</code>), debugger dinámico/Frida</td></tr>
       <tr><td>Informe</td><td>report/html.py</td><td>Generación de informes HTML autocontenidos (CVE, binario, dataset)</td></tr>
-      <tr><td>Almacén de Sesión</td><td>store/session.py</td><td>Almacén por binario respaldado por SQLite para hechos fundamentados y <code>Finding</code>s verificados, de modo que re-ejecutar binoracle sobre el mismo objetivo sea incremental</td></tr>
+      <tr><td>Almacén de sesión</td><td>store/session.py</td><td>Almacén por binario respaldado por SQLite para hechos fundamentados y <code>Finding</code>s verificados, de modo que re-ejecutar binoracle sobre el mismo objetivo sea incremental</td></tr>
       <tr><td>RAG / KB</td><td>rag.py + kb/</td><td>Generación aumentada por recuperación: busca en la base de conocimiento en markdown contexto de técnica</td></tr>
       <tr><td>Servidor MCP</td><td>mcp_server.py</td><td>Expone cada herramienta como un endpoint MCP para Claude Desktop / VS Code / Zed</td></tr>
     </tbody>
   </table></div>
 
-  <h2 id="diagram">Diagrama de Arquitectura</h2>
+  <h2 id="diagram">Diagrama de arquitectura</h2>
   <p>El diagrama de arriba muestra dos pipelines principales que recorren la arquitectura:</p>
   <ol>
     <li><strong>Pipeline de CVE:</strong> CLI → Agente CVE → Oráculos + LLM + Docker → Informe + Almacén</li>
@@ -3662,7 +3662,7 @@ def architecture_es_page():
   </ol>
   <p>Ambos pipelines comparten el mismo backend LLM, el almacén de sesión, el corpus RAG y el generador de informes HTML. El servidor MCP envuelve cada herramienta y la expone a asistentes de IA como Claude.</p>
 
-  <h2 id="data-flow">Flujo de Datos</h2>
+  <h2 id="data-flow">Flujo de datos</h2>
   <p>Cuando ejecutas <code>binoracle cve CVE-2024-1234 -o report.html</code>, sucede lo siguiente:</p>
   <ol>
     <li><strong>cli.py</strong> parsea el comando y llama a <code>cmd_cve(args, config)</code>.</li>
@@ -3689,17 +3689,17 @@ binoracle mcp</code></pre>
   <p>Cada handler de subcomando (<code>cmd_investigate</code>, <code>cmd_firmware</code>, …) es una función simple que recibe <code>(args, config)</code> y no devuelve nada. El código de salida se fija con <code>sys.exit()</code> solo ante errores explícitos.</p>
   <p>El objeto <code>config</code> se construye a partir de variables de entorno y <code>~/.config/binoracle/config.toml</code>. No se requiere ningún archivo de configuración: se aplican valores por defecto razonables para todo salvo la URL del backend LLM.</p>
 
-  <h2 id="agent-layer">Capa de Agente</h2>
+  <h2 id="agent-layer">Capa de agente</h2>
   <p><code>workflows/cve_agent.py</code> es, de lejos, el archivo más grande del proyecto (~24.000 líneas). Contiene:</p>
   <ul>
     <li>El dataclass <code>Investigation</code>: el modelo de datos central de una investigación de CVE.</li>
-    <li><code>investigate_cve()</code>: el orquestador principal del pipeline de pasada única (ver <a href="#data-flow">Flujo de Datos</a>). Es una función simple, no una clase. Todo el estado vive en el objeto <code>Investigation</code> pasado por referencia a través de los helpers.</li>
+    <li><code>investigate_cve()</code>: el orquestador principal del pipeline de pasada única (ver <a href="#data-flow">Flujo de datos</a>). Es una función simple, no una clase. Todo el estado vive en el objeto <code>Investigation</code> pasado por referencia a través de los helpers.</li>
     <li>No hay una función pública limpia por cada paso: la mayor parte del trabajo real vive en helpers privados con prefijo <code>_</code>, uno por ecosistema &mdash; p. ej. <code>_scaffold_pip_lab()</code>, <code>_scaffold_npm_lab()</code>, <code>_scaffold_maven_lab()</code>, <code>_scaffold_gem_lab()</code>, <code>_scaffold_go_lab()</code>, <code>_scaffold_rust_lab()</code>, <code>_scaffold_dotnet_lab()</code>, <code>_scaffold_php_lab()</code>, <code>_scaffold_httpd_lab()</code> para la etapa del laboratorio Docker. <code>fetch_public_poc_source()</code> descarga un PoC público y <code>_attach_grounded_source_snippets()</code> hace la fundamentación en el código fuente. <code>render_investigation()</code> es la única función pública limpia que queda, para renderizar el informe final en markdown.</li>
     <li>La cache de investigaciones (lectura/escritura de JSON en <code>~/.cache/binoracle/investigations/</code>).</li>
   </ul>
   <p>El agente nunca llama a la CLI ni al servidor MCP. Solo conoce el dataclass <code>Investigation</code> y las funciones de paso. Esto lo mantiene testeable de forma aislada.</p>
 
-  <h2 id="oracle-layer">Capa de Oráculos</h2>
+  <h2 id="oracle-layer">Capa de oráculos</h2>
   <p>Los oráculos son envoltorios finos sobre herramientas externas que devuelven datos estructurados:</p>
   <ul>
     <li><code>oracles/r2session.py</code>: gestiona sesiones r2pipe contra un binario, ejecutando comandos de radare2 y cacheando resultados durante la vida del binario.</li>
@@ -3736,7 +3736,7 @@ binoracle mcp</code></pre>
   </table></div>
   <p>En cuanto se logra una confirmación a nivel HTTP, <code>_try_weaponize_generic()</code> hace un intento más por convertirla en evidencia de impacto, en vez de quedarse en "el servidor se comportó de forma distinta": para SSTI sustituye el payload aritmético por uno de ejecución de <code>id</code>, para SQLi intenta una extracción error-based de <code>version()</code>, y para path-traversal/LFI intenta leer <code>/proc/version</code>. Nunca lanza una excepción y deja <code>technique: "none"</code> si nada funciona, de modo que un informe nunca termina afirmando una escalada que en realidad no ocurrió. Por separado, para las clases <code>missing-authorization</code>/<code>auth-bypass</code>/<code>broken-access-control</code>/<code>idor</code> específicamente, un bypass confirmado dispara <code>_escalate_missing_auth_impact()</code> para sondear qué puede hacer de verdad el endpoint ahora desprotegido.</p>
 
-  <h2 id="rag-layer">Base de Conocimiento (RAG)</h2>
+  <h2 id="rag-layer">Base de conocimiento (RAG)</h2>
   <p><code>rag.py</code> indexa <code>binoracle/kb/**/*.md</code> (cheat sheets curados más skills de pwn/ingeniería inversa de CTF importadas) y recupera los fragmentos más relevantes para una consulta o para los hechos verificados de un binario. El LLM (en <code>audit</code>, <code>enrich</code>, <code>primitives</code>) consulta este índice para razonar a partir de técnica real documentada en lugar de generar de memoria. La recuperación no es verdad: los fragmentos son material de referencia, la verificación sigue viniendo de los oráculos.</p>
   <p>La recuperación corre en capas híbridas, el núcleo determinista y solo con stdlib, el resto opcional con fallback elegante si el modelo local no responde:</p>
   <ul>
@@ -3748,7 +3748,7 @@ binoracle mcp</code></pre>
   </ul>
   <p>Consúltala directamente desde la CLI con <code>binoracle kb &lt;consulta&gt;</code>, comprueba el estado de las capas con <code>binoracle rag</code>, o indexa una carpeta nueva de skills/docs con <code>binoracle learn &lt;dir&gt;</code>.</p>
 
-  <h2 id="report-layer">Capa de Informes</h2>
+  <h2 id="report-layer">Capa de informes</h2>
   <p><code>report/html.py</code> (~6000 líneas) genera tres tipos de informes HTML autocontenidos:</p>
   <ul>
     <li><strong>Informe de RE de binarios</strong> (<code>render_html()</code>): dashboard de KPIs, tabla de hallazgos, panel de mitigaciones, funciones decompiladas, superficie de ataque.</li>
@@ -3757,11 +3757,11 @@ binoracle mcp</code></pre>
   </ul>
   <p>Todos los informes son <em>autocontenidos</em>: las fuentes se cargan desde Google Fonts, todo lo demás va inline o embebido en base64. No se necesita conexión a internet para abrir un informe guardado.</p>
 
-  <h2 id="store">Almacén de Sesión</h2>
+  <h2 id="store">Almacén de sesión</h2>
   <p><code>store/session.py</code> provee un almacén por binario respaldado por SQLite (<code>sessions.sqlite</code> bajo <code>.binoracle/</code> por defecto, o <code>BINORACLE_STATE_DIR</code>). Cada <code>Finding</code> es un dataclass con título, severidad, veredicto, evidencia y ubicación, indexado por un hash del contenido del binario, de modo que re-ejecutar binoracle sobre el mismo objetivo sea incremental en vez de empezar de cero.</p>
 
   <h2 id="mcp-layer">Servidor MCP</h2>
-  <p><code>mcp_server.py</code> (~1600 líneas) expone el análisis fundamentado de binoracle y sus workflows de desarrollo de exploits (autorizados) como herramientas MCP (119 de ellas, desde triage de binarios hasta investigación autónoma de una sola CVE, escaneo estático de directorios, y generación de cadenas de exploit de firmware y kernel). Implementa el protocolo MCP JSON-RPC 2.0 directamente sobre stdio <strong>sin dependencia externa del paquete MCP</strong>, acorde al diseño de binoracle con pocas dependencias. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para un listado curado.</p>
+  <p><code>mcp_server.py</code> (~1600 líneas) expone el análisis fundamentado de binoracle y sus workflows de desarrollo de exploits (autorizados) como herramientas MCP (119 de ellas, desde triage de binarios hasta investigación autónoma de una sola CVE, escaneo estático de directorios, y generación de cadenas de exploit de firmware y kernel). Implementa el protocolo MCP JSON-RPC 2.0 directamente sobre stdio <strong>sin dependencia externa del paquete MCP</strong>, acorde al diseño de binoracle con pocas dependencias. Ver la <a href="mcp-tools-es.html">Referencia de herramientas MCP</a> para un listado curado.</p>
   <p>Arranca el servidor con:</p>
   <pre><code>binoracle mcp</code></pre>
 
@@ -3829,7 +3829,7 @@ def getting_started_es_page():
 <div class="doc-layout">
 {wiki_sidebar("getting-started", "es")}
 <main class="doc-content" style="max-width:860px">
-  <h1 id="overview">Primeros Pasos</h1>
+  <h1 id="overview">Primeros pasos</h1>
   <p class="page-lead">Requisitos, instalación y tu primera investigación de CVE: totalmente local, sin APIs de pago.</p>
 
   <h2 id="requirements">Requisitos</h2>
@@ -4153,18 +4153,18 @@ def reference_es_page():
 {augmented_rows}
   </tbody></table></div>
 
-  <h2 id="budgets">Presupuestos y Límites</h2>
+  <h2 id="budgets">Presupuestos y límites</h2>
   <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Efecto</th></tr></thead><tbody>
 {budget_rows}
   </tbody></table></div>
 
   <h2 id="rag">RAG (Base de Conocimiento)</h2>
-  <p>Ver <a href="architecture-es.html#rag-layer">Arquitectura: Base de Conocimiento (RAG)</a> para cómo interactúan.</p>
+  <p>Ver <a href="architecture-es.html#rag-layer">Arquitectura: Base de conocimiento (RAG)</a> para cómo interactúan.</p>
   <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Efecto</th></tr></thead><tbody>
 {rag_rows}
   </tbody></table></div>
 
-  <h2 id="reporting">Informes y Envío</h2>
+  <h2 id="reporting">Informes y envío</h2>
   <p>Las variables de envío a YesWeHack controlan una integración opt-in (<code>workflows/ywh_writeup.py</code>, <code>workflows/ywh_scope.py</code>): nunca se envía nada a ningún sitio salvo que se ponga explícitamente <code>BINORACLE_SUBMIT=1</code>.</p>
   <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Efecto</th></tr></thead><tbody>
 {reporting_rows}
@@ -4341,7 +4341,7 @@ def deployment_es_page():
 <div class="doc-layout">
 {wiki_sidebar("deployment", "es")}
 <main class="doc-content" style="max-width:860px">
-  <h1 id="overview">Despliegue y Operación</h1>
+  <h1 id="overview">Despliegue y operación</h1>
   <p class="page-lead">binoracle es una herramienta CLI local, no un servicio alojado: "despliegue" aquí significa ejecutarlo en tu propia máquina, más los pipelines propios de CI y publicación de docs del proyecto.</p>
 
   <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
@@ -4349,11 +4349,11 @@ def deployment_es_page():
   </div>
   <p style="font-size:.82rem;color:var(--muted);text-align:center;margin-top:.25rem">Figura 1. Los dos modelos de despliegue independientes: tu propia máquina (donde binoracle realmente corre) y los pipelines propios de CI/Pages de GitHub de este proyecto (que nunca tocan un objetivo real).</p>
 
-  <h2 id="local">Ejecución Local</h2>
+  <h2 id="local">Ejecución local</h2>
   <p>Todo corre en la máquina desde la que lo invocas: el proceso CLI, las llamadas al LLM (a una instancia local de Ollama), y los laboratorios Docker que levanta por cada investigación. No hay componente de servidor que desplegar salvo la interfaz web opcional (<code>binoracle web</code>), que se enlaza a <code>localhost:8000</code> por defecto y está pensada para uso local o de LAN, no exposición pública.</p>
   <p>El logging es a stdout/stderr por defecto; <code>BINORACLE_FORCE_COLOR</code> fuerza color ANSI cuando la salida no es una TTY (útil al canalizar a través de otra herramienta que aun así quiere salida con color).</p>
 
-  <h2 id="ci">Integración Continua</h2>
+  <h2 id="ci">Integración continua</h2>
   <p><code>.github/workflows/ci.yml</code> ejecuta la suite de tests en cada push que toque <code>binoracle/**</code>, <code>tests/**</code>, el propio fichero de CI, o <code>pyproject.toml</code>/<code>setup.cfg</code>, tanto en pushes directos (cualquier rama) como en pull requests, más un disparador manual <code>workflow_dispatch</code>. Los cambios solo-docs se saltan esto.</p>
   <p>El runner instala herramientas de sistema reales que la suite de tests ejercita dinámicamente, no solo paquetes Python. Cada una se añadió tras encontrar y confirmar en vivo un hueco concreto: <code>radare2</code>, <code>gdb</code> (los oráculos de confirmación de double-free/UAF en heap se condicionan a <code>shutil.which("gdb")</code>), <code>wine</code> (verificación ret2win de PE), y <code>gcc-mingw-w64-x86-64</code> (compilar la muestra de práctica Windows con el mismo toolchain usado en verificación local, en vez de caer silenciosamente a uno distinto vía Docker). El paso de instalación reintenta hasta 3 veces con backoff, y luego cae a <code>apt-get install --fix-missing</code> si los mirrors siguen inestables.</p>
   <p>Dependencias Python: <code>pip install -e ".[elf,dev,web,pwn,symbolic,frida]" r2pipe cvss olefile</code>. Los extras opcionales importan porque varios oráculos (cadenas de exploit basadas en pwntools, ejecución simbólica con angr, instrumentación dinámica con Frida) se auto-protegen con import-guard y se saltan silenciosamente sus propios tests cuando el paquete no está instalado.</p>
@@ -4425,7 +4425,7 @@ def contributing_es_page():
   <h1 id="overview">Contribuir</h1>
   <p class="page-lead">Estructura del repo, configuración de desarrollo, y cómo corre la suite de tests.</p>
 
-  <h2 id="structure">Estructura del Repositorio</h2>
+  <h2 id="structure">Estructura del repositorio</h2>
   <ul>
     <li><code>binoracle/cli.py</code>: el único punto de entrada del CLI (<code>binoracle = "binoracle.cli:main"</code> en <code>pyproject.toml</code>), define todos los subcomandos</li>
     <li><code>binoracle/workflows/</code>: el grueso de la lógica: investigación de CVEs (<code>cve_agent.py</code>), verificadores dinámicos genéricos/específicos de WordPress (<code>genericverify.py</code>, <code>wpverify.py</code>), esqueletos de exploit de kernel (<code>kernel_exploit.py</code>), análisis de firmware (<code>firmware.py</code>), encadenado de CVEs (<code>cve_chain.py</code>), y más</li>
@@ -4436,7 +4436,7 @@ def contributing_es_page():
     <li><code>docs/build_site.py</code>: genera esta wiki (<code>docs/site/</code>)</li>
   </ul>
 
-  <h2 id="setup">Configuración de Desarrollo</h2>
+  <h2 id="setup">Configuración de desarrollo</h2>
   <pre><code>git clone https://github.com/beafn28/binoracle
 cd binoracle &amp;&amp; pip install -e ".[all]" &amp;&amp; pre-commit install</code></pre>
   <p>El README enlaza a un <code>CONTRIBUTING.md</code> para las directrices: en el momento de escribir esto, ese fichero todavía no existe en el repo; trata esta página y las propias secciones del README como la fuente actual hasta que se añada.</p>
@@ -4500,7 +4500,7 @@ def troubleshooting_es_page():
 <div class="doc-layout">
 {wiki_sidebar("troubleshooting", "es")}
 <main class="doc-content" style="max-width:860px">
-  <h1 id="overview">Solución de Problemas / FAQ</h1>
+  <h1 id="overview">Solución de problemas / FAQ</h1>
   <p class="page-lead">Problemas reales encontrados y arreglados en la propia historia de este proyecto, no consejos genéricos.</p>
 
   <h2 id="engine">Motor / Verificación</h2>
@@ -4514,7 +4514,7 @@ def troubleshooting_es_page():
   <h3>Un chequeo de bypass de cabecera o de falta de autenticación tiene éxito para una vulnerabilidad que no tiene nada que ver con cabeceras ni autenticación</h3>
   <p>La heurística que decidía "esta cabecera personalizada parece un mecanismo de bypass de auth que merece probarse" no excluía las cabeceras estándar que cualquier navegador moderno envía automáticamente (<code>Sec-Fetch-*</code>, <code>Priority</code>, <code>Te</code>), así que cualquier CVE cuya prueba de concepto se capturó de una petición de navegador real podía disparar un sondeo de bypass de auth no relacionado, que luego coincidía con una señal demasiado laxa (la palabra "admin" apareciendo en cualquier parte de un cuerpo de respuesta tras seguir una redirección, lo cual incluye páginas de login normales).</p>
 
-  <h2 id="reports">Informes y Capturas de Pantalla</h2>
+  <h2 id="reports">Informes y capturas de Pantalla</h2>
 
   <h3>Un informe dice "Playwright no disponible en este contenedor" pero Playwright está claramente instalado</h3>
   <p>El código de captura de pantalla tenía dos bloques silenciosos <code>except Exception: return None</code>: uno alrededor de la importación de Playwright, otro alrededor del propio intento de captura con un timeout de 30 segundos. Ambos tragaban la excepción real, así que "no disponible" se convirtió en un mensaje genérico para varias causas posibles distintas (una instalación realmente ausente, un desajuste de revisión de Chromium, un timeout bajo carga concurrente, un fallo de cookie/navegación). Arreglado para registrar la excepción real en vez de adivinar por el síntoma; si te topas con esto tras el arreglo, el log dirá qué pasó de verdad.</p>
@@ -4849,7 +4849,7 @@ def cve_chains_es_page():
     <li>Construye una <strong>narrativa</strong> en markdown a través de todas las etapas con su estado verificado/error, y escribe el informe HTML propio de cada etapa bajo <code>--out</code>.</li>
   </ol>
 
-  <h2 id="command">Referencia de Comandos</h2>
+  <h2 id="command">Referencia de comandos</h2>
   <pre><code>binoracle cve-chain &lt;CVE-1&gt; [&lt;CVE-2&gt; ...] [opciones]
 
 Opciones:
@@ -4882,7 +4882,7 @@ Ejemplos:
   <p><strong>CVE-2022-0492</strong>: escape de contenedor vía cgroup v1 de Linux: del contenedor al namespace del host.<br>
   <strong>CVE-2022-25636</strong>: escritura heap fuera de límites en Netfilter para LPE: escala a root en el host tras el escape.</p>
 
-  <h2 id="output">Formato de Salida</h2>
+  <h2 id="output">Formato de salida</h2>
   <p><code>render_chain()</code> genera un resumen en markdown: una tabla por etapa (rol, CVE, verificado, duración) seguida de una sección narrativa construida por <code>_build_narrative()</code>, un bloque por etapa con su precondición, postcondición, estado verificado/error y ruta del informe, y una línea final indicando si la cadena quedó totalmente verificada, parcialmente verificada, o solo investigada:</p>
   <pre><code>## Multi-CVE exploit chain (2 CVEs)
 CVEs: CVE-2024-1071, CVE-2024-27956
@@ -5033,10 +5033,10 @@ def firmware_es_page():
 <div class="doc-layout">
 {wiki_sidebar("firmware", "es")}
 <main class="doc-content" style="max-width:860px">
-  <h1 id="overview">Análisis de Firmware</h1>
+  <h1 id="overview">Análisis de firmware</h1>
   <p class="page-lead">binoracle puede analizar imágenes de firmware de dispositivos IoT, routers, sistemas embebidos y plataformas basadas en UEFI. Detecta el formato, extrae el sistema de archivos (o el volumen UEFI), y escanea estáticamente el resultado buscando credenciales, binarios SUID, servicios expuestos y configuración de kernel arriesgada, antes de que entregues cualquier binario individual que encuentre a las herramientas normales de RE de binarios de binoracle.</p>
 
-  <h2 id="layers">Capas del Firmware</h2>
+  <h2 id="layers">Capas del firmware</h2>
   <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
     {layers_svg}
   </div>
@@ -5063,7 +5063,7 @@ Opciones:
     <strong>Requisito:</strong> la extracción es <em>caller-supplied</em>: <code>unsquashfs</code> (squashfs-tools), <code>jefferson</code>, <code>binwalk</code> y el paquete Python <code>uefi_firmware</code> deben estar instalados para sus respectivos formatos. Una herramienta ausente degrada solo esa ruta de extracción, no hace fallar el comando.
   </div>
 
-  <h2 id="analysis">Escaneo del Rootfs</h2>
+  <h2 id="analysis">Escaneo del rootfs</h2>
   <p>Una vez que hay un sistema de archivos en disco, <code>_scan_rootfs()</code> lo recorre y reporta:</p>
   <ul>
     <li><strong>Versión de kernel / BusyBox</strong>: leída de las cadenas <code>Linux version</code> / <code>BusyBox v...</code> embebidas en <code>vmlinuz</code> / <code>busybox</code>.</li>
@@ -5084,7 +5084,7 @@ binoracle hunt ./extraido/squashfs-root/usr/sbin/httpd
 # Volumen de firmware UEFI
 binoracle firmware bios_image.fd --out ./uefi_extraido</code></pre>
 
-  <h2 id="mitigations">Mitigaciones en Sistemas Embebidos</h2>
+  <h2 id="mitigations">Mitigaciones en sistemas embebidos</h2>
   <p>El firmware embebido suele carecer de mitigaciones de explotación modernas. <code>binoracle triage</code> sobre un ELF extraído individual reporta:</p>
   <div class="table-wrap"><table>
     <thead><tr><th>Mitigación</th><th>Qué significa</th><th>Estado típico en embebidos</th></tr></thead>
@@ -5097,7 +5097,7 @@ binoracle firmware bios_image.fd --out ./uefi_extraido</code></pre>
   </table></div>
   <p>Cuando las mitigaciones están ausentes, un desbordamiento de pila encontrado por <code>hunt</code> en un binario sin NX, sin canary y sin ASLR es correspondientemente más fácil de verificar y explotar con <code>autopwn</code>.</p>
 
-  <h2 id="use-cases">Casos de Uso</h2>
+  <h2 id="use-cases">Casos de uso</h2>
   <h3>Credenciales hardcodeadas en routers</h3>
   <p>Muchos routers embeben credenciales o hashes de contraseña directamente en sus archivos de configuración del rootfs o en <code>etc/passwd</code>/<code>etc/shadow</code>. El escaneo de rootfs de binoracle marca estos como hallazgos <code>hardcoded_cred</code> sin necesidad de desensamblar nada.</p>
 
@@ -5109,7 +5109,7 @@ binoracle firmware bios_image.fd --out ./uefi_extraido</code></pre>
 
 </main>
 </div>"""
-    return shell("Análisis de Firmware: documentación binoracle", "firmware", body, lang_other=("EN", "firmware.html"))
+    return shell("Análisis de firmware: documentación binoracle", "firmware", body, lang_other=("EN", "firmware.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -5174,14 +5174,14 @@ def kernel_exploits_es_page():
 <div class="doc-layout">
 {wiki_sidebar("kernel-exploits", "es")}
 <main class="doc-content" style="max-width:860px">
-  <h1 id="overview">Exploits de Kernel</h1>
+  <h1 id="overview">Exploits de kernel</h1>
   <p class="page-lead">El módulo de exploits de kernel de binoracle genera esqueletos de desarrollo de exploits para primitivas comunes de corrupción de memoria del kernel de Linux (ret2usr, use-after-free en un driver, heap spray, ROP de kernel, Dirty Pipe, mal uso de io_uring, y más), a partir de un CVE ID o de una primitiva explícita.</p>
 
   <div class="doc-callout warning">
     <strong>Advertencia:</strong> la explotación de kernel es inherentemente peligrosa. Trabaja siempre en una VM o contenedor aislado propio. Nunca ejecutes exploits de kernel en sistemas de producción. Los esqueletos generados son un punto de partida para el desarrollo manual del exploit contra un objetivo que ya controlas: no son, por sí mismos, un sandbox seguro.
   </div>
 
-  <h2 id="techniques">Catálogo de Primitivas</h2>
+  <h2 id="techniques">Catálogo de primitivas</h2>
   <div class="table-wrap"><table>
     <thead><tr><th>Primitiva</th><th>Objetivo</th><th>Qué genera binoracle</th></tr></thead>
     <tbody>
@@ -5198,7 +5198,7 @@ def kernel_exploits_es_page():
   </table></div>
   <p style="font-size:.85rem;color:var(--muted)">El stack pivoting y el bypass de SMEP/SMAP son detalles de implementación que el generador incorpora en el esqueleto de <code>ret2usr</code> cuando corresponde: no son opciones <code>--primitive</code> separadas.</p>
 
-  <h2 id="command">Referencia de Comandos</h2>
+  <h2 id="command">Referencia de comandos</h2>
   <pre><code>binoracle kernel-exploit [CVE-ID] [--primitive PRIMITIVA]
 
 Opciones:
@@ -5220,7 +5220,7 @@ binoracle kernel-exploit --primitive dirty_pipe</code></pre>
 
 </main>
 </div>"""
-    return shell("Exploits de Kernel: documentación binoracle", "kernel-exploits", body, lang_other=("EN", "kernel-exploits.html"))
+    return shell("Exploits de kernel: documentación binoracle", "kernel-exploits", body, lang_other=("EN", "kernel-exploits.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -5359,7 +5359,7 @@ def finetune_es_page():
     </tbody>
   </table></div>
 
-  <h2 id="dataset">Generación del Dataset</h2>
+  <h2 id="dataset">Generación del dataset</h2>
   <p>Cada investigación de CVE que binoracle completa (guardada como informe JSON) es un ejemplo de entrenamiento potencial. El comando <code>finetune</code> convierte un directorio de informes de investigación completados en ejemplos SFT al estilo ChatML, más un script de entrenamiento LoRA listo para ejecutar:</p>
   <pre><code>binoracle finetune --reports-dir binoracle_batch_reports --model Qwen/Qwen2.5-Coder-7B-Instruct --out ./lora_run</code></pre>
   <p>Cada sesión recogida se convierte en uno o más ejemplos de entrenamiento: un <strong>ejemplo de hipótesis</strong> (prompt de sistema + descripción del CVE → objetivo, disparador, plan de ataque) y, cuando aplica, un <strong>ejemplo de veredicto</strong> (prompt de sistema + CVE + salida del laboratorio → veredicto de verificación).</p>
@@ -5401,7 +5401,7 @@ Opciones:
 }}</code></pre>
   <p>El prompt de sistema real está en inglés (<code>_SYSTEM_PROMPT</code> en <code>workflows/finetune.py</code>) tal como se muestra arriba: binoracle no lo traduce al generar el dataset.</p>
 
-  <h2 id="workflow">Flujo Completo</h2>
+  <h2 id="workflow">Flujo completo</h2>
   <p>Un flujo de fine-tuning completo desde la investigación hasta el modelo desplegado:</p>
   <pre><code># Paso 1: ejecuta varias investigaciones de CVE para construir un dataset
 binoracle investigate CVE-2024-1071 --source wordpress
@@ -5612,7 +5612,7 @@ def mcp_tools_es_page():
 <div class="doc-layout">
 {wiki_sidebar("mcp-tools", "es")}
 <main class="doc-content" style="max-width:860px">
-  <h1 id="overview">Referencia de Herramientas MCP</h1>
+  <h1 id="overview">Referencia de herramientas MCP</h1>
   <p class="page-lead">binoracle expone cada capacidad como una herramienta MCP (Model Context Protocol). Conecta Claude Desktop, VS Code con Continue, Zed, o cualquier cliente compatible con MCP para ejecutar el pipeline completo de investigación de exploits de binoracle desde tu asistente de IA.</p>
 
   <h2 id="setup">Configuración</h2>
@@ -5656,7 +5656,7 @@ def mcp_tools_es_page():
 }}</code></pre>
   <p>Tras añadirlo, Continue descubrirá automáticamente todas las herramientas de binoracle. Usa <code>@binoracle</code> en el chat de Continue para acotar las llamadas a herramientas.</p>
 
-  <h2 id="tools-list">Referencia de Herramientas</h2>
+  <h2 id="tools-list">Referencia de herramientas</h2>
   <div class="table-wrap"><table>
     <thead><tr><th>Herramienta</th><th>Parámetros</th><th>Descripción</th></tr></thead>
     <tbody>{rows}</tbody>
@@ -5720,7 +5720,7 @@ Claude: [llama a firmware_analyze(image_path="/tmp/firmware.bin")]
 
 </main>
 </div>"""
-    return shell("Referencia de Herramientas MCP: documentación binoracle", "mcp-tools", body, lang_other=("EN", "mcp-tools.html"))
+    return shell("Referencia de herramientas MCP: documentación binoracle", "mcp-tools", body, lang_other=("EN", "mcp-tools.html"))
 
 
 def web_ui_page():
@@ -5802,7 +5802,7 @@ def web_ui_es_page():
 <div class="doc-layout">
 {wiki_sidebar("web-ui", "es")}
 <main class="doc-content">
-<h1 id="overview">Interfaz Web</h1>
+<h1 id="overview">Interfaz web</h1>
 <p class="page-lead">Una interfaz visual completa para cada capacidad de binoracle. Sin necesidad de terminal. La salida se transmite en vivo vía Server-Sent Events mientras corren las investigaciones.</p>
 
 <h2 id="start">Arrancar la Interfaz</h2>
@@ -5832,7 +5832,7 @@ binoracle web --port 9090</code></pre>
   <strong>Consejo.</strong> El PDF se genera en el servidor con Playwright. Incluye todas las capturas que aparecen en la pestaña Report en el momento en que pulsas el botón.
 </div>
 
-<h2 id="binary-lab">Laboratorio de Binarios</h2>
+<h2 id="binary-lab">Laboratorio de binarios</h2>
 <p>Arrastra y suelta cualquier binario (ELF, PE, APK, Mach-O, WASM, JAR, .NET, Go, Rust, firmware, HAR, SQLite, EVM, JS, core dump) o usa el botón Browse. Tras subirlo, el archivo se identifica automáticamente. El laboratorio tiene dos subpaneles:</p>
 
 <h3>Exploit Development</h3>
@@ -5855,7 +5855,7 @@ binoracle web --port 9090</code></pre>
 </table>
 <p>Toda la salida se transmite en vivo a la terminal del fondo del laboratorio. El botón del subpanel activo se subraya en cian.</p>
 
-<h2 id="all-tools">Referencia de Pestañas</h2>
+<h2 id="all-tools">Referencia de pestañas</h2>
 <table>
 <thead><tr><th>Pestaña</th><th>Propósito</th></tr></thead>
 <tbody>
@@ -5954,7 +5954,7 @@ def security_es_page():
 <div class="doc-layout">
 {wiki_sidebar("security", "es")}
 <main class="doc-content" style="max-width:860px">
-  <h1 id="overview">Modelo de Seguridad</h1>
+  <h1 id="overview">Modelo de seguridad</h1>
   <p class="page-lead">binoracle es una herramienta de investigación de seguridad ofensiva: construye y ejecuta exploits reales. Esta página explica qué está realmente aislado, qué significa de verdad "verificado", qué datos toca, de dónde viene su inteligencia de CVEs, y el límite de contra qué está pensado usarse — cada afirmación está respaldada por el código que la implementa, no es una declaración de política genérica.</p>
 
   <h2 id="isolation">Aislamiento de los Laboratorios</h2>
@@ -5983,7 +5983,7 @@ def security_es_page():
   </table></div>
   <p><code>verified = True</code> solo se establece a partir del resultado de una ejecución real de laboratorio contra el contenedor aislado descrito arriba — nunca a partir de la propia confianza declarada por el LLM, ni de un simple pattern-matching sobre la descripción de un PoC. Esta es una disciplina de ingeniería que el proyecto aplica activamente, no una garantía matemática: varios bugs de falso positivo concretos (una cadena de confirmación que coincidía sin importar si el exploit funcionaba de verdad, una heurística de bypass de cabecera que se disparaba de más con peticiones de navegador normales) se encontraron y arreglaron en la propia historia de este proyecto — ver <a href="troubleshooting-es.html#engine">Solución de Problemas → Motor / Verificación</a> para los bugs y arreglos concretos. Trata cualquier resultado "verificado" con un campo de evidencia de baja confianza o inconsistente con la misma sospecha con la que lo tratan los propios mantenedores del proyecto.</p>
 
-  <h2 id="data-local">Manejo de Datos y Local por Defecto</h2>
+  <h2 id="data-local">Manejo de datos y local por defecto</h2>
   <p>La configuración por defecto corre enteramente en tu propia máquina: el backend de LLM es una instancia local de <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> sirviendo <code>qwen2.5-coder</code> sobre su propio formato de cable compatible con OpenAI en <code>127.0.0.1:11434</code> — ninguna petición sale de la máquina. El backend también es configurable (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>): si lo apuntas explícitamente a un endpoint en la nube —una API compatible con OpenAI, o <code>BINORACLE_BACKEND=anthropic</code> con el extra opcional <code>anthropic</code> instalado— y aportas tu propia API key, binoracle la usará. Eso es una configuración que el operador elige voluntariamente; nunca es el valor por defecto, y nada de lo que trae binoracle de fábrica llama a una API de pago por sí mismo.</p>
   <p>Todo lo que se escribe a disco se queda en local, y nada de ello se sube a ningún sitio por parte de binoracle:</p>
   <div class="table-wrap"><table>
@@ -6013,7 +6013,7 @@ def security_es_page():
   </table></div>
   <p>Esta es toda la superficie de red saliente del pipeline de investigación de CVEs. Todo lo que ocurre después —reproducir un PoC, ejecutar un exploit— sucede dentro del laboratorio aislado descrito arriba, nunca contra la internet pública.</p>
 
-  <h2 id="authorized-use">Solo Uso Autorizado</h2>
+  <h2 id="authorized-use">Solo uso autorizado</h2>
   <p>La frase <strong>"SOLO USO AUTORIZADO"</strong> aparece a través de los módulos ofensivos —<code>cve_chain.py</code>, <code>kernel_exploit.py</code>, <code>firmware.py</code>, <code>libfuzzer_corpus.py</code>, <code>finetune.py</code>, <code>poc_pipeline.py</code>— y en las propias descripciones de herramientas del servidor MCP (<code>mcp_server.py</code>), tanto como docstring de módulo como incrustada directamente en los informes y esqueletos de exploit generados.</p>
   <div class="doc-callout warning">
     <strong>Qué cubre esto realmente.</strong> La superficie de objetivo real de binoracle, por cómo está construida la herramienta: contenedores Docker efímeros que tú mismo provisionas localmente (todo verificador de CVE web/CMS), binarios/kernels/firmware que ya posees y ejecutas en tu propia VM o contenedor, y entornos de CTF/laboratorio. No está construida para —y en el pipeline de CVE no— escanear ni atacar a un tercero real arbitrario a través de internet sin que tú primero le proporciones un objetivo: una fuente de paquete, un binario, una imagen Docker. El texto del aviso en sí es informativo, escrito en cada informe y esqueleto de exploit generado como recordatorio del alcance previsto; el único lugar que lo respalda con una comprobación real en tiempo de ejecución es la puerta <code>phpestate --url</code> descrita arriba. Trata cualquier otro aviso de "uso autorizado" de este proyecto por lo que es: una declaración de alcance previsto, no un bloqueo técnico — mantenerte dentro de él depende de ti.
@@ -6021,7 +6021,7 @@ def security_es_page():
 
 </main>
 </div>"""
-    return shell("Modelo de Seguridad: documentación binoracle", "security", body, lang_other=("EN", "security.html"))
+    return shell("Modelo de seguridad: documentación binoracle", "security", body, lang_other=("EN", "security.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -6077,7 +6077,7 @@ def faq_es_page():
 <div class="doc-layout">
 {wiki_sidebar("faq", "es")}
 <main class="doc-content" style="max-width:860px">
-  <h1 id="overview">Preguntas Frecuentes</h1>
+  <h1 id="overview">Preguntas frecuentes</h1>
   <p class="page-lead">Respuestas cortas y directas. Para el diagnóstico paso a paso de bugs concretos encontrados y arreglados en la propia historia de este proyecto, ve a <a href="troubleshooting-es.html">Solución de Problemas</a> en su lugar.</p>
 
   <h2 id="cost">Coste y backend</h2>
@@ -6086,7 +6086,7 @@ def faq_es_page():
   <p>No. La configuración por defecto corre enteramente contra una instancia local de <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> sirviendo <code>qwen2.5-coder</code>; ninguna petición sale de la máquina y no hay registro de ningún tipo. Opcionalmente puedes apuntar binoracle a un LLM de pago en la nube (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>, o el backend <code>anthropic</code>) con tu propia clave, pero eso es una configuración opt-in, no un requisito.</p>
 
   <h3>¿Alguna de las consultas de inteligencia de CVEs es de pago?</h3>
-  <p>No. NVD, OSV.dev, GitHub Advisories, EPSS, CISA KEV, la base de vulnerabilidades de WPScan, Patchstack, Wordfence, vulners.com y Exploit-DB se consultan todas como endpoints públicos gratuitos y sin autenticación — ver <a href="security-es.html#cve-intel">Modelo de Seguridad → Fuentes Públicas de Inteligencia de CVEs</a>. No se envía ninguna API key a ninguna de ellas.</p>
+  <p>No. NVD, OSV.dev, GitHub Advisories, EPSS, CISA KEV, la base de vulnerabilidades de WPScan, Patchstack, Wordfence, vulners.com y Exploit-DB se consultan todas como endpoints públicos gratuitos y sin autenticación — ver <a href="security-es.html#cve-intel">Modelo de seguridad → Fuentes Públicas de Inteligencia de CVEs</a>. No se envía ninguna API key a ninguna de ellas.</p>
 
   <h2 id="docker-faq">Docker</h2>
 
@@ -6096,7 +6096,7 @@ def faq_es_page():
   <h2 id="legal-faq">Legal y alcance</h2>
 
   <h3>¿binoracle ataca sistemas reales sin mi permiso?</h3>
-  <p>No. El pipeline de CVE construye su propio laboratorio Docker descartable a partir de una fuente de paquete que tú le indicas (un slug de WordPress.org/Drupal.org, una URL de git, un .zip) y ataca ese contenedor — nunca el sistema real contra el que se reportó originalmente un CVE. La única función que llega a alcanzar una URL arbitraria, una huella pasiva de versión de PHP en <code>binoracle phpestate --url</code>, se niega a enviar incluso esa única petición de solo lectura a menos que también pases <code>--authorized</code>. Ver <a href="security-es.html">Modelo de Seguridad</a> para el panorama completo.</p>
+  <p>No. El pipeline de CVE construye su propio laboratorio Docker descartable a partir de una fuente de paquete que tú le indicas (un slug de WordPress.org/Drupal.org, una URL de git, un .zip) y ataca ese contenedor — nunca el sistema real contra el que se reportó originalmente un CVE. La única función que llega a alcanzar una URL arbitraria, una huella pasiva de versión de PHP en <code>binoracle phpestate --url</code>, se niega a enviar incluso esa única petición de solo lectura a menos que también pases <code>--authorized</code>. Ver <a href="security-es.html">Modelo de seguridad</a> para el panorama completo.</p>
 
   <h3>¿Qué significa "NOT CONFIRMED" en un informe?</h3>
   <p>Significa que un laboratorio dinámico corrió pero no produjo evidencia definitiva en ningún sentido — no que la vulnerabilidad no exista. Un estado distinto y más débil, "NO VERIFICADO DINÁMICAMENTE", significa que ni siquiera llegó a correr un laboratorio (por ejemplo, porque Docker no estaba disponible). Solo "VERIFICADO" significa que el PoC se reprodujo de verdad con evidencia adjunta.</p>
