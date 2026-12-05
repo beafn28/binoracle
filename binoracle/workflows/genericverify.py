@@ -5464,7 +5464,10 @@ def _take_generic_screenshots_sqli(
     base_url: str, endpoint_path: str, m: str, base_params: dict,
     sqli_param: str, evidence: dict,
     custom_headers: Optional[dict] = None,
-) -> List[dict]:
+) -> "tuple[List[dict], List[dict]]":
+    # Anotado -> List[dict] originalmente, pero la funcion siempre devolvio (shots,
+    # http_captures) -- su unico llamador real ya lo desempaqueta correctamente como tupla
+    # de 2, asi que esto nunca fue un bug en runtime, solo una anotacion desactualizada.
     """Captura screenshots Playwright del lab generico para SQLi: control, payload, false (boolean)."""
     import urllib.parse
     shots: List[dict] = []

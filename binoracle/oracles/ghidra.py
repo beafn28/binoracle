@@ -96,7 +96,7 @@ class GhidraOracle(Oracle):
 
     def __init__(self, binary: str):
         self.binary = binary
-        self._ok = None
+        self._ok: Optional[bool] = None
 
     def available(self) -> bool:
         if self._ok is None:

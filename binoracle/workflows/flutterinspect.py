@@ -629,7 +629,7 @@ def _assets_from_apk(path: str) -> dict | None:
 
 # --- payload analysis -----------------------------------------------------------------------------
 
-def _analyze_payload(data: bytes, label: str, abi: str = None) -> dict:
+def _analyze_payload(data: bytes, label: str, abi: str | None = None) -> dict:
     """Read all Flutter/Dart facts out of one in-memory library image."""
     elf = _parse_elf(data)
     syms = elf["symbols"] if elf else {}
@@ -694,7 +694,11 @@ def _abi_of(path: str) -> str | None:
     return None
 
 
-def _payloads_from_apk(path: str) -> list[tuple[str, bytes, str]]:
+def _payloads_from_apk(path: str) -> "list[tuple[str, bytes, str | None]]":
+    # Anotado list[tuple[str, bytes, str]] originalmente, pero _abi_of() (abajo) ya
+    # devuelve str | None honestamente -- y el llamador no-APK mas abajo en este mismo
+    # fichero construye explicitamente una tupla con abi=None. abi siempre fue Optional de
+    # verdad; la anotacion estrecha aqui solo ocultaba esa realidad.
     """Return (member, bytes, abi) for each Flutter payload library inside an APK/ZIP."""
     out = []
     try:

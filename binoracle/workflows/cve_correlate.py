@@ -19,7 +19,7 @@ import time
 import urllib.request
 import urllib.parse
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Any, List, Optional
 
 _NVD_API  = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 _OSV_API  = "https://api.osv.dev/v1"
@@ -84,7 +84,12 @@ def _cache_path(key: str) -> str:
     return os.path.join(_CACHE_DIR, safe + ".json")
 
 
-def _cache_load(key: str, max_age_s: int = 86400) -> Optional[dict]:
+def _cache_load(key: str, max_age_s: int = 86400) -> Optional[Any]:
+    # Anotado Optional[dict] originalmente, pero json.loads() devuelve lo que sea que se
+    # cacheara -- un dict (_fetch_nvd_cve) o una lista (_nvd_search_by_cpe,
+    # _osv_query_package) -- segun el llamador. La anotacion estrecha no causaba ningun bug
+    # en runtime (el valor real siempre es del tipo correcto para cada llamador), pero hacia
+    # que mypy marcara una falsa incompatibilidad en cada llamador que cachea una lista.
     p = _cache_path(key)
     try:
         if os.path.exists(p) and time.time() - os.path.getmtime(p) < max_age_s:

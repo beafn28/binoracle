@@ -468,7 +468,10 @@ class DistributeResult:
     note:          str = ""
 
 
-def _merge_lora_to_base(lora_dir: str, base_model_id: str, out_dir: str) -> str:
+def _merge_lora_to_base(lora_dir: str, base_model_id: str, out_dir: str) -> "tuple[str, str]":
+    # Anotado -> str originalmente, pero la funcion siempre devolvio (merged_dir,
+    # script_path) -- su unico llamador real ya lo desempaqueta correctamente como tupla de
+    # 2, asi que esto nunca fue un bug en runtime, solo una anotacion desactualizada.
     """Merge LoRA adapter weights into the base model and save a full HF checkpoint.
 
     Returns the path to the merged checkpoint directory.
