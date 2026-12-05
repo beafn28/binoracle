@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import queue
+import sys
 import tempfile
 import threading
 import time
@@ -398,8 +399,14 @@ def _start_bin_job(file_id: str, cmd_args: list[str], label: str) -> "_BinJob":
 
     def _run():
         try:
+            # Bug real confirmado por QA de UI en vivo: "python" literal resuelve al Python
+            # del sistema que haya primero en PATH -- en una maquina con un Python 2.7 viejo
+            # por delante (ej. MacPorts) esto revienta con SyntaxError al intentar importar
+            # binoracle (anotaciones de tipo de Python 3). sys.executable es siempre el
+            # mismo interprete que esta sirviendo esta peticion (el del venv real del
+            # proyecto), nunca ambiguo.
             proc = _subprocess.Popen(
-                ["python", "-m", "binoracle"] + cmd_args,
+                [sys.executable, "-m", "binoracle"] + cmd_args,
                 stdout=_subprocess.PIPE,
                 stderr=_subprocess.STDOUT,
                 text=True,

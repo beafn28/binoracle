@@ -16476,3 +16476,28 @@ def test_find_dom_xss_sinks_detects_innerhtml_from_location_hash(tmp_path):
     assert s.tech == "javascript"
     assert s.confidence == 3
     assert s.param == "dom_input"
+
+
+def test_start_bin_job_uses_sys_executable_not_bare_python():
+    # Bug real confirmado por un QA de UI en vivo con Chrome real: _start_bin_job() invocaba
+    # Popen(["python", "-m", "binoracle"] + cmd_args), un string literal que depende de que
+    # "python" en PATH apunte al interprete correcto. En la maquina del QA, "python" resolvia
+    # a un Python 2.7 de MacPorts (instalado antes en PATH), que no entiende las anotaciones
+    # de tipo de Python 3 en binoracle/__init__.py y reventaba con SyntaxError en CADA
+    # herramienta de Binary Lab (Identify, ELF, ROP, Auto-Pwn, Fuzz...). sys.executable es
+    # siempre el mismo interprete real que esta sirviendo la peticion web, nunca ambiguo.
+    import time as _time
+    from binoracle.web_cve import _start_bin_job, _bin_jobs, _bin_jobs_lock
+
+    job = _start_bin_job("dummy_file_id", ["--help"], "test-help")
+    for _ in range(100):
+        with _bin_jobs_lock:
+            done = job.status != "running"
+        if done:
+            break
+        _time.sleep(0.1)
+    output = "\n".join(job.lines)
+    assert "SyntaxError" not in output
+    assert "usage: binoracle" in output
+    with _bin_jobs_lock:
+        _bin_jobs.pop(job.id, None)

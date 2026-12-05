@@ -70,8 +70,21 @@ def autopwn(binary: str, config=None, store=None,
 
     reg = build_registry(binary)
 
+    # Bug real: ToolRegistry solo registra las tools de un oraculo si oc.available() es
+    # verdadero (base.py) -- R2Oracle.available() es False si radare2/r2pipe no esta
+    # instalado, con lo que reg.get("r2_checksec")/reg.get("r2_sinks") devuelven None y el
+    # .run() de mas abajo revienta con un AttributeError criptico. En este entorno de
+    # desarrollo radare2 SI esta instalado (por eso nunca se habia visto), pero cualquier
+    # maquina nueva sin "brew install radare2 / apt install radare2" crasheaba binoracle
+    # autopwn en el primerisimo paso de recon en vez de fallar con un mensaje claro.
+    _cs_tool = reg.get("r2_checksec")
+    if _cs_tool is None:
+        log("[recon] ERROR: radare2 no encontrado (brew install radare2 / apt install radare2) "
+            "-- autopwn requiere radare2 para checksec/sinks/ROP")
+        return res
+
     # 1) recon facts -> feed the KB
-    cs = reg.get("r2_checksec").run()
+    cs = _cs_tool.run()
     mit = cs.meta if cs.ok else {}
     arch = mit.get("arch", "?"); bits = mit.get("bits", "?")
     log(f"[recon] arch={arch} {bits}-bit  NX={mit.get('nx')}  PIE={mit.get('pic')}  canary={mit.get('canary')}")
