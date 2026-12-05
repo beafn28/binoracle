@@ -266,7 +266,7 @@ def executive_summary(llm, binary: str, findings: List[Finding], mitigations: st
                       lang: str = "es", prior: str = "") -> str:
     if llm is None or not llm.available():
         return ""
-    counts = {}
+    counts: dict = {}
     for f in findings:
         counts[f.severity] = counts.get(f.severity, 0) + 1
     verified = sum(1 for f in findings if f.verdict == "verified")

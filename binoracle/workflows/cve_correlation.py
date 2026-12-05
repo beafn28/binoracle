@@ -198,7 +198,7 @@ _CVELINK_RE = re.compile(r"CVE-\d{4}-\d+", re.I)
 
 def _load_from_reports() -> List[dict]:
     """Scan ~/.binoracle/reports/*.md for verified CVE evidence."""
-    records = []
+    records: list = []
     if not os.path.isdir(_REPORTS_DIR):
         return records
 

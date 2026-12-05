@@ -487,7 +487,7 @@ def render_cve_info(info: CVEInfo, lang: str = "es") -> str:
         out.append(("Publicada: " if es else "Published: ") + info.published)
     out.append("\n" + info.description)
     if info.has_public_exploit:
-        counts = {}
+        counts: dict = {}
         for r in info.exploit_refs:
             counts[r.source] = counts.get(r.source, 0) + 1
         srcs = ", ".join(f"{k}: {v}" for k, v in counts.items()) or "referencias"

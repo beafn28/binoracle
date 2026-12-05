@@ -104,7 +104,7 @@ _MAX_BYTES = 400000    # por fichero
 def _manifest_findings(apk: str, Finding):
     """Hallazgos del AndroidManifest decodificado (apktool): flags peligrosos + componentes
     exportados. Devuelve (findings, meta_dict, limitation_or_None)."""
-    out = []
+    out: list = []
     try:
         from .androidmanifest import _apktool_decode, parse_manifest_xml
     except Exception:
@@ -164,7 +164,7 @@ def _scan_java(root: str, Finding):
         from .androidquery import _iter_java, _classname
     except Exception:
         return []
-    hits = {}   # idx_patron -> [(clase, linea, texto)]
+    hits: dict = {}   # idx_patron -> [(clase, linea, texto)]
     nfiles = 0
     for jpath in _iter_java(root):
         nfiles += 1
@@ -296,7 +296,7 @@ def _auth_findings(root: str, Finding):
         return []
     rx_cb = re.compile(r'onAuthenticationSucceeded\s*\(')
     rx_crypto = re.compile(r'CryptoObject|BiometricPrompt\.CryptoObject')
-    hits = []
+    hits: list = []
     nfiles = 0
     for jpath in _iter_java(root):
         nfiles += 1
@@ -352,7 +352,7 @@ def _contentprovider_sqli_findings(root: str, Finding):
     rx_query_sig = re.compile(r'\bquery\s*\([^)]*String\s*\[\]\s*projection\b')
     rx_forward = re.compile(r'\.query\s*\([^;]*?,\s*projection\s*,')
     rx_guard = re.compile(r'projection\s*==\s*null|projection\.length|checkProjection|sanitiz')
-    hits = []
+    hits: list = []
     nfiles = 0
     for jpath in _iter_java(root):
         nfiles += 1
@@ -519,7 +519,7 @@ def run_android_audit(apk: str, llm=None, config=None, store=None, on_step=None)
     else:
         ai_summary = ""
 
-    counts = {}
+    counts: dict = {}
     for f in findings:
         counts[f.severity] = counts.get(f.severity, 0) + 1
     head = [f"# Auditoria Android — {os.path.basename(apk)}",

@@ -86,7 +86,7 @@ def _hardcoded_ports(binary: str, sinks) -> list:
     except Exception:
         return []
     # dedup por puerto
-    seen = {}
+    seen: dict = {}
     for port, addr in found:
         seen.setdefault(port, addr)
     return sorted(seen.items())

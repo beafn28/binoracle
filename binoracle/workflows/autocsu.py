@@ -252,7 +252,8 @@ def _find_gift_symbol(binary: str):
                 for tag in dynsec.iter_tags():
                     if tag.entry.d_tag == "DT_NEEDED":
                         needed.append(tag.needed)
-            local, undefined = [], []
+            local: list = []
+            undefined: list = []
             for secname in (".symtab", ".dynsym"):
                 sec = elf.get_section_by_name(secname)
                 if not sec:

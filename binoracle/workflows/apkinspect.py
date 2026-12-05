@@ -31,7 +31,7 @@ def extract_native_libs(path: str, out_dir: str, abi: str = "") -> list:
     Devuelve la lista de rutas extraidas (vacia si la APK no tiene .so o el ABI pedido no existe)."""
     import os
     import zipfile
-    out = []
+    out: list = []
     try:
         zf = zipfile.ZipFile(path)
     except Exception:
@@ -73,7 +73,7 @@ def inspect_apk(path: str) -> dict:
         if not has_manifest and not any(n.endswith(".dex") for n in names):
             return {"ok": True, "is_apk": False, "note": "sin AndroidManifest.xml ni .dex (no parece APK)"}
         dex = sorted(n for n in names if n.endswith(".dex"))
-        libs_by_abi = {}
+        libs_by_abi: dict = {}
         frameworks = set()
         lib_digests = {}
         for n in names:

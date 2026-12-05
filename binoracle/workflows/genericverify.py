@@ -4786,7 +4786,7 @@ def _try_acquire_app_token(base_url: str, step) -> Optional[str]:
                 json={"setup": [{"name": "BinOracle Lab", "email": "admin@example.com",
                                  "password": "BinOracle123!", "blogTitle": "Lab"}]},
                 timeout=10)
-            _ghost_body = {}
+            _ghost_body: dict = {}
             try:
                 _ghost_body = (_ghost_setup_r.json() if callable(
                     getattr(_ghost_setup_r, "json", None)) else {}) or {}

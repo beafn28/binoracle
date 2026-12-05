@@ -62,7 +62,8 @@ class AnthropicBackend(LLMBackend):
         # messages" without assuming exactly one, but never emits a mid-conversation
         # role="system" entry into `messages` (not every model accepts that, and binoracle
         # never needs it: the portable protocol's own nudges are plain user turns).
-        system_parts, rest = [], []
+        system_parts: list = []
+        rest: list = []
         for m in messages:
             if m.role == "system" and not rest:
                 system_parts.append(m.content)

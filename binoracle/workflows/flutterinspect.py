@@ -111,7 +111,7 @@ def _parse_elf(data: bytes) -> dict | None:
             elif dyn_seg is None:
                 dyn_seg = (p_offset, p_filesz)
 
-        symbols = {}                     # name -> (vaddr, size)
+        symbols: dict = {}                     # name -> (vaddr, size)
         # 1) section-header .dynsym (the common, non-stripped case)
         if e_shoff and e_shnum:
             for i in range(min(e_shnum, 4096)):
@@ -248,7 +248,9 @@ def _parse_features(features: str | None):
 
 def _scan_snapshot_hashes(data: bytes) -> tuple[list[str], int]:
     """Distinct 32-hex hashes that follow each Dart snapshot magic, in first-seen order (fallback)."""
-    hashes, seen, sources = [], set(), 0
+    hashes: list = []
+    seen: set = set()
+    sources = 0
     idx = data.find(DART_SNAPSHOT_MAGIC)
     while idx != -1:
         sources += 1
@@ -298,7 +300,7 @@ def _labeled_strings(data: bytes) -> dict:
         ver_line = next(iter(seen))
     elif len(seen) > 1:
         capped = True                     # multiple distinct version lines -> ambiguous, don't pick
-    toolchain = []
+    toolchain: list = []
     for m in _TOOLCHAIN_LINE.finditer(data):
         t = m.group(0).decode("latin1", "replace").rstrip()
         if t not in toolchain and len(toolchain) < 8:

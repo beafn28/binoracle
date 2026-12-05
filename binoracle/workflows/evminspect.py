@@ -135,7 +135,8 @@ def inspect_evm(path: str) -> dict:
     if not code:
         return {"ok": True, "is_evm": False, "note": "vacio"}
     selectors = _extract_selectors(code)
-    caps, i, n = {}, 0, len(code)
+    caps: dict = {}
+    i, n = 0, len(code)
     while i < n:
         op = code[i]
         if op in _OPS:

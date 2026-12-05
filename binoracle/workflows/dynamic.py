@@ -207,7 +207,8 @@ def browser_observe(url: str, timeout_s: int = 20, screenshot: str = None,
     except Exception as e:
         return {"ok": False, "available": True, "tool": "playwright",
                 "note": f"fallo al observar la pagina: {e}"}
-    hosts, statuses = {}, {}
+    hosts: dict = {}
+    statuses: dict = {}
     from urllib.parse import urlsplit
     for rq in requests:
         h = urlsplit(rq["url"]).netloc

@@ -103,7 +103,7 @@ def _one_macho(data: bytes, base: int, magic: int) -> dict:
 
 def _cstrings(data: bytes, off: int, size: int, cap: int = 4000):
     """Cadenas C (terminadas en NUL) de una seccion __cstring-like. Acotado."""
-    out = []
+    out: list = []
     if off <= 0 or size <= 0 or off + size > len(data):
         return out
     for piece in data[off:off + size].split(b"\x00"):
@@ -124,7 +124,7 @@ def _objc_metadata(data: bytes, sections: list, bits: str) -> dict:
     - __objc_classlist / __objc_protolist: conteo por numero de punteros
     Grounded: los nombres son exactamente las cadenas que el compilador emite; NO se camina la
     jerarquia de clases (eso requiere resolver class_ro_t via VM->offset)."""
-    byname = {}
+    byname: dict = {}
     for s in sections:
         byname.setdefault(s["sect"], s)
     if not any(k.startswith("__objc") for k in byname):

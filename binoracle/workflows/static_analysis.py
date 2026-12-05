@@ -473,7 +473,7 @@ def _walk_source_files(source_dir: str, extensions: tuple = (".php", ".js", ".ts
 
 def _regex_taint_scan(source_dir: str, vuln_class: str) -> List[dict]:
     """Fast regex-based taint scan over PHP files. Returns list of findings."""
-    findings = []
+    findings: list = []
     patterns = _REGEX_PATTERNS.get(vuln_class.lower(), [])
     if not patterns:
         # Try partial match

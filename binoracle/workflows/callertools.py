@@ -289,7 +289,7 @@ def apktool_manifest(apk_path: str, timeout: int = 120) -> dict:
         ns = "{http://schemas.android.com/apk/res/android}"
         pkg = root.get("package")
         perms = [e.get(ns + "name") for e in root.iter("uses-permission") if e.get(ns + "name")]
-        comps = {"activity": [], "service": [], "receiver": [], "provider": []}
+        comps: dict = {"activity": [], "service": [], "receiver": [], "provider": []}
         app = root.find("application")
         if app is not None:
             for tag in comps:

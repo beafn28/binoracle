@@ -238,7 +238,9 @@ def analyze_web_bundle(path: str, max_bytes: int = 32 * 1024 * 1024) -> dict:
 
 
 def _collect_imports(text: str):
-    ext, rel, dyn = set(), set(), set()
+    ext: set = set()
+    rel: set = set()
+    dyn = set()
     for m in _REQUIRE.findall(text) + _IMPORT.findall(text):
         (rel if m.startswith(".") or m.startswith("/") else ext).add(m)
     for m in _DYN_IMPORT.findall(text):
@@ -304,7 +306,7 @@ def discover_webmcp_tools(path: str, max_bytes: int = 32 * 1024 * 1024) -> dict:
         paths = [path]
     else:
         return {"ok": False, "tool": "webmcp", "note": "ruta no encontrada"}
-    signals = {}
+    signals: dict = {}
     tool_names = set()
     for fp in paths[:4000]:
         try:

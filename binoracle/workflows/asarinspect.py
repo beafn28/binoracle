@@ -98,7 +98,8 @@ def inspect_asar(path: str) -> dict:
         header, data_base = _parse_header(raw)
     except Exception as e:
         return {"ok": True, "is_asar": False, "note": f"no es un ASAR valido: {e}"}
-    files, dirs = [], []
+    files: list = []
+    dirs: list = []
     _walk(header, "", files, dirs)
     out = {"ok": True, "is_asar": True, "file_count": len(files), "dir_count": len(dirs),
            "header_integrity": None}

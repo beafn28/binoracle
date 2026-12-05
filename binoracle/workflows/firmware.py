@@ -524,7 +524,7 @@ def render_firmware(info: FirmwareInfo) -> str:
         return "\n".join(out)
 
     # Executive summary table
-    sev_counts = {}
+    sev_counts: dict = {}
     for f in info.findings:
         sev_counts[f.severity] = sev_counts.get(f.severity, 0) + 1
 

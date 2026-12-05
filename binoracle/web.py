@@ -27,7 +27,7 @@ from .workflows.skeleton import generate_skeleton
 from .workflows.verify import verify_address
 from .report.html import render_html
 
-_registries = {}
+_registries: dict = {}
 
 
 def _reg(binary):
@@ -176,7 +176,7 @@ def _md_to_html(text: str) -> str:
     lines = text.split("\n")
     i = 0
     in_list = None  # None | 'ul' | 'ol'
-    para = []  # buffer de lineas planas consecutivas -> un solo parrafo fluido
+    para: list = []  # buffer de lineas planas consecutivas -> un solo parrafo fluido
 
     def flush_para():
         if para:
@@ -245,7 +245,7 @@ def _kb_library_html(kb) -> str:
     """Pagina 'biblioteca': menu por categoria + contenido de teoria + buscador. Self-contained."""
     from pathlib import Path
     kbdir = Path(__file__).parent / "kb"
-    docs = {}
+    docs: dict = {}
     for c in kb.chunks:
         if "/" in c.doc:        # los skills importados (kb/skills/**) no van en la biblioteca navegable
             continue
@@ -281,7 +281,7 @@ def _kb_library_html(kb) -> str:
 
 def _kb_index(kb) -> str:
     """Indice navegable de los cheat sheets, agrupado por categoria."""
-    by_doc = {}
+    by_doc: dict = {}
     for c in kb.chunks:
         by_doc.setdefault(c.doc, []).append(c.title)
     listed = set()

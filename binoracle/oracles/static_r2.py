@@ -294,7 +294,8 @@ class R2Oracle(Oracle):
             if len(user_funcs) > 1:
                 cmd = ";".join(f"?e ==={fn}===;axt @ sym.{fn}" for fn in DANGEROUS)
                 out = self._run(cmd)
-                cur, buckets = None, {}
+                cur = None
+                buckets: dict = {}
                 for line in out.splitlines():
                     m = re.match(r"===(\w+)===", line.strip())
                     if m:
@@ -548,7 +549,7 @@ class R2Oracle(Oracle):
             return ToolResult(True, "radare2: heap surface", "(no heap allocator calls imported)",
                               meta={"heap": False})
         # group call sites by caller function
-        by_func = {}
+        by_func: dict = {}
         timed_out_allocs = []
         for fn in present:
             xr = self._run(f"axt @ sym.imp.{fn}")

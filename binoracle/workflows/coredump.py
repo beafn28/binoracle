@@ -120,7 +120,9 @@ def inspect_core(path: str) -> dict:
         if elf["e_type"] != "ET_CORE":
             return {"ok": True, "is_core": False,
                     "note": f"no es un core dump (e_type={elf['e_type']})"}
-        threads, mappings, psinfo, siginfo = [], [], None, None
+        threads: list = []
+        mappings: list = []
+        psinfo, siginfo = None, None
         for seg in elf.iter_segments():
             if seg["p_type"] != "PT_NOTE":
                 continue

@@ -117,7 +117,7 @@ _FP = re.compile(r'^(your|xxx|example|changeme|placeholder|test|dummy|none|null|
 
 def _scan_code_secrets(code: str) -> List[dict]:
     """Extrae secretos hardcodeados del codigo decompilado. Devuelve [{name, value, kind}]."""
-    hits = {}
+    hits: dict = {}
     for rx, kind in ((_STR_CONST, "constante"), (_ASSIGN, "asignacion"), (_CONNSTR, "cadena de conexion")):
         for m in rx.finditer(code):
             if rx is _CONNSTR:

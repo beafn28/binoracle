@@ -2568,7 +2568,7 @@ def verify_drupal_deserialization(
         tried = []
         found = False
 
-        first_deser_sent = []
+        first_deser_sent: list = []
 
         def try_send(label, **kwargs):
             nonlocal found

@@ -406,7 +406,7 @@ def _scan_rest_routes(plugin_source_dir: str) -> list:
     - add_action('wp_ajax_nopriv_myaction', ...) → same, unauthenticated
     """
     import glob
-    results = []
+    results: list = []
     if not plugin_source_dir:
         return results
     _ns_re = re.compile(
@@ -919,7 +919,7 @@ def _finalize_lab(lab: "_Lab", boot: Optional["_LabSession"], res: WpVerifyResul
 # nombre del parametro (ya resuelto por _discover_hashed_resource_id en algun punto anterior,
 # ver _auto_resolve_wp_blockers) cuyo valor es el hash del post real; `meta_key`, la meta que
 # hay que mantener sincronizada.
-_SQLI_CUSTOM_SORT_GATE = {
+_SQLI_CUSTOM_SORT_GATE: dict = {
     # ultimate-member was here but was WRONG: the actual injection is NOT in the sortby_custom
     # branch (class-member-directory.php line 1464) where WP_Meta_Query properly escapes
     # meta_key. The real CVE-2024-1071 sink is in Member_Directory_Meta::ajax_get_members()
@@ -2992,7 +2992,7 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
     admin_user, admin_pass = "binoracle_admin", secrets.token_urlsafe(12)
     sub_user, sub_pass = "binoracle_subscriber", secrets.token_urlsafe(12)
     shots: List[dict] = []
-    ctx = {}
+    ctx: dict = {}
 
     def capture(sess_, url_path, es_caption, en_caption):
         if "base_url" not in ctx:

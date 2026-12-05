@@ -638,7 +638,7 @@ def verify_joomla_deserialization(
 
         tried = []
         found = False
-        first_jdeser_sent = []
+        first_jdeser_sent: list = []
 
         def try_send(label, **kwargs):
             nonlocal found

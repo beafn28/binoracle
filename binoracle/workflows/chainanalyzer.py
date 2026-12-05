@@ -413,7 +413,7 @@ def _build_arsenal(gadgets: List[Gadget], bits: int = 64) -> dict:
                 "clobbers": g.clobbers}
     aregs = _arg_regs(bits)
     acc = _acc(bits)
-    arsenal = {"arg_regs": {}, "syscall": None, "pivot": None, "write": None, "moves": [],
+    arsenal: dict = {"arg_regs": {}, "syscall": None, "pivot": None, "write": None, "moves": [],
                "bits": bits}
     for reg in aregs + [acc]:
         g = _best_for(gadgets, reg)
@@ -1103,7 +1103,7 @@ def analyze_chains(binary: str, reg=None, verify: bool = False, lang: str = "es"
     c.steps = [ChainStep("vuln", ovf),
                ChainStep("primitive", ripc, regs={"rip": L("controlado", "controlled")})]
     vals = {_accr: f"{_execve_num} (execve)", _a3[0]: "&'/bin/sh'", _a3[1]: "0", _a3[2]: "0"}
-    setregs = {}
+    setregs: dict = {}
     for rname in _order:
         g = need[rname]
         setregs = dict(setregs); setregs[rname] = vals[rname]

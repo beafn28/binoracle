@@ -61,7 +61,7 @@ _IP_SKIP = re.compile(r"^(?:0\.0\.0\.0|127\.|255\.|0\.\d|\d+\.0\.0\.0)")
 def _entropy(s: str) -> float:
     if not s:
         return 0.0
-    counts = {}
+    counts: dict = {}
     for ch in s:
         counts[ch] = counts.get(ch, 0) + 1
     n = len(s)
@@ -162,10 +162,10 @@ def scan_iocs(path: str, max_hits_per_kind: int = 50) -> dict:
     except Exception as e:
         return {"ok": False, "note": f"no se pudo leer: {e}"}
     data = _expand_zip(data)
-    findings = {}
-    seen = {}
-    hosts = {}
-    high_entropy = []
+    findings: dict = {}
+    seen: dict = {}
+    hosts: dict = {}
+    high_entropy: list = []
     he_seen = set()
     from urllib.parse import urlsplit
     for s in _iter_strings(data):

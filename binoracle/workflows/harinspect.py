@@ -52,7 +52,11 @@ def inspect_har(path: str, max_entries: int = 500) -> dict:
     if not isinstance(log, dict) or "entries" not in log:
         return {"ok": True, "is_har": False, "note": "sin 'log.entries' (no es un HAR)"}
     entries_in = log.get("entries") or []
-    entries, hosts, methods, status_codes, secrets = [], {}, {}, {}, []
+    entries: list = []
+    hosts: dict = {}
+    methods: dict = {}
+    status_codes: dict = {}
+    secrets: list = []
     for e in entries_in[:max_entries]:
         req = e.get("request") or {}
         resp = e.get("response") or {}

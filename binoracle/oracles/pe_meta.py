@@ -175,7 +175,7 @@ def pe_exports(path: str) -> list[str]:
 
 
 class _FakeExports:
-    symbols = []
+    symbols: list = []
 
 
 def pe_sections(path: str) -> list[dict]:

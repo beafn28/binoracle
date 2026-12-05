@@ -116,7 +116,7 @@ def inspect_jar(path: str) -> dict:
                         manifest[k.strip()] = v.strip()
             except Exception:
                 pass
-        packages = {}
+        packages: dict = {}
         frameworks = set()
         for c in classes:
             pkg = c.rsplit("/", 1)[0] if "/" in c else "(default)"

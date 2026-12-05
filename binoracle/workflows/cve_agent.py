@@ -7999,7 +7999,7 @@ def _synthesize_exploit_from_intel(
         _sinks_str = ""
         _sinks_dict = patch_diff.get("dangerous_sinks_removed") or {}
         if _sinks_dict:
-            _sinks_flat = []
+            _sinks_flat: list = []
             for _sk, _sv in _sinks_dict.items():
                 if _sv:
                     _sinks_flat.extend(f"{_sk}:{f}" for f in (_sv if isinstance(_sv, list) else [str(_sv)]))
@@ -17632,7 +17632,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 import tempfile as _tmpf2
                 _probe_src2 = _tmpf2.mkdtemp(prefix="binoracle-wpprobe-nosrc-")
                 _probe_params2 = notes.get("parameters") or []
-                _diff_routes2 = []
+                _diff_routes2: list = []
                 if getattr(inv, "diff_analysis", None):
                     _diff_routes2 = inv.diff_analysis.get("rest_routes") or []
                 _desc_low_p2 = (inv.description or "").lower()
@@ -19734,7 +19734,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # concreto, no una suposicion generica (ver find_shortcode_name).
                 vuln_file_hint = ""
                 _found = (inv.source_grounding or {}).get("found") or {}
-                _first_locs = next(iter(_found.values()), []) if _found else []
+                _first_locs: list = next(iter(_found.values()), []) if _found else []
                 if _first_locs:
                     vuln_file_hint = _first_locs[0].rsplit(":", 1)[0]
                 # se busca el shortcode SIEMPRE, no solo cuando se ataca la raiz: incluso contra
@@ -21546,7 +21546,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             inv.llm_notes.update({"endpoint": _fu_ep, "http_method": "POST",
                                                   "file_param": _fu_param})
                             # Registrar endpoints alternativos
-                            _fu_alts = [
+                            _fu_alts: list = [
                                 {"endpoint": (h.get("rest_endpoint") or
                                               f"/wp-admin/admin-ajax.php?action={h['action']}"), "parameters": []}
                                 for h in _fu_hits[1:5] if h.get("action")
@@ -22210,7 +22210,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_pp_dockerfile, extra_files=_pp_extra_files)
                 if _scf_pp and not wr.verified:
-                    _lab_cfg_pp = {
+                    _lab_cfg_pp: dict = {
                         "dockerfile_body": _pp_dockerfile, "extra_files": _pp_extra_files,
                         "endpoint": _pp_ep, "confirm_string": notes.get("confirm_string") or "",
                         "parameters": {},
@@ -22407,7 +22407,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     docker_image=notes.get("docker_image") or "",
                     setup_commands=notes.get("setup_cmds") or notes.get("setup_commands") or None)
                 if _scf_cors and not wr.verified:
-                    _lab_cfg_cors = {
+                    _lab_cfg_cors: dict = {
                         "dockerfile_body": _cors_dockerfile, "extra_files": _cors_extra_files,
                         "endpoint": cors_ep, "confirm_string": notes.get("confirm_string") or "",
                         "parameters": {},
@@ -22585,7 +22585,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_jwt_dockerfile, extra_files=_jwt_extra_files)
                 if _scf_jwt and not wr.verified:
-                    _lab_cfg_jwt = {
+                    _lab_cfg_jwt: dict = {
                         "dockerfile_body": _jwt_dockerfile, "extra_files": _jwt_extra_files,
                         "endpoint": _jwt_ep, "confirm_string": _jwt_cs,
                         "parameters": {}, "weak_secret": _jwt_secret,
@@ -22789,7 +22789,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step, budget_s=budget_s,
                         dockerfile_body=_oauth_dockerfile, extra_files=_oauth_extra_files)
                     if _scf_oauth and not wr.verified:
-                        _lab_cfg_oauth = {
+                        _lab_cfg_oauth: dict = {
                             "dockerfile_body": _oauth_dockerfile, "extra_files": _oauth_extra_files,
                             "endpoint": _oauth_ep, "confirm_string": _oauth_cs, "parameters": {},
                         }
@@ -22858,7 +22858,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step, budget_s=budget_s,
                         dockerfile_body=_dser_dockerfile, extra_files=_dser_extra_files)
                     if _scf_dser and not wr.verified:
-                        _lab_cfg_dser = {
+                        _lab_cfg_dser: dict = {
                             "dockerfile_body": _dser_dockerfile, "extra_files": _dser_extra_files,
                             "endpoint": _dser_ep, "confirm_string": _dser_cs, "parameters": {},
                         }
@@ -22922,7 +22922,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step, budget_s=budget_s,
                         dockerfile_body=_race_dockerfile, extra_files=_race_extra_files)
                     if _scf_race and not wr.verified:
-                        _lab_cfg_race = {
+                        _lab_cfg_race: dict = {
                             "dockerfile_body": _race_dockerfile, "extra_files": _race_extra_files,
                             "endpoint": _race_ep, "confirm_string": _race_cs, "parameters": {},
                         }
@@ -22982,7 +22982,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_cp_dockerfile, extra_files=_cp_extra_files)
                 if _scf_cp and not wr.verified:
-                    _lab_cfg_cp = {
+                    _lab_cfg_cp: dict = {
                         "dockerfile_body": _cp_dockerfile, "extra_files": _cp_extra_files,
                         "endpoint": _cp_ep, "parameters": {},
                     }
@@ -23046,7 +23046,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     dockerfile_body=_pconf_dockerfile, extra_files=_pconf_extra_files,
                     setup_commands=_pconf_setup_cmds)
                 if _scf_pconf and not wr.verified:
-                    _lab_cfg_pconf = {
+                    _lab_cfg_pconf: dict = {
                         "dockerfile_body": _pconf_dockerfile, "extra_files": _pconf_extra_files,
                         "endpoint": _pconf_ep, "confirm_string": _pconf_cs, "parameters": {},
                     }
@@ -23392,7 +23392,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     dockerfile_body=_ws_dockerfile, extra_files=_ws_extra_files,
                     auth_cookie=_ws_cookie, send_message=_ws_msg, confirm_string=_ws_cs)
                 if _scf_ws and not wr.verified:
-                    _lab_cfg_ws = {
+                    _lab_cfg_ws: dict = {
                         "dockerfile_body": _ws_dockerfile, "extra_files": _ws_extra_files,
                         "endpoint": _ws_path, "confirm_string": _ws_cs, "parameters": {},
                     }
@@ -23964,7 +23964,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 _base_slug = source or ""
                 _parts = _base_slug.split("-")
                 # Variant 1: compact single-letter components (X, Y, Z → join with adjacent)
-                _compact = []
+                _compact: list = []
                 i = 0
                 while i < len(_parts):
                     if len(_parts[i]) == 1 and i > 0:

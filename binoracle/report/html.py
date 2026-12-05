@@ -3483,7 +3483,7 @@ def render_investigation_page(markdown: str, script: str = "", cve: str = "targe
              "ANÁLISIS BINARIO", "Binary Analysis"),
         ]
         _phases = []
-        _cur = None
+        _cur: Optional[dict] = None
         for _entry in _inv_logs:
             _msg = _entry.get("msg", "") if isinstance(_entry, dict) else str(_entry)
             _msg_lo = _msg.lower()

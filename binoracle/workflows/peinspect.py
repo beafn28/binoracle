@@ -80,7 +80,7 @@ def inspect_pe(path: str) -> dict:
             sections.append({"name": name, "vsize": s.Misc_VirtualSize, "rawsize": s.SizeOfRawData,
                              "entropy": ent, "perms": perms})
         imports = {}
-        caps = {}
+        caps: dict = {}
         try:
             pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
             for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []) or []:
