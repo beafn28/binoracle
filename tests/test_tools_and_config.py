@@ -5012,7 +5012,12 @@ def test_webexploit_sqli_poc_actually_substitutes_true_false_payloads():
 def test_build_http_poc_unknown_class_returns_empty():
     from binoracle.workflows.webexploit import build_http_poc
     assert build_http_poc("stack-overflow", "CVE-X", {}, lang="es") == ""
-    assert build_http_poc("not-a-real-class", "CVE-X", {}, lang="es") == ""
+    # Un slug SIN guion y que no sea una clase web conocida se descarta como no-web.
+    assert build_http_poc("unknownclass", "CVE-X", {}, lang="es") == ""
+    # Un slug CON guion que is_web_class() no reconoce se acepta como "probablemente web"
+    # a proposito (ver [TRUST-LLM] en cveplan.py: evita que una clase web nueva, todavia sin
+    # alias en WEB_CLASSES, quede inalcanzable) -- produce el PoC generico, no "".
+    assert build_http_poc("not-a-real-class", "CVE-X", {}, lang="es") != ""
 
 
 def test_websource_grep_vulnerable_functions(tmp_path):
