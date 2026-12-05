@@ -1813,6 +1813,20 @@ class _Lab:
         _PUB_FUNC_RE = re.compile(
             r'\bpublic\s+(function\s+(\w+)\s*\([^)]*\))\s*\{'
         )
+        # Abstract method signatures have no body (end in ';'), so they never match
+        # _PUB_FUNC_RE above -- see _collect_this_usage's abstract-name pass. PHP allows
+        # either modifier order ("abstract public function" or "public abstract function"),
+        # and this plugin's own vafpress-framework/.../group.php uses the second ("public
+        # abstract function render(...)") -- found live when the first-order-only regex
+        # still let a different abstract method ("render") get made static elsewhere.
+        # Param lists can have their OWN nested parens in default values (found live:
+        # vafpress-framework's `function render($extra = array());`) -- [^)]*\) would stop
+        # at array()'s closing paren, not the signature's own, so match up to the LAST ')'
+        # before the terminating ';' instead (a method signature line has no ';' of its own).
+        _ABSTRACT_METHOD_RE = re.compile(
+            r'\b(?:abstract\s+(?:public\s+|protected\s+)?|public\s+abstract\s+|'
+            r'protected\s+abstract\s+)function\s+(\w+)\s*\([^;]*\)\s*;'
+        )
         # Magic methods must NEVER be made static (crashes `new Foo()` and serialization).
         _PHP_MAGIC_METHODS = frozenset({
             "__construct", "__destruct", "__clone", "__wakeup", "__sleep",
@@ -1890,6 +1904,18 @@ class _Lab:
                     i += 1
                 body = text[brace_pos + 1 : i - 1]
                 if '$this' in body:
+                    names.add(method_name)
+            # An ABSTRACT method declaration has no body (ends in ';', not '{'), so the
+            # loop above never sees it -- found live against web-directory-free's
+            # search_widget: `abstract public function render_widget($instance, $args);`
+            # in the base class, overridden (no $this in ITS OWN body) in the child. PHP
+            # forbids overriding a non-static abstract/interface method with a static one
+            # ("Cannot make non static method X::Y() static in class Z") regardless of
+            # whether $this appears in the override's body -- an abstract method is NEVER
+            # static by this codebase's convention, so protect its name unconditionally.
+            for m in _ABSTRACT_METHOD_RE.finditer(text):
+                method_name = m.group(1)
+                if method_name not in _PHP_MAGIC_METHODS:
                     names.add(method_name)
 
         def _php_patch(src_bytes: bytes) -> bytes:
