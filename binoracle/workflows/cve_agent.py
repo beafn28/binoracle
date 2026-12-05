@@ -2748,7 +2748,7 @@ def _static_vuln_precheck(local_path: str, plugin_dir: str, vuln_class: str,
             }
 
     # --- Check 23: Open Redirect — unsafe redirect target from request parameter ---
-    if vuln_class in ("open-redirect", "open_redirect", "redirect", "unvalidated-redirect") and local_path:
+    if vuln_class in _OPEN_REDIRECT_CLASSES and local_path:
         import os as _os_or
         _OR_UNSAFE_RE = re.compile(
             r'(?:'
@@ -5265,6 +5265,19 @@ _CLI_ARGV_RETRY_EVIDENCE_KEYS = {
     "run_stdout_recorte": "run_stdout_recorte",
     "argv_usado": "argv",
 }
+
+# Alias canonicos de la clase "open redirect" -- fuente unica usada tanto por el analisis
+# estatico (Check 23 de _generic_static_hints / find_open_redirect_sinks) como por los 4
+# puntos de despacho de verificacion DINAMICA (WordPress/Drupal/Joomla/generico) en
+# _run_web_investigation. Antes, los 4 elif de despacho dinamico comparaban con
+# `inv.vuln_class == "open-redirect"` exacto, mientras que el analisis estatico y
+# classify_cve()/WEB_CLASSES (cveplan.py) ya reconocian "unvalidated-redirect",
+# "open-redirection", "redirect" y "open_redirect" como el mismo mecanismo -- un CVE
+# clasificado con cualquiera de esos alias nunca disparaba el lab Docker real y quedaba sin
+# verificar dinamicamente (dynamic_verify.verified nunca se fijaba). Un solo tuple compartido
+# evita que un alias nuevo quede sincronizado en un sitio y no en los otros.
+_OPEN_REDIRECT_CLASSES = ("open-redirect", "open_redirect", "redirect",
+                          "unvalidated-redirect", "open-redirection", "url-redirect")
 
 # version de _GENERIC_RETRY_SYS CONSCIENTE de que el objetivo es WordPress -- para las tecnicas
 # WordPress que todavia usan el prompt generico (sin mencion de nonce/wp-admin, que no tendria
@@ -9748,8 +9761,7 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                           f"target={hint.get('target_file','?')}"))
 
     # ------------------------------------------------------------------ Open redirect
-    elif vc in ("open-redirect", "url-redirect", "redirect",
-                "unvalidated-redirect", "open-redirection") and not notes.get("endpoint"):
+    elif vc in _OPEN_REDIRECT_CLASSES and not notes.get("endpoint"):
         redir_hits = find_open_redirect_sinks(lpath, tech)
         if redir_hits:
             _apply_generic_sink(redir_hits, param_key="redirect_param")
@@ -21286,7 +21298,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "xxe"), None)
             elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "open-redirect" and notes.get("endpoint")):
+                  and inv.vuln_class in _OPEN_REDIRECT_CLASSES and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_open_redirect, _pick_param
                 from .wpverify import _REDIRECT_HINTS
                 params = notes.get("parameters") or []
@@ -21308,7 +21320,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     technique_label="open redirect Drupal", inv=inv)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "open-redirect" and notes.get("endpoint")):
+                  and inv.vuln_class in _OPEN_REDIRECT_CLASSES and notes.get("endpoint")):
                 from .joomlaverify import verify_joomla_open_redirect, _pick_param
                 from .wpverify import _REDIRECT_HINTS
                 params = notes.get("parameters") or []
@@ -21330,7 +21342,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     technique_label="open redirect Joomla", inv=inv)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "open-redirect" and notes.get("endpoint")):
+                  and inv.vuln_class in _OPEN_REDIRECT_CLASSES and notes.get("endpoint")):
                 from .wpverify import verify_wordpress_open_redirect, _pick_param, _REDIRECT_HINTS
                 params = notes.get("parameters") or []
                 redir_p = _notes_param("redirect_param", notes, params, _pick_param, _REDIRECT_HINTS)
@@ -21365,7 +21377,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # "cualquier entorno": fallback generico de open-redirect (ver genericverify.py).
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class == "open-redirect" and notes.get("endpoint")):
+                  inv.vuln_class in _OPEN_REDIRECT_CLASSES and notes.get("endpoint")):
                 from .genericverify import verify_generic_open_redirect, _pick_param
                 from .wpverify import _REDIRECT_HINTS
                 params = notes.get("parameters") or []
