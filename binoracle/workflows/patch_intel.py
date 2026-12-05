@@ -28,6 +28,15 @@ _NVD_API = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId="
 
 _COMMIT_URL_RE = re.compile(
     r"https://github\.com/([\w.\-]+/[\w.\-]+)/commit/([0-9a-f]{7,40})", re.I)
+# git.kernel.org's cgit web UI (the Linux kernel's own official git hosting, and the
+# convention several other cgit-hosted projects use): a commit is
+# https://git.kernel.org/pub/scm/<path>/commit/?id=<sha> -- note the query-string "?id=",
+# not a path segment like GitHub's "/commit/<sha>". Confirmed live against a real kernel CVE
+# (CVE-2024-1086): NVD's own reference list links exactly this URL shape, tagged "Patch", but
+# _COMMIT_URL_RE never matched it (github.com-only), so patch-diff reported "no patch URL in
+# NVD references" for a CVE that genuinely has one -- it just wasn't on GitHub.
+_CGIT_KERNEL_COMMIT_RE = re.compile(
+    r"https://git\.kernel\.org/(pub/scm/[\w./\-]+?)/commit/\?id=([0-9a-f]{7,40})", re.I)
 _TAG_URL_RE = re.compile(
     r"https://github\.com/([\w.\-]+/[\w.\-]+)/(?:releases/tag|tree)/([^\s/\"'>]+)", re.I)
 _CHANGELOG_RE = re.compile(
@@ -75,6 +84,35 @@ def _gh_headers() -> dict:
     return h
 
 
+def _fetch_cgit_commit_details(repo_path: str, sha: str) -> FixCommit:
+    """Fetch commit message and changed files from a git.kernel.org (cgit) commit, by
+    reading its plain-text unified diff -- cgit has no REST/JSON API like GitHub's, but its
+    `/patch/?id=<sha>` view returns the raw diff as plain text, no auth, no execution.
+    Everything before the first `diff --git` line is the commit message (cgit's patch
+    output is a real `git format-patch`-style email: Subject/From/Date headers, then the
+    message body, then the diff); changed files come from the `diff --git a/X b/X` lines."""
+    base = f"https://git.kernel.org/{repo_path}"
+    patch_url = f"{base}/patch/?id={sha}"
+    message, files = "", []
+    try:
+        req = urllib.request.Request(patch_url, headers={"User-Agent": "binoracle"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            text = r.read().decode("utf-8", errors="replace")
+        diff_start = text.find("\ndiff --git ")
+        header = text[:diff_start] if diff_start != -1 else text
+        # Drop the format-patch email headers (Subject/From/Date/...), keep the message body.
+        body_start = header.find("\n\n")
+        message = (header[body_start:] if body_start != -1 else header).strip()[:300]
+        files = re.findall(r"^diff --git a/(\S+) b/\S+", text, re.M)[:20]
+    except Exception:
+        pass
+    return FixCommit(
+        repo=repo_path, sha=sha,
+        url=f"{base}/commit/?id={sha}",
+        message=message, files=files, verified_fix=bool(files),
+    )
+
+
 def _fetch_commit_details(repo: str, sha: str) -> FixCommit:
     """Fetch commit message and changed files from GitHub."""
     url = f"{_GH_API}/repos/{repo}/commits/{sha}"
@@ -91,7 +129,8 @@ def _fetch_commit_details(repo: str, sha: str) -> FixCommit:
 
 
 def _extract_fix_commits_from_refs(refs: list) -> List[FixCommit]:
-    """Extract GitHub fix commits from NVD reference URLs."""
+    """Extract fix commits (GitHub, and git.kernel.org/cgit for Linux kernel CVEs) from NVD
+    reference URLs."""
     commits = []
     seen = set()
     for ref in refs:
@@ -115,6 +154,14 @@ def _extract_fix_commits_from_refs(refs: list) -> List[FixCommit]:
             if key not in seen:
                 seen.add(key)
                 commits.append(_fetch_commit_details(repo, sha))
+            continue
+        mk = _CGIT_KERNEL_COMMIT_RE.search(url)
+        if mk:
+            repo_path, sha = mk.group(1), mk.group(2)
+            key = (repo_path, sha[:7])
+            if key not in seen:
+                seen.add(key)
+                commits.append(_fetch_cgit_commit_details(repo_path, sha))
     return commits
 
 

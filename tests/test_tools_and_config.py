@@ -16454,6 +16454,28 @@ def test_extract_fix_commits_from_refs_handles_plain_string_refs():
     assert r_other == []
 
 
+def test_extract_fix_commits_from_refs_recognizes_git_kernel_org_cgit_urls():
+    # Hueco real confirmado en vivo investigando CVE-2024-1086 (Linux kernel nf_tables UAF):
+    # NVD cita el commit de fix real, etiquetado "Patch", como
+    # https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=<sha> --
+    # pero _COMMIT_URL_RE solo reconocia github.com/.../commit/<sha>, asi que patch-diff
+    # informaba "sin URL de parche en referencias NVD" para una CVE que SI tenia una, solo
+    # que no estaba en GitHub. git.kernel.org usa cgit (el "id" va en un query-string, no en
+    # la ruta), la convencion que usan muchos proyectos open-source auto-alojados, no solo
+    # el kernel. Usa el commit real de la CVE de arriba (no un repo/sha inventado), igual que
+    # el test de arriba hace con un commit real de GitHub.
+    from binoracle.workflows.patch_intel import _extract_fix_commits_from_refs
+    sha = "f342de4e2f33e0e39165d8639387aa6c19dff660"
+    url = f"https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id={sha}"
+    commits = _extract_fix_commits_from_refs([{"url": url}])
+    assert len(commits) == 1
+    fc = commits[0]
+    assert fc.sha == sha
+    assert fc.verified_fix is True
+    assert "net/netfilter/nf_tables_api.c" in fc.files
+    assert fc.message
+
+
 def test_find_dom_xss_sinks_detects_innerhtml_from_location_hash(tmp_path):
     # Bug real: VulnSink no tiene campos 'function' ni 'source_confirmed' (los reales son
     # sink/tech/confidence, todos obligatorios sin default) -- TypeError inmediato en cada
