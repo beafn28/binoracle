@@ -3,6 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+(function(){
+  try {
+    if (localStorage.getItem('binoracle-theme') === 'light') {
+      document.documentElement.setAttribute('data-theme', 'light');
+    }
+  } catch (e) {}
+  window.__toggleTheme = function(){
+    try {
+      var isLight = document.documentElement.getAttribute('data-theme') === 'light';
+      if (isLight) {
+        document.documentElement.removeAttribute('data-theme');
+        localStorage.setItem('binoracle-theme', 'dark');
+      } else {
+        document.documentElement.setAttribute('data-theme', 'light');
+        localStorage.setItem('binoracle-theme', 'light');
+      }
+    } catch (e) {}
+  };
+})();
+</script>
 <title>Contributing: binoracle docs</title>
 <meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>
@@ -38,6 +59,8 @@
   --yel:   #ff9f3c;
   --red:   #ff6b5e;
   --code:  #7fe6c9;
+  --nav-bg: rgba(8,11,18,.88);
+  --hover-tint: rgba(255,255,255,.02);
   --r:     8px;
   --r-lg:  14px;
   --nav-h: 60px;
@@ -46,6 +69,34 @@
   --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
   --font-mono: 'IBM Plex Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
   font-size: 16px;
+}
+/* ── Light theme ───────────────────────────────────────────
+   Opt-in via the nav theme toggle (sets data-theme="light" on <html>,
+   persisted in localStorage -- see THEME_SCRIPT). Dark stays the default
+   identity; this just overrides the same variable set with a palette that
+   keeps the same cyan/amber signal colors, darkened enough for AA contrast
+   on light surfaces instead of the dark-bg-tuned values above. */
+:root[data-theme="light"] {
+  --bg:    #f5f7fa;
+  --bg2:   #eef1f6;
+  --surf:  #ffffff;
+  --surf2: #eef1f6;
+  --brd:   #dde2ea;
+  --brd2:  #c7cedb;
+  --tx:    #151a24;
+  --muted: #5b6577;
+  --acc:   #0a7f99;
+  --acc2:  #075a6c;
+  --acc-ink: #ffffff;
+  --amb:   #a85d00;
+  --amb2:  #7a4300;
+  --pur:   #6a45c7;
+  --grn:   #1f8f5c;
+  --yel:   #a85d00;
+  --red:   #c43d33;
+  --code:  #0d6b4e;
+  --nav-bg: rgba(255,255,255,.86);
+  --hover-tint: rgba(10,20,35,.04);
 }
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html { scroll-behavior: smooth; scroll-padding-top: calc(var(--nav-h) + 16px); }
@@ -64,7 +115,7 @@ body {
 .nav {
   position: fixed; top: 0; left: 0; right: 0; z-index: 100;
   height: var(--nav-h);
-  background: rgba(8,11,18,.88); backdrop-filter: blur(14px) saturate(140%);
+  background: var(--nav-bg); backdrop-filter: blur(14px) saturate(140%);
   border-bottom: 1px solid var(--brd);
   display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 16px;
   padding: 0 22px;
@@ -80,6 +131,16 @@ body {
 }
 .nav-toggle-btn svg { width: 18px; height: 18px; display: block; }
 .nav-toggle-btn:hover { color: var(--tx); border-color: var(--acc); background: var(--surf2); }
+/* Light/dark theme toggle, next to the EN/ES language toggle. Both icons live
+   in the DOM at all times (no re-render needed on click); CSS swaps which one
+   is visible from the data-theme attribute THEME_SCRIPT sets on <html>, so the
+   button always shows the theme a click would switch *to*: a sun while dark
+   (click for light), a moon while light (click for dark). */
+.nav-theme-toggle { position: relative; }
+.theme-ico { display: none; align-items: center; justify-content: center; }
+.theme-ico svg { width: 18px; height: 18px; display: block; }
+:root:not([data-theme="light"]) .theme-ico-sun { display: flex; }
+:root[data-theme="light"] .theme-ico-moon { display: flex; }
 .nav-brand {
   display: flex; align-items: center; gap: 10px;
   font-family: var(--font-mono); font-weight: 700; font-size: 15px;
@@ -218,7 +279,7 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
   transition: color .15s, border-color .15s, background .15s;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.doc-toc a:hover { color: var(--tx); background: rgba(255,255,255,.02); }
+.doc-toc a:hover { color: var(--tx); background: var(--hover-tint); }
 .doc-toc a.toc-sub {
   padding-left: 34px; font-size: 12px; color: var(--muted); opacity: .82;
   position: relative;
@@ -254,7 +315,7 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
   transition: color .15s, border-color .15s, background .15s;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.doc-sidebar a:hover { color: var(--tx); background: rgba(255,255,255,.02); }
+.doc-sidebar a:hover { color: var(--tx); background: var(--hover-tint); }
 .doc-sidebar a.active {
   color: var(--acc); border-left-color: var(--acc); font-weight: 500;
   background: rgba(0,194,224,.07);
@@ -329,6 +390,18 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
 .doc-content li { margin-bottom: 6px; }
 .doc-content a:not(.btn) { color: var(--acc); text-decoration: none; }
 .doc-content a:not(.btn):hover { text-decoration: underline; }
+
+/* ── Breadcrumbs ───────────────────────────────────────── */
+.breadcrumbs {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 14px;
+  font-family: var(--font-mono); font-size: 12.5px; color: var(--muted);
+}
+.breadcrumbs a { color: var(--muted); text-decoration: none; }
+.breadcrumbs a:hover { color: var(--acc); text-decoration: underline; }
+.breadcrumbs .crumb-sep { color: var(--brd2); }
+.breadcrumbs .crumb-group { color: var(--muted); }
+.breadcrumbs .crumb-current { color: var(--tx); font-weight: 500; }
 .page-lead {
   font-size: 1.08rem; color: var(--muted);
   margin-bottom: 28px; line-height: 1.65;
@@ -576,6 +649,12 @@ footer {
 }
 .footer-links a { color: var(--muted); text-decoration: none; }
 .footer-links a:hover { color: var(--acc); }
+.footer-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.footer-version {
+  font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+  color: var(--acc); background: var(--surf2); border: 1px solid var(--brd2);
+  border-radius: 999px; padding: 2px 9px; letter-spacing: .02em;
+}
 
 /* ── Responsive ────────────────────────────────────────── */
 @media (max-width: 900px) {
@@ -650,6 +729,12 @@ footer {
       <div id="search-results"></div>
     </div>
     <div class="nav-lang"><span>EN</span><a href="contributing-es.html">ES</a></div>
+    <button class="nav-toggle-btn nav-theme-toggle" type="button"
+            onclick="window.__toggleTheme && window.__toggleTheme()"
+            aria-label="Toggle light/dark theme" title="Toggle light/dark theme">
+      <span class="theme-ico theme-ico-sun"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg></span>
+      <span class="theme-ico theme-ico-moon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></span>
+    </button>
     <button class="nav-toggle-btn nav-toggle-right" type="button"
             onclick="document.getElementById('doc-toc').classList.toggle('collapsed')"
             aria-label="Toggle page navigation" title="On this page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg></button>
@@ -817,7 +902,8 @@ document.addEventListener('click',function(e){
 <a href="#tests">Running Tests</a>
 <a href="#conventions">Conventions</a>
 </div></aside>
-<main class="doc-content" style="max-width:860px">
+<main class="doc-content" style="max-width:860px"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span class="crumb-sep">/</span><span class="crumb-group">Reference</span><span class="crumb-sep">/</span><span class="crumb-current" aria-current="page">Contributing</span></nav>
+  
   <h1 id="overview">Contributing</h1>
   <p class="page-lead">Repo layout, dev setup, and how the test suite runs.</p>
 
@@ -854,7 +940,10 @@ cd binoracle &amp;&amp; pip install -e ".[all]" &amp;&amp; pre-commit install</c
 
 <footer>
   <div class="footer">
-    <span>MIT &copy; 2026 Beatriz Fresno Naumova</span>
+    <div class="footer-left">
+      <span>MIT &copy; 2026 Beatriz Fresno Naumova</span>
+      <span class="footer-version" title="Package version, read from pyproject.toml">v0.1.0</span>
+    </div>
     <div class="footer-links">
       <a href="index.html">Home</a>
       <a href="roadmap.html">Roadmap</a>
