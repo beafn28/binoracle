@@ -46,7 +46,8 @@ class LLMBackend:
 
     def chat(self, messages: List[Message], *, json_mode: bool = False,
              tools: Optional[list] = None, temperature: Optional[float] = None,
-             max_tokens: Optional[int] = None) -> str:  # pragma: no cover - overridden
+             max_tokens: Optional[int] = None,
+             timeout: Optional[float] = None) -> str:  # pragma: no cover - overridden
         """Return the model's reply. When json_mode is set, the backend constrains the
         output to a single valid JSON value (Ollama `format:json` / OpenAI
         `response_format`), which the agent loop uses to stop small models from wrapping
@@ -72,7 +73,18 @@ class LLMBackend:
         swallowed by a broad `except Exception`, and always no-opped. Left unset (None), each
         backend falls back to its previous behavior (`config.temperature`, no explicit token
         cap for ollama/openai-compat, 4096 for anthropic) so every OTHER existing caller is
-        unaffected."""
+        unaffected.
+
+        `timeout`: per-call override of the wall-clock cap a caller with its own remaining
+        time budget (e.g. an auto-chain stage re-hypothesizing after a failure, gated on
+        `budget_s`) can afford to wait, instead of the backend's own global default. Found
+        live: auto_chain.py's Stage 5b gated entry on "at least 60s of budget left" but then
+        called chat() with no override, so ollama.py's own 300s default wall-clock cap could
+        burn through 240s more than the caller actually had left, overshooting budget_s and
+        starving every later stage. Only ollama.py currently honors it (the project's own
+        constraint is 100% local Ollama -- see BINORACLE_LLM_BACKEND); other backends accept
+        and ignore it, matching the existing tools/temperature/max_tokens pattern, so no
+        caller has to know which backend it's talking to."""
         raise NotImplementedError
 
     def info(self) -> str:

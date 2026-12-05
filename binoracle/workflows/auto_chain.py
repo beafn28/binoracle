@@ -3176,11 +3176,21 @@ def _llm_rehypothesis(
     original_notes: dict,
     llm,
     step: "Callable",
+    remaining_budget_s: Optional[float] = None,
 ) -> Optional[dict]:
     """Ask the LLM for a revised hypothesis given what failed in Stage 5.
 
     Returns a dict with the same schema as _llm_research, or None on failure.
     Only called when the LLM is available and there is budget left.
+
+    `remaining_budget_s`: caps this call's wall-clock time to what the caller's
+    OWN budget_s actually has left, instead of ollama.py's global ~300s default.
+    Found live: Stage 5b's caller only gated entry on >=60s remaining, then called
+    this with no override -- the call itself could still run the full ~300s,
+    overshooting the caller's real remaining budget by up to ~240s and starving
+    every later stage (confirmed across 3 separate investigations in one session:
+    Rack, LearnPress, Joomla AcyMailing all lost their whole remaining budget to
+    this single call with zero report ever produced).
     """
     if llm is None or not getattr(llm, "available", lambda: False)():
         return None
@@ -3241,9 +3251,11 @@ def _llm_rehypothesis(
 
     step("  [5b] LLM re-hipotesis: consultando modelo…")
     try:
+        _chat_timeout = (max(20.0, remaining_budget_s - 5.0)
+                         if remaining_budget_s is not None else None)
         raw = llm.chat(
             [Message("system", sys_prompt), Message("user", user_msg)],
-            json_mode=True,
+            json_mode=True, timeout=_chat_timeout,
         )
         import json as _json
         data = _json.loads(raw)
@@ -4190,6 +4202,7 @@ def run_full_chain(
                     original_notes=llm_notes,
                     llm=llm,
                     step=step,
+                    remaining_budget_s=max(0.0, budget_s - (time.time() - t0)),
                 )
                 # analyst_endpoint_lock → LLM cannot override endpoint/http_method
                 _ep_locked = bool(llm_notes.get("analyst_endpoint_lock")

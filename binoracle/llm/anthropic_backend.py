@@ -54,7 +54,8 @@ class AnthropicBackend(LLMBackend):
 
     def chat(self, messages: List[Message], *, json_mode: bool = False,
              tools: Optional[list] = None, temperature: Optional[float] = None,
-             max_tokens: Optional[int] = None) -> str:
+             max_tokens: Optional[int] = None,
+             timeout: Optional[float] = None) -> str:
         if self._client is None:
             raise LLMUnavailable(f"{_INSTALL_HINT} ({self._import_error})")
         # binoracle's own Message list always puts the (single) system prompt at index 0 --

@@ -30,7 +30,8 @@ class OpenAICompatBackend(LLMBackend):
 
     def chat(self, messages: List[Message], *, json_mode: bool = False,
              tools: Optional[list] = None, temperature: Optional[float] = None,
-             max_tokens: Optional[int] = None) -> str:
+             max_tokens: Optional[int] = None,
+             timeout: Optional[float] = None) -> str:
         payload = {
             "model": self.config.model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],

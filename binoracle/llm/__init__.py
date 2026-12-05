@@ -29,7 +29,7 @@ def make_backend(config) -> LLMBackend:
         def available(self):
             return False
         def chat(self, messages, *, json_mode: bool = False, tools=None,
-                temperature=None, max_tokens=None):
+                temperature=None, max_tokens=None, timeout=None):
             # Fix real encontrado por code-review (2026-12-04): esta firma se habia quedado
             # atras cuando se agregaron tools/temperature/max_tokens a LLMBackend.chat() y a
             # los 3 backends reales -- cualquier caller que ya pasara esos kwargs (varios en

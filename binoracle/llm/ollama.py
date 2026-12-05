@@ -35,7 +35,8 @@ class OllamaBackend(LLMBackend):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
-    def _post_streaming(self, path: str, payload: dict) -> str:
+    def _post_streaming(self, path: str, payload: dict,
+                        wall_cap_override: Optional[float] = None) -> str:
         """Stream from Ollama with per-token and hard wall-clock timeouts.
 
         Uses ndjson streaming (stream=True) so each generated token arrives
@@ -43,7 +44,11 @@ class OllamaBackend(LLMBackend):
           1. Per-token socket timeout (_PER_TOKEN_TIMEOUT s): if the model
              stops emitting tokens for that long, the socket read raises
              socket.timeout → LLMUnavailable.
-          2. Wall-clock cap (config.request_timeout, default 300 s): total
+          2. Wall-clock cap (config.request_timeout, default 300 s, or
+             `wall_cap_override` when the caller has its own tighter remaining
+             budget -- e.g. auto_chain.py's Stage 5b re-hypothesis call, which
+             used to run with the full 300s default regardless of how much of
+             budget_s was actually left, overshooting it by up to ~240s): total
              time the call is allowed to run regardless of token pace.
         """
         import socket as _socket
@@ -57,7 +62,8 @@ class OllamaBackend(LLMBackend):
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        wall_cap = getattr(self.config, "request_timeout", _DEFAULT_WALL_CAP)
+        wall_cap = wall_cap_override if wall_cap_override is not None else (
+            getattr(self.config, "request_timeout", _DEFAULT_WALL_CAP))
         deadline = time.monotonic() + wall_cap
         parts: List[str] = []
         tool_calls_raw: Optional[list] = None
@@ -124,7 +130,8 @@ class OllamaBackend(LLMBackend):
 
     def chat(self, messages: List[Message], *, json_mode: bool = False,
              tools: Optional[list] = None, temperature: Optional[float] = None,
-             max_tokens: Optional[int] = None) -> str:
+             max_tokens: Optional[int] = None,
+             timeout: Optional[float] = None) -> str:
         payload = {
             "model": self.config.model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
@@ -151,7 +158,7 @@ class OllamaBackend(LLMBackend):
         # Use streaming so we get per-token + wall-clock hang protection.
         # (stream=False holds the socket open until the full response arrives with
         # no intermediate data, so the urllib socket timeout never fires mid-generation.)
-        return self._post_streaming("/api/chat", payload)
+        return self._post_streaming("/api/chat", payload, wall_cap_override=timeout)
 
     def info(self) -> str:
         st = "up" if self.available() else "down"
