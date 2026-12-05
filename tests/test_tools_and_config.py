@@ -16547,3 +16547,25 @@ def test_auto_binary_stage_rejects_linux_kernel_version_as_a_package():
     assert result.steps and result.steps[-1].name == "binary_auto_lab"
     assert result.steps[-1].status == "skip"
     assert "QEMU" in result.steps[-1].detail or "qemu" in result.steps[-1].detail.lower()
+
+
+def test_auto_binary_stage_flags_kernel_cves_to_skip_the_web_fallback():
+    # Bug real confirmado en vivo investigando CVE-2024-1086 (Linux kernel nf_tables UAF):
+    # run_full_chain()'s Stage 5 falls back to _run_web_stage() whenever _auto_binary_stage()
+    # returns no report -- a fallback meant for "native" CVEs that genuinely have a web
+    # attack surface (e.g. a network daemon written in C), not for a pure-kernel CVE with no
+    # web component at all. Without this flag the generic web-bypass LLM, with nothing real
+    # to verify, fabricated an unrelated REST API scenario ("/api/admin/users", "bypass de
+    # autorizacion") that had nothing to do with the actual vulnerability. Confirms the
+    # kernel-detection branch sets llm_notes["_kernel_only_no_web_surface"] so the caller can
+    # skip that fallback instead of letting it invent a false finding.
+    from binoracle.workflows.auto_chain import _auto_binary_stage, ChainResult
+
+    notes = {"package_name": "linux", "vulnerable_version": "6.6"}
+    result = ChainResult(cve_id="CVE-2024-1086", cve_class="native")
+    out = _auto_binary_stage(
+        "CVE-2024-1086", cve_info=None, llm_notes=notes,
+        result=result, step=lambda m: None, llm=object(),
+    )
+    assert out == ""
+    assert notes.get("_kernel_only_no_web_surface") is True

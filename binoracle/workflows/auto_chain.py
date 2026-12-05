@@ -1177,6 +1177,16 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
         result.add_step("binary_auto_lab", "skip",
                         f"kernel version ('{pkg_name}'), not a user-space package -- "
                         f"needs a real VM/QEMU to verify, not supported yet")
+        # Bug real confirmado en vivo investigando CVE-2024-1086 (Linux kernel nf_tables UAF):
+        # el llamador (run_full_chain, Stage 5) caia a _run_web_stage() como fallback tras
+        # este return -- pensado para CVEs "native" que SI tienen una superficie web real (p.ej.
+        # un demonio en C expuesto por red), pero aqui no hay ninguna "web app" que probar: es
+        # el propio kernel. El LLM del fallback genérico, sin nada real que verificar, se
+        # inventaba un escenario de API REST (endpoints /api/admin/users, "bypass de
+        # autorizacion") que no tiene relacion alguna con la vulnerabilidad real. Marcamos
+        # esto en llm_notes para que el llamador se salte ese fallback sin sentido en vez de
+        # dejar que fabrique un hallazgo falso.
+        llm_notes["_kernel_only_no_web_surface"] = True
         return ""
 
     step(f"  paquete: {pkg_name}=={pkg_version or '?'}, OS: {os_hint}")
@@ -4049,6 +4059,19 @@ def run_full_chain(
                 cve_id, cve_info, llm_notes, result, step, llm=llm)
             if investigation_md:
                 result.report_md = investigation_md
+            elif llm_notes.get("_kernel_only_no_web_surface"):
+                # Bug real confirmado en vivo investigando CVE-2024-1086 (Linux kernel
+                # nf_tables UAF): sin esta guardia, el fallback de abajo (pensado para CVEs
+                # "native" con superficie web real, p.ej. un demonio en C expuesto por red)
+                # se ejecutaba igual para una CVE puramente de kernel, y el LLM -- sin nada
+                # real que verificar -- fabricaba un escenario de API REST inventado
+                # (endpoints "/api/admin/users", "bypass de autorizacion") sin relacion
+                # alguna con la vulnerabilidad real, en vez de admitir honestamente que no
+                # hay nada verificable por esta via.
+                step("  CVE puramente de kernel, sin superficie web -- "
+                     "omitiendo el fallback web (fabricaria un escenario irrelevante)")
+                result.add_step("web_fallback", "skip",
+                                "kernel-only CVE, no web attack surface to test")
             else:
                 # Fallback: web stage in case there's a Docker PoC in the repo
                 step("  auto-lab no disponible — intentando web stage como fallback")
