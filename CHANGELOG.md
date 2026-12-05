@@ -7,6 +7,68 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- **`binoracle cve-chain` was 100% broken**: called a function (`run_cve_investigation`)
+  that never existed anywhere in `cve_agent.py`'s history — every invocation crashed with
+  an `ImportError` before doing anything. Rewrote the stage runner against the real
+  `investigate_cve()` API and reimplemented per-stage HTML report generation (which
+  `investigate_cve()` itself doesn't do). Verified end-to-end live with two real CVEs
+  (`CVE-2024-1071` → `CVE-2024-27956`): full pipeline runs — NVD lookup, correlation,
+  real public PoC download, per-stage ephemeral Docker labs, HTML reports — and produces
+  the chain narrative/table exactly as documented.
+- **Binary Lab (web UI) used the wrong Python interpreter for every tool**: `_start_bin_job()`
+  ran `Popen(["python", "-m", "binoracle"] + cmd_args)`, a bare `"python"` resolved by PATH
+  order. On a machine with an older Python 2.7 ahead in PATH, every Binary Lab tool
+  (Identify, ELF, PE, ROP Gadgets, Auto-PoC, Auto-Pwn, Fuzz Harness...) crashed instantly
+  with a `SyntaxError` importing `binoracle/__init__.py`. Found via a dedicated real-browser
+  UI QA pass (Chrome automation driving the actual running web app, not just reading code).
+  Fixed to `sys.executable`, which is always the real interpreter serving the request.
+- **`binoracle autofuzz` had its entire API deleted**: an unrelated commit's "doc-string
+  cleanup" actually rewrote `autofuzz.py` from scratch, silently dropping the binary
+  trigger-discovery fuzzer (`Trigger`, `autofuzz()`, `directed_fuzz()`, `render_fuzz()`) in
+  favor of an unrelated HTTP-parameter fuzzer that already lived in the same file. Restored
+  the original API from its last commit before deletion (renamed the result dataclass to
+  avoid colliding with the file's current `FuzzResult`), live-verified against a real sample
+  binary (found a genuine stack-overflow trigger in `ret2win`).
+- **`binoracle scan` crashed on any CVE classified as SQLi**: `suggest_test_strategy()` read
+  `profile.parameters`, a field that doesn't exist on `CveProfile` under any name.
+- **Python-deserialization verifier (`genericverify.py`) had never confirmed a single CVE**:
+  called `lab.find_in_webroot(...)`, a method `_DockerLab` never had. Added it, reusing the
+  grep pattern already used elsewhere in the same file.
+- **~10 retry/enrichment code paths across `cve_agent.py`/`auto_chain.py`/`websource.py`/
+  `wpverify.py` silently never ran**, each caught by a generic `except Exception` further up:
+  wrong module paths (`binoracle.workflows.fetchsource` never existed — real module is
+  `.websource`), wrong keyword-argument names (`poc_command`/`timeout_s` instead of
+  `poc_cmd`/`timeout_seconds`; `budget_s`/`step` instead of `timeout`/`on_step`), and
+  constructing dataclasses with fields that don't exist (`Finding(verdict=...)` missing
+  entirely in one `androidaudit.py` call; `VulnSink(function=..., source_confirmed=...)`
+  instead of the real `sink`/`tech`/`confidence` fields, which meant the JS DOM-XSS sink
+  scanner had never returned a single result in its history; `NVDCVEEntry(cvss_vector=...,
+  cwes=..., modified=...)`, three fields that don't exist on that dataclass).
+- **`wpverify.py`/`auto_chain.py` silently returned `None`/wrong data in a handful of other
+  spots**: `wp_cli()` returns a `subprocess.CompletedProcess`, not a string — a CPT-post
+  metadata-seeding helper called `.strip()` directly on it; `ToolRegistry.get("r2_checksec")`
+  returns `None` when radare2 isn't installed and both `autopwn.py` and `regress.py` called
+  `.run()` on it unguarded (radare2 happens to be installed in this dev environment, which
+  is exactly why neither had ever surfaced); an operator-precedence bug in `patch_intel.py`
+  (`A or B if C else D` parses as `(A or B) if C else D`, not the intended `A or (B if C else
+  D)`) meant a plain-string NVD reference would crash instead of being read as-is.
+- **Docs wiki**: left/right sidebar columns are now independently collapsible (fully hidden,
+  not just shrunk), with a fixed pair of toggle buttons always reachable regardless of
+  either column's state; removed the top gradient bar, the redundant "Language" nav entry,
+  and every emoji from the documentation and from `cve_chain.py`'s own real output; fixed a
+  mobile nav overflow (GitHub button + language toggle pushed off-screen below 460px), a
+  false claim that CVE-chain stage preconditions feed back into the LLM investigation (they
+  only ever reach a log line), and an architecture page that described the wrong default
+  pipeline (`run_full_chain()`'s 8-stage flow, not a direct call to `investigate_cve()`) and
+  cited step-function names that don't exist anywhere in `cve_agent.py`.
+
+Found via a systematic mypy sweep (`mypy binoracle/ --ignore-missing-imports`, triaging the
+`attr-defined`/`call-arg`/`call-overload`/`union-attr`/`assignment` backlog file by file,
+runtime-verifying every candidate before trusting it — most flagged lines turned out to be
+confirmed-safe patterns mypy can't trace: dict literals with uniform-but-unioned value
+types, variable names reused across independent branches of one dispatch function, and
+control-flow invariants spanning an intermediate boolean or an `isinstance` check) plus a
+dedicated real-browser QA pass exercising the actual running web UI end to end.
 - **Duplicate blockers/limitations shown 2-4x in reports**: ~20 different retry-loop call
   sites across `cve_agent.py` append to `inv.blockers` on every attempt, so the same
   warning (e.g. a timing-threshold notice or a `[cheerleader]` failure) commonly got listed
