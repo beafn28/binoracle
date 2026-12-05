@@ -2748,7 +2748,7 @@ def _static_vuln_precheck(local_path: str, plugin_dir: str, vuln_class: str,
             }
 
     # --- Check 23: Open Redirect — unsafe redirect target from request parameter ---
-    if vuln_class in ("open-redirect", "open_redirect", "redirect", "unvalidated-redirect") and local_path:
+    if vuln_class in _OPEN_REDIRECT_CLASSES and local_path:
         import os as _os_or
         _OR_UNSAFE_RE = re.compile(
             r'(?:'
@@ -5265,6 +5265,19 @@ _CLI_ARGV_RETRY_EVIDENCE_KEYS = {
     "run_stdout_recorte": "run_stdout_recorte",
     "argv_usado": "argv",
 }
+
+# Alias canonicos de la clase "open redirect" -- fuente unica usada tanto por el analisis
+# estatico (Check 23 de _generic_static_hints / find_open_redirect_sinks) como por los 4
+# puntos de despacho de verificacion DINAMICA (WordPress/Drupal/Joomla/generico) en
+# _run_web_investigation. Antes, los 4 elif de despacho dinamico comparaban con
+# `inv.vuln_class == "open-redirect"` exacto, mientras que el analisis estatico y
+# classify_cve()/WEB_CLASSES (cveplan.py) ya reconocian "unvalidated-redirect",
+# "open-redirection", "redirect" y "open_redirect" como el mismo mecanismo -- un CVE
+# clasificado con cualquiera de esos alias nunca disparaba el lab Docker real y quedaba sin
+# verificar dinamicamente (dynamic_verify.verified nunca se fijaba). Un solo tuple compartido
+# evita que un alias nuevo quede sincronizado en un sitio y no en los otros.
+_OPEN_REDIRECT_CLASSES = ("open-redirect", "open_redirect", "redirect",
+                          "unvalidated-redirect", "open-redirection", "url-redirect")
 
 # version de _GENERIC_RETRY_SYS CONSCIENTE de que el objetivo es WordPress -- para las tecnicas
 # WordPress que todavia usan el prompt generico (sin mencion de nonce/wp-admin, que no tendria
@@ -7900,6 +7913,14 @@ def _synthesize_exploit_from_intel(
     elif _vc in ("cache-poisoning", "web-cache-poisoning", "cache-deception",
                  "web-cache-deception"):
         _vc_normalized = "cache-poisoning"
+    elif _vc in ("cryptographic-failure", "weak-crypto", "weak-cryptography",
+                 "insufficient-randomness", "weak-random", "insecure-randomness",
+                 "predictable-token", "weak-encryption", "insufficient-entropy",
+                 "predictable-salt", "missing-salt", "weak-prng"):
+        # Sin spec dedicada en _CLASS_SPECS todavia -- "account-takeover" es la mas cercana
+        # (ambas giran en torno a tokens predecibles emitidos por el servidor), mejor que
+        # caer en la spec de "sqli" por el fallback de mas abajo.
+        _vc_normalized = "account-takeover"
 
     spec = _CLASS_SPECS.get(_vc_normalized, _CLASS_SPECS.get("sqli"))  # fallback to sqli spec
 
@@ -9740,8 +9761,7 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                           f"target={hint.get('target_file','?')}"))
 
     # ------------------------------------------------------------------ Open redirect
-    elif vc in ("open-redirect", "url-redirect", "redirect",
-                "unvalidated-redirect", "open-redirection") and not notes.get("endpoint"):
+    elif vc in _OPEN_REDIRECT_CLASSES and not notes.get("endpoint"):
         redir_hits = find_open_redirect_sinks(lpath, tech)
         if redir_hits:
             _apply_generic_sink(redir_hits, param_key="redirect_param")
@@ -13620,6 +13640,13 @@ _SCAFFOLD_SYS_FOR_CLASS = {
     "xsrf":                        "_LAB_SCAFFOLD_CSRF_SYS",
     "crlf":                        "_LAB_SCAFFOLD_CRLF_SYS",
     "http-response-splitting":     "_LAB_SCAFFOLD_CRLF_SYS",
+    # Web cache poisoning / cache deception — closest existing scaffold reflects an
+    # attacker-controlled header into the response, which is the precondition cache
+    # poisoning exploits (no dedicated cache scaffold exists yet).
+    "cache-poisoning":              "_LAB_SCAFFOLD_HEADER_INJECTION_SYS",
+    "web-cache-poisoning":          "_LAB_SCAFFOLD_HEADER_INJECTION_SYS",
+    "cache-deception":              "_LAB_SCAFFOLD_HEADER_INJECTION_SYS",
+    "web-cache-deception":          "_LAB_SCAFFOLD_HEADER_INJECTION_SYS",
     # HTTP Request Smuggling (CL.TE / TE.CL)
     "http-request-smuggling":           "_LAB_SCAFFOLD_HTTP_SMUGGLING_SYS",
     "request-smuggling":                "_LAB_SCAFFOLD_HTTP_SMUGGLING_SYS",
@@ -13966,7 +13993,8 @@ def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
             sys_key = "_LAB_SCAFFOLD_PATH_TRAVERSAL_SYS"
         elif any(x in _vc for x in ("ssrf", "server-side-request")):
             sys_key = "_LAB_SCAFFOLD_SSRF_SYS"
-        elif any(x in _vc for x in ("crlf", "header-inject", "response-split")):
+        elif any(x in _vc for x in ("crlf", "header-inject", "response-split",
+                                      "cache-poison", "cache-deception")):
             sys_key = "_LAB_SCAFFOLD_HEADER_INJECTION_SYS"
         elif any(x in _vc for x in ("ssti", "template-inject")):
             sys_key = "_LAB_SCAFFOLD_SSTI_SYS"
@@ -21270,7 +21298,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "xxe"), None)
             elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "open-redirect" and notes.get("endpoint")):
+                  and inv.vuln_class in _OPEN_REDIRECT_CLASSES and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_open_redirect, _pick_param
                 from .wpverify import _REDIRECT_HINTS
                 params = notes.get("parameters") or []
@@ -21292,7 +21320,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     technique_label="open redirect Drupal", inv=inv)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "open-redirect" and notes.get("endpoint")):
+                  and inv.vuln_class in _OPEN_REDIRECT_CLASSES and notes.get("endpoint")):
                 from .joomlaverify import verify_joomla_open_redirect, _pick_param
                 from .wpverify import _REDIRECT_HINTS
                 params = notes.get("parameters") or []
@@ -21314,7 +21342,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     technique_label="open redirect Joomla", inv=inv)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "open-redirect" and notes.get("endpoint")):
+                  and inv.vuln_class in _OPEN_REDIRECT_CLASSES and notes.get("endpoint")):
                 from .wpverify import verify_wordpress_open_redirect, _pick_param, _REDIRECT_HINTS
                 params = notes.get("parameters") or []
                 redir_p = _notes_param("redirect_param", notes, params, _pick_param, _REDIRECT_HINTS)
@@ -21349,7 +21377,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # "cualquier entorno": fallback generico de open-redirect (ver genericverify.py).
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class == "open-redirect" and notes.get("endpoint")):
+                  inv.vuln_class in _OPEN_REDIRECT_CLASSES and notes.get("endpoint")):
                 from .genericverify import verify_generic_open_redirect, _pick_param
                 from .wpverify import _REDIRECT_HINTS
                 params = notes.get("parameters") or []
@@ -22478,6 +22506,39 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     docker_image=notes.get("docker_image") or "",
                     setup_commands=_ic_sc)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            # --- Cryptographic weakness (CWE-326/327/330/338/759/760): "cryptographic-failure"
+            # esta en CWE_TO_VULN_CLASS pero, hasta este cambio, no tenia NINGUNA ruta de
+            # verificacion dinamica -- cualquier hallazgo con esa clase caia directo al
+            # veredicto del LLM sin verificar (viola la regla de que solo dynamic_verify.verified
+            # fija el veredicto). Confirmado observando los tokens/codigos REALES que el lab
+            # emite (secuencia aritmetica o valor estatico reutilizado), no por inferir que la
+            # app "usa" tal o tal algoritmo -- ver verify_generic_cryptographic_weakness.
+            elif (not plugin_dir and
+                  inv.vuln_class in ("cryptographic-failure", "weak-crypto", "weak-cryptography",
+                                     "insufficient-randomness", "weak-random", "insecure-randomness",
+                                     "predictable-token", "weak-encryption", "insufficient-entropy",
+                                     "predictable-salt", "missing-salt", "weak-prng") and
+                  (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image"))):
+                from .genericverify import verify_generic_cryptographic_weakness
+                _cw_ep  = notes.get("endpoint") or ""
+                _cw_method = notes.get("http_method") or "POST"
+                _cw_payload = notes.get("parameters") if isinstance(notes.get("parameters"), dict) else None
+                _cw_df  = _notes_dockerfile(notes)
+                _cw_ext = notes.get("extra_files") or None
+                _cw_sc  = notes.get("setup_cmds") or notes.get("setup_commands") or None
+                _inject_custom_docker_lab(str(fr.local_path) if fr.local_path else "", notes, step)
+                step(("intentando verificacion DINAMICA GENERICA -- debilidad criptografica "
+                     "(tokens/codigos reales emitidos por el lab)..." if es else
+                     "attempting GENERIC DYNAMIC verification -- cryptographic weakness "
+                     "(real tokens/codes issued by the lab)..."))
+                wr = verify_generic_cryptographic_weakness(
+                    str(fr.local_path) if fr.local_path else "",
+                    _cw_ep, _cw_method, _cw_payload,
+                    on_step=step, budget_s=budget_s,
+                    dockerfile_body=_cw_df, extra_files=_cw_ext,
+                    docker_image=notes.get("docker_image") or "",
+                    setup_commands=_cw_sc)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # JWT bypass: alg:none + weak secret
             # Mismo patron que CORS: fr.local_path puede ser None si el repo no se descargo,
             # pero con dockerfile_body en el JSON podemos arrancar el lab sin el source dir.
@@ -22723,12 +22784,16 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                          "estado autenticado para verificar" if es else
                                          "oauth-bypass: confirm_string of authenticated state "
                                          "needed to verify"))
-            # Deserialization genérico (node-serialize IIFE / Python pickle)
+            # Deserialization generico (node-serialize IIFE) -- "pickle"/"yaml-deserialization"
+            # se excluyen deliberadamente de esta tupla: tienen una rama MAS ABAJO
+            # (verify_generic_python_deserialization) que prueba RCE real con un payload
+            # canario en vez de depender de un confirm_string debil: si esos dos nombres de
+            # clase se quedaran tambien aqui, el elif de arriba los capturaria primero y la
+            # rama dedicada, mas fuerte, nunca se alcanzaria para ellos.
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("deserialization", "insecure-deserialization",
-                                     "unsafe-deserialization", "object-injection",
-                                     "pickle", "yaml-deserialization")):
+                                     "unsafe-deserialization", "object-injection")):
                 from .genericverify import verify_generic_http_confirm
                 _dser_ep     = notes.get("endpoint") or "/api/deserialize"
                 _dser_method = notes.get("http_method") or "POST"
@@ -22852,6 +22917,60 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                          "estado explotado para verificar" if es else
                                          "race-condition: confirm_string of exploited state "
                                          "needed to verify"))
+            # Web cache poisoning / cache deception
+            elif (not plugin_dir and
+                  (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
+                  inv.vuln_class in ("cache-poisoning", "web-cache-poisoning", "cache-deception",
+                                     "web-cache-deception")):
+                from .genericverify import verify_generic_cache_poisoning
+                _cp_ep     = notes.get("endpoint") or "/"
+                _cp_method = notes.get("http_method") or "GET"
+                step(("intentando verificacion DINAMICA GENERICA -- Web Cache Poisoning "
+                      "(peticion victima limpia tras cabecera envenenada)..." if es else
+                      "attempting GENERIC DYNAMIC verification -- Web Cache Poisoning "
+                      "(clean victim request after poisoned header)..."))
+                _cp_dockerfile  = _notes_dockerfile(notes)
+                _cp_extra_files = notes.get("extra_files") or None
+                _scf_cp = False
+                if not _cp_dockerfile and llm is not None:
+                    _scf = _scaffold_llm_lab_for_class(
+                        llm, str(fr.local_path), notes, inv.cve_id, "cache-poisoning", step, es,
+                        patch_diff=inv.llm_notes.get("patch_diff_analysis"))
+                    if _scf:
+                        _cp_dockerfile  = _scf["dockerfile_body"]
+                        _cp_extra_files = _scf["extra_files"]
+                        _cp_ep          = _scf.get("endpoint") or _cp_ep
+                        _scf_cp         = True
+                wr = verify_generic_cache_poisoning(
+                    fr.local_path, _cp_ep, _cp_method, {},
+                    on_step=step, budget_s=budget_s,
+                    dockerfile_body=_cp_dockerfile, extra_files=_cp_extra_files)
+                if _scf_cp and not wr.verified:
+                    _lab_cfg_cp = {
+                        "dockerfile_body": _cp_dockerfile, "extra_files": _cp_extra_files,
+                        "endpoint": _cp_ep, "parameters": {},
+                    }
+                    def _cp_verifier(cfg):
+                        return verify_generic_cache_poisoning(
+                            fr.local_path, cfg.get("endpoint", _cp_ep), _cp_method, {},
+                            on_step=step, budget_s=budget_s,
+                            dockerfile_body=cfg["dockerfile_body"],
+                            extra_files=cfg.get("extra_files"))
+                    wr, _lab_cfg_cp, _prog = _feedback_loop(
+                        llm, _cp_verifier, wr, _lab_cfg_cp, step, es,
+                        vuln_class=inv.vuln_class, cve_description=inv.description)
+                    if not wr.verified:
+                        _escalate_to_analyst(inv, getattr(wr, 'detail', '') or "",
+                                             _lab_cfg_cp, es, progress_level=_prog)
+                    else:
+                        _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "cache-poisoning")] = _lab_cfg_cp
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+                # evitar envenenar la cache de scaffolds: _apply_wpverify_result() puede volver a poner
+                # wr.verified=False (SanityGuy/inject-not-exploit/sanity-gate detectaron una prueba no
+                # genuina DESPUES de que esta rama ya cacheara el scaffold con el wr.verified de ANTES
+                # de esos guardias) -- si eso pasa, sacar de la cache el scaffold que se acaba de meter.
+                if not wr.verified:
+                    _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "cache-poisoning"), None)
             # Path confusion / middleware bypass (req.url vs req.path)
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
@@ -23199,6 +23318,67 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 _apply_wpverify_result(inv, wr, es, llm)
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "host-header-injection"), None)
+            # Cross-Site WebSocket Hijacking (CSWSH): el handshake WS es una peticion HTTP
+            # normal que lleva las cookies de la victima aunque la pagina sea de otro origen --
+            # "websocket-hijacking" tenia su propio _CLASS_SPECS (esquema LLM) y alias de
+            # normalizacion desde hace tiempo, pero NINGUN verificador dinamico propio: caia
+            # directo al veredicto del LLM sin confirmacion de laboratorio. Ver
+            # verify_generic_websocket_hijacking (doble handshake: Origin legitimo vs forjado,
+            # misma cookie, solo verified=True si el servidor acepta AMBOS por igual).
+            elif (not plugin_dir and
+                  (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
+                  inv.vuln_class in ("websocket-hijacking", "websocket", "cswsh",
+                                     "cross-site-websocket-hijacking")):
+                from .genericverify import verify_generic_websocket_hijacking
+                _ws_path    = notes.get("endpoint") or notes.get("ws_path") or "/ws"
+                _ws_cookie  = notes.get("auth_cookie") or notes.get("cookie") or ""
+                _ws_msg     = notes.get("send_message") or notes.get("ws_message") or ""
+                _ws_cs      = notes.get("confirm_string") or ""
+                step(("intentando verificacion DINAMICA GENERICA -- websocket hijacking "
+                      "(doble handshake con Origin legitimo vs forjado)..." if es else
+                      "attempting GENERIC DYNAMIC verification -- websocket hijacking "
+                      "(dual handshake with legitimate vs forged Origin)..."))
+                _ws_dockerfile  = _notes_dockerfile(notes)
+                _ws_extra_files = notes.get("extra_files") or None
+                _scf_ws = False
+                if not _ws_dockerfile and llm is not None:
+                    _scf = _scaffold_llm_lab_for_class(
+                        llm, str(fr.local_path), notes, inv.cve_id, "websocket-hijacking", step, es,
+                        patch_diff=inv.llm_notes.get("patch_diff_analysis"))
+                    if _scf:
+                        _ws_dockerfile  = _scf["dockerfile_body"]
+                        _ws_extra_files = _scf["extra_files"]
+                        _ws_path        = _scf.get("endpoint") or _ws_path
+                        _ws_cs          = _scf.get("confirm_string") or _ws_cs
+                        _scf_ws         = True
+                wr = verify_generic_websocket_hijacking(
+                    fr.local_path, _ws_path, on_step=step, budget_s=budget_s,
+                    dockerfile_body=_ws_dockerfile, extra_files=_ws_extra_files,
+                    auth_cookie=_ws_cookie, send_message=_ws_msg, confirm_string=_ws_cs)
+                if _scf_ws and not wr.verified:
+                    _lab_cfg_ws = {
+                        "dockerfile_body": _ws_dockerfile, "extra_files": _ws_extra_files,
+                        "endpoint": _ws_path, "confirm_string": _ws_cs, "parameters": {},
+                    }
+                    def _ws_verifier(cfg):
+                        return verify_generic_websocket_hijacking(
+                            fr.local_path, cfg.get("endpoint", _ws_path),
+                            on_step=step, budget_s=budget_s,
+                            dockerfile_body=cfg["dockerfile_body"],
+                            extra_files=cfg.get("extra_files"),
+                            auth_cookie=_ws_cookie, send_message=_ws_msg,
+                            confirm_string=cfg.get("confirm_string", _ws_cs))
+                    wr, _lab_cfg_ws, _prog = _feedback_loop(
+                        llm, _ws_verifier, wr, _lab_cfg_ws, step, es,
+                        vuln_class=inv.vuln_class, cve_description=inv.description)
+                    if not wr.verified:
+                        _escalate_to_analyst(inv, getattr(wr, 'detail', '') or "",
+                                             _lab_cfg_ws, es, progress_level=_prog)
+                    else:
+                        _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "websocket-hijacking")] = _lab_cfg_ws
+                _apply_wpverify_result(inv, wr, es, llm)
+                if not wr.verified:
+                    _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "websocket-hijacking"), None)
             # Multi-step chain (2FA bypass, token-based flows, session fixation, ATO)
             # Guard with wr is None: bypass_url/header path in an earlier chain may have
             # already set wr for auth-bypass CVEs — don't overwrite with a multistep result.

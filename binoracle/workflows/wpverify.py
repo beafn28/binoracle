@@ -1404,7 +1404,10 @@ def _auto_resolve_wp_blockers(boot: "_LabSession", lab: "_Lab", slug: str, http_
             if plugin_source_dir and os.path.isdir(plugin_source_dir):
                 _hash_sql_re = re.compile(r"SUBSTRING\s*\(MD5|get_directory_by_hash", re.I)
                 _post_param_re = re.compile(r"\$_(?:POST|REQUEST)\[['\"]([\w_]{3,40})['\"]\]", re.I)
+                _dir_param_found = False
                 for _root3, _, _files3 in os.walk(plugin_source_dir):
+                    if _dir_param_found:
+                        break
                     for _fn3 in _files3:
                         if not _fn3.endswith(".php"):
                             continue
@@ -1419,10 +1422,10 @@ def _auto_resolve_wp_blockers(boot: "_LabSession", lab: "_Lab", slug: str, http_
                             _pk = _pm.group(1)
                             if any(h in _pk.lower() for h in ("dir",)):
                                 _dir_param_name = _pk
+                                _dir_param_found = True
                                 break
-                    else:
-                        continue
-                    break
+                        if _dir_param_found:
+                            break
             base_params.setdefault(_dir_param_name, boot.directory_hash)
             if base_params[_dir_param_name] != boot.directory_hash:
                 base_params[_dir_param_name] = boot.directory_hash
@@ -5058,12 +5061,19 @@ def verify_wordpress_header_auth_bypass(
 
             if confirmed:
                 res.verified = True
-                res.poc_http = (f"{list(actual_headers.keys())[0]}: {list(actual_headers.values())[0]}\n"
-                                f"GET /wp-json/wp/v2/users/me")
+                # Nota: WpVerifyResult no declara campos "poc_http"/"cvss_impact" -- asignarlos
+                # directamente los crea como atributos dinamicos que ningun serializador /
+                # reproduce.sh lee nunca, asi que la evidencia se perdia en silencio. Se usan
+                # los campos reales (exploit_poc via _build_exploit_poc, evidence["impacto"]),
+                # igual que el resto de rutas de verificacion de este modulo.
+                res.exploit_poc = _build_exploit_poc(
+                    base, "/wp-json/wp/v2/users/me", "GET", {},
+                    headers=actual_headers, technique="header-auth-bypass",
+                    description=f"bypass via cabecera HTTP {list(actual_headers.keys())[0]}")
                 res.detail = (f"bypass via cabecera HTTP confirmado: "
                               f"{list(actual_headers.keys())[0]}={list(actual_headers.values())[0]} "
                               f"→ {detail_evidence}")
-                res.cvss_impact = "auth-bypass unauthenticated"
+                res.evidence["impacto"] = "auth-bypass unauthenticated"
                 step(f"VERIFICADO: {res.detail}")
                 _hdr_name = list(actual_headers.keys())[0]
                 _hdr_val = list(actual_headers.values())[0]
@@ -5102,10 +5112,13 @@ def verify_wordpress_header_auth_bypass(
                                    and not _landed_on_login)
                     if _hard_match:
                         res.verified = True
-                        res.poc_http = (f"{list(actual_headers.keys())[0]}: "
-                                        f"{list(actual_headers.values())[0]}\nGET {path}")
+                        res.exploit_poc = _build_exploit_poc(
+                            base, path, "GET", {},
+                            headers=actual_headers, technique="header-auth-bypass",
+                            description=f"bypass via cabecera HTTP {list(actual_headers.keys())[0]}")
                         res.detail = (f"bypass via cabecera HTTP confirmado en {path}: "
                                       f"admin bar presente (sesion admin real)")
+                        res.evidence["impacto"] = "auth-bypass unauthenticated administrator"
                         step(f"VERIFICADO en {path}: {res.detail}")
                         break
                     elif r2.status_code == 200:
@@ -5251,7 +5264,10 @@ def verify_wordpress_url_param_login(
         if confirmed:
             res.verified = True
             res.detail = confirmed_detail
-            res.cvss_impact = "auth-bypass unauthenticated administrator"
+            res.exploit_poc = _build_exploit_poc(
+                base, ep, "GET", {login_p: lval},
+                technique="url-param-login-bypass",
+                description=confirmed_detail)
             res.evidence = {
                 "login_param": login_p,
                 "login_val": lval,
@@ -5260,6 +5276,7 @@ def verify_wordpress_url_param_login(
                 "metodo": "GET",
                 "tecnica": "url-param-login-bypass",
                 "detail": confirmed_detail,
+                "impacto": "auth-bypass unauthenticated administrator",
             }
             step(f"VERIFICADO: {confirmed_detail}")
             _capture_exploit_shot(

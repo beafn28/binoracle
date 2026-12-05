@@ -7123,6 +7123,158 @@ def verify_generic_host_header_injection(
             lab.teardown()
 
 
+# Cabeceras tipicamente NO incluidas en la cache key que una app/proxy puede usar para
+# construir contenido que SI queda cacheado (igual que _HOST_HEADER_VARIANTS, pero el oracle
+# de cache poisoning es distinto: no basta con que se refleje en LA MISMA respuesta, hace
+# falta que una peticion VICTIMA posterior y limpia (sin cabecera envenenada) reciba ese
+# mismo contenido envenenado -- eso es lo que demuestra que el cache sirvio la respuesta
+# envenenada a otro cliente.
+_CACHE_POISON_HEADER_VARIANTS = ("X-Forwarded-Host", "X-Forwarded-Scheme", "X-Forwarded-Proto",
+                                  "X-Original-URL", "X-Rewrite-URL", "X-Host")
+
+
+def verify_generic_cache_poisoning(
+    source_dir: str, endpoint: str, http_method: str, parameters,
+    on_step: Optional[Callable[[str], None]] = None,
+    budget_s: float = 900.0, custom_headers: Optional[dict] = None,
+    dockerfile_body: str = "", extra_files: Optional[dict] = None,
+    setup_commands: Optional[List[str]] = None,
+) -> WpVerifyResult:
+    """Verifica Web Cache Poisoning de verdad: no basta con que una cabecera envenenada se
+    refleje en SU PROPIA respuesta (eso es host-header-injection, ver
+    verify_generic_host_header_injection) -- hace falta demostrar que el cache sirvio esa
+    respuesta envenenada a una peticion VICTIMA posterior, limpia, SIN la cabecera atacante.
+    Secuencia por cada cache-buster/variante de cabecera probada:
+      1) baseline: peticion limpia a URL+cache-buster (sin cabecera envenenada) -> guarda cuerpo.
+      2) poison:   misma URL+cache-buster, CON la cabecera envenenada -> si el servidor cachea
+                   esta respuesta bajo esa URL (ignorando la cabecera en la cache key), el
+                   dominio atacante puede quedar en el cuerpo cacheado.
+      3) victim:   misma URL+cache-buster otra vez, headers LIMPIOS (como un usuario real) ->
+                   solo si el dominio atacante aparece AQUI (en una peticion que nunca lo envio)
+                   y NO aparecia en el baseline del paso 1, el poisoning queda demostrado --
+                   el mecanismo de prueba no depende del stack ni de que cabecera exacta use."""
+    step = on_step or (lambda _m: None)
+    res = WpVerifyResult()
+    if not _docker_daemon_ok():
+        res.available = False
+        res.detail = "sin daemon Docker alcanzable"
+        res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
+        return res
+
+    boot = _bootstrap_generic_lab(source_dir, step, res, budget_s,
+                                  dockerfile_body=dockerfile_body, extra_files=extra_files,
+                                  setup_commands=setup_commands)
+    if boot is None:
+        return res
+    lab, base_url, container = boot
+    try:
+        m = (http_method or "GET").upper().split("/")[0].split("|")[0].strip() or "GET"
+        payload = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
+        base_headers = dict(custom_headers or {})
+
+        def _fire(url, headers):
+            return _http_request(m, url, timeout=15,
+                                  data=payload if m != "GET" else None,
+                                  params=payload if m == "GET" else None,
+                                  allow_redirects=False, headers=headers or None)
+
+        tried = []
+        confirmed_entry = None
+        for hname in _CACHE_POISON_HEADER_VARIANTS:
+            token = _token()
+            evil_host = f"binoracle-lab-cachepoison-{token}.invalid"
+            # cache-buster propio por intento: cada cabecera se prueba contra una URL distinta
+            # para que un intento anterior no contamine (ni favorezca) el siguiente.
+            sep = "&" if "?" in (endpoint or "") else "?"
+            url = f"{base_url}{endpoint}{sep}cb={token}"
+            try:
+                baseline = _fire(url, base_headers)
+                baseline_body = getattr(baseline, "text", "") or ""
+            except Exception as e:
+                tried.append({"cabecera": hname, "error_baseline": str(e)})
+                continue
+            if evil_host in baseline_body:
+                # no deberia pasar nunca (token recien generado) pero por si el baseline
+                # ya reflejase el host atacante de alguna forma, descartar este intento
+                continue
+            poisoned_headers = dict(base_headers)
+            poisoned_headers[hname] = evil_host
+            try:
+                _fire(url, poisoned_headers)  # respuesta envenenada: solo importa si queda CACHEADA
+            except Exception as e:
+                tried.append({"cabecera": hname, "error_poison": str(e)})
+                continue
+            try:
+                victim = _fire(url, base_headers)  # peticion LIMPIA, como la victima real
+                victim_body = getattr(victim, "text", "") or ""
+                victim_headers_str = " ".join(f"{k}:{v}" for k, v in
+                                              dict(getattr(victim, "headers", {}) or {}).items())
+            except Exception as e:
+                tried.append({"cabecera": hname, "error_victima": str(e)})
+                continue
+            body_poisoned = evil_host in victim_body
+            header_poisoned = evil_host in victim_headers_str
+            confirmed = body_poisoned or header_poisoned
+            tried.append({"cabecera": hname, "status_victima": victim.status_code,
+                         "cuerpo_envenenado": body_poisoned, "cabecera_envenenada": header_poisoned,
+                         "confirmado": confirmed})
+            if confirmed:
+                confirmed_entry = tried[-1]
+                confirmed_entry["_resp"] = victim
+                confirmed_entry["_where"] = ("cabecera" if header_poisoned else "cuerpo")
+                confirmed_entry["_evil_host"] = evil_host
+                confirmed_entry["_url"] = url
+                break
+
+        res.evidence.update({"base_url": base_url, "contenedor": container, "endpoint": endpoint,
+                             "metodo": m,
+                             "intentos": [{k: v for k, v in t.items() if not k.startswith("_")}
+                                         for t in tried]})
+
+        if confirmed_entry:
+            resp = confirmed_entry.pop("_resp")
+            where = confirmed_entry.pop("_where")
+            evil_host = confirmed_entry.pop("_evil_host")
+            url = confirmed_entry.pop("_url")
+            res.verified = True
+            res.ok = True
+            res.evidence["cabecera_ganadora"] = confirmed_entry["cabecera"]
+            res.evidence["dominio_atacante"] = evil_host
+            res.detail = (f"WEB CACHE POISONING confirmado: una peticion con {confirmed_entry['cabecera']}="
+                          f"{evil_host!r} quedo cacheada, y una peticion VICTIMA posterior y limpia "
+                          f"(sin esa cabecera) a la misma URL recibio el dominio atacante en el {where} "
+                          f"de la respuesta -- el cache sirvio contenido envenenado a un cliente que "
+                          f"nunca envio la cabecera maliciosa")
+            step(f"VERIFICADO: cache envenenado via {confirmed_entry['cabecera']}={evil_host!r}, "
+                 f"servido a peticion victima limpia en {where}.")
+            _add_exploit_evidence(
+                res=res, method=m, url=url, resp_or_body=resp,
+                highlight=evil_host,
+                caption_es=(f"CACHE POISONING CONFIRMADO: peticion victima limpia recibio "
+                            f"{evil_host!r} del cache en {where}"),
+                caption_en=(f"CACHE POISONING CONFIRMED: clean victim request received "
+                            f"{evil_host!r} from cache in {where}"),
+            )
+        else:
+            res.ok = True
+            res.detail = (f"se probaron {len(_CACHE_POISON_HEADER_VARIANTS)} cabeceras "
+                          f"({', '.join(_CACHE_POISON_HEADER_VARIANTS)}) envenenadas y ninguna "
+                          f"peticion VICTIMA posterior y limpia recibio el dominio atacante -- "
+                          f"el cache poisoning no se confirmo (puede que no haya capa de cache "
+                          f"delante, o que la cache key incluya esa cabecera)")
+        return res
+    except subprocess.TimeoutExpired as e:
+        res.detail = _diagnose_infra_error(e, source_dir)
+        return res
+    except Exception as e:
+        res.detail = _diagnose_infra_error(e, source_dir)
+        return res
+    finally:
+        step("desmontando el laboratorio generico (contenedores/red/imagen)...")
+        if lab is not None:
+            lab.teardown()
+
+
 def verify_generic_xss(
     source_dir: str, endpoint: str, http_method: str, parameters,
     xss_param_hint: str = "", on_step: Optional[Callable[[str], None]] = None,
@@ -16000,5 +16152,500 @@ def verify_generic_insecure_cookie(
         return res
     finally:
         step("desmontando el laboratorio generico...")
+        if lab is not None:
+            lab.teardown()
+
+
+# ---------------------------------------------------------------------------
+# verify_generic_cryptographic_weakness
+# ---------------------------------------------------------------------------
+
+# Endpoints candidatos genericos que suelen emitir un valor "criptografico" nuevo por
+# peticion (token de reset, codigo CSRF, codigo de verificacion...) cuando el analista
+# no especifico uno concreto -- mismo patron que _COOKIE_LOGIN_ENDPOINTS mas arriba,
+# nunca atado a una app/CVE concreta.
+_CRYPTO_TOKEN_ENDPOINTS = ("/api/auth/forgot-password", "/forgot-password",
+                          "/api/password/forgot", "/api/csrf", "/api/csrf-token",
+                          "/csrf-token", "/api/auth/csrf")
+
+# Nombres de parametro/clave que suelen contener el valor "criptografico" emitido por el
+# servidor (token de reset/verificacion/CSRF/API key...) dentro de un cuerpo JSON/HTML.
+_CRYPTO_TOKEN_KEY_RE = re.compile(
+    r'["\']?(?:token|reset_token|verification_code|verify_code|csrf_token|csrftoken|'
+    r'xsrf_token|api_key|apikey|auth_code|confirmation_code|otp|code)["\']?\s*[:=]\s*'
+    r'["\']?([A-Za-z0-9_\-\.]{4,128})["\']?', re.IGNORECASE)
+
+
+def _shannon_entropy_per_char(s: str) -> float:
+    """Entropia de Shannon (bits/caracter) de `s`. 0.0 para cadena vacia o de un solo
+    caracter repetido. Heuristica PURA -- nunca por si sola fija verified=True (ver regla
+    del motor: solo evidencia dinamica dura, nunca una metrica estadistica, fija el
+    veredicto); solo se usa para degradar a 'plausible'."""
+    if not s:
+        return 0.0
+    import math
+    counts: dict = {}
+    for ch in s:
+        counts[ch] = counts.get(ch, 0) + 1
+    n = len(s)
+    ent = 0.0
+    for c in counts.values():
+        p = c / n
+        ent -= p * math.log2(p)
+    return ent
+
+
+def _extract_crypto_token(body: str, headers: dict, location: str) -> str:
+    """Extrae el primer valor con pinta de token/codigo/secreto de una respuesta HTTP --
+    cuerpo JSON/HTML, cabecera Set-Cookie, o Location (redireccion con ?token=...). Vacio
+    si no se encuentra ninguno."""
+    m = _CRYPTO_TOKEN_KEY_RE.search(body or "")
+    if m:
+        return m.group(1)
+    set_cookie = (headers or {}).get("set-cookie", "") or ""
+    m2 = re.search(r'(?:session|sess|auth|token|sid)[\w_-]*\s*=\s*([A-Za-z0-9%._\-]{6,128})',
+                   set_cookie, re.IGNORECASE)
+    if m2:
+        return m2.group(1)
+    if location:
+        m3 = re.search(r'[?&](?:token|code|key)=([A-Za-z0-9_\-\.]{4,128})', location)
+        if m3:
+            return m3.group(1)
+    return ""
+
+
+def verify_generic_cryptographic_weakness(
+    source_dir: str,
+    endpoint: str = "",
+    http_method: str = "POST",
+    request_payload: Optional[dict] = None,
+    on_step: Optional[Callable[[str], None]] = None,
+    budget_s: float = 900.0,
+    dockerfile_body: str = "", extra_files: Optional[dict] = None,
+    setup_commands: Optional[List[str]] = None,
+    docker_image: str = "",
+    sample_size: int = 8,
+) -> WpVerifyResult:
+    """Verifica debilidad criptografica en valores emitidos por el servidor -- tokens de
+    reset/verificacion, codigos CSRF, claves de API... (CWE-326/327/330/338/759/760: cifrado
+    debil, entropia insuficiente, sal ausente/predecible) EN el lab Docker real, no por
+    inferencia estatica de que la app "usa" tal o tal algoritmo.
+
+    Mecanismo (igual de valido para CUALQUIER stack: no depende de un lenguaje/framework
+    concreto, solo de observar los valores que el servidor realmente emite):
+    1) Levanta el lab efimero.
+    2) Dispara `endpoint` repetidamente (variando un identificador por intento, p.ej. email,
+       para que cada peticion genere un valor NUEVO y no reutilice uno cacheado) y recolecta
+       el token/codigo emitido en cada respuesta (cuerpo, Set-Cookie o Location).
+    3) Con >=3 muestras distintas, analiza el patron:
+       a) SECUENCIA ARITMETICA (delta constante entre muestras numericas consecutivas) ->
+          contador predecible -- CONFIRMADO (verified=True): se OBSERVO directamente en el
+          lab real, no se infirio.
+       b) VALOR IDENTICO repetido pese a variar el identificador de entrada -> token
+          estatico/sal fija reutilizada -- CONFIRMADO (verified=True) por la misma razon.
+       c) Si ninguno de los dos patrones duros aparece, degrada a 'plausible' (nunca
+          verified=True) usando solo la entropia de Shannon promedio como indicio de PRNG
+          debil -- heuristica estadistica, no prueba dura.
+    Si el endpoint no emite ningun valor reconocible, o Docker no esta disponible, devuelve
+    inconclusive/available=False sin fijar ningun veredicto."""
+    import secrets as _sec
+    step = on_step or (lambda _m: None)
+    res = WpVerifyResult()
+    if not _docker_daemon_ok():
+        res.available = False
+        res.detail = "sin daemon Docker alcanzable"
+        res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
+        return res
+
+    boot = _bootstrap_generic_lab(source_dir, step, res, budget_s,
+                                   dockerfile_body=dockerfile_body, extra_files=extra_files,
+                                   docker_image=docker_image, setup_commands=setup_commands)
+    if boot is None:
+        return res
+    lab, base_url, container = boot
+    try:
+        m = (http_method or "POST").upper().split("/")[0].strip() or "POST"
+        candidates = [endpoint] if endpoint else []
+        for ep in _CRYPTO_TOKEN_ENDPOINTS:
+            if ep not in candidates:
+                candidates.append(ep)
+
+        samples: List[str] = []
+        used_endpoint = ""
+        tried: List[dict] = []
+        for ep in candidates:
+            samples = []
+            for _i in range(max(3, sample_size)):
+                _ident = f"binoracle_{_sec.token_hex(4)}@binoracle.test"
+                _payload = dict(request_payload or {})
+                if not _payload:
+                    _payload = {"email": _ident, "username": _ident}
+                try:
+                    r = _http_request(m, base_url.rstrip("/") + ep, data=_payload, timeout=15)
+                except Exception as e:
+                    tried.append({"endpoint": ep, "error": str(e)})
+                    break
+                body = r.text if hasattr(r, "text") else ""
+                hdrs = {k.lower(): v for k, v in (getattr(r, "headers", {}) or {}).items()}
+                loc = hdrs.get("location", "")
+                tok = _extract_crypto_token(body, hdrs, loc)
+                if tok:
+                    samples.append(tok)
+                time.sleep(0.3)  # evita que tokens basados en timestamp caigan en el mismo segundo
+            tried.append({"endpoint": ep, "samples_recolectadas": len(samples)})
+            if len(samples) >= 3:
+                used_endpoint = ep
+                break
+
+        res.evidence["intentos"] = tried
+        if len(samples) < 3:
+            res.ok = True
+            res.confidence = "inconclusive"
+            res.detail = ("no se recolectaron suficientes muestras de token/codigo emitidas "
+                          "por el servidor (se necesitan >=3) -- ningun endpoint probado "
+                          "devolvio un valor reconocible como token/codigo/secreto")
+            return res
+
+        res.ok = True
+        res.evidence.update({"endpoint": used_endpoint, "muestras": samples})
+        step(f"  {len(samples)} muestras recolectadas de {used_endpoint}: {samples}")
+
+        # (a) secuencia aritmetica -- todas las muestras son numericas y la diferencia entre
+        # consecutivas es constante y no nula.
+        _numeric = []
+        for s in samples:
+            digits = re.sub(r"\D", "", s)
+            if digits and digits == s:
+                _numeric.append(int(digits))
+        if len(_numeric) == len(samples) and len(_numeric) >= 3:
+            deltas = [b - a for a, b in zip(_numeric, _numeric[1:], strict=True)]
+            if len(set(deltas)) == 1 and deltas[0] != 0:
+                res.verified = True
+                res.confidence = "confirmed"
+                res.detail = (f"TOKEN SECUENCIAL CONFIRMADO: {used_endpoint} emitio "
+                              f"{len(samples)} valores consecutivos con delta constante "
+                              f"{deltas[0]} entre ellos ({_numeric}) -- un atacante puede "
+                              f"predecir el siguiente valor sin necesitar fuerza bruta.")
+                step(f"VERIFICADO (cryptographic-weakness): secuencia aritmetica con "
+                     f"delta={deltas[0]} observada en el lab real")
+                _add_exploit_evidence(
+                    res=res, method=m, url=base_url.rstrip("/") + used_endpoint,
+                    resp_or_body=str(samples), highlight=str(samples[-1]),
+                    caption_es=f"TOKEN SECUENCIAL CONFIRMADO: delta constante {deltas[0]} "
+                               f"entre {len(samples)} valores emitidos por el servidor real.",
+                    caption_en=f"SEQUENTIAL TOKEN CONFIRMED: constant delta {deltas[0]} "
+                               f"across {len(samples)} values issued by the real server.",
+                )
+                return res
+
+        # (b) valor identico pese a variar la entrada -- token estatico/sal fija reutilizada.
+        if len(set(samples)) == 1:
+            res.verified = True
+            res.confidence = "confirmed"
+            res.detail = (f"TOKEN ESTATICO CONFIRMADO: {used_endpoint} emitio el MISMO valor "
+                          f"{samples[0]!r} en {len(samples)} peticiones con identificadores de "
+                          f"entrada distintos -- indica un valor hardcodeado o una sal fija "
+                          f"(CWE-760), no un valor derivado de forma aleatoria por peticion.")
+            step("VERIFICADO (cryptographic-weakness): valor identico reutilizado en el lab real")
+            _add_exploit_evidence(
+                res=res, method=m, url=base_url.rstrip("/") + used_endpoint,
+                resp_or_body=str(samples), highlight=samples[0],
+                caption_es=f"TOKEN ESTATICO CONFIRMADO: {samples[0]!r} repetido en "
+                           f"{len(samples)} peticiones distintas.",
+                caption_en=f"STATIC TOKEN CONFIRMED: {samples[0]!r} repeated across "
+                           f"{len(samples)} distinct requests.",
+            )
+            return res
+
+        # (c) sin patron duro -- solo heuristica de entropia, nunca fija verified=True.
+        avg_len = sum(len(s) for s in samples) / len(samples)
+        avg_entropy = sum(_shannon_entropy_per_char(s) for s in samples) / len(samples)
+        res.evidence.update({"longitud_promedio": avg_len, "entropia_promedio_bits": avg_entropy})
+        if avg_entropy < 3.0 and avg_len < 32:
+            res.confidence = "plausible"
+            res.detail = (f"{used_endpoint} emite valores sin patron secuencial/estatico "
+                          f"obvio, pero con entropia baja ({avg_entropy:.2f} bits/caracter, "
+                          f"longitud media {avg_len:.0f}) -- indicio de PRNG debil, sin "
+                          f"confirmacion dura (no se demostro prediccion real del siguiente "
+                          f"valor).")
+        else:
+            res.confidence = "plausible"
+            res.detail = (f"{used_endpoint} emite {len(samples)} valores distintos sin "
+                          f"secuencia ni repeticion detectable y con entropia razonable "
+                          f"({avg_entropy:.2f} bits/caracter) -- no se encontro evidencia de "
+                          f"debilidad criptografica explotable en esta prueba.")
+        return res
+    except subprocess.TimeoutExpired as e:
+        res.detail = _diagnose_infra_error(e, source_dir)
+        return res
+    except Exception as e:
+        res.detail = f"error inesperado en verify_generic_cryptographic_weakness: {e}"
+        return res
+    finally:
+        step("desmontando el laboratorio generico...")
+        if lab is not None:
+            lab.teardown()
+
+
+# ---------------------------------------------------------------------------
+# verify_generic_websocket_hijacking
+# ---------------------------------------------------------------------------
+
+_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+def _ws_build_handshake(host: str, port: int, path: str, origin: str,
+                        extra_headers: Optional[dict] = None) -> tuple:
+    """Construye un handshake WebSocket crudo (RFC 6455) y devuelve (request_bytes,
+    sec_websocket_key) -- la clave se necesita despues para validar el Sec-WebSocket-Accept
+    de la respuesta y asi distinguir un upgrade WS genuino de un 101 cualquiera."""
+    import base64
+    import secrets as _secrets_mod
+
+    key = base64.b64encode(_secrets_mod.token_bytes(16)).decode()
+    lines = [
+        f"GET {path} HTTP/1.1",
+        f"Host: {host}:{port}",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        f"Sec-WebSocket-Key: {key}",
+        "Sec-WebSocket-Version: 13",
+        f"Origin: {origin}",
+    ]
+    for k, v in (extra_headers or {}).items():
+        lines.append(f"{k}: {v}")
+    req = "\r\n".join(lines) + "\r\n\r\n"
+    return req.encode(), key
+
+
+def _ws_expected_accept(key: str) -> str:
+    import base64
+    import hashlib
+    return base64.b64encode(hashlib.sha1((key + _WS_GUID).encode()).digest()).decode()
+
+
+def _ws_recv_headers(sock, timeout: float = 10.0) -> bytes:
+    sock.settimeout(timeout)
+    buf = b""
+    while b"\r\n\r\n" not in buf and len(buf) < 16384:
+        chunk = sock.recv(4096)
+        if not chunk:
+            break
+        buf += chunk
+    return buf
+
+
+def _ws_mask_frame(payload: bytes, opcode: int = 0x1) -> bytes:
+    """Frame de CLIENTE (debe ir enmascarado por spec) -- texto por defecto (opcode 0x1)."""
+    import secrets as _secrets_mod
+
+    mask = _secrets_mod.token_bytes(4)
+    plen = len(payload)
+    if plen < 126:
+        header = bytes([0x80 | opcode, 0x80 | plen])
+    elif plen < 65536:
+        header = bytes([0x80 | opcode, 0x80 | 126]) + plen.to_bytes(2, "big")
+    else:
+        header = bytes([0x80 | opcode, 0x80 | 127]) + plen.to_bytes(8, "big")
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    return header + mask + masked
+
+
+def _ws_recv_frame(sock, timeout: float = 8.0) -> str:
+    """Lee UN frame del SERVIDOR (nunca enmascarado por spec) y devuelve su payload como
+    texto. Best-effort: suficiente para confirmar que llega data real, no un parser WS
+    completo (sin fragmentacion multi-frame)."""
+    sock.settimeout(timeout)
+    hdr = sock.recv(2)
+    if len(hdr) < 2:
+        return ""
+    plen = hdr[1] & 0x7F
+    if plen == 126:
+        ext = sock.recv(2)
+        plen = int.from_bytes(ext, "big")
+    elif plen == 127:
+        ext = sock.recv(8)
+        plen = int.from_bytes(ext, "big")
+    data = b""
+    while len(data) < plen:
+        chunk = sock.recv(min(4096, plen - len(data)))
+        if not chunk:
+            break
+        data += chunk
+    try:
+        return data.decode("utf-8", errors="replace")
+    except Exception:
+        return ""
+
+
+def _ws_handshake_and_probe(host: str, port: int, path: str, origin: str,
+                            cookie: str, send_message: str,
+                            timeout: float = 10.0) -> dict:
+    """Intenta UN handshake WS completo con el Origin/cookie dados. Devuelve dict con:
+    upgraded (bool, 101 + Sec-WebSocket-Accept correcto), status_line, raw_response_headers,
+    frame_payload (si send_message se proporciono y el servidor respondio algo)."""
+    import socket as _sock
+
+    out = {"upgraded": False, "status_line": "", "raw_response_headers": "",
+          "frame_payload": "", "error": ""}
+    extra_headers = {"Cookie": cookie} if cookie else {}
+    req, key = _ws_build_handshake(host, port, path, origin, extra_headers)
+    s = None
+    try:
+        s = _sock.socket(_sock.AF_INET, _sock.SOCK_STREAM)
+        s.settimeout(timeout)
+        s.connect((host, port))
+        s.sendall(req)
+        raw = _ws_recv_headers(s, timeout)
+        text = raw.decode("utf-8", errors="replace")
+        out["raw_response_headers"] = text[:2000]
+        out["status_line"] = text.split("\r\n", 1)[0] if text else ""
+        if "101" not in out["status_line"]:
+            return out
+        _accept_m = re.search(r"Sec-WebSocket-Accept:\s*([A-Za-z0-9+/=]+)", text, re.IGNORECASE)
+        if not _accept_m or _accept_m.group(1).strip() != _ws_expected_accept(key):
+            # 101 pero sin el Accept correcto -- no es un upgrade WS real (p.ej. un proxy que
+            # devuelve 101 ciego), nunca contar esto como handshake valido.
+            return out
+        out["upgraded"] = True
+        if send_message:
+            s.sendall(_ws_mask_frame(send_message.encode()))
+            out["frame_payload"] = _ws_recv_frame(s, timeout=min(timeout, 8.0))
+        return out
+    except Exception as e:
+        out["error"] = str(e)
+        return out
+    finally:
+        if s is not None:
+            try:
+                s.close()
+            except Exception:
+                pass
+
+
+def verify_generic_websocket_hijacking(
+    source_dir: str,
+    ws_path: str = "/ws",
+    on_step: Optional[Callable[[str], None]] = None,
+    budget_s: float = 900.0,
+    dockerfile_body: str = "", extra_files: Optional[dict] = None,
+    setup_commands: Optional[List[str]] = None,
+    auth_cookie: str = "",
+    send_message: str = "",
+    confirm_string: str = "",
+) -> WpVerifyResult:
+    """Verifica Cross-Site WebSocket Hijacking (CSWSH) generico, agnostico de stack.
+
+    La primitiva: el handshake WS es una peticion HTTP normal (GET + Upgrade), asi que el
+    navegador de la victima adjunta sus cookies de sesion AUNQUE la pagina que abre la
+    conexion sea de otro origen -- si el servidor no valida la cabecera Origin durante el
+    handshake, cualquier pagina de terceros puede abrir el mismo WebSocket autenticado y leer/
+    enviar lo que la victima podria.
+
+    Metodologia (prueba dura, nunca solo el codigo 101):
+    1. Handshake de CONTROL con Origin legitimo (mismo host:puerto del lab) + la cookie dada.
+       Si ni esto consigue un upgrade real (101 + Sec-WebSocket-Accept correcto), el endpoint
+       no es WS o no es alcanzable -- se aborta sin veredicto (nunca verified=True sin baseline).
+    2. Handshake de ATAQUE con un Origin forjado claramente de otro sitio (simulando la pagina
+       del atacante) reutilizando la MISMA cookie -- el navegador la enviaria igual, el
+       atacante no necesita robarla.
+    3. Solo si el handshake de ATAQUE TAMBIEN sube a 101 con Sec-WebSocket-Accept correcto, Y
+       (cuando se dio `send_message`/`confirm_string`) el servidor devuelve la misma evidencia
+       que en el control, se marca verified=True: el Origin no se esta comprobando y la sesion
+       de la victima es secuestrable desde cualquier sitio.
+    """
+    step = on_step or (lambda _m: None)
+    res = WpVerifyResult()
+    if not _docker_daemon_ok():
+        res.available = False
+        res.detail = "sin daemon Docker alcanzable"
+        res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
+        return res
+
+    boot = _bootstrap_generic_lab(source_dir, step, res, budget_s,
+                                  dockerfile_body=dockerfile_body, extra_files=extra_files,
+                                  setup_commands=setup_commands)
+    if boot is None:
+        return res
+    lab, base_url, container = boot
+    try:
+        from urllib.parse import urlparse as _up
+        _parsed = _up(base_url)
+        host = _parsed.hostname or "127.0.0.1"
+        port = _parsed.port or (443 if _parsed.scheme == "https" else 80)
+        legit_origin = f"{_parsed.scheme}://{host}:{port}"
+        attacker_origin = "http://binoracle-attacker-cswsh.test"
+
+        step(f"websocket-hijacking: handshake de CONTROL (Origin legitimo={legit_origin}) "
+             f"contra {ws_path}...")
+        control = _ws_handshake_and_probe(host, port, ws_path, legit_origin,
+                                          auth_cookie, send_message)
+        res.evidence["control_status_line"] = control["status_line"]
+        if not control["upgraded"]:
+            res.ok = True
+            res.detail = (f"websocket-hijacking: el handshake de CONTROL con Origin legitimo "
+                          f"no completo un upgrade WS real en {ws_path} "
+                          f"(status={control['status_line'] or control['error']}) -- no se "
+                          f"puede establecer baseline, sin veredicto")
+            res.limitations.append("el endpoint no respondio con un upgrade WebSocket valido; "
+                                   "revisa ws_path/auth_cookie")
+            step(f"websocket-hijacking: sin baseline — {res.detail}")
+            return res
+
+        if confirm_string and confirm_string not in control["frame_payload"]:
+            res.ok = True
+            res.detail = (f"websocket-hijacking: el handshake de CONTROL subio a WS pero el "
+                          f"confirm_string '{confirm_string[:40]}' no aparecio en la respuesta "
+                          f"del servidor -- la sonda no esta tocando el dato esperado, sin "
+                          f"veredicto")
+            step(f"websocket-hijacking: baseline sin confirm_string — {res.detail}")
+            return res
+
+        step(f"websocket-hijacking: handshake de ATAQUE (Origin forjado={attacker_origin}) "
+             f"reutilizando la misma cookie...")
+        attack = _ws_handshake_and_probe(host, port, ws_path, attacker_origin,
+                                         auth_cookie, send_message)
+        res.evidence["attack_status_line"] = attack["status_line"]
+        res.evidence["attacker_origin"] = attacker_origin
+
+        _attack_confirmed = attack["upgraded"] and (
+            not confirm_string or confirm_string in attack["frame_payload"])
+
+        if _attack_confirmed:
+            res.verified = True
+            res.ok = True
+            res.confidence = "confirmed"
+            res.evidence["control_frame_payload"] = control["frame_payload"][:400]
+            res.evidence["attack_frame_payload"] = attack["frame_payload"][:400]
+            res.detail = (f"CSWSH CONFIRMADO: el handshake WS en {ws_path} se completo "
+                          f"(101 + Sec-WebSocket-Accept valido) con un Origin forjado "
+                          f"('{attacker_origin}') identico al resultado con Origin legitimo -- "
+                          f"el servidor no valida Origin durante el handshake, cualquier pagina "
+                          f"de terceros puede secuestrar la sesion WS de la victima")
+            step("websocket-hijacking: VERIFICADO — Origin no validado, handshake cruzado "
+                "exitoso con la misma evidencia que el control")
+            _add_exploit_evidence(
+                res=res, method="GET", url=base_url.rstrip("/") + ws_path,
+                resp_or_body=attack["raw_response_headers"],
+                highlight=attack["status_line"],
+                caption_es=f"CSWSH CONFIRMADO: handshake WS aceptado con Origin forjado "
+                           f"'{attacker_origin}' (idéntico resultado que con Origin legítimo).",
+                caption_en=f"CSWSH CONFIRMED: WS handshake accepted with forged Origin "
+                           f"'{attacker_origin}' (identical result to the legitimate Origin).",
+            )
+        else:
+            res.ok = True
+            res.confidence = "confirmed"
+            res.detail = (f"websocket-hijacking: el handshake con Origin forjado "
+                          f"('{attacker_origin}') NO reprodujo el resultado del control "
+                          f"(status={attack['status_line'] or attack['error']}) -- el servidor "
+                          f"parece validar Origin correctamente, no explotable")
+            step(f"websocket-hijacking: no verificado — {res.detail}")
+        return res
+    except Exception as e:
+        res.detail = f"error inesperado en verify_generic_websocket_hijacking: {e}"
+        return res
+    finally:
+        step("desmontando el laboratorio (websocket-hijacking)...")
         if lab is not None:
             lab.teardown()

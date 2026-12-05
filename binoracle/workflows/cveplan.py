@@ -207,9 +207,27 @@ WEB_CLASSES = frozenset({
 })
 
 
+# Clases nativas (corrupcion de memoria/binario) que SI tienen id canonico en _CLASSES pero
+# nunca deben tratarse como clase web, aunque is_web_class() reciba un slug con guion que no
+# conozca por otra via. Derivado de _CLASSES, no hardcodeado por separado: cualquier id nativo
+# nuevo que se añada a _CLASSES y no este tambien en WEB_CLASSES queda excluido automaticamente.
+_NATIVE_ONLY_CLASSES = frozenset(c for c, _k, _p, _r in _CLASSES) - WEB_CLASSES
+
+
 def is_web_class(cls: str) -> bool:
     s = (cls or "").strip().lower().replace("_", "-")
-    return s in WEB_CLASSES
+    if s in WEB_CLASSES:
+        return True
+    # Fallback generico (no listas de alias hardcodeadas): cve_agent.py ya decide, al clasificar,
+    # confiar en un slug de clase que el LLM produjo y que classify_cve() no reconoce -- lo trata
+    # como "probablemente un mecanismo web" en vez de descartarlo (ver [TRUST-LLM] en
+    # investigate_cve). Ese mismo criterio debe aplicarse aqui, o cualquier verificador dinamico
+    # nuevo anadido para una clase todavia no listada en WEB_CLASSES queda inalcanzable: el
+    # dispatcher de _run_web_investigation nunca se invoca pese a que el elif de esa clase exista.
+    # Un slug con guion que no sea una clase nativa conocida (memoria/binario) se acepta como web.
+    if s and "-" in s and len(s) >= 4 and s not in _NATIVE_ONLY_CLASSES:
+        return True
+    return False
 
 
 def classify_cve(text: str) -> Optional[str]:

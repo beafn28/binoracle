@@ -92,6 +92,22 @@ def _safe(fn, *a, default=None, **kw):
         return default
 
 
+def _cve_field(cve_info, key: str, default=""):
+    """Lee un campo de `cve_info` sin asumir su forma: `fetch_cve()` devuelve un `CVEInfo`
+    (dataclass), pero varios puntos de esta cadena lo tratan como dict con `.get(key)` --
+    eso lanza AttributeError en CADA llamada real (CVEInfo no tiene `.get`), capturado en
+    silencio por los `except Exception: pass` que envuelven esos bloques (lecciones,
+    indice de similitud, feed OSV). Resultado: esas features nunca se ejecutaban para
+    ningun CVE, sin error visible. Un unico accesor generico -- funciona con dict Y con
+    CVEInfo (u otro objeto), y con cualquier `key`, sin lista de atributos hardcodeada --
+    arregla los 7 puntos de llamada a la vez y cualquier llamada futura."""
+    if cve_info is None:
+        return default
+    if isinstance(cve_info, dict):
+        return cve_info.get(key, default) or default
+    return getattr(cve_info, key, default) or default
+
+
 def _banner(step, msg: str):
     step(f"{'─'*60}")
     step(f"  {msg}")
@@ -4336,27 +4352,27 @@ def run_full_chain(
                     requests_per_second=2.0,
                 )
                 if _fuzz_res.best_hit:
-                    _bh = _fuzz_res.best_hit
+                    _fz_hit = _fuzz_res.best_hit
                     result.evidence["autofuzz"] = {
-                        "best_param": _bh.param,
-                        "best_payload": _bh.payload,
-                        "signal": _bh.signal,
-                        "confidence": _bh.confidence,
+                        "best_param": _fz_hit.param,
+                        "best_payload": _fz_hit.payload,
+                        "signal": _fz_hit.signal,
+                        "confidence": _fz_hit.confidence,
                         "hits": len(_fuzz_res.hits),
                         "requests_sent": _fuzz_res.payloads_sent,
                     }
                     result.add_step("autofuzz", "ok",
-                                    f"best={_bh.param!r} signal={_bh.signal} "
-                                    f"conf={_bh.confidence:.0%}")
-                    step(f"  autofuzz: HIT param={_bh.param!r} signal={_bh.signal} "
-                         f"conf={_bh.confidence:.0%} (total {_fuzz_res.payloads_sent} reqs)")
+                                    f"best={_fz_hit.param!r} signal={_fz_hit.signal} "
+                                    f"conf={_fz_hit.confidence:.0%}")
+                    step(f"  autofuzz: HIT param={_fz_hit.param!r} signal={_fz_hit.signal} "
+                         f"conf={_fz_hit.confidence:.0%} (total {_fuzz_res.payloads_sent} reqs)")
                     # NOTA (regla absoluta de grounding): un hit de autofuzz, por alta que sea
                     # su confianza, es una senal heuristica sobre la respuesta HTTP (reflexion de
                     # canary, keyword de error, cambio de status, anomalia de longitud) -- NO una
                     # confirmacion de un oraculo real. NUNCA debe promover result.verified = True
                     # por si solo; solo queda como lead de alta prioridad para un verificador real
                     # (differential_test, lab dinamico, etc.) aguas abajo.
-                    if _bh.confidence >= 0.90:
+                    if _fz_hit.confidence >= 0.90:
                         result.evidence["autofuzz"]["verified_by_fuzz"] = True  # usado solo como
                         # bonus de confianza narrativa aguas abajo (linea ~3631); NO es result.verified
                         step("  autofuzz: conf ≥ 90% — lead de alta prioridad (NO es verificacion; "
@@ -4556,7 +4572,7 @@ def run_full_chain(
     try:
         from .cve_lessons import detect_stack, record_cve_result, record_verified_lab
         inv = result.inv
-        _les_desc = (cve_info.get("description") or "") if cve_info else ""
+        _les_desc = _cve_field(cve_info, "description")
         _les_path = str(getattr(getattr(inv, "source", None), "local_path", "") or "")
         _les_stack = detect_stack(_les_desc + " " + _les_path)
         _les_notes = (getattr(inv, "llm_notes", {}) or {}) if inv else {}
@@ -4568,7 +4584,7 @@ def run_full_chain(
         if not _les_vc or _les_vc in ("web", "unknown", "?"):
             try:
                 from .cveplan import classify_cve as _cve_cls
-                _cls_desc = _les_desc or (cve_info.get("title") or "") if cve_info else ""
+                _cls_desc = _les_desc or _cve_field(cve_info, "title")
                 _inferred = _cve_cls(_cls_desc) if _cls_desc else None
                 if _inferred and _inferred not in ("web", "unknown"):
                     _les_vc = _inferred
@@ -4625,16 +4641,17 @@ def run_full_chain(
             from .cve_lessons import detect_stack as _det_stack
             _sim_inv = result.inv
             _sim_notes = (getattr(_sim_inv, "llm_notes", {}) or {}) if _sim_inv else {}
-            _sim_desc = (cve_info.get("description") or "") if cve_info else ""
+            _sim_desc = _cve_field(cve_info, "description")
             _sim_pa = result.evidence.get("patch_analysis") or {}
+            _sim_cwes = _cve_field(cve_info, "cwes", [])
             record_verified_cve(
                 cve_id=cve_id,
                 stack=_det_stack(_sim_desc),
                 vuln_function=str(_sim_pa.get("vuln_function") or ""),
                 param=str(_sim_notes.get("sqli_param") or _sim_notes.get("param") or ""),
                 vuln_class=str(getattr(_sim_inv, "vuln_class", "") or ""),
-                package=str(cve_info.get("product", "") if cve_info else ""),
-                cwe=str((cve_info.get("cwes") or [""])[0] if cve_info else ""),
+                package=str(_cve_field(cve_info, "product")),
+                cwe=str((_sim_cwes or [""])[0]),
                 poc_endpoint=str(_sim_notes.get("endpoint") or ""),
                 http_method=str(_sim_notes.get("http_method") or ""),
                 confirm_string=str(_sim_notes.get("confirm_string") or ""),
@@ -4649,8 +4666,8 @@ def run_full_chain(
             _d20_pkg = ""
             _d20_ecosystem = "npm"
             if cve_info:
-                _d20_pkg = cve_info.get("product") or ""
-                _d20_desc = (cve_info.get("description") or "").lower()
+                _d20_pkg = _cve_field(cve_info, "product")
+                _d20_desc = _cve_field(cve_info, "description").lower()
                 for _eco in ("packagist", "pypi", "rubygems", "go", "maven", "npm"):
                     if _eco in _d20_desc:
                         _d20_ecosystem = _eco
