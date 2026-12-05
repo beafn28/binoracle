@@ -1457,6 +1457,14 @@ _WRAPPER_PROMPTS = {
         "vulnerable code path without sanitization, (4) listen on port 5000. "
         "Return ONLY Java code, no markdown fences."
     ),
+    "ruby": (
+        "You are a security researcher building minimal vulnerable demo apps for CVE lab testing. "
+        "Generate a self-contained Ruby app (single file, app.rb) using Sinatra that exposes the "
+        "vulnerable gem over HTTP. The app MUST: (1) require and use the vulnerable gem, "
+        "(2) accept attacker-controlled input via HTTP query/body params, (3) pass that input "
+        "to the vulnerable method without sanitization, (4) listen on port 5000 (set :bind, "
+        "'0.0.0.0'; set :port, 5000). Return ONLY Ruby code, no markdown fences."
+    ),
 }
 
 _WRAPPER_DOCKERFILES = {
@@ -1503,6 +1511,16 @@ COPY --from=build /app/target/*.jar /app.jar
 EXPOSE 5000
 CMD ["java","-jar","/app.jar"]
 """,
+    "ruby": """\
+FROM ruby:3.2-slim
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
+COPY Gemfile .
+RUN bundle install
+COPY app.rb .
+EXPOSE 5000
+CMD ["ruby", "app.rb"]
+""",
 }
 
 _SPRING_POM_XML = """\
@@ -1540,6 +1558,14 @@ def _detect_wrapper_stack(cve_info, llm_notes: dict) -> str:
     if any(k in text for k in ("java", "spring", "maven", "gradle", "quarkus",
                                 "micronaut", "struts", "jersey")):
         return "java"
+    # Found live: this function had no Ruby/Rails branch at all, so any Ruby CVE
+    # (confirmed reproducible with two different models, CVE-2026-66066 -- Rails
+    # Active Storage RCE -- fell through to "python" identically both times, proving
+    # this was a missing-branch bug, not an LLM reasoning gap) silently built a Flask
+    # wrapper app for a vulnerability that needs a real Ruby/Rails process to exist.
+    if any(k in text for k in ("ruby", "rails", "gem ", "bundler", "sinatra", "rack ",
+                                "activerecord", "actionpack", "activestorage")):
+        return "ruby"
     return "python"
 
 
@@ -1969,7 +1995,8 @@ def _generate_wrapper_app(cve_id: str, cve_info, llm_notes: dict,
     exploit_hint = llm_notes.get("exploitation_steps", "") or llm_notes.get("payload", "")
     stack = _detect_wrapper_stack(cve_info, llm_notes)
     sys_prompt = _WRAPPER_PROMPTS.get(stack, _WRAPPER_PROMPTS["python"])
-    main_file = {"python": "app.py", "node": "app.js", "go": "main.go", "java": "App.java"}.get(stack, "app.py")
+    main_file = {"python": "app.py", "node": "app.js", "go": "main.go", "java": "App.java",
+                 "ruby": "app.rb"}.get(stack, "app.py")
     step(f"  wrapper: stack={stack}, archivo={main_file}")
 
     from ..llm.base import Message
@@ -2014,6 +2041,13 @@ def _generate_wrapper_app(cve_id: str, cve_info, llm_notes: dict,
         extra_files["go.mod"] = "module wrapper\n\ngo 1.22\n"
     elif stack == "java":
         extra_files["pom.xml"] = _SPRING_POM_XML
+    elif stack == "ruby":
+        # Same minimal-manifest level as the go/java branches above (this LLM-prompted
+        # path is already the last-resort fallback behind the deterministic wrapper
+        # templates): Sinatra for the HTTP server, the LLM's own generated code supplies
+        # whatever `require` the vulnerable gem needs -- bundler will fail loudly if
+        # that gem isn't declared, same failure mode Go/Java already accept here.
+        extra_files["Gemfile"] = "source 'https://rubygems.org'\ngem 'sinatra'\n"
 
     dockerfile = _WRAPPER_DOCKERFILES.get(stack, _WRAPPER_DOCKERFILES["python"])
     # Inject into llm_notes so verifiers build from these files via _bootstrap_generic_lab
