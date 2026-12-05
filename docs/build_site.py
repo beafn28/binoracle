@@ -3142,76 +3142,67 @@ samples/build.sh</code></pre>
 # Architecture page
 # ---------------------------------------------------------------------------
 def architecture_page():
-    arch_svg = """<svg viewBox="0 0 820 500" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-height:500px;font-family:system-ui,sans-serif">
+    arch_svg = """<svg viewBox="0 0 900 500" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-height:500px;font-family:system-ui,sans-serif">
   <defs>
     <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
       <path d="M0,0 L0,6 L8,3 z" fill="#58a6ff"/>
     </marker>
   </defs>
-  <!-- Background boxes -->
-  <rect x="10" y="10" width="800" height="480" rx="12" fill="#161b22" stroke="#30363d"/>
-  <!-- CLI layer -->
-  <rect x="30" y="30" width="140" height="60" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
-  <text x="100" y="55" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">CLI</text>
-  <text x="100" y="73" text-anchor="middle" fill="#b3d4ff" font-size="10">binoracle/cli.py</text>
-  <!-- CVE Agent -->
-  <rect x="220" y="30" width="150" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
-  <text x="295" y="55" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">CVE Agent</text>
-  <text x="295" y="73" text-anchor="middle" fill="#8b949e" font-size="10">workflows/cve_agent.py</text>
-  <!-- Workflows -->
-  <rect x="420" y="30" width="150" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
-  <text x="495" y="55" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">Workflows</text>
-  <text x="495" y="73" text-anchor="middle" fill="#8b949e" font-size="10">workflows/*.py</text>
-  <!-- MCP Server -->
-  <rect x="620" y="30" width="150" height="60" rx="8" fill="#0d2847" stroke="#3fb950"/>
-  <text x="695" y="55" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">MCP Server</text>
-  <text x="695" y="73" text-anchor="middle" fill="#8b949e" font-size="10">mcp_server.py</text>
-  <!-- Oracles -->
-  <rect x="30" y="160" width="140" height="60" rx="8" fill="#0d2847" stroke="#d29922"/>
-  <text x="100" y="185" text-anchor="middle" fill="#d29922" font-size="13" font-weight="700">Oracles</text>
-  <text x="100" y="203" text-anchor="middle" fill="#8b949e" font-size="10">oracles/*.py</text>
-  <!-- Report -->
-  <rect x="220" y="160" width="150" height="60" rx="8" fill="#0d2847" stroke="#f85149"/>
-  <text x="295" y="185" text-anchor="middle" fill="#f85149" font-size="13" font-weight="700">Report / HTML</text>
-  <text x="295" y="203" text-anchor="middle" fill="#8b949e" font-size="10">report/html.py</text>
-  <!-- Store -->
-  <rect x="420" y="160" width="150" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
-  <text x="495" y="185" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Session Store</text>
-  <text x="495" y="203" text-anchor="middle" fill="#8b949e" font-size="10">store/session.py</text>
-  <!-- RAG / KB -->
-  <rect x="620" y="160" width="150" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
-  <text x="695" y="185" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">RAG / KB</text>
-  <text x="695" y="203" text-anchor="middle" fill="#8b949e" font-size="10">rag.py + kb/*.md</text>
-  <!-- LLM Backend -->
-  <rect x="230" y="310" width="360" height="60" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
-  <text x="410" y="335" text-anchor="middle" fill="#8b949e" font-size="13" font-weight="700">LLM Backend</text>
-  <text x="410" y="353" text-anchor="middle" fill="#8b949e" font-size="10">local Qwen via Ollama (OpenAI-compatible endpoint)</text>
-  <!-- Docker / Sandbox -->
-  <rect x="230" y="400" width="360" height="60" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
-  <text x="410" y="425" text-anchor="middle" fill="#8b949e" font-size="13" font-weight="700">Docker Sandbox</text>
-  <text x="410" y="443" text-anchor="middle" fill="#8b949e" font-size="10">wpverify · drupalverify · genericverify · autopoc</text>
-  <!-- Arrows: CLI -> CVE Agent -->
-  <line x1="170" y1="60" x2="218" y2="60" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arr)"/>
-  <!-- CLI -> Workflows -->
-  <line x1="170" y1="65" x2="418" y2="65" stroke="#bc8cff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arr)"/>
-  <!-- CVE Agent -> Workflows -->
-  <line x1="370" y1="60" x2="418" y2="60" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arr)"/>
-  <!-- Workflows -> MCP -->
-  <line x1="570" y1="60" x2="618" y2="60" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arr)"/>
-  <!-- CVE Agent -> Oracles -->
-  <line x1="295" y1="90" x2="130" y2="158" stroke="#d29922" stroke-width="1.5" marker-end="url(#arr)"/>
-  <!-- CVE Agent -> Report -->
-  <line x1="295" y1="90" x2="295" y2="158" stroke="#f85149" stroke-width="1.5" marker-end="url(#arr)"/>
-  <!-- CVE Agent -> Store -->
-  <line x1="320" y1="90" x2="460" y2="158" stroke="#58a6ff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arr)"/>
-  <!-- Workflows -> RAG -->
-  <line x1="495" y1="90" x2="695" y2="158" stroke="#bc8cff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arr)"/>
-  <!-- CVE Agent -> LLM -->
-  <line x1="295" y1="220" x2="350" y2="308" stroke="#30363d" stroke-width="1.5" marker-end="url(#arr)"/>
-  <!-- Workflows -> LLM -->
-  <line x1="495" y1="220" x2="460" y2="308" stroke="#30363d" stroke-width="1.5" marker-end="url(#arr)"/>
-  <!-- Workflows -> Docker -->
-  <line x1="495" y1="220" x2="460" y2="398" stroke="#30363d" stroke-width="1.5" stroke-dasharray="5,2" marker-end="url(#arr)"/>
+  <rect x="10" y="10" width="880" height="480" rx="12" fill="#161b22" stroke="#30363d"/>
+  <!-- Row 1: CLI -> Orchestrator (default pipeline) -> CVE Agent -> Workflows -> MCP -->
+  <rect x="30" y="34" width="110" height="60" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
+  <text x="85" y="59" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">CLI</text>
+  <text x="85" y="77" text-anchor="middle" fill="#b3d4ff" font-size="9.5">binoracle/cli.py</text>
+  <rect x="170" y="34" width="170" height="60" rx="8" fill="#0d2847" stroke="#3fb950"/>
+  <text x="255" y="55" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">Orchestrator</text>
+  <text x="255" y="70" text-anchor="middle" fill="#8b949e" font-size="9.5">auto_chain.py: run_full_chain()</text>
+  <text x="255" y="83" text-anchor="middle" fill="#8b949e" font-size="9.5">8-stage default pipeline</text>
+  <rect x="370" y="34" width="140" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
+  <text x="440" y="59" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">CVE Agent</text>
+  <text x="440" y="77" text-anchor="middle" fill="#8b949e" font-size="9.5">workflows/cve_agent.py</text>
+  <rect x="540" y="34" width="140" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
+  <text x="610" y="59" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">Workflows</text>
+  <text x="610" y="77" text-anchor="middle" fill="#8b949e" font-size="9.5">workflows/*.py</text>
+  <rect x="710" y="34" width="140" height="60" rx="8" fill="#0d2847" stroke="#3fb950"/>
+  <text x="780" y="59" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">MCP Server</text>
+  <text x="780" y="77" text-anchor="middle" fill="#8b949e" font-size="9.5">mcp_server.py</text>
+  <!-- Row 2 -->
+  <rect x="30" y="170" width="140" height="60" rx="8" fill="#0d2847" stroke="#d29922"/>
+  <text x="100" y="195" text-anchor="middle" fill="#d29922" font-size="13" font-weight="700">Oracles</text>
+  <text x="100" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">oracles/*.py</text>
+  <rect x="220" y="170" width="150" height="60" rx="8" fill="#0d2847" stroke="#f85149"/>
+  <text x="295" y="195" text-anchor="middle" fill="#f85149" font-size="13" font-weight="700">Report / HTML</text>
+  <text x="295" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">report/html.py</text>
+  <rect x="420" y="170" width="150" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
+  <text x="495" y="195" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Session Store</text>
+  <text x="495" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">store/session.py</text>
+  <rect x="620" y="170" width="150" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
+  <text x="695" y="195" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">RAG / KB</text>
+  <text x="695" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">rag.py + kb/*.md</text>
+  <!-- Row 3 / 4 -->
+  <rect x="260" y="320" width="400" height="60" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="460" y="345" text-anchor="middle" fill="#8b949e" font-size="13" font-weight="700">LLM Backend</text>
+  <text x="460" y="363" text-anchor="middle" fill="#8b949e" font-size="9.5">local Qwen via Ollama (OpenAI-compatible endpoint)</text>
+  <rect x="260" y="410" width="400" height="60" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="460" y="435" text-anchor="middle" fill="#8b949e" font-size="13" font-weight="700">Docker Sandbox</text>
+  <text x="460" y="453" text-anchor="middle" fill="#8b949e" font-size="9.5">wpverify · drupalverify · genericverify · autopoc</text>
+  <!-- Arrows: row 1 chain -->
+  <line x1="140" y1="64" x2="168" y2="64" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="340" y1="64" x2="368" y2="64" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="510" y1="64" x2="538" y2="64" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="680" y1="64" x2="708" y2="64" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arr)"/>
+  <!-- CLI -> CVE Agent direct fallback (--no-chain), routed above the row -->
+  <path d="M85,32 L85,20 L440,20 L440,32" fill="none" stroke="#8b949e" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arr)"/>
+  <text x="262" y="16" text-anchor="middle" fill="#8b949e" font-size="9">--no-chain fallback</text>
+  <!-- row1 -> row2 -->
+  <line x1="440" y1="94" x2="130" y2="168" stroke="#d29922" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="420" y1="94" x2="310" y2="168" stroke="#f85149" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="460" y1="94" x2="480" y2="168" stroke="#58a6ff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arr)"/>
+  <line x1="630" y1="94" x2="680" y2="168" stroke="#bc8cff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arr)"/>
+  <!-- row2 -> row3/4 -->
+  <line x1="440" y1="230" x2="440" y2="318" stroke="#30363d" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="610" y1="230" x2="500" y2="318" stroke="#30363d" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="610" y1="230" x2="500" y2="408" stroke="#30363d" stroke-width="1.5" stroke-dasharray="5,2" marker-end="url(#arr)"/>
 </svg>"""
 
     body = f"""
@@ -3323,7 +3314,7 @@ binoracle mcp</code></pre>
   <p><code>store/session.py</code> provides a SQLite-backed per-binary store (<code>sessions.sqlite</code> under <code>.binoracle/</code> by default, or <code>BINORACLE_STATE_DIR</code>). Each <code>Finding</code> is a dataclass with title, severity, verdict, evidence, and location, keyed to a hash of the binary's contents so re-running binoracle on the same target is incremental instead of starting over.</p>
 
   <h2 id="mcp-layer">MCP Server</h2>
-  <p><code>mcp_server.py</code> (~1500 lines) exposes binoracle's grounded analysis and (authorized) exploit-development workflows as MCP tools (93 of them, from binary triage to firmware and kernel-exploit chain generation). It implements the MCP JSON-RPC 2.0 protocol directly over stdio with <strong>no external MCP package dependency</strong>, matching binoracle's dependency-light design. See the <a href="mcp-tools.html">MCP Tools Reference</a> for a curated tool list.</p>
+  <p><code>mcp_server.py</code> (~1600 lines) exposes binoracle's grounded analysis and (authorized) exploit-development workflows as MCP tools (119 of them, from binary triage to a single-CVE autonomous investigation, source-dir static scanning, and firmware/kernel-exploit chain generation). It implements the MCP JSON-RPC 2.0 protocol directly over stdio with <strong>no external MCP package dependency</strong>, matching binoracle's dependency-light design. See the <a href="mcp-tools.html">MCP Tools Reference</a> for a curated tool list.</p>
   <p>Start the server with:</p>
   <pre><code>binoracle mcp</code></pre>
 
@@ -3333,54 +3324,67 @@ binoracle mcp</code></pre>
 
 
 def architecture_es_page():
-    arch_svg = """<svg viewBox="0 0 820 500" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-height:500px;font-family:system-ui,sans-serif">
+    arch_svg = """<svg viewBox="0 0 900 500" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-height:500px;font-family:system-ui,sans-serif">
   <defs>
     <marker id="arres" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
       <path d="M0,0 L0,6 L8,3 z" fill="#58a6ff"/>
     </marker>
   </defs>
-  <rect x="10" y="10" width="800" height="480" rx="12" fill="#161b22" stroke="#30363d"/>
-  <rect x="30" y="30" width="140" height="60" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
-  <text x="100" y="55" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">CLI</text>
-  <text x="100" y="73" text-anchor="middle" fill="#b3d4ff" font-size="10">binoracle/cli.py</text>
-  <rect x="220" y="30" width="150" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
-  <text x="295" y="55" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Agente CVE</text>
-  <text x="295" y="73" text-anchor="middle" fill="#8b949e" font-size="10">workflows/cve_agent.py</text>
-  <rect x="420" y="30" width="150" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
-  <text x="495" y="55" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">Workflows</text>
-  <text x="495" y="73" text-anchor="middle" fill="#8b949e" font-size="10">workflows/*.py</text>
-  <rect x="620" y="30" width="150" height="60" rx="8" fill="#0d2847" stroke="#3fb950"/>
-  <text x="695" y="55" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">Servidor MCP</text>
-  <text x="695" y="73" text-anchor="middle" fill="#8b949e" font-size="10">mcp_server.py</text>
-  <rect x="30" y="160" width="140" height="60" rx="8" fill="#0d2847" stroke="#d29922"/>
-  <text x="100" y="185" text-anchor="middle" fill="#d29922" font-size="13" font-weight="700">Oráculos</text>
-  <text x="100" y="203" text-anchor="middle" fill="#8b949e" font-size="10">oracles/*.py</text>
-  <rect x="220" y="160" width="150" height="60" rx="8" fill="#0d2847" stroke="#f85149"/>
-  <text x="295" y="185" text-anchor="middle" fill="#f85149" font-size="13" font-weight="700">Informe / HTML</text>
-  <text x="295" y="203" text-anchor="middle" fill="#8b949e" font-size="10">report/html.py</text>
-  <rect x="420" y="160" width="150" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
-  <text x="495" y="185" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Almacén de Sesión</text>
-  <text x="495" y="203" text-anchor="middle" fill="#8b949e" font-size="10">store/session.py</text>
-  <rect x="620" y="160" width="150" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
-  <text x="695" y="185" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">RAG / KB</text>
-  <text x="695" y="203" text-anchor="middle" fill="#8b949e" font-size="10">rag.py + kb/*.md</text>
-  <rect x="230" y="310" width="360" height="60" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
-  <text x="410" y="335" text-anchor="middle" fill="#8b949e" font-size="13" font-weight="700">Backend LLM</text>
-  <text x="410" y="353" text-anchor="middle" fill="#8b949e" font-size="10">Qwen local via Ollama (endpoint compatible con OpenAI)</text>
-  <rect x="230" y="400" width="360" height="60" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
-  <text x="410" y="425" text-anchor="middle" fill="#8b949e" font-size="13" font-weight="700">Sandbox Docker</text>
-  <text x="410" y="443" text-anchor="middle" fill="#8b949e" font-size="10">wpverify · drupalverify · genericverify · autopoc</text>
-  <line x1="170" y1="60" x2="218" y2="60" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arres)"/>
-  <line x1="170" y1="65" x2="418" y2="65" stroke="#bc8cff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arres)"/>
-  <line x1="370" y1="60" x2="418" y2="60" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arres)"/>
-  <line x1="570" y1="60" x2="618" y2="60" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arres)"/>
-  <line x1="295" y1="90" x2="130" y2="158" stroke="#d29922" stroke-width="1.5" marker-end="url(#arres)"/>
-  <line x1="295" y1="90" x2="295" y2="158" stroke="#f85149" stroke-width="1.5" marker-end="url(#arres)"/>
-  <line x1="320" y1="90" x2="460" y2="158" stroke="#58a6ff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arres)"/>
-  <line x1="495" y1="90" x2="695" y2="158" stroke="#bc8cff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arres)"/>
-  <line x1="295" y1="220" x2="350" y2="308" stroke="#30363d" stroke-width="1.5" marker-end="url(#arres)"/>
-  <line x1="495" y1="220" x2="460" y2="308" stroke="#30363d" stroke-width="1.5" marker-end="url(#arres)"/>
-  <line x1="495" y1="220" x2="460" y2="398" stroke="#30363d" stroke-width="1.5" stroke-dasharray="5,2" marker-end="url(#arres)"/>
+  <rect x="10" y="10" width="880" height="480" rx="12" fill="#161b22" stroke="#30363d"/>
+  <!-- Fila 1: CLI -> Orquestador (pipeline por defecto) -> Agente CVE -> Workflows -> MCP -->
+  <rect x="30" y="34" width="110" height="60" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
+  <text x="85" y="59" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">CLI</text>
+  <text x="85" y="77" text-anchor="middle" fill="#b3d4ff" font-size="9.5">binoracle/cli.py</text>
+  <rect x="170" y="34" width="170" height="60" rx="8" fill="#0d2847" stroke="#3fb950"/>
+  <text x="255" y="55" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">Orquestador</text>
+  <text x="255" y="70" text-anchor="middle" fill="#8b949e" font-size="9.5">auto_chain.py: run_full_chain()</text>
+  <text x="255" y="83" text-anchor="middle" fill="#8b949e" font-size="9.5">pipeline por defecto, 8 etapas</text>
+  <rect x="370" y="34" width="140" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
+  <text x="440" y="59" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Agente CVE</text>
+  <text x="440" y="77" text-anchor="middle" fill="#8b949e" font-size="9.5">workflows/cve_agent.py</text>
+  <rect x="540" y="34" width="140" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
+  <text x="610" y="59" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">Workflows</text>
+  <text x="610" y="77" text-anchor="middle" fill="#8b949e" font-size="9.5">workflows/*.py</text>
+  <rect x="710" y="34" width="140" height="60" rx="8" fill="#0d2847" stroke="#3fb950"/>
+  <text x="780" y="59" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">Servidor MCP</text>
+  <text x="780" y="77" text-anchor="middle" fill="#8b949e" font-size="9.5">mcp_server.py</text>
+  <!-- Fila 2 -->
+  <rect x="30" y="170" width="140" height="60" rx="8" fill="#0d2847" stroke="#d29922"/>
+  <text x="100" y="195" text-anchor="middle" fill="#d29922" font-size="13" font-weight="700">Oráculos</text>
+  <text x="100" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">oracles/*.py</text>
+  <rect x="220" y="170" width="150" height="60" rx="8" fill="#0d2847" stroke="#f85149"/>
+  <text x="295" y="195" text-anchor="middle" fill="#f85149" font-size="13" font-weight="700">Informe / HTML</text>
+  <text x="295" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">report/html.py</text>
+  <rect x="420" y="170" width="150" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
+  <text x="495" y="195" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Almacén de Sesión</text>
+  <text x="495" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">store/session.py</text>
+  <rect x="620" y="170" width="150" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
+  <text x="695" y="195" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">RAG / KB</text>
+  <text x="695" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">rag.py + kb/*.md</text>
+  <!-- Fila 3 / 4 -->
+  <rect x="260" y="320" width="400" height="60" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="460" y="345" text-anchor="middle" fill="#8b949e" font-size="13" font-weight="700">Backend LLM</text>
+  <text x="460" y="363" text-anchor="middle" fill="#8b949e" font-size="9.5">Qwen local vía Ollama (endpoint compatible con OpenAI)</text>
+  <rect x="260" y="410" width="400" height="60" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="460" y="435" text-anchor="middle" fill="#8b949e" font-size="13" font-weight="700">Sandbox Docker</text>
+  <text x="460" y="453" text-anchor="middle" fill="#8b949e" font-size="9.5">wpverify · drupalverify · genericverify · autopoc</text>
+  <!-- Flechas: cadena fila 1 -->
+  <line x1="140" y1="64" x2="168" y2="64" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arres)"/>
+  <line x1="340" y1="64" x2="368" y2="64" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arres)"/>
+  <line x1="510" y1="64" x2="538" y2="64" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arres)"/>
+  <line x1="680" y1="64" x2="708" y2="64" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arres)"/>
+  <!-- CLI -> Agente CVE directo (fallback --no-chain), por encima de la fila -->
+  <path d="M85,32 L85,20 L440,20 L440,32" fill="none" stroke="#8b949e" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arres)"/>
+  <text x="262" y="16" text-anchor="middle" fill="#8b949e" font-size="9">fallback --no-chain</text>
+  <!-- fila1 -> fila2 -->
+  <line x1="440" y1="94" x2="130" y2="168" stroke="#d29922" stroke-width="1.5" marker-end="url(#arres)"/>
+  <line x1="420" y1="94" x2="310" y2="168" stroke="#f85149" stroke-width="1.5" marker-end="url(#arres)"/>
+  <line x1="460" y1="94" x2="480" y2="168" stroke="#58a6ff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arres)"/>
+  <line x1="630" y1="94" x2="680" y2="168" stroke="#bc8cff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arres)"/>
+  <!-- fila2 -> fila3/4 -->
+  <line x1="440" y1="230" x2="440" y2="318" stroke="#30363d" stroke-width="1.5" marker-end="url(#arres)"/>
+  <line x1="610" y1="230" x2="500" y2="318" stroke="#30363d" stroke-width="1.5" marker-end="url(#arres)"/>
+  <line x1="610" y1="230" x2="500" y2="408" stroke="#30363d" stroke-width="1.5" stroke-dasharray="5,2" marker-end="url(#arres)"/>
 </svg>"""
 
     body = f"""
@@ -3492,7 +3496,7 @@ binoracle mcp</code></pre>
   <p><code>store/session.py</code> provee un almacén por binario respaldado por SQLite (<code>sessions.sqlite</code> bajo <code>.binoracle/</code> por defecto, o <code>BINORACLE_STATE_DIR</code>). Cada <code>Finding</code> es un dataclass con título, severidad, veredicto, evidencia y ubicación, indexado por un hash del contenido del binario, de modo que re-ejecutar binoracle sobre el mismo objetivo sea incremental en vez de empezar de cero.</p>
 
   <h2 id="mcp-layer">Servidor MCP</h2>
-  <p><code>mcp_server.py</code> (~1500 líneas) expone el análisis fundamentado de binoracle y sus workflows de desarrollo de exploits (autorizados) como herramientas MCP (93 de ellas, desde triage de binarios hasta generación de cadenas de exploit de firmware y kernel). Implementa el protocolo MCP JSON-RPC 2.0 directamente sobre stdio <strong>sin dependencia externa del paquete MCP</strong>, acorde al diseño de binoracle con pocas dependencias. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para un listado curado.</p>
+  <p><code>mcp_server.py</code> (~1600 líneas) expone el análisis fundamentado de binoracle y sus workflows de desarrollo de exploits (autorizados) como herramientas MCP (119 de ellas, desde triage de binarios hasta investigación autónoma de una sola CVE, escaneo estático de directorios, y generación de cadenas de exploit de firmware y kernel). Implementa el protocolo MCP JSON-RPC 2.0 directamente sobre stdio <strong>sin dependencia externa del paquete MCP</strong>, acorde al diseño de binoracle con pocas dependencias. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para un listado curado.</p>
   <p>Arranca el servidor con:</p>
   <pre><code>binoracle mcp</code></pre>
 
@@ -3915,12 +3919,75 @@ def reference_es_page():
 # Deployment page
 # ---------------------------------------------------------------------------
 def deployment_page():
+    deploy_svg = """<svg viewBox="0 0 900 460" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-height:460px;font-family:system-ui,sans-serif">
+  <defs>
+    <marker id="darr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L8,3 z" fill="#58a6ff"/>
+    </marker>
+  </defs>
+  <rect x="20" y="20" width="400" height="300" rx="12" fill="#0d1420" stroke="#58a6ff" stroke-width="1.5"/>
+  <text x="40" y="44" fill="#58a6ff" font-size="12" font-weight="700">YOUR MACHINE (local, no hosted service)</text>
+  <rect x="40" y="60" width="155" height="55" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
+  <text x="117" y="83" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">binoracle CLI</text>
+  <text x="117" y="100" text-anchor="middle" fill="#b3d4ff" font-size="9">one-off process</text>
+  <rect x="225" y="60" width="175" height="55" rx="8" fill="#0d2847" stroke="#3fb950"/>
+  <text x="312" y="83" text-anchor="middle" fill="#3fb950" font-size="12" font-weight="700">binoracle web</text>
+  <text x="312" y="100" text-anchor="middle" fill="#8b949e" font-size="9">optional, localhost:8000</text>
+  <rect x="40" y="140" width="175" height="55" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="127" y="163" text-anchor="middle" fill="#8b949e" font-size="12" font-weight="700">Ollama</text>
+  <text x="127" y="180" text-anchor="middle" fill="#8b949e" font-size="9">local Qwen LLM</text>
+  <rect x="225" y="140" width="175" height="55" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="312" y="163" text-anchor="middle" fill="#8b949e" font-size="12" font-weight="700">Docker Engine</text>
+  <text x="312" y="180" text-anchor="middle" fill="#8b949e" font-size="9">ephemeral per-investigation labs</text>
+  <rect x="40" y="220" width="360" height="55" rx="8" fill="#0a1628" stroke="#d29922" stroke-dasharray="5,3"/>
+  <text x="220" y="243" text-anchor="middle" fill="#d29922" font-size="12" font-weight="700">Local filesystem</text>
+  <text x="220" y="260" text-anchor="middle" fill="#8b949e" font-size="9">~/.cache/binoracle · ~/.binoracle · HTML/PDF reports — never leaves the machine</text>
+  <text x="220" y="300" text-anchor="middle" fill="#8b949e" font-size="9.5">No production/cloud deployment exists for the engine itself.</text>
+  <rect x="460" y="20" width="420" height="300" rx="12" fill="#0d1420" stroke="#bc8cff" stroke-width="1.5"/>
+  <text x="480" y="44" fill="#bc8cff" font-size="12" font-weight="700">GITHUB (project's own CI/CD, not binoracle's runtime)</text>
+  <rect x="480" y="60" width="170" height="55" rx="8" fill="#0d2847" stroke="#bc8cff"/>
+  <text x="565" y="83" text-anchor="middle" fill="#bc8cff" font-size="12" font-weight="700">ci.yml</text>
+  <text x="565" y="100" text-anchor="middle" fill="#8b949e" font-size="9">on push / PR to binoracle/** tests/**</text>
+  <rect x="670" y="60" width="190" height="55" rx="8" fill="#0d2847" stroke="#bc8cff"/>
+  <text x="765" y="83" text-anchor="middle" fill="#bc8cff" font-size="12" font-weight="700">pages.yml</text>
+  <text x="765" y="100" text-anchor="middle" fill="#8b949e" font-size="9">on push to docs/site/** · build_site.py</text>
+  <rect x="480" y="140" width="170" height="90" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="565" y="163" text-anchor="middle" fill="#8b949e" font-size="11" font-weight="700">Runner installs</text>
+  <text x="565" y="180" text-anchor="middle" fill="#8b949e" font-size="9">radare2, gdb,</text>
+  <text x="565" y="194" text-anchor="middle" fill="#8b949e" font-size="9">wine, gcc-mingw-w64,</text>
+  <text x="565" y="208" text-anchor="middle" fill="#8b949e" font-size="9">pip extras (pwn/symbolic/frida)</text>
+  <rect x="670" y="140" width="190" height="90" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="765" y="163" text-anchor="middle" fill="#8b949e" font-size="11" font-weight="700">Build step</text>
+  <text x="765" y="180" text-anchor="middle" fill="#8b949e" font-size="9">python3 docs/build_site.py</text>
+  <text x="765" y="194" text-anchor="middle" fill="#8b949e" font-size="9">regenerates every page</text>
+  <text x="765" y="208" text-anchor="middle" fill="#8b949e" font-size="9">from the Python source</text>
+  <rect x="565" y="255" width="210" height="50" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
+  <text x="670" y="277" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">GitHub Pages</text>
+  <text x="670" y="293" text-anchor="middle" fill="#b3d4ff" font-size="9">this site, the docs you're reading now</text>
+  <line x1="195" y1="87" x2="223" y2="87" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#darr)"/>
+  <line x1="117" y1="115" x2="127" y2="138" stroke="#30363d" stroke-width="1.5" marker-end="url(#darr)"/>
+  <line x1="312" y1="115" x2="312" y2="138" stroke="#30363d" stroke-width="1.5" stroke-dasharray="5,2" marker-end="url(#darr)"/>
+  <line x1="127" y1="195" x2="180" y2="218" stroke="#d29922" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#darr)"/>
+  <line x1="312" y1="195" x2="260" y2="218" stroke="#d29922" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#darr)"/>
+  <line x1="565" y1="115" x2="565" y2="138" stroke="#bc8cff" stroke-width="1.5" marker-end="url(#darr)"/>
+  <line x1="765" y1="115" x2="765" y2="138" stroke="#bc8cff" stroke-width="1.5" marker-end="url(#darr)"/>
+  <line x1="765" y1="230" x2="700" y2="253" stroke="#3fb950" stroke-width="1.5" marker-end="url(#darr)"/>
+  <text x="450" y="345" text-anchor="middle" fill="#30363d" font-size="40" font-weight="700">×</text>
+  <text x="450" y="375" text-anchor="middle" fill="#8b949e" font-size="10.5">No arrow connects these two boxes on purpose:</text>
+  <text x="450" y="392" text-anchor="middle" fill="#8b949e" font-size="10.5">running binoracle never talks to GitHub, and GitHub's pipelines never run binoracle against a live target.</text>
+</svg>"""
+
     body = f"""
 <div class="doc-layout">
 {wiki_sidebar("deployment", "en")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Deployment &amp; Operation</h1>
   <p class="page-lead">binoracle is a local CLI tool, not a hosted service: "deployment" here means running it on your own machine, plus the project's own CI and docs-publishing pipelines.</p>
+
+  <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
+    {deploy_svg}
+  </div>
+  <p style="font-size:.82rem;color:var(--muted);text-align:center;margin-top:.25rem">Figure 1. The two independent deployment models: your own machine (where binoracle actually runs) and this project's own GitHub CI/Pages pipelines (which never touch a live target).</p>
 
   <h2 id="local">Running Locally</h2>
   <p>Everything runs on the machine you invoke it from: the CLI process, the LLM calls (to a local Ollama instance), and the Docker labs it spins up per investigation. There is no server component to deploy except the optional web UI (<code>binoracle web</code>), which binds to <code>localhost:8000</code> by default and is meant for local or LAN use, not public exposure.</p>
@@ -3947,12 +4014,75 @@ def deployment_page():
 
 
 def deployment_es_page():
+    deploy_svg = """<svg viewBox="0 0 900 460" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-height:460px;font-family:system-ui,sans-serif">
+  <defs>
+    <marker id="darres" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L8,3 z" fill="#58a6ff"/>
+    </marker>
+  </defs>
+  <rect x="20" y="20" width="400" height="300" rx="12" fill="#0d1420" stroke="#58a6ff" stroke-width="1.5"/>
+  <text x="40" y="44" fill="#58a6ff" font-size="12" font-weight="700">TU MÁQUINA (local, sin servicio alojado)</text>
+  <rect x="40" y="60" width="155" height="55" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
+  <text x="117" y="83" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">CLI binoracle</text>
+  <text x="117" y="100" text-anchor="middle" fill="#b3d4ff" font-size="9">proceso puntual</text>
+  <rect x="225" y="60" width="175" height="55" rx="8" fill="#0d2847" stroke="#3fb950"/>
+  <text x="312" y="83" text-anchor="middle" fill="#3fb950" font-size="12" font-weight="700">binoracle web</text>
+  <text x="312" y="100" text-anchor="middle" fill="#8b949e" font-size="9">opcional, localhost:8000</text>
+  <rect x="40" y="140" width="175" height="55" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="127" y="163" text-anchor="middle" fill="#8b949e" font-size="12" font-weight="700">Ollama</text>
+  <text x="127" y="180" text-anchor="middle" fill="#8b949e" font-size="9">LLM Qwen local</text>
+  <rect x="225" y="140" width="175" height="55" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="312" y="163" text-anchor="middle" fill="#8b949e" font-size="12" font-weight="700">Docker Engine</text>
+  <text x="312" y="180" text-anchor="middle" fill="#8b949e" font-size="9">laboratorios efímeros por investigación</text>
+  <rect x="40" y="220" width="360" height="55" rx="8" fill="#0a1628" stroke="#d29922" stroke-dasharray="5,3"/>
+  <text x="220" y="243" text-anchor="middle" fill="#d29922" font-size="12" font-weight="700">Sistema de archivos local</text>
+  <text x="220" y="260" text-anchor="middle" fill="#8b949e" font-size="9">~/.cache/binoracle · ~/.binoracle · informes HTML/PDF — nunca sale de la máquina</text>
+  <text x="220" y="300" text-anchor="middle" fill="#8b949e" font-size="9.5">No existe ningún despliegue en producción/nube para el propio motor.</text>
+  <rect x="460" y="20" width="420" height="300" rx="12" fill="#0d1420" stroke="#bc8cff" stroke-width="1.5"/>
+  <text x="480" y="44" fill="#bc8cff" font-size="12" font-weight="700">GITHUB (CI/CD propio del proyecto, no el runtime de binoracle)</text>
+  <rect x="480" y="60" width="170" height="55" rx="8" fill="#0d2847" stroke="#bc8cff"/>
+  <text x="565" y="83" text-anchor="middle" fill="#bc8cff" font-size="12" font-weight="700">ci.yml</text>
+  <text x="565" y="100" text-anchor="middle" fill="#8b949e" font-size="9">en push/PR a binoracle/** tests/**</text>
+  <rect x="670" y="60" width="190" height="55" rx="8" fill="#0d2847" stroke="#bc8cff"/>
+  <text x="765" y="83" text-anchor="middle" fill="#bc8cff" font-size="12" font-weight="700">pages.yml</text>
+  <text x="765" y="100" text-anchor="middle" fill="#8b949e" font-size="9">en push a docs/site/** · build_site.py</text>
+  <rect x="480" y="140" width="170" height="90" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="565" y="163" text-anchor="middle" fill="#8b949e" font-size="11" font-weight="700">El runner instala</text>
+  <text x="565" y="180" text-anchor="middle" fill="#8b949e" font-size="9">radare2, gdb,</text>
+  <text x="565" y="194" text-anchor="middle" fill="#8b949e" font-size="9">wine, gcc-mingw-w64,</text>
+  <text x="565" y="208" text-anchor="middle" fill="#8b949e" font-size="9">extras pip (pwn/symbolic/frida)</text>
+  <rect x="670" y="140" width="190" height="90" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="765" y="163" text-anchor="middle" fill="#8b949e" font-size="11" font-weight="700">Paso de build</text>
+  <text x="765" y="180" text-anchor="middle" fill="#8b949e" font-size="9">python3 docs/build_site.py</text>
+  <text x="765" y="194" text-anchor="middle" fill="#8b949e" font-size="9">regenera cada página</text>
+  <text x="765" y="208" text-anchor="middle" fill="#8b949e" font-size="9">desde el fuente Python</text>
+  <rect x="565" y="255" width="210" height="50" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
+  <text x="670" y="277" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">GitHub Pages</text>
+  <text x="670" y="293" text-anchor="middle" fill="#b3d4ff" font-size="9">este sitio, la doc que estás leyendo ahora</text>
+  <line x1="195" y1="87" x2="223" y2="87" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#darres)"/>
+  <line x1="117" y1="115" x2="127" y2="138" stroke="#30363d" stroke-width="1.5" marker-end="url(#darres)"/>
+  <line x1="312" y1="115" x2="312" y2="138" stroke="#30363d" stroke-width="1.5" stroke-dasharray="5,2" marker-end="url(#darres)"/>
+  <line x1="127" y1="195" x2="180" y2="218" stroke="#d29922" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#darres)"/>
+  <line x1="312" y1="195" x2="260" y2="218" stroke="#d29922" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#darres)"/>
+  <line x1="565" y1="115" x2="565" y2="138" stroke="#bc8cff" stroke-width="1.5" marker-end="url(#darres)"/>
+  <line x1="765" y1="115" x2="765" y2="138" stroke="#bc8cff" stroke-width="1.5" marker-end="url(#darres)"/>
+  <line x1="765" y1="230" x2="700" y2="253" stroke="#3fb950" stroke-width="1.5" marker-end="url(#darres)"/>
+  <text x="450" y="345" text-anchor="middle" fill="#30363d" font-size="40" font-weight="700">×</text>
+  <text x="450" y="375" text-anchor="middle" fill="#8b949e" font-size="10.5">No hay flecha entre estas dos cajas a propósito:</text>
+  <text x="450" y="392" text-anchor="middle" fill="#8b949e" font-size="10.5">ejecutar binoracle nunca habla con GitHub, y los pipelines de GitHub nunca ejecutan binoracle contra un objetivo real.</text>
+</svg>"""
+
     body = f"""
 <div class="doc-layout">
 {wiki_sidebar("deployment", "es")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Despliegue y Operación</h1>
   <p class="page-lead">binoracle es una herramienta CLI local, no un servicio alojado: "despliegue" aquí significa ejecutarlo en tu propia máquina, más los pipelines propios de CI y publicación de docs del proyecto.</p>
+
+  <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
+    {deploy_svg}
+  </div>
+  <p style="font-size:.82rem;color:var(--muted);text-align:center;margin-top:.25rem">Figura 1. Los dos modelos de despliegue independientes: tu propia máquina (donde binoracle realmente corre) y los pipelines propios de CI/Pages de GitHub de este proyecto (que nunca tocan un objetivo real).</p>
 
   <h2 id="local">Ejecución Local</h2>
   <p>Todo corre en la máquina desde la que lo invocas: el proceso CLI, las llamadas al LLM (a una instancia local de Ollama), y los laboratorios Docker que levanta por cada investigación. No hay componente de servidor que desplegar salvo la interfaz web opcional (<code>binoracle web</code>), que se enlaza a <code>localhost:8000</code> por defecto y está pensada para uso local o de LAN, no exposición pública.</p>

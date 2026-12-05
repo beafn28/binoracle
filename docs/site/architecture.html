@@ -828,76 +828,67 @@ document.addEventListener('click',function(e){
   <p class="page-lead">binoracle is built as a layered, modular Python package. Each layer has a single responsibility: the CLI wires them together, but every component can be imported and used independently.</p>
 
   <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
-    <svg viewBox="0 0 820 500" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-height:500px;font-family:system-ui,sans-serif">
+    <svg viewBox="0 0 900 500" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-height:500px;font-family:system-ui,sans-serif">
   <defs>
     <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
       <path d="M0,0 L0,6 L8,3 z" fill="#58a6ff"/>
     </marker>
   </defs>
-  <!-- Background boxes -->
-  <rect x="10" y="10" width="800" height="480" rx="12" fill="#161b22" stroke="#30363d"/>
-  <!-- CLI layer -->
-  <rect x="30" y="30" width="140" height="60" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
-  <text x="100" y="55" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">CLI</text>
-  <text x="100" y="73" text-anchor="middle" fill="#b3d4ff" font-size="10">binoracle/cli.py</text>
-  <!-- CVE Agent -->
-  <rect x="220" y="30" width="150" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
-  <text x="295" y="55" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">CVE Agent</text>
-  <text x="295" y="73" text-anchor="middle" fill="#8b949e" font-size="10">workflows/cve_agent.py</text>
-  <!-- Workflows -->
-  <rect x="420" y="30" width="150" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
-  <text x="495" y="55" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">Workflows</text>
-  <text x="495" y="73" text-anchor="middle" fill="#8b949e" font-size="10">workflows/*.py</text>
-  <!-- MCP Server -->
-  <rect x="620" y="30" width="150" height="60" rx="8" fill="#0d2847" stroke="#3fb950"/>
-  <text x="695" y="55" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">MCP Server</text>
-  <text x="695" y="73" text-anchor="middle" fill="#8b949e" font-size="10">mcp_server.py</text>
-  <!-- Oracles -->
-  <rect x="30" y="160" width="140" height="60" rx="8" fill="#0d2847" stroke="#d29922"/>
-  <text x="100" y="185" text-anchor="middle" fill="#d29922" font-size="13" font-weight="700">Oracles</text>
-  <text x="100" y="203" text-anchor="middle" fill="#8b949e" font-size="10">oracles/*.py</text>
-  <!-- Report -->
-  <rect x="220" y="160" width="150" height="60" rx="8" fill="#0d2847" stroke="#f85149"/>
-  <text x="295" y="185" text-anchor="middle" fill="#f85149" font-size="13" font-weight="700">Report / HTML</text>
-  <text x="295" y="203" text-anchor="middle" fill="#8b949e" font-size="10">report/html.py</text>
-  <!-- Store -->
-  <rect x="420" y="160" width="150" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
-  <text x="495" y="185" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Session Store</text>
-  <text x="495" y="203" text-anchor="middle" fill="#8b949e" font-size="10">store/session.py</text>
-  <!-- RAG / KB -->
-  <rect x="620" y="160" width="150" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
-  <text x="695" y="185" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">RAG / KB</text>
-  <text x="695" y="203" text-anchor="middle" fill="#8b949e" font-size="10">rag.py + kb/*.md</text>
-  <!-- LLM Backend -->
-  <rect x="230" y="310" width="360" height="60" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
-  <text x="410" y="335" text-anchor="middle" fill="#8b949e" font-size="13" font-weight="700">LLM Backend</text>
-  <text x="410" y="353" text-anchor="middle" fill="#8b949e" font-size="10">local Qwen via Ollama (OpenAI-compatible endpoint)</text>
-  <!-- Docker / Sandbox -->
-  <rect x="230" y="400" width="360" height="60" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
-  <text x="410" y="425" text-anchor="middle" fill="#8b949e" font-size="13" font-weight="700">Docker Sandbox</text>
-  <text x="410" y="443" text-anchor="middle" fill="#8b949e" font-size="10">wpverify · drupalverify · genericverify · autopoc</text>
-  <!-- Arrows: CLI -> CVE Agent -->
-  <line x1="170" y1="60" x2="218" y2="60" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arr)"/>
-  <!-- CLI -> Workflows -->
-  <line x1="170" y1="65" x2="418" y2="65" stroke="#bc8cff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arr)"/>
-  <!-- CVE Agent -> Workflows -->
-  <line x1="370" y1="60" x2="418" y2="60" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arr)"/>
-  <!-- Workflows -> MCP -->
-  <line x1="570" y1="60" x2="618" y2="60" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arr)"/>
-  <!-- CVE Agent -> Oracles -->
-  <line x1="295" y1="90" x2="130" y2="158" stroke="#d29922" stroke-width="1.5" marker-end="url(#arr)"/>
-  <!-- CVE Agent -> Report -->
-  <line x1="295" y1="90" x2="295" y2="158" stroke="#f85149" stroke-width="1.5" marker-end="url(#arr)"/>
-  <!-- CVE Agent -> Store -->
-  <line x1="320" y1="90" x2="460" y2="158" stroke="#58a6ff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arr)"/>
-  <!-- Workflows -> RAG -->
-  <line x1="495" y1="90" x2="695" y2="158" stroke="#bc8cff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arr)"/>
-  <!-- CVE Agent -> LLM -->
-  <line x1="295" y1="220" x2="350" y2="308" stroke="#30363d" stroke-width="1.5" marker-end="url(#arr)"/>
-  <!-- Workflows -> LLM -->
-  <line x1="495" y1="220" x2="460" y2="308" stroke="#30363d" stroke-width="1.5" marker-end="url(#arr)"/>
-  <!-- Workflows -> Docker -->
-  <line x1="495" y1="220" x2="460" y2="398" stroke="#30363d" stroke-width="1.5" stroke-dasharray="5,2" marker-end="url(#arr)"/>
+  <rect x="10" y="10" width="880" height="480" rx="12" fill="#161b22" stroke="#30363d"/>
+  <!-- Row 1: CLI -> Orchestrator (default pipeline) -> CVE Agent -> Workflows -> MCP -->
+  <rect x="30" y="34" width="110" height="60" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
+  <text x="85" y="59" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">CLI</text>
+  <text x="85" y="77" text-anchor="middle" fill="#b3d4ff" font-size="9.5">binoracle/cli.py</text>
+  <rect x="170" y="34" width="170" height="60" rx="8" fill="#0d2847" stroke="#3fb950"/>
+  <text x="255" y="55" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">Orchestrator</text>
+  <text x="255" y="70" text-anchor="middle" fill="#8b949e" font-size="9.5">auto_chain.py: run_full_chain()</text>
+  <text x="255" y="83" text-anchor="middle" fill="#8b949e" font-size="9.5">8-stage default pipeline</text>
+  <rect x="370" y="34" width="140" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
+  <text x="440" y="59" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">CVE Agent</text>
+  <text x="440" y="77" text-anchor="middle" fill="#8b949e" font-size="9.5">workflows/cve_agent.py</text>
+  <rect x="540" y="34" width="140" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
+  <text x="610" y="59" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">Workflows</text>
+  <text x="610" y="77" text-anchor="middle" fill="#8b949e" font-size="9.5">workflows/*.py</text>
+  <rect x="710" y="34" width="140" height="60" rx="8" fill="#0d2847" stroke="#3fb950"/>
+  <text x="780" y="59" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="700">MCP Server</text>
+  <text x="780" y="77" text-anchor="middle" fill="#8b949e" font-size="9.5">mcp_server.py</text>
+  <!-- Row 2 -->
+  <rect x="30" y="170" width="140" height="60" rx="8" fill="#0d2847" stroke="#d29922"/>
+  <text x="100" y="195" text-anchor="middle" fill="#d29922" font-size="13" font-weight="700">Oracles</text>
+  <text x="100" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">oracles/*.py</text>
+  <rect x="220" y="170" width="150" height="60" rx="8" fill="#0d2847" stroke="#f85149"/>
+  <text x="295" y="195" text-anchor="middle" fill="#f85149" font-size="13" font-weight="700">Report / HTML</text>
+  <text x="295" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">report/html.py</text>
+  <rect x="420" y="170" width="150" height="60" rx="8" fill="#0d2847" stroke="#58a6ff"/>
+  <text x="495" y="195" text-anchor="middle" fill="#58a6ff" font-size="13" font-weight="700">Session Store</text>
+  <text x="495" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">store/session.py</text>
+  <rect x="620" y="170" width="150" height="60" rx="8" fill="#0d2847" stroke="#bc8cff"/>
+  <text x="695" y="195" text-anchor="middle" fill="#bc8cff" font-size="13" font-weight="700">RAG / KB</text>
+  <text x="695" y="213" text-anchor="middle" fill="#8b949e" font-size="9.5">rag.py + kb/*.md</text>
+  <!-- Row 3 / 4 -->
+  <rect x="260" y="320" width="400" height="60" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="460" y="345" text-anchor="middle" fill="#8b949e" font-size="13" font-weight="700">LLM Backend</text>
+  <text x="460" y="363" text-anchor="middle" fill="#8b949e" font-size="9.5">local Qwen via Ollama (OpenAI-compatible endpoint)</text>
+  <rect x="260" y="410" width="400" height="60" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="460" y="435" text-anchor="middle" fill="#8b949e" font-size="13" font-weight="700">Docker Sandbox</text>
+  <text x="460" y="453" text-anchor="middle" fill="#8b949e" font-size="9.5">wpverify · drupalverify · genericverify · autopoc</text>
+  <!-- Arrows: row 1 chain -->
+  <line x1="140" y1="64" x2="168" y2="64" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="340" y1="64" x2="368" y2="64" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="510" y1="64" x2="538" y2="64" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="680" y1="64" x2="708" y2="64" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arr)"/>
+  <!-- CLI -> CVE Agent direct fallback (--no-chain), routed above the row -->
+  <path d="M85,32 L85,20 L440,20 L440,32" fill="none" stroke="#8b949e" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arr)"/>
+  <text x="262" y="16" text-anchor="middle" fill="#8b949e" font-size="9">--no-chain fallback</text>
+  <!-- row1 -> row2 -->
+  <line x1="440" y1="94" x2="130" y2="168" stroke="#d29922" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="420" y1="94" x2="310" y2="168" stroke="#f85149" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="460" y1="94" x2="480" y2="168" stroke="#58a6ff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arr)"/>
+  <line x1="630" y1="94" x2="680" y2="168" stroke="#bc8cff" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#arr)"/>
+  <!-- row2 -> row3/4 -->
+  <line x1="440" y1="230" x2="440" y2="318" stroke="#30363d" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="610" y1="230" x2="500" y2="318" stroke="#30363d" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="610" y1="230" x2="500" y2="408" stroke="#30363d" stroke-width="1.5" stroke-dasharray="5,2" marker-end="url(#arr)"/>
 </svg>
   </div>
   <p style="font-size:.82rem;color:var(--muted);text-align:center;margin-top:.25rem">Figure 1. Component map. Solid arrows = primary data paths. Dashed arrows = optional/lazy paths.</p>
@@ -999,7 +990,7 @@ binoracle mcp</code></pre>
   <p><code>store/session.py</code> provides a SQLite-backed per-binary store (<code>sessions.sqlite</code> under <code>.binoracle/</code> by default, or <code>BINORACLE_STATE_DIR</code>). Each <code>Finding</code> is a dataclass with title, severity, verdict, evidence, and location, keyed to a hash of the binary's contents so re-running binoracle on the same target is incremental instead of starting over.</p>
 
   <h2 id="mcp-layer">MCP Server</h2>
-  <p><code>mcp_server.py</code> (~1500 lines) exposes binoracle's grounded analysis and (authorized) exploit-development workflows as MCP tools (93 of them, from binary triage to firmware and kernel-exploit chain generation). It implements the MCP JSON-RPC 2.0 protocol directly over stdio with <strong>no external MCP package dependency</strong>, matching binoracle's dependency-light design. See the <a href="mcp-tools.html">MCP Tools Reference</a> for a curated tool list.</p>
+  <p><code>mcp_server.py</code> (~1600 lines) exposes binoracle's grounded analysis and (authorized) exploit-development workflows as MCP tools (119 of them, from binary triage to a single-CVE autonomous investigation, source-dir static scanning, and firmware/kernel-exploit chain generation). It implements the MCP JSON-RPC 2.0 protocol directly over stdio with <strong>no external MCP package dependency</strong>, matching binoracle's dependency-light design. See the <a href="mcp-tools.html">MCP Tools Reference</a> for a curated tool list.</p>
   <p>Start the server with:</p>
   <pre><code>binoracle mcp</code></pre>
 

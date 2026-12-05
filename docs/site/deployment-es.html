@@ -820,6 +820,67 @@ document.addEventListener('click',function(e){
   <h1 id="overview">Despliegue y Operación</h1>
   <p class="page-lead">binoracle es una herramienta CLI local, no un servicio alojado: "despliegue" aquí significa ejecutarlo en tu propia máquina, más los pipelines propios de CI y publicación de docs del proyecto.</p>
 
+  <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
+    <svg viewBox="0 0 900 460" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-height:460px;font-family:system-ui,sans-serif">
+  <defs>
+    <marker id="darres" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L8,3 z" fill="#58a6ff"/>
+    </marker>
+  </defs>
+  <rect x="20" y="20" width="400" height="300" rx="12" fill="#0d1420" stroke="#58a6ff" stroke-width="1.5"/>
+  <text x="40" y="44" fill="#58a6ff" font-size="12" font-weight="700">TU MÁQUINA (local, sin servicio alojado)</text>
+  <rect x="40" y="60" width="155" height="55" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
+  <text x="117" y="83" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">CLI binoracle</text>
+  <text x="117" y="100" text-anchor="middle" fill="#b3d4ff" font-size="9">proceso puntual</text>
+  <rect x="225" y="60" width="175" height="55" rx="8" fill="#0d2847" stroke="#3fb950"/>
+  <text x="312" y="83" text-anchor="middle" fill="#3fb950" font-size="12" font-weight="700">binoracle web</text>
+  <text x="312" y="100" text-anchor="middle" fill="#8b949e" font-size="9">opcional, localhost:8000</text>
+  <rect x="40" y="140" width="175" height="55" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="127" y="163" text-anchor="middle" fill="#8b949e" font-size="12" font-weight="700">Ollama</text>
+  <text x="127" y="180" text-anchor="middle" fill="#8b949e" font-size="9">LLM Qwen local</text>
+  <rect x="225" y="140" width="175" height="55" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="312" y="163" text-anchor="middle" fill="#8b949e" font-size="12" font-weight="700">Docker Engine</text>
+  <text x="312" y="180" text-anchor="middle" fill="#8b949e" font-size="9">laboratorios efímeros por investigación</text>
+  <rect x="40" y="220" width="360" height="55" rx="8" fill="#0a1628" stroke="#d29922" stroke-dasharray="5,3"/>
+  <text x="220" y="243" text-anchor="middle" fill="#d29922" font-size="12" font-weight="700">Sistema de archivos local</text>
+  <text x="220" y="260" text-anchor="middle" fill="#8b949e" font-size="9">~/.cache/binoracle · ~/.binoracle · informes HTML/PDF — nunca sale de la máquina</text>
+  <text x="220" y="300" text-anchor="middle" fill="#8b949e" font-size="9.5">No existe ningún despliegue en producción/nube para el propio motor.</text>
+  <rect x="460" y="20" width="420" height="300" rx="12" fill="#0d1420" stroke="#bc8cff" stroke-width="1.5"/>
+  <text x="480" y="44" fill="#bc8cff" font-size="12" font-weight="700">GITHUB (CI/CD propio del proyecto, no el runtime de binoracle)</text>
+  <rect x="480" y="60" width="170" height="55" rx="8" fill="#0d2847" stroke="#bc8cff"/>
+  <text x="565" y="83" text-anchor="middle" fill="#bc8cff" font-size="12" font-weight="700">ci.yml</text>
+  <text x="565" y="100" text-anchor="middle" fill="#8b949e" font-size="9">en push/PR a binoracle/** tests/**</text>
+  <rect x="670" y="60" width="190" height="55" rx="8" fill="#0d2847" stroke="#bc8cff"/>
+  <text x="765" y="83" text-anchor="middle" fill="#bc8cff" font-size="12" font-weight="700">pages.yml</text>
+  <text x="765" y="100" text-anchor="middle" fill="#8b949e" font-size="9">en push a docs/site/** · build_site.py</text>
+  <rect x="480" y="140" width="170" height="90" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="565" y="163" text-anchor="middle" fill="#8b949e" font-size="11" font-weight="700">El runner instala</text>
+  <text x="565" y="180" text-anchor="middle" fill="#8b949e" font-size="9">radare2, gdb,</text>
+  <text x="565" y="194" text-anchor="middle" fill="#8b949e" font-size="9">wine, gcc-mingw-w64,</text>
+  <text x="565" y="208" text-anchor="middle" fill="#8b949e" font-size="9">extras pip (pwn/symbolic/frida)</text>
+  <rect x="670" y="140" width="190" height="90" rx="8" fill="#0a1628" stroke="#30363d" stroke-dasharray="5,3"/>
+  <text x="765" y="163" text-anchor="middle" fill="#8b949e" font-size="11" font-weight="700">Paso de build</text>
+  <text x="765" y="180" text-anchor="middle" fill="#8b949e" font-size="9">python3 docs/build_site.py</text>
+  <text x="765" y="194" text-anchor="middle" fill="#8b949e" font-size="9">regenera cada página</text>
+  <text x="765" y="208" text-anchor="middle" fill="#8b949e" font-size="9">desde el fuente Python</text>
+  <rect x="565" y="255" width="210" height="50" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
+  <text x="670" y="277" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">GitHub Pages</text>
+  <text x="670" y="293" text-anchor="middle" fill="#b3d4ff" font-size="9">este sitio, la doc que estás leyendo ahora</text>
+  <line x1="195" y1="87" x2="223" y2="87" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#darres)"/>
+  <line x1="117" y1="115" x2="127" y2="138" stroke="#30363d" stroke-width="1.5" marker-end="url(#darres)"/>
+  <line x1="312" y1="115" x2="312" y2="138" stroke="#30363d" stroke-width="1.5" stroke-dasharray="5,2" marker-end="url(#darres)"/>
+  <line x1="127" y1="195" x2="180" y2="218" stroke="#d29922" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#darres)"/>
+  <line x1="312" y1="195" x2="260" y2="218" stroke="#d29922" stroke-width="1" stroke-dasharray="4,2" marker-end="url(#darres)"/>
+  <line x1="565" y1="115" x2="565" y2="138" stroke="#bc8cff" stroke-width="1.5" marker-end="url(#darres)"/>
+  <line x1="765" y1="115" x2="765" y2="138" stroke="#bc8cff" stroke-width="1.5" marker-end="url(#darres)"/>
+  <line x1="765" y1="230" x2="700" y2="253" stroke="#3fb950" stroke-width="1.5" marker-end="url(#darres)"/>
+  <text x="450" y="345" text-anchor="middle" fill="#30363d" font-size="40" font-weight="700">×</text>
+  <text x="450" y="375" text-anchor="middle" fill="#8b949e" font-size="10.5">No hay flecha entre estas dos cajas a propósito:</text>
+  <text x="450" y="392" text-anchor="middle" fill="#8b949e" font-size="10.5">ejecutar binoracle nunca habla con GitHub, y los pipelines de GitHub nunca ejecutan binoracle contra un objetivo real.</text>
+</svg>
+  </div>
+  <p style="font-size:.82rem;color:var(--muted);text-align:center;margin-top:.25rem">Figura 1. Los dos modelos de despliegue independientes: tu propia máquina (donde binoracle realmente corre) y los pipelines propios de CI/Pages de GitHub de este proyecto (que nunca tocan un objetivo real).</p>
+
   <h2 id="local">Ejecución Local</h2>
   <p>Todo corre en la máquina desde la que lo invocas: el proceso CLI, las llamadas al LLM (a una instancia local de Ollama), y los laboratorios Docker que levanta por cada investigación. No hay componente de servidor que desplegar salvo la interfaz web opcional (<code>binoracle web</code>), que se enlaza a <code>localhost:8000</code> por defecto y está pensada para uso local o de LAN, no exposición pública.</p>
   <p>El logging es a stdout/stderr por defecto; <code>BINORACLE_FORCE_COLOR</code> fuerza color ANSI cuando la salida no es una TTY (útil al canalizar a través de otra herramienta que aun así quiere salida con color).</p>
