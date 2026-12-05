@@ -242,6 +242,41 @@ def verify_strapi_web_cve(
         if bearer:
             headers["Authorization"] = bearer
 
+        # Strapi's REST filtering uses its own query DSL (filters[field][$eq]=value,
+        # a qs-style bracket syntax), not a plain "field=value" param -- a generic SQLi
+        # payload stuffed into a bare param name is either ignored (Strapi only reads
+        # filters[...] for filtering) or rejected by Strapi's own type-casting/validation
+        # before reaching SQL. Same root cause and fix shape as Ghost's NQL filter check
+        # in genericverify.py (see _check_dsl_filter_sqli): test the DSL's own literal
+        # syntax directly instead of trusting the LLM to invent Strapi's bracket filter
+        # DSL from scratch.
+        if (vuln_class or "").lower() in ("sqli", "sql-injection"):
+            from .genericverify import _check_dsl_filter_sqli
+            _strapi_field = "id"
+            for _hint in (injectable_param, confirm_string, payload):
+                if _hint and "filters[" in str(_hint):
+                    _m_fld = re.search(r"filters\[(\w+)\]", str(_hint))
+                    if _m_fld:
+                        _strapi_field = _m_fld.group(1)
+                        break
+
+            def _strapi_filter(field: str, value: str) -> str:
+                return f"filters[{field}][$eq]={value}"
+
+            _strapi_ev = _check_dsl_filter_sqli(
+                target_url, "", _strapi_field, _strapi_filter,
+                http_method=http_method, headers=headers, on_step=step)
+            if _strapi_ev:
+                res.evidence.update({f"dsl_{k}": v for k, v in _strapi_ev.items()})
+                if _strapi_ev["verified"]:
+                    res.verified = True
+                    res.ok = True
+                    res.confidence = "confirmed"
+                    res.detail = (f"VERIFICADO: filters[{_strapi_field}][$eq]='...' produce un "
+                                  f"error de base de datos crudo mientras que el mismo valor sin "
+                                  f"comillas (filters[{_strapi_field}][$eq]=...) responde 200 OK")
+                    return res
+
         body_data, target_url, headers = _build_json_params(
             parameters, payload, http_method, target_url, headers,
             injectable_param=injectable_param)

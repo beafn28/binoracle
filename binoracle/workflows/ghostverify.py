@@ -663,6 +663,55 @@ def verify_ghost_cve(
             else:
                 step("  ghost: no se pudo obtener Content API key — la peticion probablemente 403")
 
+        # Ghost's Content/Admin API 'filter' parameter uses NQL (its own query DSL,
+        # e.g. filter=slug:[a,b,c]), not a plain string -- a generic SQLi payload like
+        # "' OR 1=1--" is rejected by NQL's OWN parser ("Error parsing filter") before
+        # it ever reaches the vulnerable SQL interpolation, so the LLM's generic
+        # hypothesis-driven payload can never work here regardless of how it's worded.
+        # Found live investigating CVE-2026-26980 (Ghost Content API SQLi via the tags
+        # resource's slug-based custom ORDER BY): NQL's grammar DOES accept a quoted
+        # string literal as a filter value (filter=slug:['x']), and when that literal
+        # reaches slug-filter-order.js's raw string-interpolated ORDER BY CASE WHEN
+        # clause, the literal's own surrounding quotes break the SQL -- a value that
+        # passes NQL's parser can still crash the DB layer. Test this directly with a
+        # fixed, known-safe NQL-literal payload instead of trusting the LLM to invent
+        # Ghost's own query DSL from scratch.
+        if (vuln_class or "").lower() in ("sqli", "sql-injection") and "filter" in _param_names:
+            from .genericverify import _check_dsl_filter_sqli
+            _nql_field = "slug"
+            for _hint in (injectable_param, confirm_string, payload):
+                if _hint and ":" in str(_hint):
+                    _nql_field = str(_hint).split(":", 1)[0].strip() or _nql_field
+                    break
+
+            def _nql_filter(field: str, value: str) -> str:
+                # Ghost's NQL: filter=<field>:[<value>] -- a bare value for a normal
+                # control probe, or a '<value>'-wrapped literal for the injection probe
+                # (the caller passes the literal already quoted when testing injection).
+                return f"filter={field}:[{value}]"
+
+            # The Content API authenticates via ?key=... ONLY -- never cookies. Forwarding
+            # the admin session Cookie (set above whenever auth_required) makes Ghost try
+            # to resolve it as a MEMBER session instead, which fails outright ("Unable to
+            # determine the authenticated member or integration") before the filter is
+            # even parsed -- found live when this check's control request came back 401.
+            _nql_headers = {k: v for k, v in headers.items() if k.lower() != "cookie"}
+            _nql_ev = _check_dsl_filter_sqli(
+                target_url, "", _nql_field, _nql_filter,
+                http_method=http_method, headers=_nql_headers, on_step=step)
+            if _nql_ev:
+                res.evidence.update({f"nql_{k}": v for k, v in _nql_ev.items()})
+                if _nql_ev["verified"]:
+                    res.verified = True
+                    res.ok = True
+                    res.confidence = "confirmed"
+                    res.detail = (f"VERIFICADO: filter={_nql_field}:['...'] produce un error de "
+                                  f"base de datos crudo mientras que el mismo valor sin comillas "
+                                  f"NQL (filter={_nql_field}:[...]) responde 200 OK -- la comilla "
+                                  f"del literal NQL llega sin escapar a la clausula SQL generada "
+                                  f"para el orden del filtro")
+                    return res
+
         body, target_url, headers = _build_json_params(
             _param_names, payload, http_method, target_url, headers,
             injectable_param=injectable_param)

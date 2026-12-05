@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from typing import Callable, Optional
 
@@ -132,6 +133,38 @@ def verify_payload_web_cve(
         headers = {}
         if bearer:
             headers["Authorization"] = bearer
+
+        # Payload's REST where-queries use its own query DSL (where[field][equals]=value,
+        # a qs-style bracket syntax), same root cause and fix shape as Ghost's NQL and
+        # Strapi/Directus' bracket filters (see _check_dsl_filter_sqli in genericverify.py):
+        # a generic SQLi payload stuffed into a bare param name never reaches Payload's
+        # where-query engine, so test the DSL's own literal syntax directly.
+        if (vuln_class or "").lower() in ("sqli", "sql-injection"):
+            from .genericverify import _check_dsl_filter_sqli
+            _payload_field = "id"
+            for _hint in (injectable_param, confirm_string, payload):
+                if _hint and "where[" in str(_hint):
+                    _m_fld = re.search(r"where\[(\w+)\]", str(_hint))
+                    if _m_fld:
+                        _payload_field = _m_fld.group(1)
+                        break
+
+            def _payload_filter(field: str, value: str) -> str:
+                return f"where[{field}][equals]={value}"
+
+            _payload_ev = _check_dsl_filter_sqli(
+                target_url, "", _payload_field, _payload_filter,
+                http_method=http_method, headers=headers, on_step=step)
+            if _payload_ev:
+                res.evidence.update({f"dsl_{k}": v for k, v in _payload_ev.items()})
+                if _payload_ev["verified"]:
+                    res.verified = True
+                    res.ok = True
+                    res.confidence = "confirmed"
+                    res.detail = (f"VERIFICADO: where[{_payload_field}][equals]='...' produce un "
+                                  f"error de base de datos crudo mientras que el mismo valor sin "
+                                  f"comillas (where[{_payload_field}][equals]=...) responde 200 OK")
+                    return res
 
         from .genericverify import _build_json_params
         body_data, target_url, headers = _build_json_params(

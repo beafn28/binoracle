@@ -151,6 +151,75 @@ def _build_json_params(
     return body, target_url, headers
 
 
+# DB error signatures shared across every engine (SQLite/MySQL/MariaDB/Postgres) -- used
+# by the CMS query-DSL SQLi check below to recognize a raw DB-level syntax error without
+# needing to know which engine a given CMS happens to run on.
+_SQL_ERROR_SIGNATURES = (
+    "sqlite_error", "sqlite3::", "sql syntax", "er_parse_error", "near \"",
+    "unrecognized token", "pg::syntaxerror", "syntax error at or near",
+    "unterminated quoted string", "ora-00933", "ora-00936",
+)
+
+
+def _check_dsl_filter_sqli(
+    base_url: str, endpoint: str, field: str, build_filter: Callable[[str, str], str],
+    http_method: str = "GET", headers: Optional[dict] = None, on_step: Optional[Callable] = None,
+) -> Optional[dict]:
+    """CMS-query-DSL-aware error-based SQLi differential check.
+
+    Several headless/API-first CMSs (Ghost, Strapi, Directus, Payload, ...) expose a
+    list/filter endpoint through their OWN query DSL (Strapi's filters[field][$eq]=,
+    Directus' filter[field][_eq]=, Payload's where[field][equals]=, Ghost's NQL
+    field:[value]) rather than a plain "field=value" param. A generic SQLi payload like
+    "' OR 1=1--" stuffed into that param is rejected by the DSL's OWN parser before it
+    ever reaches a vulnerable SQL layer -- confirmed live investigating CVE-2026-26980
+    (Ghost), where the LLM's hypothesis-driven generic payload could never work
+    regardless of wording, because NQL (Ghost's DSL) itself rejects a bare quote.
+
+    This sends two requests built via `build_filter(field, value)` -- the caller's own
+    DSL-specific query-string builder -- with a random probe value, once bare (control,
+    expected 200) and once wrapped in the DSL's OWN string-literal syntax (e.g. ['x'] for
+    Ghost, "x" for a JSON-ish filter) so the literal's surrounding quote/escape character
+    passes the DSL's grammar but can still break a raw-interpolated SQL clause on the
+    other side. Returns evidence dict with verified=True only when the control succeeds
+    cleanly and the literal-wrapped value alone produces a raw DB-level error signature
+    (never when both fail identically, which usually just means the field/DSL guess was
+    wrong, not that the CVE is false) -- or None if the probe request itself errored.
+    """
+    step = on_step or (lambda _m: None)
+    probe = f"nql-probe-{os.urandom(4).hex()}"
+    ctrl_frag = build_filter(field, probe)
+    inj_frag = build_filter(field, f"'{probe}'")
+    sep = "&" if "?" in (base_url + endpoint) else "?"
+    ctrl_url = base_url + endpoint + sep + ctrl_frag
+    inj_url = base_url + endpoint + ("&" if "?" in (base_url + endpoint) else "?") + inj_frag
+    step(f"  dsl-sqli: probando filtro '{field}' (control vs literal entre comillas)...")
+    try:
+        r_ctrl = _http_request(http_method.upper(), ctrl_url, headers=headers or {}, timeout=15)
+        r_inj = _http_request(http_method.upper(), inj_url, headers=headers or {}, timeout=15)
+    except Exception as e:
+        step(f"  dsl-sqli: error de red probando el filtro: {e}")
+        return None
+    ctrl_text = (r_ctrl.text or "").lower()
+    inj_text = (r_inj.text or "").lower()
+    ctrl_clean = r_ctrl.status_code == 200 and not any(
+        s in ctrl_text for s in _SQL_ERROR_SIGNATURES)
+    inj_db_err = r_inj.status_code >= 400 and any(
+        s in inj_text for s in _SQL_ERROR_SIGNATURES)
+    evidence = {
+        "dsl_field": field, "dsl_control_url": ctrl_url, "dsl_control_status": r_ctrl.status_code,
+        "dsl_control_body": (r_ctrl.text or "")[:200], "dsl_injection_url": inj_url,
+        "dsl_injection_status": r_inj.status_code, "dsl_injection_body": (r_inj.text or "")[:300],
+        "verified": bool(ctrl_clean and inj_db_err),
+    }
+    if evidence["verified"]:
+        step(f"  dsl-sqli: VERIFICADO — literal entre comillas en '{field}' rompe el SQL")
+    else:
+        step(f"  dsl-sqli: sin diferencial (control={r_ctrl.status_code}, "
+             f"inyeccion={r_inj.status_code})")
+    return evidence
+
+
 _STDLIB_MODULES = frozenset({
     "os", "sys", "re", "json", "time", "datetime", "math", "random", "string",
     "collections", "functools", "itertools", "pathlib", "tempfile", "subprocess",

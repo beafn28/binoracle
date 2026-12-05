@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import time
 from typing import Callable, Optional
@@ -390,6 +391,38 @@ def verify_directus_web_cve(
         headers = {}
         if bearer:
             headers["Authorization"] = bearer
+
+        # Directus' REST filtering uses its own query DSL (filter[field][_eq]=value,
+        # a qs-style bracket syntax), same root cause and fix shape as Ghost's NQL and
+        # Strapi's filters[] check (see _check_dsl_filter_sqli in genericverify.py): a
+        # generic SQLi payload stuffed into a bare param name doesn't reach Directus'
+        # filter engine at all, so test the DSL's own literal syntax directly.
+        if (vuln_class or "").lower() in ("sqli", "sql-injection"):
+            from .genericverify import _check_dsl_filter_sqli
+            _directus_field = "id"
+            for _hint in (injectable_param, confirm_string, payload):
+                if _hint and "filter[" in str(_hint):
+                    _m_fld = re.search(r"filter\[(\w+)\]", str(_hint))
+                    if _m_fld:
+                        _directus_field = _m_fld.group(1)
+                        break
+
+            def _directus_filter(field: str, value: str) -> str:
+                return f"filter[{field}][_eq]={value}"
+
+            _directus_ev = _check_dsl_filter_sqli(
+                target_url, "", _directus_field, _directus_filter,
+                http_method=http_method, headers=headers, on_step=step)
+            if _directus_ev:
+                res.evidence.update({f"dsl_{k}": v for k, v in _directus_ev.items()})
+                if _directus_ev["verified"]:
+                    res.verified = True
+                    res.ok = True
+                    res.confidence = "confirmed"
+                    res.detail = (f"VERIFICADO: filter[{_directus_field}][_eq]='...' produce un "
+                                  f"error de base de datos crudo mientras que el mismo valor sin "
+                                  f"comillas (filter[{_directus_field}][_eq]=...) responde 200 OK")
+                    return res
 
         body, target_url, headers = _build_json_params(
             parameters, payload, http_method, target_url, headers,
