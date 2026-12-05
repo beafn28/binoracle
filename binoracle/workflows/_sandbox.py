@@ -158,9 +158,18 @@ def run_native(binary: str, driver_path: str, args=None, timeout: int = 90,
     except subprocess.TimeoutExpired as e:
         partial = ""
         try:
-            partial = (e.output or "") + (e.stderr or "")
-            if isinstance(partial, bytes):
-                partial = partial.decode("latin-1", "replace")
+            # Bug real confirmado en vivo: TimeoutExpired.output/.stderr pueden venir uno en
+            # bytes y el otro None (-> "" por el `or`) -- "" + bytes revienta con TypeError,
+            # tragado por el except de abajo, perdiendo en silencio la salida parcial justo
+            # en el camino de diagnostico de un timeout (el caso donde mas falta hace verla).
+            # Decodificar cada parte por separado ANTES de concatenar evita la mezcla de tipos.
+            def _to_str(v):
+                if v is None:
+                    return ""
+                if isinstance(v, bytes):
+                    return v.decode("latin-1", "replace")
+                return v
+            partial = _to_str(e.output) + _to_str(e.stderr)
         except Exception:
             partial = ""
         return "[timeout] " + partial

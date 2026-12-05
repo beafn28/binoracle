@@ -16699,3 +16699,27 @@ def test_verify_generic_padding_oracle_does_not_flag_a_safe_app():
     assert res.ok, res.detail
     assert not res.verified, res.detail
     assert res.confidence == "inconclusive"
+
+
+def test_run_native_decodes_mixed_bytes_none_timeout_output_without_losing_it():
+    # Bug real confirmado en vivo: subprocess.TimeoutExpired.output/.stderr pueden venir uno
+    # en bytes y el otro None -- (None or "") + bytes revienta con TypeError (str + bytes),
+    # tragado por el except generico de mas abajo, perdiendo en silencio la salida parcial
+    # justo en el camino de diagnostico de un timeout (donde mas falta hace verla). Monkeypatch
+    # subprocess.run para forzar exactamente esa combinacion real y confirmar que ahora se
+    # conserva decodificada en vez de perderse como cadena vacia.
+    import subprocess as _sp
+    import binoracle.workflows._sandbox as sb
+
+    def _fake_run(*a, **kw):
+        raise _sp.TimeoutExpired(cmd="fake", timeout=1,
+                                 output=None, stderr=b"partial stderr bytes")
+
+    orig_run = sb.subprocess.run
+    sb.subprocess.run = _fake_run
+    try:
+        out = sb.run_native("/bin/true", "driver.py", timeout=1)
+    finally:
+        sb.subprocess.run = orig_run
+    assert out.startswith("[timeout] ")
+    assert "partial stderr bytes" in out
