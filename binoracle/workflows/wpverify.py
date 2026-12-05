@@ -1404,7 +1404,10 @@ def _auto_resolve_wp_blockers(boot: "_LabSession", lab: "_Lab", slug: str, http_
             if plugin_source_dir and os.path.isdir(plugin_source_dir):
                 _hash_sql_re = re.compile(r"SUBSTRING\s*\(MD5|get_directory_by_hash", re.I)
                 _post_param_re = re.compile(r"\$_(?:POST|REQUEST)\[['\"]([\w_]{3,40})['\"]\]", re.I)
+                _dir_param_found = False
                 for _root3, _, _files3 in os.walk(plugin_source_dir):
+                    if _dir_param_found:
+                        break
                     for _fn3 in _files3:
                         if not _fn3.endswith(".php"):
                             continue
@@ -1419,10 +1422,10 @@ def _auto_resolve_wp_blockers(boot: "_LabSession", lab: "_Lab", slug: str, http_
                             _pk = _pm.group(1)
                             if any(h in _pk.lower() for h in ("dir",)):
                                 _dir_param_name = _pk
+                                _dir_param_found = True
                                 break
-                    else:
-                        continue
-                    break
+                        if _dir_param_found:
+                            break
             base_params.setdefault(_dir_param_name, boot.directory_hash)
             if base_params[_dir_param_name] != boot.directory_hash:
                 base_params[_dir_param_name] = boot.directory_hash

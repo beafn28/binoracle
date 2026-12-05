@@ -672,7 +672,12 @@ def auto_repair_on_exc(
     except Exception:
         pass
     if not ok and reraise:
-        raise
+        # Intentional: this must be called from within the caller's `except`
+        # block (see docstring). `raise` re-raises the exception currently
+        # being handled on this thread, which Python resolves dynamically
+        # via sys.exc_info() rather than lexical nesting, so this works even
+        # though it is not lexically inside a try/except here.
+        raise  # noqa: PLE0704
     return ok, msg
 
 
