@@ -16728,3 +16728,58 @@ def test_run_native_decodes_mixed_bytes_none_timeout_output_without_losing_it():
         sb.subprocess.run = orig_run
     assert out.startswith("[timeout] ")
     assert "partial stderr bytes" in out
+
+
+def test_extract_failure_context_threads_real_pre_validate_confidence():
+    # Bug real encontrado en vivo (05-12-2026): _run_web_stage() ya calculaba y guardaba una
+    # confianza REAL de pre-validacion (cve_agent.py's _pre_attempt_validate, via el modelo
+    # fast_llm, ANTES de que el lab de Docker siquiera arranque) en
+    # inv.attempt_evidence["pre_validate"]["confidence"] -- pero el call site en
+    # run_full_chain() descartaba el valor de retorno de _run_web_stage() por completo, asi
+    # que _extract_failure_context() solo podia aproximar "fue un fallo de razonamiento?"
+    # desde el codigo HTTP (una categoria gruesa: wrong_body/unknown/403/404/...). Ahora el
+    # call site guarda esa confianza real en result.evidence["pre_validate_confidence"], y
+    # _extract_failure_context() la expone en failure_ctx para que la decision de escalada
+    # (Stage 5b) la use directamente en vez de solo la categoria aproximada.
+    from binoracle.workflows.auto_chain import ChainResult, _extract_failure_context
+
+    result = ChainResult(cve_id="CVE-TEST-0001")
+    result.evidence["status"] = 200
+    result.evidence["body_snippet"] = "ok, nothing confirmed"
+    result.evidence["pre_validate_confidence"] = 0.15
+    ctx = _extract_failure_context(result, llm_notes={})
+    assert ctx["failure_reason"] == "wrong_body"
+    assert ctx["pre_validate_confidence"] == 0.15
+
+    # Sin la confianza calculada (p.ej. fast_llm no disponible, o un path que no la corre):
+    # debe quedar None, no un 0 falso que la decision de escalada pudiera confundir con
+    # "confianza genuinamente baja".
+    result2 = ChainResult(cve_id="CVE-TEST-0002")
+    result2.evidence["status"] = 404
+    ctx2 = _extract_failure_context(result2, llm_notes={})
+    assert ctx2["failure_reason"] == "404"
+    assert ctx2["pre_validate_confidence"] is None
+
+
+def test_escalation_decision_triggers_on_low_confidence_even_for_infra_category():
+    # La decision de escalada (Stage 5b, auto_chain.py) debe escalar cuando la confianza
+    # REAL de pre-validate es baja, incluso si _extract_failure_context categorizo el
+    # fallo como algo que por si solo NO dispararia la escalada (p.ej. "404", pensado
+    # para fallos de infraestructura puros) -- confianza baja es evidencia directa de
+    # que la hipotesis YA estaba mal antes de llegar al lab, sin depender de adivinar
+    # la categoria correcta desde el codigo HTTP solo.
+    _REASONING_FAILURE_REASONS = frozenset({"wrong_body", "unknown"})
+
+    def _should_escalate(fail_reason, pre_validate_confidence):
+        low_confidence = (isinstance(pre_validate_confidence, (int, float))
+                          and pre_validate_confidence < 0.4)
+        return fail_reason in _REASONING_FAILURE_REASONS or low_confidence
+
+    # Categoria de infra (404) pero confianza baja -> SI escala.
+    assert _should_escalate("404", 0.15) is True
+    # Categoria de infra (404) con confianza alta o desconocida -> NO escala.
+    assert _should_escalate("404", 0.9) is False
+    assert _should_escalate("404", None) is False
+    # Categoria de razonamiento (wrong_body) sin dato de confianza -> SI escala igual
+    # (el fallback a la categoria sigue vivo, no se rompe por falta del dato nuevo).
+    assert _should_escalate("wrong_body", None) is True

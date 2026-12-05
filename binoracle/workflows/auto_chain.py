@@ -3200,6 +3200,14 @@ def _extract_failure_context(result: "ChainResult", llm_notes: dict) -> dict:
         "failure_reason":   reason,
         "precheck_blocked": precheck_blocked,
         "error_message":    result.error,
+        # Real pre-attempt-validation confidence (cve_agent.py's own fast-model sanity
+        # check of the ORIGINAL hypothesis, before Stage 5 ever ran) -- None when it
+        # wasn't computed (fast_llm unavailable, or a non-web path that skips it).
+        # Added alongside `failure_reason` rather than replacing it: failure_reason
+        # still catches real infra failures (403/404/timeout) even on a hypothesis the
+        # fast model approved; this score catches the opposite case (a 2xx "wrong_body"
+        # whose hypothesis was ALSO already flagged as shaky before the lab even ran).
+        "pre_validate_confidence": result.evidence.get("pre_validate_confidence"),
     }
 
 
@@ -4093,10 +4101,20 @@ def run_full_chain(
             investigation_md = _run_binary_stage(cve_id, binary, result, step, llm=llm)
             result.report_md = investigation_md
         elif result.cve_class in ("web", "unknown", "cli"):
-            _run_web_stage(
+            # Capture the returned Investigation object -- it carries the REAL
+            # pre-attempt-validation confidence (inv.attempt_evidence["pre_validate"]
+            # ["confidence"]), computed deep inside cve_agent.py's own hypothesis
+            # sanity-check, which this call site used to just throw away. Stage 5b's
+            # escalation decision (below) used to approximate "was this a reasoning
+            # failure?" purely from the HTTP status code; this stores the real score
+            # so that decision can use it directly instead of a coarse proxy.
+            _inv_s5 = _run_web_stage(
                 cve_id, cve_info, llm_notes, result, step,
                 budget_s=budget_s, config=config, llm=llm, fast_llm=_fast_llm,
                 lang=lang, skip_source_download=skip_source_download, hints=hints)
+            _pav_s5 = (getattr(_inv_s5, "attempt_evidence", None) or {}).get("pre_validate") or {}
+            if "confidence" in _pav_s5:
+                result.evidence["pre_validate_confidence"] = _pav_s5["confidence"]
         elif result.cve_class in ("native", "binary"):
             # Auto-lab: attempt to install the vulnerable package in Docker and
             # run the LLM-generated PoC — no manual --binary needed.
@@ -4246,13 +4264,27 @@ def run_full_chain(
                 # CVE-2025-55182: 7b's hypothesis was unusably vague, 14b correctly read
                 # "rce" and even spotted the real "Next-Action" header in the PoC).
                 _REASONING_FAILURE_REASONS = frozenset({"wrong_body", "unknown"})
+                # Second, more precise signal alongside the category above: the fast
+                # model's own pre-attempt confidence in the ORIGINAL hypothesis (computed
+                # before Stage 5 ever ran, now actually threaded through -- see the
+                # _run_web_stage call site above, which used to discard this). A low score
+                # here is direct first-party evidence the hypothesis was already shaky,
+                # independent of which specific HTTP symptom _extract_failure_context
+                # happened to categorize it as -- catches cases the coarse category alone
+                # would miss or misclassify.
+                _pav_conf = _fail_ctx.get("pre_validate_confidence")
+                _low_confidence = isinstance(_pav_conf, (int, float)) and _pav_conf < 0.4
+                _should_escalate = (_fail_reason in _REASONING_FAILURE_REASONS
+                                     or _low_confidence)
                 _rehyp_llm = llm
                 if (config is not None and getattr(config, "escalation_model", "")
-                        and _fail_reason in _REASONING_FAILURE_REASONS):
+                        and _should_escalate):
                     try:
                         from ..llm import make_escalation_backend
                         _rehyp_llm = make_escalation_backend(config)
-                        step(f"  [5b] fallo='{_fail_reason}' parece de razonamiento, no de "
+                        _why = (f"confianza pre-validate={_pav_conf:.2f}" if _low_confidence
+                                else f"fallo='{_fail_reason}'")
+                        step(f"  [5b] {_why} parece de razonamiento, no de "
                              f"infraestructura -- escalando a modelo mas potente: "
                              f"{config.escalation_model}")
                     except Exception:
