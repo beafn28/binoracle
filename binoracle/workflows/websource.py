@@ -1460,9 +1460,36 @@ def _github_repo_fallback(name: str, version: str = "",
         if not items:
             step(f"GitHub search '{clean}': sin resultados")
             return None
-        # Pick best match: exact name match first, else highest stars
+        # Pick best match: exact name match first, else the closest by string
+        # similarity -- NEVER just the highest-starred "in:name" hit. GitHub's
+        # "in:name" search is substring/fuzzy, so sorting by stars alone can pick a
+        # wildly unrelated but popular repo whose name merely happens to contain the
+        # search text. Found live investigating CVE-2026-114516 (Etherpad): searching
+        # for the plugin slug "ep-afr" (no exact match) picked "SARS-CoV-2-epidemic-
+        # in-Africa" -- a bioinformatics repo with zero relation to Etherpad, just a
+        # name containing similar substrings, that then got cloned and treated as the
+        # CVE's real source. A similarity floor against the candidate's own repo name
+        # (not just "does it contain the string") catches this without needing any
+        # per-CVE/per-technology special-casing.
+        import difflib as _difflib
         exact = [r for r in items if r.get("name", "").lower() == clean]
-        repo = exact[0] if exact else items[0]
+        if exact:
+            repo = exact[0]
+        else:
+            scored = sorted(
+                items,
+                key=lambda r: _difflib.SequenceMatcher(
+                    None, clean, r.get("name", "").lower()).ratio(),
+                reverse=True)
+            best = scored[0]
+            best_ratio = _difflib.SequenceMatcher(
+                None, clean, best.get("name", "").lower()).ratio()
+            if best_ratio < 0.6:
+                step(f"GitHub search '{clean}': mejor match '{best.get('name', '')}' "
+                     f"demasiado disimil (similitud={best_ratio:.2f}) -- descartado, "
+                     f"no se adivina un repo no relacionado")
+                return None
+            repo = best
         clone_url = repo.get("clone_url") or repo.get("html_url")
         stars = repo.get("stargazers_count", 0)
         step(f"GitHub fallback: '{clean}' → {repo['full_name']} ({stars}★) — clonando...")
