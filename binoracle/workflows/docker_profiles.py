@@ -11,7 +11,11 @@ lets the LLM handle it.
 """
 from __future__ import annotations
 
-_DOCKER_IMAGE_PROFILES: dict[str, dict] = {
+_DOCKER_IMAGE_PROFILES: dict[str, dict | None] = {
+    # Algunas entradas son deliberadamente None -- imagenes que necesitan sidecars
+    # (postgres/elasticsearch) o docker-compose, sin perfil estatico posible; _match_profile()
+    # y dockerfile_from_profile() ya manejan None correctamente (ver el chequeo justo debajo).
+    # La anotacion original (dict[str, dict], sin Optional) no reflejaba esto.
     "ghost:": {
         "port": 2368,
         "envs": {
