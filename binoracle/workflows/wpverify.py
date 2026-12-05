@@ -1842,6 +1842,15 @@ class _Lab:
             "WP_Customize_Setting", "WP_Customize_Section", "WP_Customize_Panel",
             "WP_REST_Controller", "WP_REST_Posts_Controller",
             "WP_REST_Terms_Controller", "WP_REST_Users_Controller",
+            # WP_List_Table: WP core class for admin list/table views (any plugin with
+            # a "Manage X" admin page extends it). Missing from this list -- found live
+            # on CVE-2026-28142 (Web Directory Free): "Cannot make non static method
+            # WP_List_Table::no_items() static in class w2dc_manage_content_fields_table"
+            # -- the exact same bug class as the abstract-method fix earlier today, but
+            # for a method that lives in WP core itself (never visible in the downloaded
+            # plugin source at all, so the abstract-method scan can't find it either;
+            # this hardcoded-base-class list is the only mechanism that can).
+            "WP_List_Table",
         })
         _CLASS_EXTENDS_RE = re.compile(
             r'\bclass\s+\w+\s+extends\s+\\?(\w+)', re.MULTILINE
