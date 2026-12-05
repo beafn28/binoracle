@@ -731,6 +731,8 @@ SEARCH_INDEX = [
     ("Deployment", "deployment.html", ["deploy", "ci", "ci/cd", "github actions", "docker", "operations"]),
     ("Contributing", "contributing.html", ["contribute", "repo structure", "tests", "pytest", "dev setup"]),
     ("Troubleshooting", "troubleshooting.html", ["faq", "troubleshooting", "bugs", "false positive", "common issues"]),
+    ("Security Model", "security.html", ["security", "isolation", "docker network none", "sandbox", "authorized use", "data", "privacy", "verified", "false positives"]),
+    ("FAQ", "faq.html", ["faq", "frequently asked questions", "paid", "api key", "docker", "windows", "mac", "linux", "mcp", "cve-chain"]),
     ("Changelog", "changelog.html", ["changelog", "history", "recent changes", "commits"]),
     ("Primeros Pasos (ES)", "getting-started-es.html", ["instalar", "requisitos", "ollama", "primera ejecucion", "configuracion"]),
     ("Referencia (ES)", "reference-es.html", ["variables de entorno", "env vars", "binoracle_", "configuracion", "flags"]),
@@ -746,6 +748,8 @@ SEARCH_INDEX = [
     ("Fine-tuning LoRA (ES)", "finetune-es.html", ["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"]),
     ("Herramientas MCP (ES)", "mcp-tools-es.html", ["mcp", "herramientas", "claude desktop", "vscode", "servidor", "api"]),
     ("Interfaz Web (ES)", "web-ui-es.html", ["interfaz web", "web ui", "laboratorio de binarios", "exploit dev", "logs en vivo"]),
+    ("Modelo de Seguridad (ES)", "security-es.html", ["seguridad", "aislamiento", "docker network none", "sandbox", "uso autorizado", "datos", "privacidad", "verificado", "falsos positivos"]),
+    ("Preguntas Frecuentes (ES)", "faq-es.html", ["faq", "preguntas frecuentes", "pago", "api key", "docker", "windows", "mac", "linux", "mcp", "cve-chain"]),
 ]
 
 def nav(current="index", lang_other=None):
@@ -801,6 +805,8 @@ def nav(current="index", lang_other=None):
         "firmware-es.html": "package", "kernel-exploits-es.html": "lock",
         "finetune-es.html": "cpu", "mcp-tools-es.html": "server",
         "web-ui-es.html": "layers", "roadmap-es.html": "layers",
+        "security.html": "lock", "security-es.html": "lock",
+        "faq.html": "check", "faq-es.html": "check",
     }
     # Page descriptions
     page_desc = {
@@ -836,6 +842,10 @@ def nav(current="index", lang_other=None):
         "mcp-tools-es.html": "Herramientas MCP para Claude Desktop / VS Code",
         "web-ui-es.html": "Exploit Dev + Laboratorio de binarios, logs en vivo",
         "roadmap-es.html": "Funcionalidades planeadas v0.2-v0.5",
+        "security.html": "Lab isolation, verified vs. not confirmed, data & CVE intel sources",
+        "security-es.html": "Aislamiento de labs, verificado vs. no confirmado, datos y fuentes CVE",
+        "faq.html": "Paid APIs, Docker, legal scope, platforms, MCP",
+        "faq-es.html": "APIs de pago, Docker, alcance legal, plataformas, MCP",
     }
     search_items_js = ""
     for title, href, keywords in SEARCH_INDEX:
@@ -1308,6 +1318,38 @@ def wiki_sidebar(current, lang="en"):
                 ("#all-tools",    "Referencia de Pestañas"),
             ]
         ),
+        "security": (
+            [
+                ("#overview",           "Overview"),
+                ("#isolation",          "Lab Isolation"),
+                ("#no-false-positives", "No False Positives"),
+                ("#data-local",         "Data &amp; Local-First"),
+                ("#cve-intel",          "Public CVE Intel"),
+                ("#authorized-use",    "Authorized Use Only"),
+            ] if lang == "en" else [
+                ("#overview",           "Visión general"),
+                ("#isolation",          "Aislamiento de Laboratorios"),
+                ("#no-false-positives", "Sin Falsos Positivos"),
+                ("#data-local",         "Datos y Local por Defecto"),
+                ("#cve-intel",          "Inteligencia CVE Pública"),
+                ("#authorized-use",    "Solo Uso Autorizado"),
+            ]
+        ),
+        "faq": (
+            [
+                ("#overview",     "Overview"),
+                ("#cost",         "Cost &amp; backend"),
+                ("#docker-faq",   "Docker"),
+                ("#legal-faq",    "Legal &amp; scope"),
+                ("#platform-faq", "Platform &amp; integration"),
+            ] if lang == "en" else [
+                ("#overview",     "Visión general"),
+                ("#cost",         "Coste y backend"),
+                ("#docker-faq",   "Docker"),
+                ("#legal-faq",    "Legal y alcance"),
+                ("#platform-faq", "Plataforma e integración"),
+            ]
+        ),
     }
 
     sections = section_map.get(current, [])
@@ -1336,6 +1378,7 @@ def wiki_sidebar(current, lang="en"):
             ("Reference", [
                 ("architecture",   "architecture.html",   "Architecture"),
                 ("reference",      "reference.html",      "Reference"),
+                ("security",       "security.html",       "Security Model"),
                 ("deployment",     "deployment.html",     "Deployment"),
                 ("contributing",   "contributing.html",   "Contributing"),
             ]),
@@ -1349,6 +1392,7 @@ def wiki_sidebar(current, lang="en"):
             ]),
             ("Project", [
                 ("roadmap",        "roadmap.html",        "Roadmap"),
+                ("faq",            "faq.html",            "FAQ"),
                 ("troubleshooting","troubleshooting.html","Troubleshooting"),
                 ("changelog",      "changelog.html",      "Changelog"),
             ]),
@@ -1363,6 +1407,7 @@ def wiki_sidebar(current, lang="en"):
             ("Referencia", [
                 ("architecture",     "architecture-es.html",      "Arquitectura"),
                 ("reference",        "reference-es.html",         "Referencia"),
+                ("security",         "security-es.html",          "Modelo de Seguridad"),
                 ("deployment",       "deployment-es.html",        "Despliegue"),
                 ("contributing",     "contributing-es.html",      "Contribuir"),
             ]),
@@ -1376,6 +1421,7 @@ def wiki_sidebar(current, lang="en"):
             ]),
             ("Proyecto", [
                 ("roadmap",          "roadmap-es.html",           "Hoja de ruta"),
+                ("faq",              "faq-es.html",               "Preguntas Frecuentes"),
                 ("troubleshooting",  "troubleshooting-es.html",   "Solución de problemas"),
                 ("changelog",        "changelog-es.html",         "Changelog"),
             ]),
@@ -5449,6 +5495,252 @@ binoracle web --port 9090</code></pre>
 
 
 # ---------------------------------------------------------------------------
+# Security model page
+# ---------------------------------------------------------------------------
+def security_page():
+    body = f"""
+<div class="doc-layout">
+{wiki_sidebar("security", "en")}
+<main class="doc-content" style="max-width:860px">
+  <h1 id="overview">Security Model</h1>
+  <p class="page-lead">binoracle is an offensive security research tool: it builds and runs real exploits. This page covers what is actually isolated, what "verified" actually means, what data it touches, where its CVE intelligence comes from, and the boundary of what it is designed to be used against — each claim below is grounded in the code that implements it, not a generic policy statement.</p>
+
+  <h2 id="isolation">Lab Isolation</h2>
+  <p>Every dynamic verification step — reproducing a CVE's PoC against a real application, or running a binary exploit — happens inside an ephemeral Docker container, never on the host and never against the live system a CVE was originally reported against.</p>
+  <ul>
+    <li><strong>Web/CMS CVEs</strong> (WordPress, Drupal, Joomla, Ghost, Strapi, Directus, ...): the matching verifier module (<code>wpverify.py</code>, <code>drupalverify.py</code>, <code>joomlaverify.py</code>, ...) builds a full stack (app + database) on its own Docker network created fresh for the investigation and torn down afterward — the app under test never shares the host's network.</li>
+    <li><strong>Generic HTTP-class CVEs and CLI tools</strong> (<code>genericverify.py</code>, <code>cliverify.py</code>): the actual exploit attempt runs in a container started with <code>--network none</code> — no network access at all, not even to the host — plus <code>--memory</code> and <code>--pids-limit</code> caps, so a runaway or fork-bombing PoC can't affect anything outside its own container.</li>
+    <li><strong>Binary exploitation</strong> (<code>binaryverify.py</code>, <code>autoheap.py</code>, <code>autofuzz.py</code>, the <code>binoracle-pwn</code> image): the same pattern — <code>--network none</code>, memory/pids limits. One narrow, deliberate exception: the pwntools exploit-driver runner (<code>_sandbox.py</code>) relaxes the container's seccomp profile (<code>--security-opt seccomp=unconfined</code>) because ptrace-based exploitation genuinely needs syscalls a default Docker seccomp profile blocks. Network isolation and the resource caps still apply — this only widens which syscalls are allowed, not what the container can reach.</li>
+  </ul>
+  <p>When Docker itself isn't installed, <code>_sandbox.py</code> falls back to OS-level isolation instead of silently claiming something was verified when it wasn't: a rootless network namespace via <code>unshare -rn</code> (no network reachability, the same guarantee as <code>--network none</code>, degrading to <code>unshare -n</code> or no network isolation at all if the host can't give it), ASLR disabled via <code>setarch -R</code>, and CPU/memory/process-count/file-size <code>rlimit</code> caps applied through <code>preexec_fn</code>. This fallback is weaker than a container — no filesystem or PID namespace — and the module's own docstring says so explicitly: Docker stays the preferred, default path, and every verification result records which engine actually ran it (<code>docker</code> or <code>native</code>) so a report never hides which isolation level backed its evidence.</p>
+  <p>Containers, networks, and volumes are removed after each attempt (<code>teardown()</code> methods wrapped in <code>finally</code> blocks across the verifier modules), and a separate sweep, <code>cleanup_stale_lab_containers()</code>, removes anything left behind by a crashed run past an age threshold — a crash mid-investigation doesn't accumulate containers indefinitely.</p>
+
+  <div class="doc-callout info">
+    <strong>The one real runtime gate on an arbitrary remote target.</strong> Almost nothing in binoracle accepts an arbitrary live URL to attack — the CVE pipelines always build their own disposable lab from a package source (a WordPress.org/Drupal.org slug, a git URL, a .zip). The one command that does take a remote URL, <code>binoracle phpestate --url ...</code> (a passive PHP-version fingerprint: a single GET request, reading only standard headers/cookies a server already sends any visitor, never a crafted path or payload), refuses to send even that one request unless the operator also passes <code>--authorized</code>; without it, the function returns immediately without building or sending anything (<code>phpestate.py:fingerprint_php_remote</code>). This is the one place in the codebase where "authorized use only" is a runtime check rather than text in a disclaimer.
+  </div>
+
+  <h2 id="no-false-positives">No False Positives by Construction</h2>
+  <p>A CVE investigation ends in one of three distinct states, which <code>report_generator.py</code> is careful to keep separate rather than collapsing into a single yes/no:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><strong>VERIFIED</strong></td><td>the PoC was actually reproduced inside an isolated Docker sandbox; the report's <code>verified_evidence</code> (e.g. screenshots, response diffs) backs the claim</td></tr>
+      <tr><td><strong>ATTEMPTED, NOT CONFIRMED</strong></td><td>a dynamic lab ran, but it didn't produce definitive evidence either way</td></tr>
+      <tr><td><strong>NOT DYNAMICALLY VERIFIED</strong></td><td>no lab ran at all — static analysis / LLM hypothesis only (for example, Docker wasn't available)</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>verified = True</code> is only ever set from the result of a real lab run against the isolated container described above — never from the LLM's own stated confidence, and never from pattern-matching a PoC's description. This is an engineering discipline the project actively enforces, not a mathematical guarantee: several concrete false-positive bugs (a confirm-string that matched regardless of whether the exploit actually worked, a header-bypass heuristic that over-triggered on ordinary browser requests) were found and fixed in this project's own history — see <a href="troubleshooting.html#engine">Troubleshooting → Engine / Verification</a> for the specific bugs and fixes. Treat any "verified" result carrying a low-confidence or inconsistent evidence field with the same suspicion this project's own maintainers do.</p>
+
+  <h2 id="data-local">Data Handling &amp; Local-First by Default</h2>
+  <p>The default configuration runs entirely on your own machine: the LLM backend is a local <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> instance serving <code>qwen2.5-coder</code> over its own OpenAI-compatible wire format at <code>127.0.0.1:11434</code> — no request leaves the machine. The backend is also configurable (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>): if you explicitly point it at a cloud endpoint — an OpenAI-compatible API, or <code>BINORACLE_BACKEND=anthropic</code> with the optional <code>anthropic</code> extra installed — and supply your own API key, binoracle will use it. That is configuration the operator opts into; it is never the default, and nothing binoracle ships with calls a paid API on its own.</p>
+  <p>Everything written to disk stays local, and none of it is uploaded anywhere by binoracle itself:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Path</th><th>Contents</th></tr></thead>
+    <tbody>
+      <tr><td><code>~/.cache/binoracle/</code></td><td>Cached public lookups (NVD, EPSS, OSV, CISA KEV responses) and engine learning state — <code>cve_lessons.json</code>, <code>confidence_calibration.json</code>, <code>cve_similarity.json</code>, <code>retry_queue.json</code>, <code>cve_seen.json</code>, <code>docker_tags.json</code></td></tr>
+      <tr><td><code>~/.binoracle/</code></td><td><code>reports/*.md</code> (generated reports), <code>history/</code> and <code>uploads/</code> (web UI), <code>cve_state.db</code> (SQLite investigation job tracker), <code>repair_memory.db</code></td></tr>
+      <tr><td><code>~/.config/binoracle/</code></td><td><code>ywh_scope.json</code> — an optional, purely local bug-bounty program scope filter; it only decides which CVEs the engine bothers investigating, and is never sent anywhere</td></tr>
+    </tbody>
+  </table></div>
+  <p>The one opt-in exception to "nothing leaves the machine": setting <code>BINORACLE_TELEGRAM_TOKEN</code> and <code>BINORACLE_TELEGRAM_CHAT_ID</code> makes a batch run send a short cycle summary to a Telegram bot you control. Left unset — the default — nothing is sent.</p>
+
+  <h2 id="cve-intel">Public CVE Intelligence Sources</h2>
+  <p>CVE research pulls from several free, public vulnerability-intelligence feeds — every one of them a read-only GET request, with no API key, no account, and no payment involved:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Source</th><th>Used for</th></tr></thead>
+    <tbody>
+      <tr><td>NVD (<code>services.nvd.nist.gov</code>)</td><td>Primary CVE record: description, CVSS, affected versions</td></tr>
+      <tr><td>OSV.dev (Google)</td><td>Structured vulnerability data, affected version ranges</td></tr>
+      <tr><td>GitHub Advisories / GraphQL API</td><td>GHSA records, linked patch commits</td></tr>
+      <tr><td>EPSS (<code>api.first.org</code>)</td><td>Exploit prediction score</td></tr>
+      <tr><td>CISA KEV</td><td>Known-exploited-in-the-wild flag</td></tr>
+      <tr><td>WPScan Vulnerability DB, Patchstack, Wordfence Threat Intel</td><td>WordPress-specific CVE detail: affected function, vulnerable parameter</td></tr>
+      <tr><td>vulners.com, Exploit-DB</td><td>Aggregated references and public PoC links</td></tr>
+      <tr><td>WordPress.org, npm, PyPI, RubyGems, Maven, Drupal.org</td><td>Package registries — version metadata, not vulnerability data</td></tr>
+    </tbody>
+  </table></div>
+  <p>This is the full outbound network surface of the CVE research pipeline. Everything past this point — reproducing a PoC, running an exploit — happens inside the isolated lab described above, never against the public internet.</p>
+
+  <h2 id="authorized-use">Authorized Use Only</h2>
+  <p>The phrase <strong>"SOLO USO AUTORIZADO"</strong> (authorized use only) appears across the offensive modules — <code>cve_chain.py</code>, <code>kernel_exploit.py</code>, <code>firmware.py</code>, <code>libfuzzer_corpus.py</code>, <code>finetune.py</code>, <code>poc_pipeline.py</code> — and in the MCP server's own tool descriptions (<code>mcp_server.py</code>), both as a module docstring and embedded directly into generated reports and exploit skeletons.</p>
+  <div class="doc-callout warning">
+    <strong>What this actually covers.</strong> binoracle's real target surface, by how the tool is actually built: ephemeral Docker containers you provision locally (every CVE web/CMS verifier), binaries/kernels/firmware you already own and run in your own VM or container, and CTF/lab environments. It is not built to — and in the CVE pipeline does not — scan or attack an arbitrary live third party over the internet without you first feeding it a target: a package source, a binary, a Docker image. The disclaimer text itself is advisory, written into every generated report and exploit skeleton as a reminder of intended scope; the one place that backs it with an actual runtime check is the <code>phpestate --url</code> gate described above. Treat every other "authorized use" notice in this project for what it is: a statement of intended scope, not a technical lock — staying inside it is on you.
+  </div>
+
+</main>
+</div>"""
+    return shell("Security Model: binoracle docs", "security", body, lang_other=("ES", "security-es.html"))
+
+
+def security_es_page():
+    body = f"""
+<div class="doc-layout">
+{wiki_sidebar("security", "es")}
+<main class="doc-content" style="max-width:860px">
+  <h1 id="overview">Modelo de Seguridad</h1>
+  <p class="page-lead">binoracle es una herramienta de investigación de seguridad ofensiva: construye y ejecuta exploits reales. Esta página explica qué está realmente aislado, qué significa de verdad "verificado", qué datos toca, de dónde viene su inteligencia de CVEs, y el límite de contra qué está pensado usarse — cada afirmación está respaldada por el código que la implementa, no es una declaración de política genérica.</p>
+
+  <h2 id="isolation">Aislamiento de los Laboratorios</h2>
+  <p>Cada paso de verificación dinámica —reproducir el PoC de un CVE contra una aplicación real, o ejecutar un exploit de binario— ocurre dentro de un contenedor Docker efímero, nunca en el host y nunca contra el sistema real contra el que se reportó originalmente el CVE.</p>
+  <ul>
+    <li><strong>CVEs de web/CMS</strong> (WordPress, Drupal, Joomla, Ghost, Strapi, Directus, ...): el módulo verificador correspondiente (<code>wpverify.py</code>, <code>drupalverify.py</code>, <code>joomlaverify.py</code>, ...) construye una pila completa (app + base de datos) en su propia red Docker, creada de nuevo para cada investigación y destruida al terminar — la app bajo prueba nunca comparte la red del host.</li>
+    <li><strong>CVEs genéricos de clase HTTP y herramientas CLI</strong> (<code>genericverify.py</code>, <code>cliverify.py</code>): el intento de exploit real corre en un contenedor arrancado con <code>--network none</code> — sin acceso a red en absoluto, ni siquiera al host — más límites de <code>--memory</code> y <code>--pids-limit</code>, de modo que un PoC descontrolado o que haga fork-bombing no puede afectar nada fuera de su propio contenedor.</li>
+    <li><strong>Explotación de binarios</strong> (<code>binaryverify.py</code>, <code>autoheap.py</code>, <code>autofuzz.py</code>, la imagen <code>binoracle-pwn</code>): el mismo patrón — <code>--network none</code>, límites de memoria/pids. Una excepción estrecha y deliberada: el runner de drivers de exploit con pwntools (<code>_sandbox.py</code>) relaja el perfil seccomp del contenedor (<code>--security-opt seccomp=unconfined</code>) porque la explotación basada en ptrace de verdad necesita syscalls que el perfil seccomp por defecto de Docker bloquea. El aislamiento de red y los límites de recursos siguen aplicando — esto solo amplía qué syscalls se permiten, no a qué puede llegar el contenedor.</li>
+  </ul>
+  <p>Cuando Docker mismo no está instalado, <code>_sandbox.py</code> recurre a aislamiento a nivel de sistema operativo en vez de afirmar en silencio que algo se verificó cuando no fue así: un namespace de red sin privilegios vía <code>unshare -rn</code> (sin alcance de red, la misma garantía que <code>--network none</code>, degradando a <code>unshare -n</code> o a ningún aislamiento de red si el host no puede darlo), ASLR desactivado vía <code>setarch -R</code>, y límites de <code>rlimit</code> de CPU/memoria/número de procesos/tamaño de fichero aplicados mediante <code>preexec_fn</code>. Este fallback es más débil que un contenedor —sin namespace de filesystem ni de PID— y el propio docstring del módulo lo dice explícitamente: Docker sigue siendo la vía preferida y por defecto, y cada resultado de verificación registra qué motor lo ejecutó de verdad (<code>docker</code> o <code>native</code>) para que un informe nunca oculte qué nivel de aislamiento respaldó su evidencia.</p>
+  <p>Los contenedores, redes y volúmenes se eliminan tras cada intento (métodos <code>teardown()</code> envueltos en bloques <code>finally</code> a través de los módulos verificadores), y un barrido separado, <code>cleanup_stale_lab_containers()</code>, elimina lo que haya quedado de una ejecución que crasheó, pasado un umbral de antigüedad — un crash a mitad de investigación no acumula contenedores indefinidamente.</p>
+
+  <div class="doc-callout info">
+    <strong>La única comprobación real en tiempo de ejecución sobre un objetivo remoto arbitrario.</strong> Casi nada en binoracle acepta una URL remota arbitraria para atacar — los pipelines de CVE siempre construyen su propio laboratorio descartable a partir de una fuente de paquete (un slug de WordPress.org/Drupal.org, una URL de git, un .zip). El único comando que sí toma una URL remota, <code>binoracle phpestate --url ...</code> (una huella pasiva de versión de PHP: una única petición GET, que lee solo cabeceras/cookies estándar que un servidor ya envía a cualquier visitante, nunca una ruta o payload fabricado), se niega a enviar incluso esa única petición a menos que el operador también pase <code>--authorized</code>; sin él, la función devuelve de inmediato sin construir ni enviar nada (<code>phpestate.py:fingerprint_php_remote</code>). Este es el único lugar del código donde "solo uso autorizado" es una comprobación en tiempo de ejecución y no solo texto de un aviso.
+  </div>
+
+  <h2 id="no-false-positives">Sin Falsos Positivos por Construcción</h2>
+  <p>Una investigación de CVE termina en uno de tres estados distintos, que <code>report_generator.py</code> tiene cuidado de mantener separados en vez de colapsarlos en un simple sí/no:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Estado</th><th>Significado</th></tr></thead>
+    <tbody>
+      <tr><td><strong>VERIFICADO</strong></td><td>el PoC se reprodujo de verdad dentro de un sandbox Docker aislado; el <code>verified_evidence</code> del informe (p. ej. capturas de pantalla, diffs de respuesta) respalda la afirmación</td></tr>
+      <tr><td><strong>INTENTADO, NO CONFIRMADO</strong></td><td>un laboratorio dinámico corrió, pero no produjo evidencia definitiva en ningún sentido</td></tr>
+      <tr><td><strong>NO VERIFICADO DINÁMICAMENTE</strong></td><td>ningún laboratorio llegó a correr — solo análisis estático / hipótesis del LLM (por ejemplo, porque Docker no estaba disponible)</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>verified = True</code> solo se establece a partir del resultado de una ejecución real de laboratorio contra el contenedor aislado descrito arriba — nunca a partir de la propia confianza declarada por el LLM, ni de un simple pattern-matching sobre la descripción de un PoC. Esta es una disciplina de ingeniería que el proyecto aplica activamente, no una garantía matemática: varios bugs de falso positivo concretos (una cadena de confirmación que coincidía sin importar si el exploit funcionaba de verdad, una heurística de bypass de cabecera que se disparaba de más con peticiones de navegador normales) se encontraron y arreglaron en la propia historia de este proyecto — ver <a href="troubleshooting-es.html#engine">Solución de Problemas → Motor / Verificación</a> para los bugs y arreglos concretos. Trata cualquier resultado "verificado" con un campo de evidencia de baja confianza o inconsistente con la misma sospecha con la que lo tratan los propios mantenedores del proyecto.</p>
+
+  <h2 id="data-local">Manejo de Datos y Local por Defecto</h2>
+  <p>La configuración por defecto corre enteramente en tu propia máquina: el backend de LLM es una instancia local de <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> sirviendo <code>qwen2.5-coder</code> sobre su propio formato de cable compatible con OpenAI en <code>127.0.0.1:11434</code> — ninguna petición sale de la máquina. El backend también es configurable (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>): si lo apuntas explícitamente a un endpoint en la nube —una API compatible con OpenAI, o <code>BINORACLE_BACKEND=anthropic</code> con el extra opcional <code>anthropic</code> instalado— y aportas tu propia API key, binoracle la usará. Eso es una configuración que el operador elige voluntariamente; nunca es el valor por defecto, y nada de lo que trae binoracle de fábrica llama a una API de pago por sí mismo.</p>
+  <p>Todo lo que se escribe a disco se queda en local, y nada de ello se sube a ningún sitio por parte de binoracle:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Ruta</th><th>Contenido</th></tr></thead>
+    <tbody>
+      <tr><td><code>~/.cache/binoracle/</code></td><td>Consultas públicas cacheadas (respuestas de NVD, EPSS, OSV, CISA KEV) y estado de aprendizaje del motor — <code>cve_lessons.json</code>, <code>confidence_calibration.json</code>, <code>cve_similarity.json</code>, <code>retry_queue.json</code>, <code>cve_seen.json</code>, <code>docker_tags.json</code></td></tr>
+      <tr><td><code>~/.binoracle/</code></td><td><code>reports/*.md</code> (informes generados), <code>history/</code> y <code>uploads/</code> (interfaz web), <code>cve_state.db</code> (base de datos SQLite de seguimiento de investigaciones), <code>repair_memory.db</code></td></tr>
+      <tr><td><code>~/.config/binoracle/</code></td><td><code>ywh_scope.json</code> — un filtro de alcance de programa de bug bounty opcional y puramente local; solo decide qué CVEs se molesta en investigar el motor, y nunca se envía a ningún sitio</td></tr>
+    </tbody>
+  </table></div>
+  <p>La única excepción opt-in a "nada sale de la máquina": establecer <code>BINORACLE_TELEGRAM_TOKEN</code> y <code>BINORACLE_TELEGRAM_CHAT_ID</code> hace que una ejecución por lotes envíe un breve resumen de ciclo a un bot de Telegram que tú controlas. Sin establecer —el valor por defecto— no se envía nada.</p>
+
+  <h2 id="cve-intel">Fuentes Públicas de Inteligencia de CVEs</h2>
+  <p>La investigación de CVEs consulta varias fuentes públicas y gratuitas de inteligencia de vulnerabilidades — cada una de ellas una petición GET de solo lectura, sin API key, sin cuenta y sin pago de por medio:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Fuente</th><th>Para qué se usa</th></tr></thead>
+    <tbody>
+      <tr><td>NVD (<code>services.nvd.nist.gov</code>)</td><td>Registro primario del CVE: descripción, CVSS, versiones afectadas</td></tr>
+      <tr><td>OSV.dev (Google)</td><td>Datos de vulnerabilidad estructurados, rangos de versiones afectadas</td></tr>
+      <tr><td>GitHub Advisories / API GraphQL</td><td>Registros GHSA, commits de parche enlazados</td></tr>
+      <tr><td>EPSS (<code>api.first.org</code>)</td><td>Puntuación de predicción de explotación</td></tr>
+      <tr><td>CISA KEV</td><td>Marca de explotado activamente en el mundo real</td></tr>
+      <tr><td>WPScan Vulnerability DB, Patchstack, Wordfence Threat Intel</td><td>Detalle de CVE específico de WordPress: función afectada, parámetro vulnerable</td></tr>
+      <tr><td>vulners.com, Exploit-DB</td><td>Referencias agregadas y enlaces a PoCs públicos</td></tr>
+      <tr><td>WordPress.org, npm, PyPI, RubyGems, Maven, Drupal.org</td><td>Registros de paquetes — metadatos de versión, no datos de vulnerabilidad</td></tr>
+    </tbody>
+  </table></div>
+  <p>Esta es toda la superficie de red saliente del pipeline de investigación de CVEs. Todo lo que ocurre después —reproducir un PoC, ejecutar un exploit— sucede dentro del laboratorio aislado descrito arriba, nunca contra la internet pública.</p>
+
+  <h2 id="authorized-use">Solo Uso Autorizado</h2>
+  <p>La frase <strong>"SOLO USO AUTORIZADO"</strong> aparece a través de los módulos ofensivos —<code>cve_chain.py</code>, <code>kernel_exploit.py</code>, <code>firmware.py</code>, <code>libfuzzer_corpus.py</code>, <code>finetune.py</code>, <code>poc_pipeline.py</code>— y en las propias descripciones de herramientas del servidor MCP (<code>mcp_server.py</code>), tanto como docstring de módulo como incrustada directamente en los informes y esqueletos de exploit generados.</p>
+  <div class="doc-callout warning">
+    <strong>Qué cubre esto realmente.</strong> La superficie de objetivo real de binoracle, por cómo está construida la herramienta: contenedores Docker efímeros que tú mismo provisionas localmente (todo verificador de CVE web/CMS), binarios/kernels/firmware que ya posees y ejecutas en tu propia VM o contenedor, y entornos de CTF/laboratorio. No está construida para —y en el pipeline de CVE no— escanear ni atacar a un tercero real arbitrario a través de internet sin que tú primero le proporciones un objetivo: una fuente de paquete, un binario, una imagen Docker. El texto del aviso en sí es informativo, escrito en cada informe y esqueleto de exploit generado como recordatorio del alcance previsto; el único lugar que lo respalda con una comprobación real en tiempo de ejecución es la puerta <code>phpestate --url</code> descrita arriba. Trata cualquier otro aviso de "uso autorizado" de este proyecto por lo que es: una declaración de alcance previsto, no un bloqueo técnico — mantenerte dentro de él depende de ti.
+  </div>
+
+</main>
+</div>"""
+    return shell("Modelo de Seguridad: documentación binoracle", "security", body, lang_other=("EN", "security.html"))
+
+
+# ---------------------------------------------------------------------------
+# FAQ page
+# ---------------------------------------------------------------------------
+def faq_page():
+    body = f"""
+<div class="doc-layout">
+{wiki_sidebar("faq", "en")}
+<main class="doc-content" style="max-width:860px">
+  <h1 id="overview">FAQ</h1>
+  <p class="page-lead">Short, direct answers. For step-by-step diagnosis of specific bugs found and fixed in this project's own history, see <a href="troubleshooting.html">Troubleshooting</a> instead.</p>
+
+  <h2 id="cost">Cost &amp; backend</h2>
+
+  <h3>Do I need a paid account or API key?</h3>
+  <p>No. The default setup runs entirely against a local <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> instance serving <code>qwen2.5-coder</code>; no request leaves the machine and there's no signup. You can optionally point binoracle at a paid cloud LLM (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>, or the <code>anthropic</code> backend) with your own key, but that's opt-in configuration, not a requirement.</p>
+
+  <h3>Are any of the CVE intelligence lookups paid?</h3>
+  <p>No. NVD, OSV.dev, GitHub Advisories, EPSS, CISA KEV, WPScan's vulnerability DB, Patchstack, Wordfence, vulners.com, and Exploit-DB are all queried as free, unauthenticated public endpoints — see <a href="security.html#cve-intel">Security → Public CVE Intelligence Sources</a>. No API key is sent to any of them.</p>
+
+  <h2 id="docker-faq">Docker</h2>
+
+  <h3>What happens if I don't have Docker installed?</h3>
+  <p>Dynamic verification can't run: CVE investigations stay at "NOT DYNAMICALLY VERIFIED" (static analysis / LLM hypothesis only), and binary-exploit verification falls back to weaker OS-level isolation (<code>unshare</code> + <code>setarch</code> + resource limits) on Linux, or has no sandbox at all on a non-Linux host without Docker. The rest of the engine — CVE research, hypothesis generation, report writing — keeps working; it just can't produce a VERIFIED result. <code>binoracle doctor</code> tells you exactly what's missing and why.</p>
+
+  <h2 id="legal-faq">Legal &amp; scope</h2>
+
+  <h3>Does binoracle attack real systems without my permission?</h3>
+  <p>No. The CVE pipeline builds its own disposable Docker lab from a package source you point it at (a WordPress.org/Drupal.org slug, a git URL, a .zip) and attacks that container — never the live system a CVE was originally reported against. The one feature that reaches out to an arbitrary URL at all, a passive PHP-version fingerprint in <code>binoracle phpestate --url</code>, refuses to send even that single read-only request unless you also pass <code>--authorized</code>. See <a href="security.html">Security Model</a> for the full picture.</p>
+
+  <h3>What does "NOT CONFIRMED" mean in a report?</h3>
+  <p>It means a dynamic lab ran but didn't produce definitive evidence either way — not that the vulnerability doesn't exist. A separate, weaker status, "NOT DYNAMICALLY VERIFIED," means no lab even ran (for example, because Docker wasn't available). Only "VERIFIED" means the PoC was actually reproduced with evidence attached.</p>
+
+  <h2 id="platform-faq">Platform &amp; integration</h2>
+
+  <h3>What operating systems does it run on?</h3>
+  <p>CI only runs on Ubuntu (Linux). macOS is used in practice — the codebase has macOS-specific handling (opening reports with <code>open</code> instead of <code>xdg-open</code>, and a documented <code>BINORACLE_FORCE_AMD64</code> workaround for Apple Silicon against x86-only Docker images). Windows support is <strong>unconfirmed</strong>: no Windows-specific code path or CI job was found, and the native (non-Docker) binary-exploit sandbox fallback explicitly requires Linux.</p>
+
+  <h3>Can I use it from Claude Desktop or VS Code?</h3>
+  <p>Yes, via MCP: binoracle exposes 119 tools through its MCP server (<code>mcp_server.py</code>), connectable from Claude Desktop, VS Code (Continue), Zed, or any other MCP-compatible client. See <a href="mcp-tools.html">MCP Tools</a> for setup.</p>
+
+  <h3>What's the difference between <code>binoracle investigate</code> and <code>binoracle cve-chain</code>?</h3>
+  <p><code>investigate</code> runs the full pipeline for a single CVE: NVD lookup, LLM hypothesis, lab build, PoC verification, report. <code>cve-chain</code> orchestrates several CVEs as stages of one attack path (for example, a web RCE CVE that gets you a shell, feeding into a local-privilege-escalation CVE that gets you root), carrying each stage's assumed outcome forward as the next stage's precondition, and produces one combined chain report. See <a href="cve-chains.html">CVE Chains</a> for details.</p>
+
+</main>
+</div>"""
+    return shell("FAQ: binoracle docs", "faq", body, lang_other=("ES", "faq-es.html"))
+
+
+def faq_es_page():
+    body = f"""
+<div class="doc-layout">
+{wiki_sidebar("faq", "es")}
+<main class="doc-content" style="max-width:860px">
+  <h1 id="overview">Preguntas Frecuentes</h1>
+  <p class="page-lead">Respuestas cortas y directas. Para el diagnóstico paso a paso de bugs concretos encontrados y arreglados en la propia historia de este proyecto, ve a <a href="troubleshooting-es.html">Solución de Problemas</a> en su lugar.</p>
+
+  <h2 id="cost">Coste y backend</h2>
+
+  <h3>¿Necesito una cuenta o API key de pago?</h3>
+  <p>No. La configuración por defecto corre enteramente contra una instancia local de <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> sirviendo <code>qwen2.5-coder</code>; ninguna petición sale de la máquina y no hay registro de ningún tipo. Opcionalmente puedes apuntar binoracle a un LLM de pago en la nube (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>, o el backend <code>anthropic</code>) con tu propia clave, pero eso es una configuración opt-in, no un requisito.</p>
+
+  <h3>¿Alguna de las consultas de inteligencia de CVEs es de pago?</h3>
+  <p>No. NVD, OSV.dev, GitHub Advisories, EPSS, CISA KEV, la base de vulnerabilidades de WPScan, Patchstack, Wordfence, vulners.com y Exploit-DB se consultan todas como endpoints públicos gratuitos y sin autenticación — ver <a href="security-es.html#cve-intel">Modelo de Seguridad → Fuentes Públicas de Inteligencia de CVEs</a>. No se envía ninguna API key a ninguna de ellas.</p>
+
+  <h2 id="docker-faq">Docker</h2>
+
+  <h3>¿Qué pasa si no tengo Docker instalado?</h3>
+  <p>La verificación dinámica no puede correr: las investigaciones de CVE se quedan en "NO VERIFICADO DINÁMICAMENTE" (solo análisis estático / hipótesis del LLM), y la verificación de exploits de binarios recurre a un aislamiento más débil a nivel de sistema operativo (<code>unshare</code> + <code>setarch</code> + límites de recursos) en Linux, o no tiene sandbox alguno en un host que no sea Linux y sin Docker. El resto del motor —investigación de CVEs, generación de hipótesis, redacción de informes— sigue funcionando; simplemente no puede producir un resultado VERIFICADO. <code>binoracle doctor</code> te dice exactamente qué falta y por qué.</p>
+
+  <h2 id="legal-faq">Legal y alcance</h2>
+
+  <h3>¿binoracle ataca sistemas reales sin mi permiso?</h3>
+  <p>No. El pipeline de CVE construye su propio laboratorio Docker descartable a partir de una fuente de paquete que tú le indicas (un slug de WordPress.org/Drupal.org, una URL de git, un .zip) y ataca ese contenedor — nunca el sistema real contra el que se reportó originalmente un CVE. La única función que llega a alcanzar una URL arbitraria, una huella pasiva de versión de PHP en <code>binoracle phpestate --url</code>, se niega a enviar incluso esa única petición de solo lectura a menos que también pases <code>--authorized</code>. Ver <a href="security-es.html">Modelo de Seguridad</a> para el panorama completo.</p>
+
+  <h3>¿Qué significa "NOT CONFIRMED" en un informe?</h3>
+  <p>Significa que un laboratorio dinámico corrió pero no produjo evidencia definitiva en ningún sentido — no que la vulnerabilidad no exista. Un estado distinto y más débil, "NO VERIFICADO DINÁMICAMENTE", significa que ni siquiera llegó a correr un laboratorio (por ejemplo, porque Docker no estaba disponible). Solo "VERIFICADO" significa que el PoC se reprodujo de verdad con evidencia adjunta.</p>
+
+  <h2 id="platform-faq">Plataforma e integración</h2>
+
+  <h3>¿En qué sistemas operativos funciona?</h3>
+  <p>El CI solo corre en Ubuntu (Linux). macOS se usa en la práctica — el código tiene manejo específico de macOS (abrir informes con <code>open</code> en vez de <code>xdg-open</code>, y un workaround documentado <code>BINORACLE_FORCE_AMD64</code> para Apple Silicon contra imágenes Docker solo-x86). El soporte de Windows está <strong>sin confirmar</strong>: no se encontró ninguna ruta de código específica de Windows ni ningún job de CI, y el fallback nativo (sin Docker) del sandbox de exploits de binarios exige Linux explícitamente.</p>
+
+  <h3>¿Puedo usarlo desde Claude Desktop o VS Code?</h3>
+  <p>Sí, vía MCP: binoracle expone 119 herramientas a través de su servidor MCP (<code>mcp_server.py</code>), conectable desde Claude Desktop, VS Code (Continue), Zed, o cualquier otro cliente compatible con MCP. Ver <a href="mcp-tools-es.html">Herramientas MCP</a> para la configuración.</p>
+
+  <h3>¿Cuál es la diferencia entre <code>binoracle investigate</code> y <code>binoracle cve-chain</code>?</h3>
+  <p><code>investigate</code> ejecuta el pipeline completo para un único CVE: consulta NVD, hipótesis del LLM, construcción del laboratorio, verificación del PoC, informe. <code>cve-chain</code> orquesta varios CVEs como etapas de una sola ruta de ataque (por ejemplo, un CVE de RCE web que te da una shell, alimentando a un CVE de escalada de privilegios local que te da root), llevando el resultado asumido de cada etapa como precondición de la siguiente, y produce un único informe de cadena combinado. Ver <a href="cve-chains-es.html">Cadenas de CVEs</a> para más detalles.</p>
+
+</main>
+</div>"""
+    return shell("Preguntas Frecuentes: documentación binoracle", "faq", body, lang_other=("EN", "faq.html"))
+
+
+# ---------------------------------------------------------------------------
 # Build
 # ---------------------------------------------------------------------------
 def build():
@@ -5594,6 +5886,22 @@ def build():
     with open(os.path.join(SITE, "web-ui-es.html"), "w", encoding="utf-8") as f:
         f.write(web_ui_es_page())
     print("  web-ui-es.html")
+
+    with open(os.path.join(SITE, "security.html"), "w", encoding="utf-8") as f:
+        f.write(security_page())
+    print("  security.html")
+
+    with open(os.path.join(SITE, "security-es.html"), "w", encoding="utf-8") as f:
+        f.write(security_es_page())
+    print("  security-es.html")
+
+    with open(os.path.join(SITE, "faq.html"), "w", encoding="utf-8") as f:
+        f.write(faq_page())
+    print("  faq.html")
+
+    with open(os.path.join(SITE, "faq-es.html"), "w", encoding="utf-8") as f:
+        f.write(faq_es_page())
+    print("  faq-es.html")
 
     print(f"\nSite written to {SITE}/")
 
