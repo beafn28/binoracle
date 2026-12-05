@@ -6154,17 +6154,26 @@ def verify_generic_sqli_blind(
                         _SQLI_SLEEP_SECONDS * 0.6)
         tried = []
         found = False
+        # Mismo problema que el fallback WAF-bypass de mas abajo (ver fix de ese bucle): cada
+        # candidato cuesta 2 peticiones HTTP reales con forma de SLEEP(4) (~8s de tiempo real
+        # incluso sin match), y este es un producto cartesiano de 4 niveles (ctx x sleep_expr x
+        # op x comment) -- sin un deadline, puede agotar el budget_s del caller entero ANTES de
+        # llegar siquiera al fallback WAF-bypass (que si lo respetaba), dejando la investigacion
+        # sin informe. Mismo deadline (_fn_t0 + budget_s) para los 4 bucles time-based de abajo.
+        _tb_deadline = _fn_t0 + budget_s
         for ctx in _SQLI_CONTEXTS:
-            if found:
+            if found or time.time() >= _tb_deadline:
                 break
             for sleep_expr in _SQLI_SLEEP_EXPRS:
-                if found:
+                if found or time.time() >= _tb_deadline:
                     break
                 for op in _SQLI_BOOLEAN_OPS:
-                    if found:
+                    if found or time.time() >= _tb_deadline:
                         break
                     clause = _sqli_sleep_clause(op, sleep_expr)
                     for cm in _SQLI_COMMENTS:
+                        if time.time() >= _tb_deadline:
+                            break
                         payload_val = f"{orig_value}{ctx} {op} {clause}{cm}"
                         step(f"probando {m} {endpoint} con {sqli_param}={payload_val!r} (time-based)...")
                         t1 = timed_send(payload_val)
@@ -6182,16 +6191,20 @@ def verify_generic_sqli_blind(
                                  f"independientes (linea base {round(base_median, 1)}s) -- SQLi ciega "
                                  f"por tiempo, no ruido de red/Docker.")
                             break
+        if not found and time.time() >= _tb_deadline:
+            step("SQLi time-based: presupuesto de tiempo agotado antes de agotar todas las "
+                 "variantes principales (ctx x sleep_expr x op x comment) -- ninguna de las "
+                 "probadas produjo retraso consistente; se omiten WAITFOR/randomblob/backtick-FROM.")
 
         # MSSQL: WAITFOR DELAY es una INSTRUCCION, no una funcion que valga dentro de un AND/OR --
         # necesita una query APILADA (';' cierra el SELECT original y abre una nueva). Casuistica
         # real de SQL Injection/Intruder/Generic_TimeBased.txt en PayloadsAllTheThings. Se prueba
         # aparte porque su forma no encaja en el bucle de arriba (SLEEP()/pg_sleep() si valen
         # dentro de una condicion AND/OR).
-        if not found:
+        if not found and time.time() < _tb_deadline:
             waitfor_secs = f"0:0:{_SQLI_SLEEP_SECONDS:.0f}"
             for ctx in _SQLI_CONTEXTS:
-                if found:
+                if found or time.time() >= _tb_deadline:
                     break
                 payload_val = f"{orig_value}{ctx};WAITFOR DELAY '{waitfor_secs}'--"
                 step(f"probando {m} {endpoint} con {sqli_param}={payload_val!r} (MSSQL WAITFOR, "
@@ -6213,12 +6226,14 @@ def verify_generic_sqli_blind(
         # y convertir a hex N bytes de datos aleatorios, provocando un retraso medible.
         # Con 50 MB (~100 MB de hex) el retraso es ~1-3s en un contenedor Docker estandar
         # (confirmado empiricamente). Solo se intenta si los SLEEP/pg_sleep ya fallaron.
-        if not found:
+        if not found and time.time() < _tb_deadline:
             _sqlite_threshold = base_median + 1.0  # umbral mas bajo: 1s suficiente para randomblob
             for ctx in _SQLI_CONTEXTS:
-                if found:
+                if found or time.time() >= _tb_deadline:
                     break
                 for cm in _SQLI_COMMENTS:
+                    if time.time() >= _tb_deadline:
+                        break
                     # AND: solo ejecuta randomblob si la condicion anterior es True
                     _pl = f"{orig_value}{ctx} AND (SELECT CASE WHEN ({_SQLI_SQLITE_TIMING_EXPR}>'') THEN 1 ELSE 0 END)=1{cm}"
                     step(f"probando {m} {endpoint} con {sqli_param}={_pl!r} (SQLite randomblob timing)...")
@@ -6251,7 +6266,7 @@ def verify_generic_sqli_blind(
         # La subquery en el WHERE fuerza la evaluacion de SLEEP antes de la resolucion de
         # columnas (MySQL evalua el WHERE por fila ANTES del GROUP BY / HAVING). Requiere
         # conocer el nombre real de la tabla (sqli_identifier_table_hint).
-        if not found and sqli_identifier_table_hint:
+        if not found and sqli_identifier_table_hint and time.time() < _tb_deadline:
             # Parse hint: "table_name GROUP BY col" or "table_name WHERE cond GROUP BY col"
             # We need to inject SLEEP in the WHERE clause BEFORE GROUP BY.
             # Normalize: extract table name and groupby clause (if any).
@@ -6267,7 +6282,7 @@ def verify_generic_sqli_blind(
                  f"<valor>`` FROM {_table_part}... "
                  f"(SQLi en contexto de alias de columna)...")
             for sleep_expr in _SQLI_SLEEP_EXPRS:
-                if found:
+                if found or time.time() >= _tb_deadline:
                     break
                 payload_val = (f"{orig_value}`"
                                f" FROM {_table_part}"
