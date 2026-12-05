@@ -45,7 +45,7 @@ import time
 import urllib.parse
 import zipfile
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from binoracle.workflows.engine import SourceCodeIntelligence as _SCI
 
@@ -1536,7 +1536,7 @@ class _Lab:
         self.vol = f"binoracle-wpverify-{tag}-html"
         self.mysql = f"binoracle-wpverify-{tag}-db"
         self.wp = f"binoracle-wpverify-{tag}-wp"
-        self._created: List[str] = []
+        self._created: List[Tuple[str, str]] = []
         self._db_env: List[str] = []   # -e flags reusados por wp_cli() (ver nota en wp_cli)
         self._last_run_error = ""   # stderr/stdout real del ultimo "docker run" fallido
 
