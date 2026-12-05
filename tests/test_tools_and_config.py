@@ -16501,3 +16501,27 @@ def test_start_bin_job_uses_sys_executable_not_bare_python():
     assert "usage: binoracle" in output
     with _bin_jobs_lock:
         _bin_jobs.pop(job.id, None)
+
+
+def test_auto_binary_stage_rejects_linux_kernel_version_as_a_package():
+    # Bug real confirmado en vivo investigando CVE-2022-0847 (Dirty Pipe): la extraccion LLM
+    # del "paquete vulnerable" devolvia la version del kernel Linux ("linux==4.20") y la
+    # funcion intentaba construir un Dockerfile apt-installing "linux" como si fuera un
+    # paquete de usuario (sudo/curl/openssl...) -- fallaba de forma predecible (un kernel no
+    # se instala dentro de un contenedor que comparte el kernel del host) con un mensaje
+    # generico de "paquete no disponible" en vez de explicar la causa real: verificar una CVE
+    # de kernel requiere una VM real (QEMU), que binoracle no automatiza hoy.
+    from binoracle.workflows.auto_chain import _auto_binary_stage, ChainResult
+
+    steps_logged = []
+    result = ChainResult(cve_id="CVE-2022-0847", cve_class="native")
+    out = _auto_binary_stage(
+        "CVE-2022-0847", cve_info=None,
+        llm_notes={"package_name": "linux", "vulnerable_version": "4.20"},
+        result=result, step=steps_logged.append, llm=object(),
+    )
+    assert out == ""
+    assert any("kernel" in s.lower() for s in steps_logged)
+    assert result.steps and result.steps[-1].name == "binary_auto_lab"
+    assert result.steps[-1].status == "skip"
+    assert "QEMU" in result.steps[-1].detail or "qemu" in result.steps[-1].detail.lower()

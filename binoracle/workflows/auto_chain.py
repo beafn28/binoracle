@@ -1158,6 +1158,27 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
         result.add_step("binary_auto_lab", "skip", "unknown package")
         return ""
 
+    # Bug real confirmado en vivo investigando CVE-2022-0847 (Dirty Pipe): la extraccion LLM
+    # de "paquete vulnerable" trataba la VERSION DEL KERNEL LINUX ("linux==4.20") como si fuera
+    # un paquete apt/apk instalable, intentaba construir un Dockerfile para ella, y fallaba de
+    # forma predecible (un kernel no se "instala" dentro de un contenedor que comparte el kernel
+    # del host -- apt tiene paquetes 'linux-image-*' que son metadatos, no el kernel en si).
+    # Esta funcion (ver su propio docstring) siempre se penso para paquetes de USUARIO
+    # (sudo/curl/openssl/glibc/bash...), nunca para el propio kernel -- verificar una CVE de
+    # kernel de verdad requiere arrancar una VM con ese kernel (QEMU), algo que binoracle no
+    # automatiza hoy. Detectarlo aqui y decirlo con claridad es mas honesto que dejar que el
+    # build de Docker falle con un error generico de "paquete no disponible".
+    _kernel_pkg_names = {"linux", "linux-kernel", "linux-image", "kernel", "linux-generic"}
+    if pkg_name.lower().strip() in _kernel_pkg_names:
+        step(f"  '{pkg_name}' es la version del kernel Linux, no un paquete de usuario -- "
+             f"verificar esto requiere arrancar una VM con ese kernel (QEMU), que binoracle "
+             f"no automatiza todavia. Saltando lab de binario (ver 'binoracle kernel-exploit' "
+             f"para un esqueleto de exploit, sin verificacion real).")
+        result.add_step("binary_auto_lab", "skip",
+                        f"kernel version ('{pkg_name}'), not a user-space package -- "
+                        f"needs a real VM/QEMU to verify, not supported yet")
+        return ""
+
     step(f"  paquete: {pkg_name}=={pkg_version or '?'}, OS: {os_hint}")
     step(f"  PoC cmd: {poc_cmd[:80] if poc_cmd else '(LLM generará)'}")
 
