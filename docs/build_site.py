@@ -4141,6 +4141,16 @@ def changelog_page():
     def entry(text):
         return f'<li>{text}</li>'
 
+    d1204 = "\n".join([
+        entry("<strong>fix(cve_chain):</strong> <code>binoracle cve-chain</code> was 100% broken — called a function that never existed anywhere in <code>cve_agent.py</code>'s history. Rewrote against the real <code>investigate_cve()</code> API and reimplemented per-stage HTML report generation; verified end-to-end live with two real CVEs (full NVD lookup, correlation, public-PoC download, per-stage Docker labs, HTML reports)."),
+        entry("<strong>fix(web):</strong> Binary Lab's backend ran <code>Popen([\"python\", ...])</code> — a bare interpreter name resolved by PATH order. On a machine with an older Python 2.7 ahead in PATH, every single Binary Lab tool crashed instantly with a <code>SyntaxError</code>. Found via a dedicated real-browser QA pass (Chrome automation driving the actual running app); fixed to <code>sys.executable</code>."),
+        entry("<strong>feat(autofuzz):</strong> restored the entire binary trigger-discovery fuzzer API, silently deleted by an unrelated \"doc-string cleanup\" commit; live-verified against a real sample binary."),
+        entry("<strong>fix(engine):</strong> <code>binoracle scan</code> crashed on any CVE classified as SQLi (read a <code>CveProfile</code> field that doesn't exist); the Python-deserialization verifier had never confirmed a single CVE (called a <code>_DockerLab</code> method that didn't exist); ~12 more retry/enrichment code paths across <code>cve_agent.py</code>/<code>auto_chain.py</code>/<code>websource.py</code>/<code>wpverify.py</code> silently never ran (wrong module paths, wrong keyword-argument names, dataclasses constructed with fields that don't exist) — each caught by a generic <code>except Exception</code> further up, found via a systematic <code>mypy</code> sweep and verified live, not just read."),
+        entry("<strong>fix(autopwn/regress):</strong> both crashed with a cryptic <code>AttributeError</code> on any machine without radare2 installed (a tool registry only registers what's actually available) — added a clear guard instead."),
+        entry("<strong>fix:</strong> an operator-precedence bug in <code>patch_intel.py</code>, invalid tuple-annotation syntax in two files (harmless only because of lazy annotations, but wrong), a <code>subprocess.CompletedProcess</code> treated as a string in a WordPress metadata-seeding helper."),
+        entry("<strong>docs:</strong> site nav and page TOC are now two independent, fully-collapsible columns with show/hide buttons integrated into the nav bar itself (not a separate floating row); removed every emoji from the documentation and from <code>cve_chain.py</code>'s own real output; full responsive sweep (every 5px from 320px to 1920px) closing three separate mobile/tablet overflow windows the new nav buttons reopened; fixed a false claim about CVE-chain stage preconditions and an architecture page describing the wrong default pipeline."),
+    ])
+
     d1130 = "\n".join([
         entry("<strong>engine:</strong> fixed a class of false positives where a weak, generic verification check could set a CVE to \"verified\" and a later, correct, more specific check's failure had no way to undo it; confirmed live against a Werkzeug debug-console check and a CORS-misconfiguration check."),
         entry("<strong>engine:</strong> fixed WordPress companion-plugin installs being silently skipped whenever <code>docker_image</code> was also set, routing those investigations to a single-container verifier with no concept of plugin dependencies."),
@@ -4168,6 +4178,11 @@ def changelog_page():
   <h1 id="overview">Changelog</h1>
   <p class="page-lead">binoracle is at <code>0.1.0</code> (per <code>pyproject.toml</code>) with no tagged releases yet, so this is recent changes by date rather than a versioned release log. Generated from the project's own commit history.</p>
 
+  <h2 id="d2026-12-04">2026-12-04</h2>
+  <ul>
+{d1204}
+  </ul>
+
   <h2 id="d2026-11-30">2026-11-30</h2>
   <ul>
 {d1130}
@@ -4188,6 +4203,16 @@ def changelog_page():
 def changelog_es_page():
     def entry(text):
         return f'<li>{text}</li>'
+
+    d1204 = "\n".join([
+        entry("<strong>fix(cve_chain):</strong> <code>binoracle cve-chain</code> estaba 100% roto — llamaba a una función que nunca existió en toda la historia de <code>cve_agent.py</code>. Reescrito contra la API real de <code>investigate_cve()</code> y reimplementada la generación de informes HTML por etapa; verificado en vivo de extremo a extremo con dos CVEs reales (consulta NVD completa, correlación, descarga de PoC público, laboratorios Docker por etapa, informes HTML)."),
+        entry("<strong>fix(web):</strong> el backend de Binary Lab ejecutaba <code>Popen([\"python\", ...])</code> — un nombre de intérprete sin ruta completa, resuelto por el orden del PATH. En una máquina con un Python 2.7 viejo por delante en el PATH, absolutamente todas las herramientas de Binary Lab crasheaban al instante con un <code>SyntaxError</code>. Encontrado mediante una pasada de QA dedicada con navegador real (automatización de Chrome sobre la app realmente corriendo); arreglado a <code>sys.executable</code>."),
+        entry("<strong>feat(autofuzz):</strong> restaurada toda la API del fuzzer de descubrimiento de triggers en binarios, borrada silenciosamente por un commit de \"limpieza de docstrings\" no relacionado; verificado en vivo contra un binario de muestra real."),
+        entry("<strong>fix(engine):</strong> <code>binoracle scan</code> crasheaba con cualquier CVE clasificado como SQLi (leía un campo de <code>CveProfile</code> que no existe); el verificador de deserialización Python nunca había confirmado una sola CVE (llamaba a un método de <code>_DockerLab</code> que no existía); ~12 rutas más de reintento/enriquecimiento en <code>cve_agent.py</code>/<code>auto_chain.py</code>/<code>websource.py</code>/<code>wpverify.py</code> nunca se habían ejecutado con éxito (rutas de módulo incorrectas, nombres de argumento incorrectos, dataclasses construidas con campos que no existen) — cada una tragada por un <code>except Exception</code> genérico más arriba, encontradas mediante un barrido sistemático de <code>mypy</code> y verificadas en vivo, no solo leídas."),
+        entry("<strong>fix(autopwn/regress):</strong> ambas crasheaban con un <code>AttributeError</code> críptico en cualquier máquina sin radare2 instalado (el registro de herramientas solo registra lo que realmente está disponible) — añadida una guardia clara en su lugar."),
+        entry("<strong>fix:</strong> un bug de precedencia de operadores en <code>patch_intel.py</code>, sintaxis de anotación de tupla inválida en dos ficheros (inofensiva solo por las anotaciones diferidas, pero incorrecta), un <code>subprocess.CompletedProcess</code> tratado como string en un helper de siembra de metadatos de WordPress."),
+        entry("<strong>docs:</strong> la navegación del sitio y el índice de la página ahora son dos columnas independientes y totalmente plegables, con botones de mostrar/ocultar integrados en la propia barra de navegación (no una fila flotante aparte); eliminado cualquier emoji de la documentación y de la salida real de <code>cve_chain.py</code>; barrido responsivo completo (cada 5px de 320px a 1920px) cerrando tres ventanas de desbordamiento móvil/tablet distintas que los nuevos botones habían reabierto; corregida una afirmación falsa sobre las precondiciones de etapa de CVE-chain y una página de arquitectura que describía el pipeline por defecto equivocado."),
+    ])
 
     d1130 = "\n".join([
         entry("<strong>motor:</strong> arreglada una clase de falsos positivos donde un chequeo de verificación genérico y débil podía marcar un CVE como \"verificado\" y el fallo de un chequeo posterior, correcto y más específico, no tenía forma de deshacerlo; confirmado en vivo contra un chequeo de consola de debug de Werkzeug y un chequeo de mala configuración CORS."),
@@ -4215,6 +4240,11 @@ def changelog_es_page():
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Changelog</h1>
   <p class="page-lead">binoracle está en la versión <code>0.1.0</code> (según <code>pyproject.toml</code>) sin releases etiquetados todavía, así que esto son cambios recientes por fecha en vez de un log de versiones. Generado a partir del propio historial de commits del proyecto.</p>
+
+  <h2 id="d2026-12-04">04-12-2026</h2>
+  <ul>
+{d1204}
+  </ul>
 
   <h2 id="d2026-11-30">30-11-2026</h2>
   <ul>
