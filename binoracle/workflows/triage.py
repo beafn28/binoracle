@@ -133,10 +133,12 @@ def triage_cve(
     If not provided, the score reflects only what can be inferred from the binary itself.
     """
     if registry is None:
-        # Build a minimal registry (no config needed for static tools)
+        # Build a minimal registry (static oracles only -- no dynamic execution,
+        # no config needed) so callers that omit `registry` still get the
+        # QUICK_TRIAGE_TOOLS findings instead of silently getting none.
         try:
-            from ..oracles.base import ToolRegistry as _TR
-            registry = _TR()
+            from ..oracles import build_registry as _build_registry
+            registry = _build_registry(binary)
         except Exception:
             registry = None  # type: ignore
 

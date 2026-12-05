@@ -1046,9 +1046,9 @@ def _run_binary_stage(cve_id: str, binary_path: str,
     # Quick triage
     try:
         from .triage import triage_cve, render_triage
-        from ..oracles.base import ToolRegistry
+        from ..oracles import build_registry
         step("  triage: ELF header + mitigaciones + imports...")
-        reg = ToolRegistry()
+        reg = build_registry(binary_path)
         tr  = triage_cve(cve_id=cve_id, binary=binary_path, registry=reg, on_step=step)
         tmd = render_triage(tr)
         parts.append(tmd)
