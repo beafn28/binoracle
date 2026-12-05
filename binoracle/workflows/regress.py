@@ -24,8 +24,13 @@ def _analyze(binary: str, config) -> Tuple[Dict[str, str], Dict[str, str]]:
     hunt = run_hunt(reg, binary, llm=None, config=config)
     findings, _ = auto_verify(reg, hunt.findings)
     fmap = {_sig(f): f.verdict for f in findings}
-    cs = reg.get("r2_checksec").run()
-    mit = cs.meta if cs.ok else {}
+    # Bug real (mismo patron ya confirmado y corregido en autopwn.py): ToolRegistry solo
+    # registra las tools de un oraculo si esta disponible -- sin radare2/r2pipe instalado,
+    # reg.get("r2_checksec") es None y .run() revienta con AttributeError. Sigue el mismo
+    # patron ternario ya usado justo debajo para "r2_hardening".
+    _cs_tool = reg.get("r2_checksec")
+    cs = _cs_tool.run() if _cs_tool else None
+    mit = cs.meta if cs and cs.ok else {}
     hard = reg.get("r2_hardening").run().data if reg.get("r2_hardening") else ""
     def hd(name):
         for line in hard.splitlines():

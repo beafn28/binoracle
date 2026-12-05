@@ -8882,6 +8882,13 @@ def verify_wordpress_sqli(
                                                     _required_meta[_mk] = "1"
                                     for _cpt in _cpts_found[:3]:
                                         try:
+                                            # Bug real: wp_cli() devuelve un CompletedProcess
+                                            # (confirmado por su propia firma mas arriba en
+                                            # este fichero), no un string -- (_post_id_raw or
+                                            # "").strip() reventaba con AttributeError en
+                                            # CompletedProcess todas las veces, tragado por el
+                                            # except de abajo. El seed de metadatos en posts de
+                                            # CPT nunca se habia ejecutado con exito.
                                             _post_id_raw = lab.wp_cli(
                                                 "post", "create",
                                                 f"--post_type={_cpt}",
@@ -8889,7 +8896,7 @@ def verify_wordpress_sqli(
                                                 "--post_status=publish",
                                                 "--porcelain",
                                                 timeout=15)
-                                            _post_id = (_post_id_raw or "").strip()
+                                            _post_id = (_post_id_raw.stdout or "").strip()
                                             if _post_id.isdigit() and _required_meta:
                                                 for _mk, _mv in list(_required_meta.items())[:6]:
                                                     try:

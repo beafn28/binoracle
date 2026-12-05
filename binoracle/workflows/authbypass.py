@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from typing import Optional
 
 _IMG = "binoracle-pwn"
 _SANDBOX_NAME = "target.bin"
@@ -33,8 +34,8 @@ class BypassAttempt:
     ran: bool = False
     note: str = ""
     credential: str = ""
-    candidate_exit: int = None
-    control_exit: int = None
+    candidate_exit: Optional[int] = None
+    control_exit: Optional[int] = None
     candidate_out: str = ""
     control_out: str = ""
     differs: bool = False
