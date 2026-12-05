@@ -20,7 +20,7 @@ import os
 import re
 import subprocess
 import time
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from .wpverify import (  # wpverify parchea sys.path para requests si hace falta (ver su try/except)
     WpVerifyResult, _ALPINE_IMAGE, _FILE_UPLOAD_HINTS, _ID_HINTS, _PATH_HINTS,
@@ -1862,7 +1862,7 @@ class _GenericLab:
         self.image = f"binoracle-genverify-{tag}:latest"
         self.compose_project = f"binoracle-genverify-{tag}"
         self.kind = ""
-        self._created: List[str] = []
+        self._created: List[Tuple[str, str]] = []
         self._net_created = False
 
     def sh(self, *args, timeout=60.0, input_text=None):

@@ -99,7 +99,7 @@ def _cache_load(key: str, max_age_s: int = 86400) -> Optional[Any]:
     return None
 
 
-def _cache_save(key: str, data: dict) -> None:
+def _cache_save(key: str, data: Any) -> None:
     try:
         open(_cache_path(key), "w").write(json.dumps(data))
     except Exception:
