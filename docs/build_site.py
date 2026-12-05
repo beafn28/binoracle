@@ -11,6 +11,54 @@ PAGES = []  # Pages are written as custom HTML functions; no markdown-to-HTML co
 # Tutorial is generated inline (no source .md needed)
 GEN_PAGES = ["tutorial.html", "tutorial-es.html"]
 
+def _read_project_version():
+    """Read the real `version = "x.y.z"` line from pyproject.toml at build time.
+
+    Deliberately not hardcoded: binoracle's docs build has no dependencies
+    beyond stdlib + markdown, and tomllib needs Python >=3.11 while this repo
+    supports >=3.10, so a small regex is used instead of a TOML parser. If
+    pyproject.toml ever changes, the version shown in the wiki footer updates
+    automatically the next time this script runs.
+    """
+    try:
+        with open(os.path.join(ROOT, "pyproject.toml"), encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r'\s*version\s*=\s*"([^"]+)"', line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return "0.0.0"
+
+VERSION = _read_project_version()
+
+# Applied before paint (see shell()'s <head>): reads the saved theme choice
+# from localStorage and sets data-theme="light" on <html> before any CSS is
+# painted, so there's no dark->light flash on load. Also defines the toggle
+# function the nav button's onclick calls, and keeps the choice in
+# localStorage so it persists across visits.
+THEME_SCRIPT = """<script>
+(function(){
+  try {
+    if (localStorage.getItem('binoracle-theme') === 'light') {
+      document.documentElement.setAttribute('data-theme', 'light');
+    }
+  } catch (e) {}
+  window.__toggleTheme = function(){
+    try {
+      var isLight = document.documentElement.getAttribute('data-theme') === 'light';
+      if (isLight) {
+        document.documentElement.removeAttribute('data-theme');
+        localStorage.setItem('binoracle-theme', 'dark');
+      } else {
+        document.documentElement.setAttribute('data-theme', 'light');
+        localStorage.setItem('binoracle-theme', 'light');
+      }
+    } catch (e) {}
+  };
+})();
+</script>"""
+
 # ---------------------------------------------------------------------------
 # Inline SVG icons (Lucide-style, 20x20)
 # ---------------------------------------------------------------------------
@@ -30,6 +78,8 @@ ICONS = {
     "layers":   '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
     "panel-left": '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>',
     "panel-right": '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>',
+    "sun":    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>',
+    "moon":   '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
 }
 
 def ico(name, cls=""):
@@ -74,6 +124,8 @@ CSS = """
   --yel:   #ff9f3c;
   --red:   #ff6b5e;
   --code:  #7fe6c9;
+  --nav-bg: rgba(8,11,18,.88);
+  --hover-tint: rgba(255,255,255,.02);
   --r:     8px;
   --r-lg:  14px;
   --nav-h: 60px;
@@ -82,6 +134,34 @@ CSS = """
   --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
   --font-mono: 'IBM Plex Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
   font-size: 16px;
+}
+/* ── Light theme ───────────────────────────────────────────
+   Opt-in via the nav theme toggle (sets data-theme="light" on <html>,
+   persisted in localStorage -- see THEME_SCRIPT). Dark stays the default
+   identity; this just overrides the same variable set with a palette that
+   keeps the same cyan/amber signal colors, darkened enough for AA contrast
+   on light surfaces instead of the dark-bg-tuned values above. */
+:root[data-theme="light"] {
+  --bg:    #f5f7fa;
+  --bg2:   #eef1f6;
+  --surf:  #ffffff;
+  --surf2: #eef1f6;
+  --brd:   #dde2ea;
+  --brd2:  #c7cedb;
+  --tx:    #151a24;
+  --muted: #5b6577;
+  --acc:   #0a7f99;
+  --acc2:  #075a6c;
+  --acc-ink: #ffffff;
+  --amb:   #a85d00;
+  --amb2:  #7a4300;
+  --pur:   #6a45c7;
+  --grn:   #1f8f5c;
+  --yel:   #a85d00;
+  --red:   #c43d33;
+  --code:  #0d6b4e;
+  --nav-bg: rgba(255,255,255,.86);
+  --hover-tint: rgba(10,20,35,.04);
 }
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html { scroll-behavior: smooth; scroll-padding-top: calc(var(--nav-h) + 16px); }
@@ -100,7 +180,7 @@ body {
 .nav {
   position: fixed; top: 0; left: 0; right: 0; z-index: 100;
   height: var(--nav-h);
-  background: rgba(8,11,18,.88); backdrop-filter: blur(14px) saturate(140%);
+  background: var(--nav-bg); backdrop-filter: blur(14px) saturate(140%);
   border-bottom: 1px solid var(--brd);
   display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 16px;
   padding: 0 22px;
@@ -116,6 +196,16 @@ body {
 }
 .nav-toggle-btn svg { width: 18px; height: 18px; display: block; }
 .nav-toggle-btn:hover { color: var(--tx); border-color: var(--acc); background: var(--surf2); }
+/* Light/dark theme toggle, next to the EN/ES language toggle. Both icons live
+   in the DOM at all times (no re-render needed on click); CSS swaps which one
+   is visible from the data-theme attribute THEME_SCRIPT sets on <html>, so the
+   button always shows the theme a click would switch *to*: a sun while dark
+   (click for light), a moon while light (click for dark). */
+.nav-theme-toggle { position: relative; }
+.theme-ico { display: none; align-items: center; justify-content: center; }
+.theme-ico svg { width: 18px; height: 18px; display: block; }
+:root:not([data-theme="light"]) .theme-ico-sun { display: flex; }
+:root[data-theme="light"] .theme-ico-moon { display: flex; }
 .nav-brand {
   display: flex; align-items: center; gap: 10px;
   font-family: var(--font-mono); font-weight: 700; font-size: 15px;
@@ -254,7 +344,7 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
   transition: color .15s, border-color .15s, background .15s;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.doc-toc a:hover { color: var(--tx); background: rgba(255,255,255,.02); }
+.doc-toc a:hover { color: var(--tx); background: var(--hover-tint); }
 .doc-toc a.toc-sub {
   padding-left: 34px; font-size: 12px; color: var(--muted); opacity: .82;
   position: relative;
@@ -290,7 +380,7 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
   transition: color .15s, border-color .15s, background .15s;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.doc-sidebar a:hover { color: var(--tx); background: rgba(255,255,255,.02); }
+.doc-sidebar a:hover { color: var(--tx); background: var(--hover-tint); }
 .doc-sidebar a.active {
   color: var(--acc); border-left-color: var(--acc); font-weight: 500;
   background: rgba(0,194,224,.07);
@@ -365,6 +455,18 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
 .doc-content li { margin-bottom: 6px; }
 .doc-content a:not(.btn) { color: var(--acc); text-decoration: none; }
 .doc-content a:not(.btn):hover { text-decoration: underline; }
+
+/* ── Breadcrumbs ───────────────────────────────────────── */
+.breadcrumbs {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 14px;
+  font-family: var(--font-mono); font-size: 12.5px; color: var(--muted);
+}
+.breadcrumbs a { color: var(--muted); text-decoration: none; }
+.breadcrumbs a:hover { color: var(--acc); text-decoration: underline; }
+.breadcrumbs .crumb-sep { color: var(--brd2); }
+.breadcrumbs .crumb-group { color: var(--muted); }
+.breadcrumbs .crumb-current { color: var(--tx); font-weight: 500; }
 .page-lead {
   font-size: 1.08rem; color: var(--muted);
   margin-bottom: 28px; line-height: 1.65;
@@ -613,6 +715,12 @@ footer {
 }
 .footer-links a { color: var(--muted); text-decoration: none; }
 .footer-links a:hover { color: var(--acc); }
+.footer-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.footer-version {
+  font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+  color: var(--acc); background: var(--surf2); border: 1px solid var(--brd2);
+  border-radius: 999px; padding: 2px 9px; letter-spacing: .02em;
+}
 
 /* ── Responsive ────────────────────────────────────────── */
 @media (max-width: 900px) {
@@ -857,6 +965,7 @@ def nav(current="index", lang_other=None):
     s_ico_svg = ico('search','').replace('width="20" height="20"','width="15" height="15"')
     _nav_lbl = "Navegación" if is_es else "Navigation"
     _sec_lbl = "En esta página" if is_es else "On this page"
+    _theme_lbl = "Cambiar a tema claro/oscuro" if is_es else "Toggle light/dark theme"
     return f"""
 <nav class="nav">
   <button class="nav-toggle-btn nav-toggle-left" type="button"
@@ -877,6 +986,12 @@ def nav(current="index", lang_other=None):
       <div id="search-results"></div>
     </div>
     {lang_html}
+    <button class="nav-toggle-btn nav-theme-toggle" type="button"
+            onclick="window.__toggleTheme && window.__toggleTheme()"
+            aria-label="{_theme_lbl}" title="{_theme_lbl}">
+      <span class="theme-ico theme-ico-sun">{ico('sun')}</span>
+      <span class="theme-ico theme-ico-moon">{ico('moon')}</span>
+    </button>
     <button class="nav-toggle-btn nav-toggle-right" type="button"
             onclick="document.getElementById('doc-toc').classList.toggle('collapsed')"
             aria-label="Toggle page navigation" title="{_sec_lbl}">{ico('panel-right')}</button>
@@ -989,7 +1104,10 @@ def footer(is_es=False):
     return f"""
 <footer>
   <div class="footer">
-    <span>MIT &copy; 2026 Beatriz Fresno Naumova</span>
+    <div class="footer-left">
+      <span>MIT &copy; 2026 Beatriz Fresno Naumova</span>
+      <span class="footer-version" title="{'Versión del paquete, leída de pyproject.toml' if is_es else 'Package version, read from pyproject.toml'}">v{VERSION}</span>
+    </div>
     <div class="footer-links">
       <a href="{home_href}">{home_label}</a>
       <a href="{roadmap_href}">{roadmap_label}</a>
@@ -1005,11 +1123,19 @@ def shell(title, current, body, lang_other=None):
     # same convention nav()/wiki_sidebar() use. Previously this wasn't checked at all:
     # <html lang="en"> was hardcoded on every page, including the Spanish ones.
     is_es = bool(lang_other and lang_other[0] == "EN")
+    # Inject breadcrumbs right inside the page's own <main class="doc-content">,
+    # just above its <h1> -- derived from wiki_sidebar()'s own category data
+    # (NAV_GROUPS) rather than hand-written per page, so it can't drift from
+    # the real sidebar grouping.
+    crumbs = breadcrumbs(current, "es" if is_es else "en")
+    if crumbs:
+        body = re.sub(r'(<main class="doc-content"[^>]*>)', lambda m: m.group(1) + crumbs, body, count=1)
     return f"""<!DOCTYPE html>
 <html lang="{'es' if is_es else 'en'}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+{THEME_SCRIPT}
 <title>{title}</title>
 <meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>{CSS}</style>
@@ -1020,6 +1146,107 @@ def shell(title, current, body, lang_other=None):
 {footer(is_es)}
 </body>
 </html>"""
+
+# ---------------------------------------------------------------------------
+# Sidebar categories: the single source of truth for both wiki_sidebar()'s
+# grouped nav links and breadcrumbs() (so breadcrumbs can never drift out of
+# sync with the real sidebar grouping -- they're built from this, not
+# hand-written per page).
+# ---------------------------------------------------------------------------
+NAV_GROUPS = {
+    "en": [
+        ("Start here", [
+            ("index",          "index.html",          "Home"),
+            ("getting-started","getting-started.html","Getting Started"),
+            ("tutorial",       "tutorial.html",       "Tutorial"),
+        ]),
+        ("Reference", [
+            ("architecture",   "architecture.html",   "Architecture"),
+            ("reference",      "reference.html",      "Reference"),
+            ("security",       "security.html",       "Security Model"),
+            ("deployment",     "deployment.html",     "Deployment"),
+            ("contributing",   "contributing.html",   "Contributing"),
+        ]),
+        ("Deep dives", [
+            ("cve-chains",     "cve-chains.html",     "CVE Chains"),
+            ("firmware",       "firmware.html",       "Firmware"),
+            ("kernel-exploits","kernel-exploits.html","Kernel Exploits"),
+            ("finetune",       "finetune.html",       "Fine-tuning"),
+            ("mcp-tools",      "mcp-tools.html",      "MCP Tools"),
+            ("web-ui",         "web-ui.html",         "Web UI"),
+        ]),
+        ("Project", [
+            ("roadmap",        "roadmap.html",        "Roadmap"),
+            ("faq",            "faq.html",            "FAQ"),
+            ("troubleshooting","troubleshooting.html","Troubleshooting"),
+            ("changelog",      "changelog.html",      "Changelog"),
+        ]),
+    ],
+    "es": [
+        ("Empieza aquí", [
+            ("docs",             "index-es.html",             "Inicio"),
+            ("getting-started",  "getting-started-es.html",   "Primeros pasos"),
+            ("tutorial",         "tutorial-es.html",          "Tutorial"),
+        ]),
+        ("Referencia", [
+            ("architecture",     "architecture-es.html",      "Arquitectura"),
+            ("reference",        "reference-es.html",         "Referencia"),
+            ("security",         "security-es.html",          "Modelo de Seguridad"),
+            ("deployment",       "deployment-es.html",        "Despliegue"),
+            ("contributing",     "contributing-es.html",      "Contribuir"),
+        ]),
+        ("Profundización", [
+            ("cve-chains",       "cve-chains-es.html",        "Cadenas de CVEs"),
+            ("firmware",         "firmware-es.html",          "Firmware"),
+            ("kernel-exploits",  "kernel-exploits-es.html",   "Exploits de Kernel"),
+            ("finetune",         "finetune-es.html",          "Fine-tuning"),
+            ("mcp-tools",        "mcp-tools-es.html",         "Herramientas MCP"),
+            ("web-ui",           "web-ui-es.html",            "Interfaz Web"),
+        ]),
+        ("Proyecto", [
+            ("roadmap",          "roadmap-es.html",           "Hoja de ruta"),
+            ("faq",              "faq-es.html",               "Preguntas Frecuentes"),
+            ("troubleshooting",  "troubleshooting-es.html",   "Solución de problemas"),
+            ("changelog",        "changelog-es.html",         "Changelog"),
+        ]),
+    ],
+}
+
+def breadcrumbs(current, lang="en"):
+    """Build 'Home / Category / Page' breadcrumb markup for one page.
+
+    Pulled straight from NAV_GROUPS -- the exact same category data
+    wiki_sidebar() groups its links under -- so a page's breadcrumb trail
+    can't say something the sidebar doesn't already say. The category
+    (e.g. "Deep dives"/"Profundización") has no page of its own in this
+    wiki, so it renders as plain text, not a dead link; Home and the
+    current page follow the usual breadcrumb convention (Home links out,
+    the current page is plain text since it's already where you are).
+    """
+    is_es = lang != "en"
+    home_href, home_label = ("index-es.html", "Inicio") if is_es else ("index.html", "Home")
+    home_key = "docs" if is_es else "index"
+    if current == home_key:
+        return ""  # the home page itself has no path above it
+    group_label, page_label = None, None
+    for g_label, items in NAV_GROUPS["es" if is_es else "en"]:
+        for key, _href, label in items:
+            if key == current:
+                group_label, page_label = g_label, label
+                break
+        if group_label:
+            break
+    if not page_label:
+        return ""  # unknown `current` key -- fail quiet, no broken crumb trail
+    return (
+        '<nav class="breadcrumbs" aria-label="Breadcrumb">'
+        f'<a href="{home_href}">{home_label}</a>'
+        '<span class="crumb-sep">/</span>'
+        f'<span class="crumb-group">{group_label}</span>'
+        '<span class="crumb-sep">/</span>'
+        f'<span class="crumb-current" aria-current="page">{page_label}</span>'
+        '</nav>\n  '
+    )
 
 # ---------------------------------------------------------------------------
 # Wiki sidebar: shared across all documentation pages
@@ -1367,66 +1594,11 @@ def wiki_sidebar(current, lang="en"):
     else:
         sec_lbl, nav_lbl, lnk_lbl = "En esta página", "Navegación", "Enlaces"
 
-    # Grouped so the sidebar reads as sections, not one long flat list:
-    # each group gets its own small heading under "Navigation".
-    if lang == "en":
-        nav_groups = [
-            ("Start here", [
-                ("index",          "index.html",          "Home"),
-                ("getting-started","getting-started.html","Getting Started"),
-                ("tutorial",       "tutorial.html",       "Tutorial"),
-            ]),
-            ("Reference", [
-                ("architecture",   "architecture.html",   "Architecture"),
-                ("reference",      "reference.html",      "Reference"),
-                ("security",       "security.html",       "Security Model"),
-                ("deployment",     "deployment.html",     "Deployment"),
-                ("contributing",   "contributing.html",   "Contributing"),
-            ]),
-            ("Deep dives", [
-                ("cve-chains",     "cve-chains.html",     "CVE Chains"),
-                ("firmware",       "firmware.html",       "Firmware"),
-                ("kernel-exploits","kernel-exploits.html","Kernel Exploits"),
-                ("finetune",       "finetune.html",       "Fine-tuning"),
-                ("mcp-tools",      "mcp-tools.html",      "MCP Tools"),
-                ("web-ui",         "web-ui.html",         "Web UI"),
-            ]),
-            ("Project", [
-                ("roadmap",        "roadmap.html",        "Roadmap"),
-                ("faq",            "faq.html",            "FAQ"),
-                ("troubleshooting","troubleshooting.html","Troubleshooting"),
-                ("changelog",      "changelog.html",      "Changelog"),
-            ]),
-        ]
-    else:
-        nav_groups = [
-            ("Empieza aquí", [
-                ("docs",             "index-es.html",             "Inicio"),
-                ("getting-started",  "getting-started-es.html",   "Primeros pasos"),
-                ("tutorial",         "tutorial-es.html",          "Tutorial"),
-            ]),
-            ("Referencia", [
-                ("architecture",     "architecture-es.html",      "Arquitectura"),
-                ("reference",        "reference-es.html",         "Referencia"),
-                ("security",         "security-es.html",          "Modelo de Seguridad"),
-                ("deployment",       "deployment-es.html",        "Despliegue"),
-                ("contributing",     "contributing-es.html",      "Contribuir"),
-            ]),
-            ("Profundización", [
-                ("cve-chains",       "cve-chains-es.html",        "Cadenas de CVEs"),
-                ("firmware",         "firmware-es.html",          "Firmware"),
-                ("kernel-exploits",  "kernel-exploits-es.html",   "Exploits de Kernel"),
-                ("finetune",         "finetune-es.html",          "Fine-tuning"),
-                ("mcp-tools",        "mcp-tools-es.html",         "Herramientas MCP"),
-                ("web-ui",           "web-ui-es.html",            "Interfaz Web"),
-            ]),
-            ("Proyecto", [
-                ("roadmap",          "roadmap-es.html",           "Hoja de ruta"),
-                ("faq",              "faq-es.html",               "Preguntas Frecuentes"),
-                ("troubleshooting",  "troubleshooting-es.html",   "Solución de problemas"),
-                ("changelog",        "changelog-es.html",         "Changelog"),
-            ]),
-        ]
+    # Grouped so the sidebar reads as sections, not one long flat list: each
+    # group gets its own small heading under "Navigation". NAV_GROUPS (module
+    # level, shared with breadcrumbs()) is the single source of truth for
+    # this grouping.
+    nav_groups = NAV_GROUPS["en" if lang == "en" else "es"]
 
     nav_html = ""
     for group_label, items in nav_groups:
@@ -2771,11 +2943,11 @@ def tutorial_page():
     <h1 id="overview">binoracle Tutorial</h1>
     <p>This tutorial walks through every capability binoracle provides: from initial setup to running a full CVE investigation and generating an exploit chain against a local binary. All operations run entirely on your machine; no external API keys or cloud services are required.</p>
 
-    <blockquote>
+    <div class="doc-callout danger">
       <strong>Legal notice:</strong> binoracle is a research and educational tool.
       All CVE labs run against Docker containers you provision locally.
       Do not use this tool against systems you do not own or lack explicit written authorization to test.
-    </blockquote>
+    </div>
 
     <h2 id="install">1. Installation</h2>
     <p>binoracle requires Python 3.10 or later and Docker 20+. It is not yet published on PyPI. Install from source:</p>
@@ -2985,11 +3157,11 @@ def tutorial_es_page():
     <h1 id="descripcion">Tutorial de binoracle</h1>
     <p>Este tutorial recorre todas las capacidades de binoracle: desde la instalación inicial hasta ejecutar una investigación CVE completa y generar una cadena de exploit contra un binario local. Todo se ejecuta en tu máquina; no se requieren claves de API externas ni servicios en la nube.</p>
 
-    <blockquote>
+    <div class="doc-callout danger">
       <strong>Aviso legal:</strong> binoracle es una herramienta de investigación y educación.
       Todos los laboratorios CVE se ejecutan contra contenedores Docker que tú creas localmente.
       No la uses contra sistemas que no sean tuyos o para los que no tengas permiso escrito explícito.
-    </blockquote>
+    </div>
 
     <h2 id="instalacion">1. Instalación</h2>
     <p>binoracle requiere Python 3.10 o superior y Docker 20+. Aún no está publicado en PyPI. Instálalo desde el código fuente:</p>
@@ -4743,7 +4915,7 @@ Options:
   </ol>
   <p>Whichever path extracts a filesystem, the same rootfs scanner then runs over it (see below).</p>
 
-  <div class="doc-callout warn">
+  <div class="doc-callout warning">
     <strong>Requirement:</strong> extraction is <em>caller-supplied</em>: <code>unsquashfs</code> (squashfs-tools), <code>jefferson</code>, <code>binwalk</code> and the <code>uefi_firmware</code> Python package must be installed for their respective formats. A missing tool degrades that one extraction path rather than crashing the command.
   </div>
 
@@ -4841,7 +5013,7 @@ Opciones:
   </ol>
   <p>Sea cual sea la ruta que extraiga un sistema de archivos, el mismo escáner de rootfs corre después sobre él (ver abajo).</p>
 
-  <div class="doc-callout warn">
+  <div class="doc-callout warning">
     <strong>Requisito:</strong> la extracción es <em>caller-supplied</em>: <code>unsquashfs</code> (squashfs-tools), <code>jefferson</code>, <code>binwalk</code> y el paquete Python <code>uefi_firmware</code> deben estar instalados para sus respectivos formatos. Una herramienta ausente degrada solo esa ruta de extracción, no hace fallar el comando.
   </div>
 
@@ -4905,7 +5077,7 @@ def kernel_exploits_page():
   <h1 id="overview">Kernel Exploits</h1>
   <p class="page-lead">binoracle's kernel exploit module generates exploit-development skeletons for common Linux kernel memory-corruption primitives (ret2usr, use-after-free in a driver, heap spray, kernel ROP, Dirty Pipe, io_uring misuse, and more), given a CVE ID or an explicit primitive choice.</p>
 
-  <div class="doc-callout warn">
+  <div class="doc-callout warning">
     <strong>Warning:</strong> Kernel exploitation is inherently dangerous. Always work in an isolated VM or container of your own. Never run kernel exploits on production systems. The generated skeletons are a starting point for manual exploit development against a target you already control: they are not a safe sandbox by themselves.
   </div>
 
@@ -4959,7 +5131,7 @@ def kernel_exploits_es_page():
   <h1 id="overview">Exploits de Kernel</h1>
   <p class="page-lead">El módulo de exploits de kernel de binoracle genera esqueletos de desarrollo de exploits para primitivas comunes de corrupción de memoria del kernel de Linux (ret2usr, use-after-free en un driver, heap spray, ROP de kernel, Dirty Pipe, mal uso de io_uring, y más), a partir de un CVE ID o de una primitiva explícita.</p>
 
-  <div class="doc-callout warn">
+  <div class="doc-callout warning">
     <strong>Advertencia:</strong> la explotación de kernel es inherentemente peligrosa. Trabaja siempre en una VM o contenedor aislado propio. Nunca ejecutes exploits de kernel en sistemas de producción. Los esqueletos generados son un punto de partida para el desarrollo manual del exploit contra un objetivo que ya controlas: no son, por sí mismos, un sandbox seguro.
   </div>
 
