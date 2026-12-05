@@ -14428,6 +14428,15 @@ def verify_generic_expression_language_injection(
 
     step = on_step or (lambda _m: None)
     res = WpVerifyResult()
+    # budget_s se declaraba pero no se usaba en ningun bucle de esta funcion -- igual que el
+    # bug ya corregido en verify_generic_sqli_blind (ver 04d8e11): el bucle principal de abajo
+    # prueba >=16 variantes EL (mas las extendidas de payload_kb), cada una con hasta 2
+    # peticiones HTTP reales (form + JSON) a 10s de timeout, y _WafGuard puede ademas dormir
+    # hasta 120s por reintento de rate-limit -- sin deadline, puede agotar por completo el
+    # budget_s del caller (y el de la investigacion completa) antes de terminar. Mismo patron
+    # _fn_t0 + budget_s que el resto del motor.
+    _fn_t0 = time.time()
+    _el_deadline = _fn_t0 + budget_s
     if not _docker_daemon_ok():
         res.available = False
         res.detail = "sin daemon Docker alcanzable"
@@ -14514,9 +14523,17 @@ def verify_generic_expression_language_injection(
                 step(f"baseline ya contiene {_expected} — re-generando operandos ({_retry+1}/3)")
 
             _el_waf = _WafGuard()
+            _el_budget_exhausted = False
+            _el_tried = 0
             for _pl in _EL_VARIANTS:
                 if _el_waf.is_blocked:
                     break
+                if time.time() >= _el_deadline:
+                    _el_budget_exhausted = True
+                    step("expression-language injection: presupuesto de tiempo agotado antes "
+                         "de probar todas las variantes EL -- deteniendo sondeo")
+                    break
+                _el_tried += 1
                 step(f"probando EL payload: {_pl[:40]}…")
                 body = ""
                 r = None
@@ -14601,8 +14618,15 @@ def verify_generic_expression_language_injection(
                     return res
 
             res.ok = True
-            res.detail = (f"el-injection: {len(_EL_VARIANTS)} payloads probados en "
-                          f"{endpoint}, resultado {_expected} no encontrado en ninguna respuesta")
+            res.evidence["payloads_probados"] = _el_tried
+            res.evidence["payloads_totales"] = len(_EL_VARIANTS)
+            if _el_budget_exhausted:
+                res.detail = (f"el-injection: presupuesto de tiempo agotado tras probar "
+                              f"{_el_tried}/{len(_EL_VARIANTS)} payloads en {endpoint}, "
+                              f"resultado {_expected} no encontrado en ninguna respuesta")
+            else:
+                res.detail = (f"el-injection: {_el_tried} payloads probados en "
+                              f"{endpoint}, resultado {_expected} no encontrado en ninguna respuesta")
             step("expression-language injection: no verificado")
             return res
     except Exception as e:
