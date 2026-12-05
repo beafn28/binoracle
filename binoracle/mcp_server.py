@@ -1316,6 +1316,85 @@ def _h_cve_chain(args):
     return render_chain(result)
 
 
+@_tool("investigate_cve",
+       "Investiga autonomamente una CVE: el LLM razona sobre la vulnerabilidad, busca/lee un PoC "
+       "publico si existe, obtiene el codigo fuente real cuando aplica, y prueba el exploit en un "
+       "sandbox Docker efimero -- VERIFICA, no solo describe. Para una CVE web, 'source' + 'endpoint' "
+       "dejan aportar lo que ya se sabe del aviso oficial en vez de depender de que el LLM lo adivine. "
+       "SOLO USO AUTORIZADO — solo contra entornos propios o con permiso escrito.",
+       {"cve_id":   {"type": "string", "description": "CVE ID a investigar (ej. 'CVE-2024-1071')"},
+        "source":   {"type": "string", "description": "slug de WordPress.org/Drupal.org, URL de "
+                                                       "repo git, o .zip -- si ya se sabe de donde "
+                                                       "viene el codigo vulnerable"},
+        "endpoint": {"type": "string", "description": "endpoint HTTP conocido del PoC, si se sabe"},
+        "lang":     {"type": "string", "description": "idioma del informe: 'es' o 'en' (default 'es')"},
+        "budget_s": {"type": "number", "description": "presupuesto de tiempo en segundos (default 300)"},
+        "use_cache": {"type": "boolean", "description": "reusar una investigacion previa guardada de "
+                                                        "la misma CVE si existe (default true)"}},
+       ["cve_id"])
+def _h_investigate_cve(args):
+    from .workflows.cve_agent import investigate_cve, render_investigation
+    from .config import Config
+    a = args or {}
+    cve_id = (a.get("cve_id") or "").strip()
+    if not cve_id:
+        return "error: falta cve_id"
+    lang = a.get("lang") or "es"
+    hints = {}
+    if a.get("source"):
+        hints["source_url"] = a["source"]
+    if a.get("endpoint"):
+        hints["endpoint"] = a["endpoint"]
+        hints["analyst_endpoint_lock"] = True
+    inv = investigate_cve(
+        cve_id,
+        config=Config(),
+        lang=lang,
+        budget_s=float(a.get("budget_s") or 300.0),
+        hints=hints or None,
+        use_cache=a.get("use_cache", True),
+    )
+    return render_investigation(inv, lang, embed_images=False)
+
+
+@_tool("scan",
+       "Escaneo estatico de un directorio de codigo fuente: vulnerabilidades por patron, auditoria "
+       "de dependencias via OSV.dev, y estrategias de prueba concretas (curl, payload esperado) para "
+       "cada CVE indicado que aplique a ese codigo. No ejecuta nada contra un target en vivo -- para "
+       "eso usa investigate_cve. SOLO USO AUTORIZADO.",
+       {"source_dir": {"type": "string", "description": "ruta al directorio de codigo fuente a escanear"},
+        "cve_ids":    {"type": "array", "items": {"type": "string"},
+                      "description": "CVE IDs para los que generar estrategias de prueba contra "
+                                     "este codigo (opcional)"},
+        "base_url":   {"type": "string", "description": "URL base del target para los comandos curl "
+                                                         "generados (default 'http://TARGET')"}},
+       ["source_dir"])
+def _h_scan(args):
+    from .workflows.engine import UniversalEngine
+    a = args or {}
+    source_dir = (a.get("source_dir") or "").strip()
+    if not source_dir:
+        return "error: falta source_dir"
+    cve_ids = a.get("cve_ids") or []
+    if isinstance(cve_ids, str):
+        cve_ids = [c.strip() for c in cve_ids.split(",") if c.strip()]
+    engine = UniversalEngine()
+    result = engine.full_analysis(
+        source_dir, cve_ids=cve_ids or None,
+        base_url=a.get("base_url") or "http://TARGET",
+    )
+    out = [result.summary]
+    for cid, steps in result.test_strategies.items():
+        out.append(f"\n## {cid} ({len(steps)} steps)")
+        for s in steps:
+            out.append(f"[{s.order}] {s.action}")
+            if s.curl:
+                out.append(f"    $ {s.curl}")
+            if s.expected:
+                out.append(f"    => {s.expected}")
+    return "\n".join(out)
+
+
 def _exploit_tool(name, desc, importer):
     @_tool(name, desc + " AUTORIZADO/CTF; verifica por ejecucion y degrada honestamente.",
            {"binary": {"type": "string", "description": "ruta al ELF"}}, ["binary"])

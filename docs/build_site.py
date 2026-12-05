@@ -1829,10 +1829,10 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ 
   }}
 }}</code></pre>
     <details>
-      <summary>Example MCP tools (93 total, see the full reference)</summary>
+      <summary>Example MCP tools (119 total, see the full reference)</summary>
       <p style="margin-top:.75rem;line-height:2">
-        <code>triage</code> <code>hunt</code> <code>primitives</code> <code>analyze_chains</code> <code>rop_arsenal</code> <code>autopwn</code> <code>decompile_native</code> <code>open_binary</code> <code>identify_artifact</code> <code>scan_iocs</code> <code>inspect_elf_layout</code> <code>inspect_pe</code> <code>inspect_apk</code> <code>inspect_macho</code> <code>inspect_dotnet_assembly</code> <code>inspect_wasm_artifact</code> <code>inspect_sqlite_database</code> <code>inspect_evm_bytecode</code> <code>autofuzz_afl</code> <code>dynamic_adb</code> <code>dynamic_frida</code> <code>dynamic_browser</code> <code>inspect_core_dump</code> <code>one_gadget</code> <code>cve_chain</code> <code>kernel_exploit_chain</code> <code>firmware_analyze</code> <code>kb_search</code> <code>finetune_dataset</code> <code>regression_diff</code>
-        … and 63 more covering Java/JAR, HAR, ASAR, plist, Go/Rust binaries, Flutter/Dart AOT, JS/Electron, call graphs, xrefs, and the evidence ledger. See the <a href="mcp-tools.html">MCP Tools Reference</a> for the full, curated table.
+        <code>triage</code> <code>hunt</code> <code>primitives</code> <code>analyze_chains</code> <code>rop_arsenal</code> <code>autopwn</code> <code>decompile_native</code> <code>open_binary</code> <code>identify_artifact</code> <code>investigate_cve</code> <code>scan</code> <code>scan_iocs</code> <code>inspect_elf_layout</code> <code>inspect_pe</code> <code>inspect_apk</code> <code>inspect_macho</code> <code>inspect_dotnet_assembly</code> <code>inspect_wasm_artifact</code> <code>inspect_sqlite_database</code> <code>inspect_evm_bytecode</code> <code>autofuzz_afl</code> <code>dynamic_adb</code> <code>dynamic_frida</code> <code>dynamic_browser</code> <code>inspect_core_dump</code> <code>one_gadget</code> <code>cve_chain</code> <code>kernel_exploit_chain</code> <code>firmware_analyze</code> <code>kb_search</code> <code>finetune_dataset</code> <code>regression_diff</code>
+        … and 87 more covering Java/JAR, HAR, ASAR, plist, Go/Rust binaries, Flutter/Dart AOT, JS/Electron, call graphs, xrefs, and the evidence ledger. See the <a href="mcp-tools.html">MCP Tools Reference</a> for the full, curated table.
       </p>
     </details>
 
@@ -2358,10 +2358,10 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
   }}
 }}</code></pre>
     <details>
-      <summary>Ejemplo de herramientas MCP (93 en total, ver la referencia completa)</summary>
+      <summary>Ejemplo de herramientas MCP (119 en total, ver la referencia completa)</summary>
       <p style="margin-top:.75rem;line-height:2">
-        <code>triage</code> <code>hunt</code> <code>primitives</code> <code>analyze_chains</code> <code>rop_arsenal</code> <code>autopwn</code> <code>decompile_native</code> <code>open_binary</code> <code>identify_artifact</code> <code>scan_iocs</code> <code>inspect_elf_layout</code> <code>inspect_pe</code> <code>inspect_apk</code> <code>inspect_macho</code> <code>inspect_dotnet_assembly</code> <code>inspect_wasm_artifact</code> <code>inspect_sqlite_database</code> <code>inspect_evm_bytecode</code> <code>autofuzz_afl</code> <code>dynamic_adb</code> <code>dynamic_frida</code> <code>dynamic_browser</code> <code>inspect_core_dump</code> <code>one_gadget</code> <code>cve_chain</code> <code>kernel_exploit_chain</code> <code>firmware_analyze</code> <code>kb_search</code> <code>finetune_dataset</code> <code>regression_diff</code>
-        … y 63 más que cubren Java/JAR, HAR, ASAR, plist, binarios Go/Rust, Flutter/Dart AOT, JS/Electron, grafos de llamadas, xrefs y el ledger de evidencia. Ver la <a href="mcp-tools-es.html">Referencia de herramientas MCP</a> para la tabla completa curada.
+        <code>triage</code> <code>hunt</code> <code>primitives</code> <code>analyze_chains</code> <code>rop_arsenal</code> <code>autopwn</code> <code>decompile_native</code> <code>open_binary</code> <code>identify_artifact</code> <code>investigate_cve</code> <code>scan</code> <code>scan_iocs</code> <code>inspect_elf_layout</code> <code>inspect_pe</code> <code>inspect_apk</code> <code>inspect_macho</code> <code>inspect_dotnet_assembly</code> <code>inspect_wasm_artifact</code> <code>inspect_sqlite_database</code> <code>inspect_evm_bytecode</code> <code>autofuzz_afl</code> <code>dynamic_adb</code> <code>dynamic_frida</code> <code>dynamic_browser</code> <code>inspect_core_dump</code> <code>one_gadget</code> <code>cve_chain</code> <code>kernel_exploit_chain</code> <code>firmware_analyze</code> <code>kb_search</code> <code>finetune_dataset</code> <code>regression_diff</code>
+        … y 87 más que cubren Java/JAR, HAR, ASAR, plist, binarios Go/Rust, Flutter/Dart AOT, JS/Electron, grafos de llamadas, xrefs y el ledger de evidencia. Ver la <a href="mcp-tools-es.html">Referencia de herramientas MCP</a> para la tabla completa curada.
       </p>
     </details>
 
@@ -2886,7 +2886,7 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
   }}
 }}</code></pre>
 
-    <p>Key MCP tools: <code>triage</code>, <code>hunt</code>, <code>primitives</code>, <code>analyze_chains</code>, <code>rop_arsenal</code>, <code>autopwn</code>, <code>decompile_native</code>, <code>identify_artifact</code>, <code>scan_iocs</code>, <code>inspect_elf_layout</code>, <code>inspect_pe</code>, <code>inspect_apk</code>, <code>inspect_dotnet_assembly</code>, <code>inspect_wasm_artifact</code>, <code>inspect_sqlite_database</code>, <code>inspect_evm_bytecode</code>, <code>autofuzz_afl</code>, <code>dynamic_adb</code>, <code>cve_chain</code>, <code>kernel_exploit_chain</code>, <code>firmware_analyze</code>. See the <a href="mcp-tools.html">MCP Tools Reference</a> for the full table.</p>
+    <p>Key MCP tools: <code>triage</code>, <code>hunt</code>, <code>primitives</code>, <code>analyze_chains</code>, <code>rop_arsenal</code>, <code>autopwn</code>, <code>decompile_native</code>, <code>identify_artifact</code>, <code>investigate_cve</code>, <code>scan</code>, <code>scan_iocs</code>, <code>inspect_elf_layout</code>, <code>inspect_pe</code>, <code>inspect_apk</code>, <code>inspect_dotnet_assembly</code>, <code>inspect_wasm_artifact</code>, <code>inspect_sqlite_database</code>, <code>inspect_evm_bytecode</code>, <code>autofuzz_afl</code>, <code>dynamic_adb</code>, <code>cve_chain</code>, <code>kernel_exploit_chain</code>, <code>firmware_analyze</code>. See the <a href="mcp-tools.html">MCP Tools Reference</a> for the full table.</p>
 
     <h2 id="reports">6. Reports</h2>
     <p>Each CVE investigation produces a structured HTML report containing:</p>
@@ -3097,7 +3097,7 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
   }}
 }}</code></pre>
 
-    <p>Herramientas MCP clave: <code>triage</code>, <code>hunt</code>, <code>primitives</code>, <code>analyze_chains</code>, <code>rop_arsenal</code>, <code>autopwn</code>, <code>decompile_native</code>, <code>identify_artifact</code>, <code>scan_iocs</code>, <code>inspect_elf_layout</code>, <code>inspect_pe</code>, <code>inspect_apk</code>, <code>inspect_dotnet_assembly</code>, <code>inspect_wasm_artifact</code>, <code>inspect_sqlite_database</code>, <code>inspect_evm_bytecode</code>, <code>autofuzz_afl</code>, <code>dynamic_adb</code>, <code>cve_chain</code>, <code>kernel_exploit_chain</code>, <code>firmware_analyze</code>. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para la tabla completa.</p>
+    <p>Herramientas MCP clave: <code>triage</code>, <code>hunt</code>, <code>primitives</code>, <code>analyze_chains</code>, <code>rop_arsenal</code>, <code>autopwn</code>, <code>decompile_native</code>, <code>identify_artifact</code>, <code>investigate_cve</code>, <code>scan</code>, <code>scan_iocs</code>, <code>inspect_elf_layout</code>, <code>inspect_pe</code>, <code>inspect_apk</code>, <code>inspect_dotnet_assembly</code>, <code>inspect_wasm_artifact</code>, <code>inspect_sqlite_database</code>, <code>inspect_evm_bytecode</code>, <code>autofuzz_afl</code>, <code>dynamic_adb</code>, <code>cve_chain</code>, <code>kernel_exploit_chain</code>, <code>firmware_analyze</code>. Ver la <a href="mcp-tools-es.html">Referencia de Herramientas MCP</a> para la tabla completa.</p>
 
     <h2 id="informes">6. Informes</h2>
     <p>Cada investigación CVE genera un informe HTML con:</p>
@@ -5064,6 +5064,8 @@ def mcp_tools_page():
         ("decompile_native", "binary: str, func?: str", "Decompiles a native binary (ELF/PE/Mach-O) to C pseudocode via a caller-supplied Ghidra headless install."),
         ("open_binary", "binary: str, label?: str", "Opens a native-analysis session: registers the binary, warms the radare2 cache, returns a session handle for later calls."),
         ("identify_artifact", "binary: str", "Detects the format of any file (ELF/core/Mach-O/PE·.NET/WASM/SQLite/APK/HAR/Go) and routes it to the matching reader."),
+        ("investigate_cve", "cve_id: str, source?: str, endpoint?: str, lang?: str, budget_s?: number", "Autonomously investigates a single CVE end to end: LLM hypothesis, public-PoC lookup, real source code when available, and sandboxed Docker verification — the core autonomous-research loop, the same one <code>binoracle investigate</code> runs."),
+        ("scan", "source_dir: str, cve_ids?: list[str], base_url?: str", "Static scan of a source-code directory: pattern-based vulnerability findings, OSV.dev dependency audit, and concrete test strategies (curl commands, expected response) for any CVE IDs given."),
         ("cve_chain", "cves: list[str], out_dir?: str", "Runs a multi-CVE chain (e.g. web RCE → local privesc → persistence), investigating each CVE in sequence and writing per-CVE HTML reports."),
         ("kernel_exploit_chain", "cve_id: str, primitive?: str", "Generates a kernel exploit chain (ret2usr, UAF driver, heap spray, ROP, Dirty Pipe, io_uring...) with hypothesis, pre/postconditions and a C skeleton."),
         ("firmware_analyze", "image_path: str, out_dir?: str", "Analyses a firmware image (SquashFS/JFFS2, UEFI, uImage/zImage): extracts the filesystem and flags credentials, SUID binaries, exposed services."),
@@ -5185,6 +5187,8 @@ def mcp_tools_es_page():
         ("decompile_native", "binary: str, func?: str", "Decompila un binario nativo (ELF/PE/Mach-O) a pseudocódigo C vía una instalación headless de Ghidra aportada por el llamador."),
         ("open_binary", "binary: str, label?: str", "Abre una sesión de análisis nativo: registra el binario, precalienta la cache de radare2, y devuelve un handle de sesión para llamadas posteriores."),
         ("identify_artifact", "binary: str", "Detecta el formato de cualquier archivo (ELF/core/Mach-O/PE·.NET/WASM/SQLite/APK/HAR/Go) y lo enruta al lector correspondiente."),
+        ("investigate_cve", "cve_id: str, source?: str, endpoint?: str, lang?: str, budget_s?: number", "Investiga autónomamente una sola CVE de principio a fin: hipótesis del LLM, búsqueda de PoC público, código fuente real cuando está disponible, y verificación en sandbox Docker — el bucle central de investigación autónoma, el mismo que ejecuta <code>binoracle investigate</code>."),
+        ("scan", "source_dir: str, cve_ids?: list[str], base_url?: str", "Escaneo estático de un directorio de código fuente: hallazgos de vulnerabilidad por patrón, auditoría de dependencias vía OSV.dev, y estrategias de prueba concretas (comandos curl, respuesta esperada) para los CVE IDs indicados."),
         ("cve_chain", "cves: list[str], out_dir?: str", "Ejecuta una cadena multi-CVE (p. ej. RCE web → privesc local → persistencia), investigando cada CVE en secuencia y escribiendo un informe HTML por CVE."),
         ("kernel_exploit_chain", "cve_id: str, primitive?: str", "Genera una cadena de exploit de kernel (ret2usr, UAF en driver, heap spray, ROP, Dirty Pipe, io_uring...) con hipótesis, pre/postcondiciones y un esqueleto en C."),
         ("firmware_analyze", "image_path: str, out_dir?: str", "Analiza una imagen de firmware (SquashFS/JFFS2, UEFI, uImage/zImage): extrae el sistema de archivos y marca credenciales, binarios SUID, servicios expuestos."),

@@ -6065,3 +6065,50 @@ def test_detect_recursive_functions_has_no_false_positive_on_a_non_recursive_bin
         pytest.skip("sample ret2win no compilado")
     reg = build_registry(b)
     assert _detect_recursive_functions(reg) == []
+
+
+def test_mcp_investigate_cve_and_scan_tools_registered_and_wired():
+    # Hueco real encontrado hoy: el servidor MCP exponia cve_chain (cadenas multi-CVE) y las
+    # herramientas de RE binaria, pero NINGUNA forma de investigar una sola CVE autonomamente
+    # (investigate_cve(), el nucleo del motor) ni de escanear un directorio de codigo fuente
+    # (scan/UniversalEngine) -- las dos capacidades mas fundamentales del "dev autonomo" no
+    # eran alcanzables via MCP en absoluto. Verifica que ambas herramientas se registran con
+    # el contrato correcto y que investigate_cve pasa los argumentos reales a investigate_cve()
+    # (cve_id, lang, budget_s, hints con source_url/endpoint/analyst_endpoint_lock) tal y como
+    # lo hace el comando CLI real `binoracle investigate`.
+    import binoracle.mcp_server as m
+    names = {t["name"] for t in m._TOOLS}
+    assert {"investigate_cve", "scan"} <= names
+
+    captured = {}
+
+    def _fake_investigate_cve(cve_id, config=None, lang="es", budget_s=300.0,
+                               hints=None, use_cache=True, **kw):
+        captured.update(cve_id=cve_id, lang=lang, budget_s=budget_s,
+                        hints=hints, use_cache=use_cache)
+        # The real Investigation dataclass, not a hand-rolled fake -- only cve_id is
+        # required, every other field keeps its real default, so render_investigation()
+        # (which reads ~15 fields) gets a genuinely valid object, not a guess at which
+        # attributes it happens to touch.
+        return _ca.Investigation(cve_id=cve_id)
+
+    import binoracle.workflows.cve_agent as _ca
+    orig = _ca.investigate_cve
+    _ca.investigate_cve = _fake_investigate_cve
+    try:
+        out = m._HANDLERS["investigate_cve"]({
+            "cve_id": "CVE-2024-1071", "source": "ultimate-member",
+            "endpoint": "/wp-admin/admin-ajax.php", "lang": "es", "budget_s": 60,
+        })
+    finally:
+        _ca.investigate_cve = orig
+    assert isinstance(out, str) and "CVE-2024-1071" in out
+    assert captured["cve_id"] == "CVE-2024-1071"
+    assert captured["lang"] == "es"
+    assert captured["budget_s"] == 60.0
+    assert captured["hints"]["source_url"] == "ultimate-member"
+    assert captured["hints"]["endpoint"] == "/wp-admin/admin-ajax.php"
+    assert captured["hints"]["analyst_endpoint_lock"] is True
+
+    scan_out = m._HANDLERS["scan"]({"source_dir": "binoracle/workflows", "cve_ids": []})
+    assert isinstance(scan_out, str) and "Full Analysis" in scan_out
