@@ -23302,6 +23302,67 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 _apply_wpverify_result(inv, wr, es, llm)
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "host-header-injection"), None)
+            # Cross-Site WebSocket Hijacking (CSWSH): el handshake WS es una peticion HTTP
+            # normal que lleva las cookies de la victima aunque la pagina sea de otro origen --
+            # "websocket-hijacking" tenia su propio _CLASS_SPECS (esquema LLM) y alias de
+            # normalizacion desde hace tiempo, pero NINGUN verificador dinamico propio: caia
+            # directo al veredicto del LLM sin confirmacion de laboratorio. Ver
+            # verify_generic_websocket_hijacking (doble handshake: Origin legitimo vs forjado,
+            # misma cookie, solo verified=True si el servidor acepta AMBOS por igual).
+            elif (not plugin_dir and
+                  (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
+                  inv.vuln_class in ("websocket-hijacking", "websocket", "cswsh",
+                                     "cross-site-websocket-hijacking")):
+                from .genericverify import verify_generic_websocket_hijacking
+                _ws_path    = notes.get("endpoint") or notes.get("ws_path") or "/ws"
+                _ws_cookie  = notes.get("auth_cookie") or notes.get("cookie") or ""
+                _ws_msg     = notes.get("send_message") or notes.get("ws_message") or ""
+                _ws_cs      = notes.get("confirm_string") or ""
+                step(("intentando verificacion DINAMICA GENERICA -- websocket hijacking "
+                      "(doble handshake con Origin legitimo vs forjado)..." if es else
+                      "attempting GENERIC DYNAMIC verification -- websocket hijacking "
+                      "(dual handshake with legitimate vs forged Origin)..."))
+                _ws_dockerfile  = _notes_dockerfile(notes)
+                _ws_extra_files = notes.get("extra_files") or None
+                _scf_ws = False
+                if not _ws_dockerfile and llm is not None:
+                    _scf = _scaffold_llm_lab_for_class(
+                        llm, str(fr.local_path), notes, inv.cve_id, "websocket-hijacking", step, es,
+                        patch_diff=inv.llm_notes.get("patch_diff_analysis"))
+                    if _scf:
+                        _ws_dockerfile  = _scf["dockerfile_body"]
+                        _ws_extra_files = _scf["extra_files"]
+                        _ws_path        = _scf.get("endpoint") or _ws_path
+                        _ws_cs          = _scf.get("confirm_string") or _ws_cs
+                        _scf_ws         = True
+                wr = verify_generic_websocket_hijacking(
+                    fr.local_path, _ws_path, on_step=step, budget_s=budget_s,
+                    dockerfile_body=_ws_dockerfile, extra_files=_ws_extra_files,
+                    auth_cookie=_ws_cookie, send_message=_ws_msg, confirm_string=_ws_cs)
+                if _scf_ws and not wr.verified:
+                    _lab_cfg_ws = {
+                        "dockerfile_body": _ws_dockerfile, "extra_files": _ws_extra_files,
+                        "endpoint": _ws_path, "confirm_string": _ws_cs, "parameters": {},
+                    }
+                    def _ws_verifier(cfg):
+                        return verify_generic_websocket_hijacking(
+                            fr.local_path, cfg.get("endpoint", _ws_path),
+                            on_step=step, budget_s=budget_s,
+                            dockerfile_body=cfg["dockerfile_body"],
+                            extra_files=cfg.get("extra_files"),
+                            auth_cookie=_ws_cookie, send_message=_ws_msg,
+                            confirm_string=cfg.get("confirm_string", _ws_cs))
+                    wr, _lab_cfg_ws, _prog = _feedback_loop(
+                        llm, _ws_verifier, wr, _lab_cfg_ws, step, es,
+                        vuln_class=inv.vuln_class, cve_description=inv.description)
+                    if not wr.verified:
+                        _escalate_to_analyst(inv, getattr(wr, 'detail', '') or "",
+                                             _lab_cfg_ws, es, progress_level=_prog)
+                    else:
+                        _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "websocket-hijacking")] = _lab_cfg_ws
+                _apply_wpverify_result(inv, wr, es, llm)
+                if not wr.verified:
+                    _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "websocket-hijacking"), None)
             # Multi-step chain (2FA bypass, token-based flows, session fixation, ATO)
             # Guard with wr is None: bypass_url/header path in an earlier chain may have
             # already set wr for auth-bypass CVEs — don't overwrite with a multistep result.
