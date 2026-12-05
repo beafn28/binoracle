@@ -17234,7 +17234,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                          "attempting DYNAMIC verification -- ephemeral Joomla+MySQL in Docker "
                          "(official Joomla CLI)..."))
                     wr = verify_joomla_account_takeover(
-                        fr.local_path, plugin_dir, notes.get("endpoint"),
+                        fr.local_path, plugin_dir, notes.get("endpoint") or "",
                         notes.get("http_method") or "POST", params,
                         id_param_hint=id_p or "", email_param_hint=email_p or "",
                         pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s)
@@ -17265,7 +17265,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                          "attempting DYNAMIC verification -- ephemeral Drupal+MySQL in Docker "
                          "(Drush)..."))
                     wr = verify_drupal_account_takeover(
-                        fr.local_path, plugin_dir, notes.get("endpoint"),
+                        fr.local_path, plugin_dir, notes.get("endpoint") or "",
                         notes.get("http_method") or "POST", params,
                         id_param_hint=id_p or "", email_param_hint=email_p or "",
                         pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s)
@@ -17339,7 +17339,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                          "attempting DYNAMIC verification -- login bypass with NO prior session "
                          "at all (ephemeral WordPress+MySQL in Docker)..."))
                     wr = verify_wordpress_unauthenticated_login_bypass(
-                        fr.local_path, plugin_dir, notes.get("endpoint"),
+                        fr.local_path, plugin_dir, notes.get("endpoint") or "",
                         notes.get("http_method") or "POST", params,
                         email_param_hint=email_p or "",
                         victim_role=notes.get("victim_role") or "subscriber",
@@ -17352,7 +17352,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                          "attempting DYNAMIC verification -- credential-change pattern "
                          "(ephemeral WordPress+MySQL in Docker)..."))
                     wr = verify_wordpress_account_takeover(
-                        fr.local_path, plugin_dir, notes.get("endpoint"),
+                        fr.local_path, plugin_dir, notes.get("endpoint") or "",
                         notes.get("http_method") or "POST", params,
                         id_param_hint=id_p or "", email_param_hint=email_p or "",
                         pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s,
@@ -17389,7 +17389,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                          "attempting DYNAMIC verification -- direct login-as pattern "
                          "(ephemeral WordPress+MySQL in Docker)..."))
                     wr = verify_wordpress_direct_login_as(
-                        fr.local_path, plugin_dir, notes.get("endpoint"),
+                        fr.local_path, plugin_dir, notes.get("endpoint") or "",
                         notes.get("http_method") or "GET", params,
                         id_param_hint=id_p or "", on_step=step, budget_s=budget_s,
                         companion_plugins=companion_plugins, shortcode_name=shortcode_name_generic,
@@ -17452,7 +17452,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                          "attempting DYNAMIC verification -- header-based auth bypass "
                          "(ephemeral WordPress+MySQL in Docker)..."))
                     wr = verify_wordpress_header_auth_bypass(
-                        fr.local_path, plugin_dir, notes.get("endpoint"),
+                        fr.local_path, plugin_dir, notes.get("endpoint") or "",
                         notes.get("http_method") or "GET", _auth_bypass_headers,
                         on_step=step, budget_s=budget_s, companion_plugins=companion_plugins,
                         shortcode_name=shortcode_name_generic,
@@ -17601,7 +17601,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                   "information-disclosure → re-routing to deserialization verification "
                                   "(PHP object injection detected in description)..."))
                             wr2 = verify_wordpress_deserialization(
-                                fr.local_path, plugin_dir, notes.get("endpoint"),
+                                fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                 notes.get("http_method") or "POST", _d_params,
                                 serial_param_hint=_d_sp or "", on_step=step, budget_s=budget_s,
                                 companion_plugins=companion_plugins,
@@ -17649,7 +17649,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                       "..." if es else
                       "attempting no-auth probe (no plugin source, docker_image+endpoint only) ..."))
                 wr = verify_wordpress_missing_auth_probe(
-                    _probe_src2, "", notes.get("endpoint"),
+                    _probe_src2, "", notes.get("endpoint") or "",
                     notes.get("http_method") or "POST", _probe_params2,
                     on_step=step, budget_s=budget_s, companion_plugins=None,
                     keep_lab_on_failure=keep_lab_on_failure,
@@ -17684,7 +17684,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- random-secret canary file "
                      "(ephemeral Drupal+MySQL in Docker)..."))
                 wr = verify_drupal_path_traversal(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "GET", params,
                     path_param_hint=path_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_pt_drupal(ep, pr):
@@ -17709,7 +17709,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- random-secret canary file "
                      "(ephemeral Joomla+MySQL in Docker)..."))
                 wr = verify_joomla_path_traversal(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "GET", params,
                     path_param_hint=path_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_pt_joomla(ep, pr):
@@ -17734,7 +17734,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- random-secret canary file "
                      "(ephemeral WordPress+MySQL in Docker)..."))
                 wr = verify_wordpress_path_traversal(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "GET", params,
                     path_param_hint=path_p or "", on_step=step, budget_s=budget_s,
                     companion_plugins=companion_plugins, shortcode_name=shortcode_name_generic,
@@ -18168,7 +18168,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- LFI read and RCE escalation via "
                      "log poisoning (ephemeral WordPress+MySQL in Docker)..."))
                 wr = verify_wordpress_lfi(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "GET", params,
                     path_param_hint=path_p or "", on_step=step, budget_s=budget_s,
                     companion_plugins=companion_plugins,
@@ -18196,7 +18196,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                           "retrying with wordpress:php7.4-apache"))
                     set_wp_image_override("wordpress:php7.4-apache")
                     wr = verify_wordpress_lfi(
-                        fr.local_path, plugin_dir, notes.get("endpoint"),
+                        fr.local_path, plugin_dir, notes.get("endpoint") or "",
                         notes.get("http_method") or "GET", params,
                         path_param_hint=path_p or "", on_step=step, budget_s=budget_s,
                         companion_plugins=companion_plugins,
@@ -18249,7 +18249,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "(weaker than with real accounts), the target is built from its own "
                      "Dockerfile/compose..."))
                 wr = verify_generic_idor(
-                    fr.local_path, notes.get("endpoint"), notes.get("http_method") or "GET",
+                    fr.local_path, notes.get("endpoint") or "", notes.get("http_method") or "GET",
                     params, id_param_hint=id_p or "", on_step=step, budget_s=budget_s)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Multi-step request chain: when the LLM provides a 'request_chain' list
@@ -18338,7 +18338,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     _wp_extra_hdrs[_wp_bypass_hdr] = _wp_bypass_val
                 wr = verify_wordpress_missing_auth_probe(
                     _wp_probe_src, "",  # empty slug — companion_plugins installs the plugin
-                    notes.get("endpoint"),
+                    notes.get("endpoint") or "",
                     notes.get("http_method") or "POST", _wp_probe_params,
                     on_step=step, budget_s=budget_s, companion_plugins=companion_plugins,
                     keep_lab_on_failure=keep_lab_on_failure,
@@ -18411,7 +18411,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      f"Dockerfile/compose..." if es else
                      f"attempting GENERIC DYNAMIC verification -- authorization bypass via "
                      f"{_bypass_kind}, the target is built from its own Dockerfile/compose..."))
-                _auth_ep = notes.get("endpoint")
+                _auth_ep = notes.get("endpoint") or ""
                 _auth_dockerfile = _notes_dockerfile(notes)
                 _auth_extra_files = notes.get("extra_files") or None
                 _auth_setup_cmds = notes.get("setup_cmds") or None
@@ -18571,7 +18571,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                       else "attempting DYNAMIC verification -- Drupal installer exposure..."))
                 _exp_confirm = notes.get("confirm_string") or ""
                 wr = verify_drupal_exposure(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "GET", confirm_string=_exp_confirm,
                     parameters=notes.get("parameters") or None,
                     on_step=step, budget_s=budget_s)
@@ -18589,7 +18589,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                       else "attempting DYNAMIC verification -- Joomla installer exposure..."))
                 _exp_confirm_j = notes.get("confirm_string") or ""
                 wr = verify_joomla_exposure(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "GET", confirm_string=_exp_confirm_j,
                     parameters=notes.get("parameters") or None,
                     on_step=step, budget_s=budget_s)
@@ -18608,7 +18608,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- arithmetic computed by the remote shell "
                      "(ephemeral Drupal+MySQL in Docker)..."))
                 wr = verify_drupal_command_injection(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "GET", params,
                     cmd_param_hint=cmd_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_cmdi_drupal(ep, pr):
@@ -18634,7 +18634,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- arithmetic computed by the remote shell "
                      "(ephemeral Joomla+MySQL in Docker)..."))
                 wr = verify_joomla_command_injection(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "GET", params,
                     cmd_param_hint=cmd_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_cmdi_joomla(ep, pr):
@@ -18663,7 +18663,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- PHP code injection (echo marker) "
                      "in ephemeral WordPress+MySQL in Docker..."))
                 wr = verify_wordpress_php_code_injection(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "POST", _params_dict,
                     code_param_hint=code_p or "", on_step=step, budget_s=budget_s,
                     companion_plugins=companion_plugins, json_body=_json_b,
@@ -18697,7 +18697,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- arithmetic computed by the remote shell "
                      "(ephemeral WordPress+MySQL in Docker)..."))
                 wr = verify_wordpress_command_injection(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "GET", params,
                     cmd_param_hint=cmd_p or "", on_step=step, budget_s=budget_s,
                     companion_plugins=companion_plugins, shortcode_name=shortcode_name_generic,
@@ -18770,7 +18770,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      else "attempting GENERIC DYNAMIC verification -- canary file via docker "
                      "exec, the target is built from its own Dockerfile/compose..."))
                 _cmdi_custom_hdrs = notes.get("custom_headers") or None
-                _cmdi_ep = notes.get("endpoint")
+                _cmdi_ep = notes.get("endpoint") or ""
                 _cmdi_dockerfile = _notes_dockerfile(notes)
                 _cmdi_extra_files = notes.get("extra_files") or None
                 _cmdi_setup_cmds = notes.get("setup_cmds") or None
@@ -19590,7 +19590,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      f"(ephemeral Drupal+{'PostgreSQL' if _drupal_db_backend == 'postgres' else 'MySQL'} "
                      "in Docker)..."))
                 wr = verify_drupal_sqli(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "GET", params,
                     sqli_param_hint=sqli_p or "", on_step=step, budget_s=budget_s,
                     db_backend=_drupal_db_backend,
@@ -19632,8 +19632,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- blind cookie SQLi against the real legacy "
                      "code, WITHOUT Joomla (PHP-CLI harness + ephemeral MySQL in Docker)..."))
                 wr = verify_joomla_legacy_module_sqli_cookie(
-                    fr.local_path, plugin_dir, notes.get("legacy_entry_relpath"),
-                    notes.get("legacy_class_name"), notes.get("legacy_cookie_name"),
+                    fr.local_path, plugin_dir, notes.get("legacy_entry_relpath") or "",
+                    notes.get("legacy_class_name") or "", notes.get("legacy_cookie_name") or "",
                     cookie_encoding=notes.get("legacy_cookie_encoding") or "base64",
                     on_step=step, budget_s=budget_s)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
@@ -19651,7 +19651,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- UNION-based/boolean-blind "
                      "(ephemeral Joomla+MySQL in Docker)..."))
                 wr = verify_joomla_sqli(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "GET", params,
                     sqli_param_hint=sqli_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_sqli_joomla(ep, pr):
@@ -20226,7 +20226,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # y producen 404 en ambos payloads bool → diff=0 → never confirmed.
                 # Capturamos el endpoint/param del lab antes del retry y los forzamos en el
                 # callback para que el LLM no los sobreescriba.
-                _genlab_ep    = notes.get("endpoint")
+                _genlab_ep = notes.get("endpoint") or ""
                 _genlab_param = sqli_p or ""
                 _is_local_lab = (fr.kind == "local-dir")
                 _sqli_custom_hdrs = notes.get("custom_headers") or None
@@ -20343,7 +20343,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "(Drupal+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- internal listener with a random token "
                      "(ephemeral Drupal+MySQL in Docker)..."))
-                wr = verify_drupal_ssrf(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_drupal_ssrf(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                         notes.get("http_method") or "GET", params,
                                         url_param_hint=url_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_ssrf_drupal(ep, pr):
@@ -20367,7 +20367,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "(Joomla+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- internal listener with a random token "
                      "(ephemeral Joomla+MySQL in Docker)..."))
-                wr = verify_joomla_ssrf(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_joomla_ssrf(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                         notes.get("http_method") or "GET", params,
                                         url_param_hint=url_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_ssrf_joomla(ep, pr):
@@ -20414,7 +20414,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- internal listener with a random token "
                      "(ephemeral WordPress+MySQL in Docker)..."))
                 wr = verify_wordpress_ssrf(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "GET", params,
                     url_param_hint=url_p or "", on_step=step, budget_s=budget_s,
                     companion_plugins=companion_plugins, shortcode_name=shortcode_name_generic,
@@ -20474,7 +20474,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "with a random token, the target is built from its own Dockerfile/"
                      "compose..."))
                 _ssrf_custom_hdrs = notes.get("custom_headers") or None
-                _ssrf_ep = notes.get("endpoint")
+                _ssrf_ep = notes.get("endpoint") or ""
                 _ssrf_dockerfile = _notes_dockerfile(notes)
                 _ssrf_extra_files = notes.get("extra_files") or None
                 _ssrf_setup_cmds = notes.get("setup_cmds") or None
@@ -20579,7 +20579,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "(Drupal+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- real headless-browser execution "
                      "(ephemeral Drupal+MySQL in Docker)..."))
-                wr = verify_drupal_xss(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_drupal_xss(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                        notes.get("http_method") or "GET", params,
                                        xss_param_hint=xss_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_xss_drupal(ep, pr):
@@ -20601,7 +20601,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "(Joomla+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- real headless-browser execution "
                      "(ephemeral Joomla+MySQL in Docker)..."))
-                wr = verify_joomla_xss(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_joomla_xss(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                        notes.get("http_method") or "GET", params,
                                        xss_param_hint=xss_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_xss_joomla(ep, pr):
@@ -20736,7 +20736,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "xss_type":       notes.get("xss_type_hint"),
                     }.items() if v
                 } or None
-                wr = verify_wordpress_xss(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_wordpress_xss(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                           notes.get("http_method") or "GET", params,
                                           xss_param_hint=xss_p or "", on_step=step, budget_s=budget_s,
                                           companion_plugins=companion_plugins, shortcode_name=shortcode_name_generic,
@@ -20779,7 +20779,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "headless, el objetivo se construye desde su propio Dockerfile/compose..."
                      if es else "attempting GENERIC DYNAMIC verification -- real headless-"
                      "browser execution, the target is built from its own Dockerfile/compose..."))
-                _xss_ep = notes.get("endpoint")
+                _xss_ep = notes.get("endpoint") or ""
                 _xss_dockerfile = _notes_dockerfile(notes)
                 _xss_extra_files = notes.get("extra_files") or None
                 _xss_setup_cmds = notes.get("setup_cmds") or None
@@ -20869,7 +20869,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "plantillas (Drupal+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- arithmetic computed by the template "
                      "engine (ephemeral Drupal+MySQL in Docker)..."))
-                wr = verify_drupal_ssti(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_drupal_ssti(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                         notes.get("http_method") or "GET", params,
                                         ssti_param_hint=ssti_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_ssti_drupal(ep, pr):
@@ -20891,7 +20891,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "plantillas (Joomla+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- arithmetic computed by the template "
                      "engine (ephemeral Joomla+MySQL in Docker)..."))
-                wr = verify_joomla_ssti(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_joomla_ssti(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                         notes.get("http_method") or "GET", params,
                                         ssti_param_hint=ssti_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_ssti_joomla(ep, pr):
@@ -20913,7 +20913,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- arithmetic computed by the template "
                      "engine (ephemeral WordPress+MySQL in Docker)..."))
                 _ssti_eng_hint = (notes.get("ssti_engine_hint") or "").lower().strip()
-                wr = verify_wordpress_ssti(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_wordpress_ssti(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                            notes.get("http_method") or "GET", params,
                                            ssti_param_hint=ssti_p or "", on_step=step, budget_s=budget_s,
                                            companion_plugins=companion_plugins, shortcode_name=shortcode_name_generic,
@@ -20957,7 +20957,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 ssti_p = _notes_param("ssti_param", notes, params, _pick_param, _XSS_HINTS)
                 _inject_custom_docker_lab(str(fr.local_path), notes, step)
                 _ssti_custom_hdrs = notes.get("custom_headers") or None
-                _ssti_ep = notes.get("endpoint")
+                _ssti_ep = notes.get("endpoint") or ""
                 _ssti_dockerfile = _notes_dockerfile(notes)
                 _ssti_extra_files = notes.get("extra_files") or None
                 _ssti_setup_cmds = notes.get("setup_cmds") or None
@@ -21151,7 +21151,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "via entidad externa (Drupal+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- random-secret canary file via external "
                      "entity (ephemeral Drupal+MySQL in Docker)..."))
-                wr = verify_drupal_xxe(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_drupal_xxe(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                        notes.get("http_method") or "GET", params,
                                        xml_param_hint=xml_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_xxe_drupal(ep, pr):
@@ -21173,7 +21173,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "via entidad externa (Joomla+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- random-secret canary file via external "
                      "entity (ephemeral Joomla+MySQL in Docker)..."))
-                wr = verify_joomla_xxe(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_joomla_xxe(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                        notes.get("http_method") or "GET", params,
                                        xml_param_hint=xml_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_xxe_joomla(ep, pr):
@@ -21194,7 +21194,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "via entidad externa (WordPress+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- random-secret canary file via external "
                      "entity (ephemeral WordPress+MySQL in Docker)..."))
-                wr = verify_wordpress_xxe(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_wordpress_xxe(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                           notes.get("http_method") or "GET", params,
                                           xml_param_hint=xml_p or "", on_step=step, budget_s=budget_s,
                                           companion_plugins=companion_plugins, shortcode_name=shortcode_name_generic,
@@ -21232,7 +21232,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "externa, el objetivo se construye desde su propio Dockerfile/compose..."
                      if es else "attempting GENERIC DYNAMIC verification -- canary file via "
                      "external entity, the target is built from its own Dockerfile/compose..."))
-                _xxe_ep = notes.get("endpoint")
+                _xxe_ep = notes.get("endpoint") or ""
                 _xxe_dockerfile = _notes_dockerfile(notes)
                 _xxe_extra_files = notes.get("extra_files") or None
                 _scf_xxe = False
@@ -21311,7 +21311,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "redirects (Drupal+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- real Location header without following "
                      "redirects (ephemeral Drupal+MySQL in Docker)..."))
-                wr = verify_drupal_open_redirect(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_drupal_open_redirect(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                                  notes.get("http_method") or "GET", params,
                                                  redirect_param_hint=redir_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_or_drupal(ep, pr):
@@ -21333,7 +21333,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "redirects (Joomla+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- real Location header without following "
                      "redirects (ephemeral Joomla+MySQL in Docker)..."))
-                wr = verify_joomla_open_redirect(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_joomla_open_redirect(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                                  notes.get("http_method") or "GET", params,
                                                  redirect_param_hint=redir_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_or_joomla(ep, pr):
@@ -21354,7 +21354,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "redirects (WordPress+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- real Location header without following "
                      "redirects (ephemeral WordPress+MySQL in Docker)..."))
-                wr = verify_wordpress_open_redirect(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_wordpress_open_redirect(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                                     notes.get("http_method") or "GET", params,
                                                     redirect_param_hint=redir_p or "", on_step=step, budget_s=budget_s,
                                                     companion_plugins=companion_plugins, shortcode_name=shortcode_name_generic,
@@ -21395,7 +21395,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "Location header without following redirects, the target is built from its "
                      "own Dockerfile/compose..."))
                 _or_custom_hdrs = notes.get("custom_headers") or None
-                _or_ep = notes.get("endpoint")
+                _or_ep = notes.get("endpoint") or ""
                 _or_dockerfile = _notes_dockerfile(notes)
                 _or_extra_files = notes.get("extra_files") or None
                 _or_setup_cmds = notes.get("setup_cmds") or None
@@ -21483,7 +21483,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "(Drupal+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- uploaded webshell computing a sum "
                      "(ephemeral Drupal+MySQL in Docker)..."))
-                wr = verify_drupal_file_upload(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_drupal_file_upload(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                                notes.get("http_method") or "POST", params,
                                                file_param_hint=file_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_file_upload_drupal(ep, pr):
@@ -21505,7 +21505,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "(Joomla+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- uploaded webshell computing a sum "
                      "(ephemeral Joomla+MySQL in Docker)..."))
-                wr = verify_joomla_file_upload(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_joomla_file_upload(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                                notes.get("http_method") or "POST", params,
                                                file_param_hint=file_p or "", on_step=step, budget_s=budget_s)
                 def _attempt_file_upload_joomla(ep, pr):
@@ -21587,7 +21587,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "editor" if "editor" in _desc_low_u else "subscriber")
                 )
                 wr = verify_wordpress_missing_auth_probe(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "POST", _params_dict,
                     on_step=step, budget_s=budget_s, companion_plugins=companion_plugins,
                     keep_lab_on_failure=keep_lab_on_failure,
@@ -21618,7 +21618,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                           "retrying with wordpress:php7.4-apache"))
                     set_wp_image_override("wordpress:php7.4-apache")
                     wr = verify_wordpress_missing_auth_probe(
-                        fr.local_path, plugin_dir, notes.get("endpoint"),
+                        fr.local_path, plugin_dir, notes.get("endpoint") or "",
                         notes.get("http_method") or "POST", _params_dict,
                         on_step=step, budget_s=budget_s, companion_plugins=companion_plugins,
                         keep_lab_on_failure=keep_lab_on_failure,
@@ -21640,7 +21640,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                              "no-auth probe without hard confirmation — trying SSRF→file-write→RCE "
                              "(internal HTTP server + URL to endpoint)..."))
                         wr_fw2 = verify_wordpress_fetch_and_write_rce(
-                            fr.local_path, plugin_dir, notes.get("endpoint"),
+                            fr.local_path, plugin_dir, notes.get("endpoint") or "",
                             notes.get("http_method") or "POST", _params_fw2,
                             url_param_hint=_url_p_fw2, dest_param_hint=_dest_p_fw2,
                             on_step=step, budget_s=min(budget_s, 300.0),
@@ -21679,7 +21679,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "(WordPress+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- uploaded webshell computing a sum "
                      "(ephemeral WordPress+MySQL in Docker)..."))
-                wr = verify_wordpress_file_upload(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_wordpress_file_upload(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                                   notes.get("http_method") or "POST", params,
                                                   file_param_hint=file_p or "", on_step=step, budget_s=budget_s,
                                                   companion_plugins=companion_plugins, shortcode_name=_fu_shortcode,
@@ -21711,7 +21711,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                           "retrying with wordpress:php7.4-apache"))
                     set_wp_image_override("wordpress:php7.4-apache")
                     wr = verify_wordpress_file_upload(
-                        fr.local_path, plugin_dir, notes.get("endpoint"),
+                        fr.local_path, plugin_dir, notes.get("endpoint") or "",
                         notes.get("http_method") or "POST", params,
                         file_param_hint=file_p or "", on_step=step, budget_s=budget_s,
                         companion_plugins=companion_plugins, shortcode_name=_fu_shortcode,
@@ -21752,7 +21752,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         step(("file-upload no confirmado pero los parametros incluyen pista de "
                              "URL -- intentando tambien SSRF como clase alternativa..."))
                         wr_ssrf = verify_wordpress_ssrf(
-                            fr.local_path, plugin_dir, notes.get("endpoint"),
+                            fr.local_path, plugin_dir, notes.get("endpoint") or "",
                             notes.get("http_method") or "POST", _params_fu,
                             url_param_hint=_url_p_fu, on_step=step,
                             budget_s=min(budget_s, 300.0),
@@ -21774,7 +21774,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         step(("file-upload no confirmado, hay pista de URL+ruta destino "
                              "-- intentando SSRF→file-write→RCE..."))
                         wr_fw = verify_wordpress_fetch_and_write_rce(
-                            fr.local_path, plugin_dir, notes.get("endpoint"),
+                            fr.local_path, plugin_dir, notes.get("endpoint") or "",
                             notes.get("http_method") or "POST", _params_fw,
                             url_param_hint=_url_p_fw, dest_param_hint=_dest_p_fw,
                             on_step=step, budget_s=min(budget_s, 300.0),
@@ -21801,7 +21801,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting GENERIC DYNAMIC verification -- uploaded file with a real "
                      "secret, confirmed inside the container (grep), the target is built from "
                      "its own Dockerfile/compose..."))
-                _fu_ep = notes.get("endpoint")
+                _fu_ep = notes.get("endpoint") or ""
                 _fu_dockerfile = _notes_dockerfile(notes)
                 _fu_extra_files = notes.get("extra_files") or None
                 _scf_fu = False
@@ -21868,7 +21868,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                      "archive-extraction") and notes.get("endpoint")):
                 # Zip-slip: archive extraction without path canonicalization
                 from .genericverify import verify_generic_zip_slip
-                _zs_ep = notes.get("endpoint")
+                _zs_ep = notes.get("endpoint") or ""
                 _zs_param = notes.get("file_param") or "file"
                 _zs_confirm = notes.get("confirm_endpoint") or ""
                 _zs_dockerfile = _notes_dockerfile(notes)
@@ -21908,7 +21908,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "ficticio (Drupal+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- self-CSRF without a token, fake external "
                      "origin (ephemeral Drupal+MySQL in Docker)..."))
-                wr = verify_drupal_csrf(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_drupal_csrf(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                         notes.get("http_method") or "POST", params,
                                         email_param_hint=email_p or "",
                                         pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s)
@@ -21924,7 +21924,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "ficticio (Joomla+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- self-CSRF without a token, fake external "
                      "origin (ephemeral Joomla+MySQL in Docker)..."))
-                wr = verify_joomla_csrf(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_joomla_csrf(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                         notes.get("http_method") or "POST", params,
                                         email_param_hint=email_p or "",
                                         pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s)
@@ -21940,7 +21940,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "ficticio (WordPress+MySQL efimero en Docker)..." if es else
                      "attempting DYNAMIC verification -- self-CSRF without a nonce, fake external "
                      "origin (ephemeral WordPress+MySQL in Docker)..."))
-                wr = verify_wordpress_csrf(fr.local_path, plugin_dir, notes.get("endpoint"),
+                wr = verify_wordpress_csrf(fr.local_path, plugin_dir, notes.get("endpoint") or "",
                                            notes.get("http_method") or "POST", params,
                                            email_param_hint=email_p or "",
                                            pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s,
@@ -21958,7 +21958,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- IDOR: admin private post readable by "
                      "anon via endpoint (ephemeral WordPress+MySQL in Docker)..."))
                 wr = verify_wordpress_idor(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "GET", params,
                     id_param_hint=id_p or "", on_step=step, budget_s=budget_s,
                     companion_plugins=companion_plugins,
@@ -21982,7 +21982,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- deserialization gadget from the "
                      "extension's own code (ephemeral Joomla+MySQL in Docker)..."))
                 wr = verify_joomla_deserialization(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "POST", params,
                     serial_param_hint=serial_p or "", on_step=step, budget_s=budget_s)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
@@ -21997,7 +21997,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- deserialization gadget from the "
                      "module's own code (ephemeral Drupal+MySQL in Docker)..."))
                 wr = verify_drupal_deserialization(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "POST", params,
                     serial_param_hint=serial_p or "", on_step=step, budget_s=budget_s)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
@@ -22018,9 +22018,9 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- TWO-STEP deserialization gadget via the "
                      "plugin's own table (ephemeral WordPress+MySQL in Docker)..."))
                 wr = verify_wordpress_deserialization_custom_table(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "POST", params,
-                    table_name=notes.get("table_name"), column_name=notes.get("column_name"),
+                    table_name=notes.get("table_name") or "", column_name=notes.get("column_name") or "",
                     id_column=notes.get("id_column") or "id",
                     serial_param_hint=serial_p or "", on_step=step, budget_s=budget_s,
                     companion_plugins=companion_plugins, shortcode_name=shortcode_name_generic,
@@ -22061,7 +22061,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- deserialization gadget from the "
                      "plugin's own code (ephemeral WordPress+MySQL in Docker)..."))
                 wr = verify_wordpress_deserialization(
-                    fr.local_path, plugin_dir, notes.get("endpoint"),
+                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
                     notes.get("http_method") or "POST", params,
                     serial_param_hint=serial_p or "", on_step=step, budget_s=budget_s,
                     companion_plugins=companion_plugins, shortcode_name=shortcode_name_generic,
@@ -22189,7 +22189,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "(Object.prototype contaminado via __proto__)..." if es else
                      "attempting GENERIC DYNAMIC verification -- prototype pollution "
                      "(Object.prototype contaminated via __proto__)..."))
-                _pp_ep = notes.get("endpoint")
+                _pp_ep = notes.get("endpoint") or ""
                 _pp_dockerfile = _notes_dockerfile(notes)
                 _pp_extra_files = notes.get("extra_files") or None
                 _pp_poll_ep = notes.get("poll_endpoint") or "/api/status"
@@ -23891,7 +23891,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   and (notes.get("docker_image") or notes.get("dockerfile_body"))):
                 from .genericverify import verify_generic_http_confirm
                 _hc_local_path_str = str(fr.local_path) if fr.local_path else ""
-                _hc_ep = notes.get("endpoint")
+                _hc_ep = notes.get("endpoint") or ""
                 _hc_method = notes.get("http_method") or "GET"
                 _hc_confirm = notes.get("confirm_string") or ""
                 _hc_patched = notes.get("patched_patterns") or None
