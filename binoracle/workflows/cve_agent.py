@@ -22772,12 +22772,16 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                          "estado autenticado para verificar" if es else
                                          "oauth-bypass: confirm_string of authenticated state "
                                          "needed to verify"))
-            # Deserialization genérico (node-serialize IIFE / Python pickle)
+            # Deserialization generico (node-serialize IIFE) -- "pickle"/"yaml-deserialization"
+            # se excluyen deliberadamente de esta tupla: tienen una rama MAS ABAJO
+            # (verify_generic_python_deserialization) que prueba RCE real con un payload
+            # canario en vez de depender de un confirm_string debil: si esos dos nombres de
+            # clase se quedaran tambien aqui, el elif de arriba los capturaria primero y la
+            # rama dedicada, mas fuerte, nunca se alcanzaria para ellos.
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("deserialization", "insecure-deserialization",
-                                     "unsafe-deserialization", "object-injection",
-                                     "pickle", "yaml-deserialization")):
+                                     "unsafe-deserialization", "object-injection")):
                 from .genericverify import verify_generic_http_confirm
                 _dser_ep     = notes.get("endpoint") or "/api/deserialize"
                 _dser_method = notes.get("http_method") or "POST"
