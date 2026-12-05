@@ -16388,6 +16388,242 @@ def verify_generic_cryptographic_weakness(
 
 
 # ---------------------------------------------------------------------------
+# verify_generic_padding_oracle
+# ---------------------------------------------------------------------------
+
+def _decode_ciphertext_guess(value: str) -> Optional[tuple]:
+    """Intenta decodificar `value` como un blob cifrado -- hex, base64 URL-safe, o base64
+    estandar -- y devuelve (raw_bytes, encoding_name) para el primero que: (a) decodifica sin
+    error, y (b) produce una longitud multiplo de 8 o 16 (indicio de un modo de cifrado por
+    bloques: DES/3DES de 8 bytes, AES de 16). None si ninguno encaja -- muchos valores "con
+    pinta de token" son en realidad HMACs/UUIDs/IDs opacos sin estructura de bloques, y en
+    ese caso no hay oraculo de padding que probar.
+
+    Bug real confirmado en vivo probando esta misma funcion contra un lab real: el hex usa
+    un alfabeto de 16 caracteres (0-9a-f), un SUBCONJUNTO ESTRICTO del alfabeto de base64
+    (64 caracteres) -- cualquier cadena hex valida de longitud par TAMBIEN decodifica "sin
+    error" como base64url/base64 (a bytes distintos, incorrectos). Probar primero
+    base64url/base64 hacia un ciphertext hex real decodificaba de forma silenciosa al valor
+    EQUIVOCADO (mismo numero de bytes multiplo de bloque, por pura coincidencia) en vez de
+    fallar limpiamente -- la deteccion de oraculo seguia funcionando porque el verificador
+    solo necesita *alguna* mutacion consistente, pero los bytes mutados no eran los del
+    ciphertext real. Hex, por ser el formato mas restringido (unico alfabeto que exige
+    ESTRICTAMENTE 0-9a-f, nunca coincide por accidente con un base64 real que use letras
+    fuera de ese rango), se prueba primero."""
+    import base64
+    is_strict_hex = bool(re.fullmatch(r"[0-9a-fA-F]+", value)) and len(value) % 2 == 0
+    attempts = [("hex", bytes.fromhex),
+                ("base64url", lambda v: base64.urlsafe_b64decode(v + "=" * (-len(v) % 4))),
+                ("base64", lambda v: base64.b64decode(v + "=" * (-len(v) % 4)))]
+    if not is_strict_hex:
+        attempts = attempts[1:] + attempts[:1]
+    for name, fn in attempts:
+        try:
+            raw = fn(value)
+            if raw and len(raw) % 8 == 0:
+                return raw, name
+        except Exception:
+            continue
+    return None
+
+
+def _reencode_ciphertext(raw: bytes, encoding_name: str) -> str:
+    import base64
+    if encoding_name == "base64url":
+        return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    if encoding_name == "base64":
+        return base64.b64encode(raw).decode().rstrip("=")
+    return raw.hex()
+
+
+def verify_generic_padding_oracle(
+    source_dir: str,
+    endpoint: str = "",
+    http_method: str = "GET",
+    cookie_name: str = "",
+    param_name: str = "",
+    ciphertext_value: str = "",
+    on_step: Optional[Callable[[str], None]] = None,
+    budget_s: float = 900.0,
+    dockerfile_body: str = "", extra_files: Optional[dict] = None,
+    setup_commands: Optional[List[str]] = None,
+    docker_image: str = "",
+    sample_size: int = 16,
+) -> WpVerifyResult:
+    """Verifica un oraculo de padding estilo Vaudenay (CWE-696 / fallo de verificacion
+    criptografica adyacente a CWE-347) EN el lab Docker real -- nunca por inferir que la app
+    "probablemente usa CBC", sino observando que el SERVIDOR REAL distingue entre distintos
+    tipos de corrupcion del ciphertext.
+
+    Mecanismo (no requiere conocer la clave -- es exactamente la propiedad que hace el ataque
+    explotable):
+    1) Levanta el lab. Obtiene un valor cifrado REAL: si se da `ciphertext_value` lo usa
+       directamente (p.ej. aportado por el analista desde un aviso real); si no, hace una
+       peticion legitima a `endpoint` y lo extrae de la cookie `cookie_name` o del parametro
+       `param_name` de la respuesta (Set-Cookie / cuerpo / Location) -- nunca fabrica un
+       ciphertext de la nada.
+    2) Decodifica ese valor (`_decode_ciphertext_guess`): si no decodifica a una longitud
+       multiplo de bloque, no hay nada que mutar de forma significativa -- inconclusive.
+    3) Muta sistematicamente el ULTIMO byte del ciphertext en `sample_size` valores
+       distintos repartidos entre 0-255 (en CBC esto corrompe el padding del bloque final al
+       descifrar) y reenvia cada variante al mismo endpoint con la misma cookie/parametro,
+       registrando una "firma" de respuesta real (status code + longitud de cuerpo + primeros
+       100 caracteres) para cada una.
+    4) Si aparecen >=2 firmas de respuesta CLARAMENTE DISTINTAS entre las mutaciones (p.ej.
+       "400 Bad padding" vs "500 MAC verification failed" vs un 200 que decrypta a basura) --
+       el servidor esta revelando, a traves del canal de respuesta, informacion sobre POR QUE
+       fallo cada intento -- eso es precisamente la condicion de oraculo: un atacante puede
+       usar esa diferencia para descifrar/falsificar byte a byte sin la clave. CONFIRMADO
+       (verified=True) porque se OBSERVO directamente en el lab real, nunca inferido.
+    5) Si todas las mutaciones producen la MISMA firma (un error generico uniforme), no hay
+       oraculo observable en esta prueba -- degrada a inconclusive, nunca verified=True.
+    """
+    step = on_step or (lambda _m: None)
+    res = WpVerifyResult()
+    if not _docker_daemon_ok():
+        res.available = False
+        res.detail = "sin daemon Docker alcanzable"
+        res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
+        return res
+
+    boot = _bootstrap_generic_lab(source_dir, step, res, budget_s,
+                                   dockerfile_body=dockerfile_body, extra_files=extra_files,
+                                   docker_image=docker_image, setup_commands=setup_commands)
+    if boot is None:
+        return res
+    lab, base_url, container = boot
+    try:
+        m = (http_method or "GET").upper().split("/")[0].strip() or "GET"
+        url = base_url.rstrip("/") + (endpoint or "/")
+
+        raw_value = ciphertext_value
+        if not raw_value:
+            if not (cookie_name or param_name):
+                res.ok = True
+                res.confidence = "inconclusive"
+                res.detail = ("sin ciphertext_value, cookie_name ni param_name -- no hay "
+                              "forma de saber que valor observar en la respuesta")
+                return res
+            try:
+                r0 = _http_request(m, url, timeout=15)
+            except Exception as e:
+                res.detail = f"peticion baseline fallo: {e}"
+                return res
+            if cookie_name:
+                raw_value = r0.cookies.get(cookie_name, "") if hasattr(r0, "cookies") else ""
+            if not raw_value and param_name:
+                _m = re.search(rf'{re.escape(param_name)}=([A-Za-z0-9_\-%+/=]{{8,}})',
+                              (getattr(r0, "text", "") or "") + (getattr(r0, "headers", {}) or {}).get("location", ""))
+                if _m:
+                    raw_value = _m.group(1)
+        if not raw_value:
+            res.ok = True
+            res.confidence = "inconclusive"
+            res.detail = (f"no se encontro un valor cifrado real en "
+                          f"{'la cookie ' + cookie_name if cookie_name else ''}"
+                          f"{'el parametro ' + param_name if param_name else ''} -- "
+                          f"nada que mutar")
+            return res
+
+        decoded = _decode_ciphertext_guess(raw_value)
+        if decoded is None:
+            res.ok = True
+            res.confidence = "inconclusive"
+            res.evidence["valor_observado"] = raw_value[:80]
+            res.detail = (f"el valor observado ({raw_value[:40]}...) no decodifica a una "
+                          f"longitud multiplo de bloque (8/16 bytes) en base64/hex -- no "
+                          f"tiene estructura de ciphertext por bloques reconocible, o es un "
+                          f"token opaco (HMAC/UUID) sin padding que corromper")
+            return res
+        raw, enc_name = decoded
+        step(f"  ciphertext real observado: {len(raw)} bytes, codificacion {enc_name}")
+
+        def _send(value: str):
+            kwargs = {"timeout": 15}
+            if cookie_name:
+                kwargs["cookies"] = {cookie_name: value}
+            if param_name:
+                kwargs["params"] = {param_name: value}
+            r = _http_request(m, url, **kwargs)
+            body = (getattr(r, "text", "") or "")[:100]
+            return (getattr(r, "status_code", 0), len(getattr(r, "text", "") or ""), body)
+
+        baseline_sig = _send(raw_value)
+        step(f"  firma baseline (ciphertext original valido): {baseline_sig[0]} / "
+             f"{baseline_sig[1]} bytes")
+
+        signatures: dict = {}
+        mutations_tried = []
+        step_size = max(1, 256 // max(1, sample_size))
+        for last_byte in range(0, 256, step_size):
+            mutated = bytearray(raw)
+            mutated[-1] = last_byte
+            mutated_value = _reencode_ciphertext(bytes(mutated), enc_name)
+            try:
+                sig = _send(mutated_value)
+            except Exception as e:
+                sig = (-1, 0, str(e)[:100])
+            signatures.setdefault(sig, []).append(last_byte)
+            mutations_tried.append({"last_byte": last_byte, "signature": sig})
+            if len(mutations_tried) >= sample_size:
+                break
+            time.sleep(0.15)
+
+        res.evidence["ciphertext_bytes"] = len(raw)
+        res.evidence["encoding"] = enc_name
+        res.evidence["baseline_signature"] = baseline_sig
+        res.evidence["mutaciones"] = mutations_tried
+        res.ok = True
+
+        distinct = list(signatures.keys())
+        step(f"  {len(mutations_tried)} mutaciones probadas, {len(distinct)} firma(s) de "
+             f"respuesta distinta(s) observada(s)")
+
+        if len(distinct) >= 2:
+            res.verified = True
+            res.confidence = "confirmed"
+            _sig_desc = "; ".join(
+                f"byte={bytes_[0]}..: HTTP {sig[0]}, {sig[1]} bytes"
+                for sig, bytes_ in list(signatures.items())[:4]
+            )
+            res.detail = (f"ORACULO DE PADDING CONFIRMADO: {len(mutations_tried)} variantes "
+                          f"del ultimo byte del ciphertext produjeron {len(distinct)} firmas "
+                          f"de respuesta DISTINTAS en el lab real ({_sig_desc}) -- el servidor "
+                          f"revela por el canal de respuesta si el padding/MAC de un "
+                          f"ciphertext corrupto fallo de una forma u otra, lo que permite "
+                          f"descifrar/falsificar el valor byte a byte sin conocer la clave.")
+            step("VERIFICADO (padding-oracle): firmas de respuesta distintas observadas "
+                 "en el lab real")
+            _add_exploit_evidence(
+                res=res, method=m, url=url,
+                resp_or_body=str(mutations_tried[:8]), highlight=_sig_desc,
+                caption_es=f"ORACULO DE PADDING CONFIRMADO: {len(distinct)} firmas de "
+                           f"respuesta distintas en {len(mutations_tried)} mutaciones.",
+                caption_en=f"PADDING ORACLE CONFIRMED: {len(distinct)} distinct response "
+                           f"signatures across {len(mutations_tried)} mutations.",
+            )
+            return res
+
+        res.confidence = "inconclusive"
+        res.detail = (f"{len(mutations_tried)} variantes del ultimo byte del ciphertext "
+                      f"produjeron la MISMA firma de respuesta en todas -- no se observo "
+                      f"diferenciacion de error en esta prueba (puede que el endpoint no "
+                      f"use ese valor como ciphertext por bloques, o que el fallo de "
+                      f"padding/MAC se maneje de forma uniforme)")
+        return res
+    except subprocess.TimeoutExpired as e:
+        res.detail = _diagnose_infra_error(e, source_dir)
+        return res
+    except Exception as e:
+        res.detail = f"error inesperado en verify_generic_padding_oracle: {e}"
+        return res
+    finally:
+        step("desmontando el laboratorio generico...")
+        if lab is not None:
+            lab.teardown()
+
+
+# ---------------------------------------------------------------------------
 # verify_generic_websocket_hijacking
 # ---------------------------------------------------------------------------
 

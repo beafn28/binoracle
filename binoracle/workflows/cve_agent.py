@@ -4112,6 +4112,10 @@ CWE_TO_VULN_CLASS: dict = {
     "CWE-338": "cryptographic-failure",
     "CWE-759": "cryptographic-failure",
     "CWE-760": "cryptographic-failure",
+    "CWE-203": "padding-oracle",  # Observable Discrepancy -- the standard CWE MITRE uses for
+                                  # oracle-style side channels (padding oracle included): the
+                                  # product's response differs in a way that leaks info an
+                                  # attacker shouldn't be able to distinguish.
     "CWE-312": "sensitive-data-exposure",
     "CWE-313": "sensitive-data-exposure",
     "CWE-315": "sensitive-data-exposure",
@@ -22609,6 +22613,38 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # de esos guardias) -- si eso pasa, sacar de la cache el scaffold que se acaba de meter.
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "jwt-bypass"), None)
+            # Padding oracle (CBC, Vaudenay-style): "padding-oracle" esta en CWE_TO_VULN_CLASS
+            # pero, hasta este cambio, no tenia NINGUNA ruta de verificacion dinamica propia --
+            # mismo hueco que tenia "cryptographic-failure" antes de verify_generic_cryptographic_weakness.
+            # Requiere que el analista aporte DONDE esta el ciphertext observable (cookie_name o
+            # param_name) y opcionalmente un ciphertext_value conocido (si ya se capturo uno real
+            # de un aviso/PoC) -- sin eso, no hay forma honesta de saber que valor mutar.
+            elif (not plugin_dir and
+                  inv.vuln_class in ("padding-oracle", "padding_oracle", "cbc-padding-oracle",
+                                     "vaudenay-padding-oracle", "padding-oracle-attack") and
+                  (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
+                  (notes.get("cookie_name") or notes.get("param_name") or notes.get("ciphertext_value"))):
+                from .genericverify import verify_generic_padding_oracle
+                _po_ep     = notes.get("endpoint") or "/"
+                _po_method = notes.get("http_method") or "GET"
+                _po_df     = _notes_dockerfile(notes)
+                _po_ext    = notes.get("extra_files") or None
+                _po_sc     = notes.get("setup_cmds") or notes.get("setup_commands") or None
+                step(("intentando verificacion DINAMICA GENERICA -- oraculo de padding "
+                      "(mutando el ciphertext real en el lab)..." if es else
+                      "attempting GENERIC DYNAMIC verification -- padding oracle "
+                      "(mutating the real ciphertext in the lab)..."))
+                wr = verify_generic_padding_oracle(
+                    str(fr.local_path) if fr.local_path else "",
+                    _po_ep, _po_method,
+                    cookie_name=notes.get("cookie_name") or "",
+                    param_name=notes.get("param_name") or "",
+                    ciphertext_value=notes.get("ciphertext_value") or "",
+                    on_step=step, budget_s=budget_s,
+                    dockerfile_body=_po_df, extra_files=_po_ext,
+                    docker_image=notes.get("docker_image") or "",
+                    setup_commands=_po_sc)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # NoSQL injection (MongoDB $ne/$gt operator)
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and

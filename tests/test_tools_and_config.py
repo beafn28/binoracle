@@ -16569,3 +16569,133 @@ def test_auto_binary_stage_flags_kernel_cves_to_skip_the_web_fallback():
     )
     assert out == ""
     assert notes.get("_kernel_only_no_web_surface") is True
+
+
+_PADDING_ORACLE_VULN_APP = '''from flask import Flask, request, make_response
+
+app = Flask(__name__)
+KEY = bytes([0x42]) * 16
+BLOCK = 16
+
+
+def xor_bytes(a, b):
+    return bytes(x ^ y for x, y in zip(a, b))
+
+
+@app.route("/check")
+def check():
+    token = request.cookies.get("token", "")
+    try:
+        raw = bytes.fromhex(token)
+    except Exception:
+        return make_response("bad hex", 400)
+    if len(raw) < BLOCK:
+        return make_response("too short", 400)
+    last_block = raw[-BLOCK:]
+    plain = xor_bytes(last_block, KEY)
+    pad = plain[-1]
+    if pad < 1 or pad > BLOCK:
+        return make_response("invalid padding", 400)
+    if plain[-pad:] != bytes([pad]) * pad:
+        return make_response("padding bytes mismatch", 422)
+    return make_response("ok, session valid", 200)
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=8080)
+'''
+
+_PADDING_ORACLE_SAFE_APP = '''from flask import Flask, request, make_response
+
+app = Flask(__name__)
+KEY = bytes([0x42]) * 16
+BLOCK = 16
+
+
+def xor_bytes(a, b):
+    return bytes(x ^ y for x, y in zip(a, b))
+
+
+@app.route("/check")
+def check():
+    token = request.cookies.get("token", "")
+    try:
+        raw = bytes.fromhex(token)
+        if len(raw) < BLOCK:
+            raise ValueError()
+        last_block = raw[-BLOCK:]
+        plain = xor_bytes(last_block, KEY)
+        pad = plain[-1]
+        if pad < 1 or pad > BLOCK or plain[-pad:] != bytes([pad]) * pad:
+            raise ValueError()
+        return make_response("ok, session valid", 200)
+    except Exception:
+        return make_response("invalid session", 400)
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=8080)
+'''
+
+_PADDING_ORACLE_DOCKERFILE = '''FROM python:3.11-slim
+RUN pip install --no-cache-dir flask
+WORKDIR /app
+COPY app.py /app/app.py
+EXPOSE 8080
+CMD ["python", "app.py"]
+'''
+
+# A single ciphertext value used by both tests below, chosen so it decrypts (under the toy
+# XOR "cipher" both apps share) to 15 bytes of plaintext + a single valid PKCS7 pad byte
+# (0x01) -- i.e. a genuinely valid token, the same real-world starting point an attacker
+# would have (their own logged-in session cookie), not a fabricated/invalid one.
+_PADDING_ORACLE_VALID_TOKEN = "202b2c2d3023212e2736273136727243"
+
+
+def test_decode_ciphertext_guess_prefers_hex_over_colliding_base64():
+    # Bug real confirmado en vivo probando el verificador de padding oracle: hex usa un
+    # alfabeto de 16 caracteres (0-9a-f), un SUBCONJUNTO ESTRICTO del alfabeto de base64 (64
+    # caracteres) -- cualquier cadena hex valida de longitud par TAMBIEN decodifica "sin
+    # error" como base64url/base64, a BYTES DISTINTOS E INCORRECTOS. Probar primero
+    # base64url silenciosamente decodificaba un ciphertext hex real de 16 bytes como 24
+    # bytes de basura en vez de fallar limpiamente o acertar. Hex debe probarse primero
+    # cuando la cadena es estrictamente hexadecimal.
+    from binoracle.workflows.genericverify import _decode_ciphertext_guess
+    raw, enc = _decode_ciphertext_guess(_PADDING_ORACLE_VALID_TOKEN)
+    assert enc == "hex"
+    assert raw.hex() == _PADDING_ORACLE_VALID_TOKEN
+    assert len(raw) == 16
+
+
+def test_verify_generic_padding_oracle_confirms_real_vulnerable_app():
+    import shutil
+    if not shutil.which("docker"):
+        return
+    from binoracle.workflows.genericverify import verify_generic_padding_oracle
+    res = verify_generic_padding_oracle(
+        source_dir="", endpoint="/check", http_method="GET", cookie_name="token",
+        ciphertext_value=_PADDING_ORACLE_VALID_TOKEN, on_step=lambda m: None,
+        budget_s=120, dockerfile_body=_PADDING_ORACLE_DOCKERFILE,
+        extra_files={"app.py": _PADDING_ORACLE_VULN_APP}, sample_size=16,
+    )
+    assert res.ok, res.detail
+    assert res.verified, res.detail
+    assert res.confidence == "confirmed"
+    assert res.evidence.get("encoding") == "hex"
+    assert res.evidence.get("ciphertext_bytes") == 16
+
+
+def test_verify_generic_padding_oracle_does_not_flag_a_safe_app():
+    import shutil
+    if not shutil.which("docker"):
+        return
+    from binoracle.workflows.genericverify import verify_generic_padding_oracle
+    res = verify_generic_padding_oracle(
+        source_dir="", endpoint="/check", http_method="GET", cookie_name="token",
+        ciphertext_value=_PADDING_ORACLE_VALID_TOKEN, on_step=lambda m: None,
+        budget_s=120, dockerfile_body=_PADDING_ORACLE_DOCKERFILE,
+        extra_files={"app.py": _PADDING_ORACLE_SAFE_APP}, sample_size=16,
+    )
+    assert res.ok, res.detail
+    assert not res.verified, res.detail
+    assert res.confidence == "inconclusive"
