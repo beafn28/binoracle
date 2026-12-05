@@ -22,6 +22,18 @@ class Config:
     # Defaults to the main model so the system works without change when only one model is available.
     # Set BINORACLE_FAST_MODEL=qwen2.5-coder:1.5b to enable tiered inference.
     fast_model: str = field(default_factory=lambda: _env("BINORACLE_FAST_MODEL", ""))
+    # Bigger/slower model used ONLY to re-examine a failed first attempt (auto_chain.py's
+    # Stage 5b re-hypothesis, which already only fires after Stage 5 fails) -- the inverse
+    # tier from fast_model: spend extra reasoning time exactly where the cheap/fast model
+    # already proved wrong, instead of paying that cost on every call. Confirmed live
+    # comparing qwen2.5-coder:7b vs :14b on identical CVEs: the bigger model classified a
+    # misread vulnerability class correctly (file-read vs 7b's wrong "sqli" guess) when it
+    # had the time to finish, so a smarter SECOND look after a failure is worth it even
+    # when running the bigger model on every call isn't (it's slower, and most failures
+    # today were budget/infra, not reasoning, where a bigger model doesn't help and can
+    # make the timeout worse). Unset by default -- falls back to the main model, so this
+    # changes nothing unless explicitly configured.
+    escalation_model: str = field(default_factory=lambda: _env("BINORACLE_ESCALATION_MODEL", ""))
     base_url: str = field(default_factory=lambda: _env("BINORACLE_BASE_URL", ""))
     api_key: str = field(default_factory=lambda: _env("BINORACLE_API_KEY", "local"))
     temperature: float = field(default_factory=lambda: float(_env("BINORACLE_TEMPERATURE", "0.1")))

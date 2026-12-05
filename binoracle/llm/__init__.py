@@ -69,3 +69,30 @@ def make_fast_backend(config) -> LLMBackend:
     if config.backend in ("anthropic", "claude"):
         return AnthropicBackend(fast_cfg)
     return make_backend(config)  # unknown backend → fallback
+
+
+def make_escalation_backend(config) -> LLMBackend:
+    """Return a bigger/slower backend for a SECOND look after the main model already
+    failed once (currently only auto_chain.py's Stage 5b re-hypothesis, which only runs
+    after Stage 5 already failed and pre-validate rejected the first hypothesis).
+
+    Uses BINORACLE_ESCALATION_MODEL if set; falls back to the main model (config.model)
+    so nothing changes for anyone who hasn't set it. Mirrors make_fast_backend's shape
+    exactly, just in the opposite direction: that one trades reasoning quality for speed
+    on lightweight tasks called constantly; this one trades speed for reasoning quality
+    on one expensive task called only after a failure, where the extra wait is already
+    being paid for by the retry regardless of which model does it.
+    """
+    escalation_model = getattr(config, "escalation_model", "") or ""
+    if not escalation_model:
+        return make_backend(config)  # no escalation model configured → reuse main
+    import copy as _copy
+    esc_cfg = _copy.copy(config)
+    esc_cfg.model = escalation_model
+    if config.backend == "ollama":
+        return OllamaBackend(esc_cfg)
+    if config.backend in ("openai", "openai-compat", "llamacpp", "lmstudio", "vllm"):
+        return OpenAICompatBackend(esc_cfg)
+    if config.backend in ("anthropic", "claude"):
+        return AnthropicBackend(esc_cfg)
+    return make_backend(config)  # unknown backend → fallback

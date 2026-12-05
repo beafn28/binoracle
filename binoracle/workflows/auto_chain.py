@@ -4229,12 +4229,43 @@ def run_full_chain(
 
             # ── 5b-llm: full LLM re-hypothesis if alt_ep didn't verify ──────────
             if not result.verified and not _alt_tried or (not result.verified and not _alt_eps):
+                # Escalate to a bigger model for this ONE call when configured
+                # (BINORACLE_ESCALATION_MODEL) -- but only when _fail_reason suggests the
+                # FIRST model's own reasoning was the problem, not infrastructure a bigger
+                # model can't fix any better. _fail_ctx/_fail_reason (computed above, at
+                # Stage 5b's entry) already distinguishes these: "403"/"404"/"timeout"/
+                # "container_crash"/"server_error" mean the request never got a real chance
+                # to prove or disprove the hypothesis (wrong port, lab didn't boot, rate
+                # limited, auth missing) -- a smarter model facing the SAME unreachable
+                # target fails the same way, so escalating there just burns the slower
+                # model's extra latency for nothing. "wrong_body"/"unknown" mean the target
+                # answered normally but nothing confirmed the vuln -- the request reached
+                # real code and the HYPOTHESIS itself (endpoint/param/payload) was likely
+                # wrong, which is exactly the kind of misread a bigger model did better on
+                # live (CVE-2024-1561: 7b guessed "sqli", 14b correctly read "file-read";
+                # CVE-2025-55182: 7b's hypothesis was unusably vague, 14b correctly read
+                # "rce" and even spotted the real "Next-Action" header in the PoC).
+                _REASONING_FAILURE_REASONS = frozenset({"wrong_body", "unknown"})
+                _rehyp_llm = llm
+                if (config is not None and getattr(config, "escalation_model", "")
+                        and _fail_reason in _REASONING_FAILURE_REASONS):
+                    try:
+                        from ..llm import make_escalation_backend
+                        _rehyp_llm = make_escalation_backend(config)
+                        step(f"  [5b] fallo='{_fail_reason}' parece de razonamiento, no de "
+                             f"infraestructura -- escalando a modelo mas potente: "
+                             f"{config.escalation_model}")
+                    except Exception:
+                        _rehyp_llm = llm
+                elif config is not None and getattr(config, "escalation_model", ""):
+                    step(f"  [5b] fallo='{_fail_reason}' parece de infraestructura -- "
+                         f"escalar de modelo no ayudaria, se queda con el modelo rapido")
                 _revised = _llm_rehypothesis(
                     cve_id=cve_id,
                     description=result.description,
                     failure_ctx=_fail_ctx,
                     original_notes=llm_notes,
-                    llm=llm,
+                    llm=_rehyp_llm,
                     step=step,
                     remaining_budget_s=max(0.0, budget_s - (time.time() - t0)),
                 )
