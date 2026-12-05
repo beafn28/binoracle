@@ -474,6 +474,7 @@ code {
   font-size: .875em; color: var(--code);
   background: var(--surf2); border: 1px solid var(--brd);
   border-radius: 4px; padding: 1px 6px;
+  overflow-wrap: break-word;
 }
 pre code { background: none; border: none; padding: 0; font-size: inherit; }
 
