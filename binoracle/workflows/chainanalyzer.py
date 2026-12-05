@@ -869,7 +869,7 @@ def _req(met: bool, es: str, en: str, lang: str) -> str:
     return ("[OK] " if met else "[X] ") + (es if lang == "es" else en)
 
 
-def _mitig_breakpoints(f: dict, uses_fixed_addr: bool, lang: str) -> (List[str], List[str]):
+def _mitig_breakpoints(f: dict, uses_fixed_addr: bool, lang: str) -> tuple[List[str], List[str]]:
     """Mitigaciones relevantes y puntos de rotura que introducen para una cadena de overflow."""
     es = lang == "es"
     mit, brk = [], []

@@ -200,7 +200,7 @@ io.interactive()
 '''
 
 
-def _docker_run(binary: str, payload: bytes) -> (bool, str):
+def _docker_run(binary: str, payload: bytes) -> tuple[bool, str]:
     d = os.path.dirname(os.path.abspath(binary))
     name = os.path.basename(binary)
     with open(os.path.join(d, ".poc_payload"), "wb") as f:
