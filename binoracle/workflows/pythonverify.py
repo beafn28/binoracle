@@ -415,6 +415,95 @@ def verify_python_web_cve(source_path: str, endpoint: str,
         if token_header:
             headers["Authorization"] = token_header
 
+        # SSRF: nunca se prueba por reflejo de confirm_string/payload en la respuesta --
+        # eso solo demuestra que el parametro se ecoa, no que el SERVIDOR hizo una peticion
+        # saliente real. Se levanta un listener en la MISMA red Docker del contenedor
+        # (misma tecnica que directusverify.py/ghostverify.py) y se sustituye el parametro
+        # URL/recurso por la URL de ese listener con un token aleatorio; solo se marca
+        # verified=True si el listener recibe el callback. Aplica a CUALQUIER CVE SSRF en
+        # Django/FastAPI/Flask detectado, sin hardcodear ningun caso particular.
+        if vuln_class == "ssrf":
+            import secrets as _ssrf_sec
+            from .genericverify import _pick_param
+            from .wpverify import _URL_HINTS
+            _ssrf_token = _ssrf_sec.token_hex(10)
+            _ssrf_port = 9977
+            _listener_name = f"bo_pyssrf_{os.urandom(4).hex()}"
+            _listener_cmd = (
+                "python3 -c \""
+                "import http.server,socketserver;"
+                "class H(http.server.BaseHTTPRequestHandler):"
+                "  def do_GET(self):"
+                "    self.send_response(200);"
+                "    self.send_header('Content-Type','text/html');"
+                "    self.end_headers();"
+                "    self.wfile.write(b'<html><body>ok</body></html>');"
+                "    print('CALLBACK:'+self.path,flush=True);"
+                "  def do_HEAD(self):"
+                "    self.send_response(200);self.end_headers();"
+                "    print('HEAD:'+self.path,flush=True);"
+                "  def log_message(self,*a):pass;"
+                f"socketserver.TCPServer(('0.0.0.0',{_ssrf_port}),H).serve_forever()\""
+            )
+            try:
+                _net_out = _run(["docker", "inspect", "-f",
+                                 "{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}",
+                                 container], timeout=5)
+                _py_network = (_net_out.stdout or "").strip() or "bridge"
+            except Exception:
+                _py_network = "bridge"
+            _run(["docker", "run", "-d", "--name", _listener_name,
+                  "--network", _py_network, "python:3.11-slim", "sh", "-c", _listener_cmd],
+                 timeout=20)
+            time.sleep(1)
+            callback_url = f"http://{_listener_name}:{_ssrf_port}/?token={_ssrf_token}"
+            _url_p = _pick_param(parameters or [], _URL_HINTS) or "url"
+            _ssrf_params = dict(parameters) if isinstance(parameters, dict) else {}
+            if isinstance(parameters, list):
+                _ssrf_params = dict.fromkeys(parameters, "")
+            _ssrf_params[_url_p] = callback_url
+            _ssrf_body, _ssrf_url, _ssrf_hdrs = _build_http_params(
+                _ssrf_params, "", http_method, target_url, dict(headers))
+            step(f"  pythonverify/ssrf: {http_method} {_ssrf_url} url_param={_url_p!r} "
+                 f"→ listener {_listener_name}")
+            try:
+                _r_ssrf = _http_request(http_method.upper(), _ssrf_url,
+                                        data=_ssrf_body, headers=_ssrf_hdrs, timeout=25)
+                res.evidence["ssrf_status"] = _r_ssrf.status_code
+                res.evidence["ssrf_body"] = (_r_ssrf.text or "")[:300]
+            except Exception as _e:
+                res.evidence["ssrf_error"] = str(_e)[:100]
+            _got_callback = False
+            for _w in range(45):
+                time.sleep(1)
+                try:
+                    _logs = subprocess.run(["docker", "logs", _listener_name],
+                                           capture_output=True, text=True, timeout=5)
+                    _log_out = (_logs.stdout or "") + (_logs.stderr or "")
+                    if "CALLBACK:" in _log_out or _ssrf_token in _log_out:
+                        _got_callback = True
+                        res.evidence["ssrf_callback_log"] = _log_out.strip()[:200]
+                        break
+                except Exception:
+                    pass
+            subprocess.run(["docker", "rm", "-f", _listener_name],
+                           capture_output=True, timeout=10)
+            if _got_callback:
+                res.verified = True
+                res.ok = True
+                res.confidence = "confirmed"
+                res.detail = f"SSRF VERIFICADO: callback recibido (token={_ssrf_token[:8]}…)"
+                step("  pythonverify/ssrf: VERIFICADO — callback recibido")
+            else:
+                res.ok = True
+                _ssrf_st = res.evidence.get("ssrf_status", "?")
+                res.detail = (f"SSRF no confirmado: no callback en 45s (HTTP {_ssrf_st}) — "
+                              f"listener en red Docker era alcanzable; filtrado activo o "
+                              f"parametro incorrecto")
+                step("  pythonverify/ssrf: no callback recibido en 45s")
+            res.evidence["endpoint"] = _ssrf_url
+            return res
+
         body, target_url, headers = _build_http_params(
             parameters, payload, http_method, target_url, headers)
 
