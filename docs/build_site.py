@@ -77,7 +77,6 @@ ICONS = {
     "check":    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
     "layers":   '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
     "panel-left": '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>',
-    "panel-right": '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>',
     "sun":    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>',
     "moon":   '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
 }
@@ -353,17 +352,15 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
   content: ''; position: absolute; left: 22px; top: 0; bottom: 0;
   width: 1px; background: var(--brd2);
 }
-/* Collapse/expand the right-hand page TOC -- a reader who doesn't need it can
-   hide the column entirely. Toggled by .nav-toggle-right, up in the nav bar
-   itself (conventional placement), not a separate floating control here. */
 .doc-toc-header {
   display: flex; align-items: center; justify-content: space-between;
   padding-right: 14px;
 }
 /* Collapsed means gone, not shrunk: a reader who hits "hide" gets the full
-   width back, not a thin header strip still eating a column. .nav-toggle-left/
-   .nav-toggle-right in the nav bar are the only way back in once hidden. */
-.doc-toc.collapsed, .doc-sidebar.collapsed { display: none; }
+   width back, not a thin header strip still eating a column. .nav-toggle-left
+   in the nav bar is the only way back in once hidden (the page-TOC column
+   has no collapse control -- removed per explicit request). */
+.doc-sidebar.collapsed { display: none; }
 /* Same collapse treatment for the left nav sidebar -- a reader who just wants
    the page content can hide it entirely too. */
 .doc-sidebar-header {
@@ -964,7 +961,6 @@ def nav(current="index", lang_other=None):
         search_items_js += f'  {{title:"{title}",href:"{href}",kw:[{kw_js}],icon:"{icon}",desc:"{desc}"}},\n'
     s_ico_svg = ico('search','').replace('width="20" height="20"','width="15" height="15"')
     _nav_lbl = "Navegación" if is_es else "Navigation"
-    _sec_lbl = "En esta página" if is_es else "On this page"
     _theme_lbl = "Cambiar a tema claro/oscuro" if is_es else "Toggle light/dark theme"
     return f"""
 <nav class="nav">
@@ -992,9 +988,6 @@ def nav(current="index", lang_other=None):
       <span class="theme-ico theme-ico-sun">{ico('sun')}</span>
       <span class="theme-ico theme-ico-moon">{ico('moon')}</span>
     </button>
-    <button class="nav-toggle-btn nav-toggle-right" type="button"
-            onclick="document.getElementById('doc-toc').classList.toggle('collapsed')"
-            aria-label="Toggle page navigation" title="{_sec_lbl}">{ico('panel-right')}</button>
     <a class="nav-gh" href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">
       {ico('github')} <span>GitHub</span>
     </a>
@@ -1636,9 +1629,8 @@ def wiki_sidebar(current, lang="en"):
         f'<div class="doc-toc-links">{toc_html}</div>'
         f'</aside>'
     ) if toc_html else ""
-    # The show/hide controls for both columns now live in the nav bar itself
-    # (.nav-toggle-left/.nav-toggle-right in nav()) -- the conventional
-    # placement on documentation sites -- not a separate floating row here.
+    # The site-nav sidebar's show/hide control lives in the nav bar itself
+    # (.nav-toggle-left in nav()) -- the page TOC has no collapse control.
     return nav_aside + toc_aside
 
 # ---------------------------------------------------------------------------
