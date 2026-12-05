@@ -11034,6 +11034,22 @@ def _guess_wp_slug_from_description(description: str) -> Optional[str]:
     con honestidad si el slug no existe de verdad)."""
     if not description:
         return None
+    # KNOWN GAP (reverted a same-day attempted fix -- see git history for why): patterns
+    # #1/#2 ("This issue affects X:", "vulnerability in X allows") are generic NVD sentence
+    # shapes that appear in ANY CVE description, not just WordPress plugins -- confirmed
+    # live on CVE-2025-55182 (Next.js React Server Components deserialization RCE):
+    # "...vulnerability in React Server Components allows remote code execution..." matched
+    # pattern #2, extracted "react", which then got tried as a WordPress.org plugin slug,
+    # found an UNRELATED real plugin coincidentally also named "react", and the whole
+    # investigation built a WordPress+MySQL lab for a Node.js bug. A first attempt at a fix
+    # (require the literal word "wordpress" somewhere in the description) was reverted: the
+    # REAL NVD description for CVE-2024-27956 (ValvePress Automatic, the exact case pattern
+    # #2 exists for) is "...vulnerability in ValvePress Automatic allows SQL Injection.This
+    # issue affects Automatic: from n/a through 3.92.0." -- confirmed live via the NVD API,
+    # it never says "wordpress" either, so that guard would have broken the common case to
+    # fix a rare one. The real fix needs a signal this function doesn't have access to (CPE/
+    # vendor data or reference URLs distinguishing "this is really a WP.org plugin" from "this
+    # coincidentally matches one") -- not a text-pattern-only fix. Left as a documented gap.
     for pattern in _PLUGIN_NAME_PATTERNS:
         m = pattern.search(description)
         if m:
