@@ -28,6 +28,8 @@ ICONS = {
     "arrow-right": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>',
     "check":    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
     "layers":   '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+    "menu":     '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>',
+    "panel-right": '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>',
 }
 
 def ico(name, cls=""):
@@ -100,9 +102,20 @@ body {
   height: var(--nav-h);
   background: rgba(8,11,18,.88); backdrop-filter: blur(14px) saturate(140%);
   border-bottom: 1px solid var(--brd);
-  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 16px;
+  display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 16px;
   padding: 0 22px;
 }
+/* Sidebar/page-TOC show-hide controls, integrated into the nav bar itself (left = site
+   nav, right = page TOC, next to the other utility icons) -- the conventional placement
+   on documentation sites, instead of a separate floating row below the nav. */
+.nav-toggle-btn {
+  display: flex; align-items: center; justify-content: center;
+  background: none; border: 1px solid var(--brd); border-radius: 8px;
+  color: var(--muted); cursor: pointer; padding: 7px;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.nav-toggle-btn svg { width: 18px; height: 18px; display: block; }
+.nav-toggle-btn:hover { color: var(--tx); border-color: var(--acc); background: var(--surf2); }
 .nav-brand {
   display: flex; align-items: center; gap: 10px;
   font-family: var(--font-mono); font-weight: 700; font-size: 15px;
@@ -251,16 +264,15 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
   width: 1px; background: var(--brd2);
 }
 /* Collapse/expand the right-hand page TOC -- a reader who doesn't need it can
-   shrink the column down to just its header, without a page reload. Pure CSS
-   + the fixed .doc-toggles buttons below (no page-wide JS file needed). */
+   hide the column entirely. Toggled by .nav-toggle-right, up in the nav bar
+   itself (conventional placement), not a separate floating control here. */
 .doc-toc-header {
   display: flex; align-items: center; justify-content: space-between;
   padding-right: 14px;
 }
 /* Collapsed means gone, not shrunk: a reader who hits "hide" gets the full
-   width back, not a thin header strip still eating a column. The two fixed
-   buttons below (.doc-toggles, always on screen regardless of either aside's
-   state) are the only way back in once a bar is hidden. */
+   width back, not a thin header strip still eating a column. .nav-toggle-left/
+   .nav-toggle-right in the nav bar are the only way back in once hidden. */
 .doc-toc.collapsed, .doc-sidebar.collapsed { display: none; }
 /* Same collapse treatment for the left nav sidebar -- a reader who just wants
    the page content can hide it entirely too. */
@@ -271,20 +283,6 @@ mark { background: rgba(255,159,60,.25); color: var(--amb); border-radius: 2px; 
 @media (max-width: 1280px) {
   .doc-toc { display: none; }
 }
-/* Persistent show/hide controls for both columns -- fixed to the viewport so
-   they stay reachable even while the column they control is hidden. */
-.doc-toggles {
-  position: fixed; top: calc(var(--nav-h) + 14px); left: 0; right: 0;
-  display: flex; justify-content: space-between;
-  padding: 0 16px; pointer-events: none; z-index: 30;
-}
-.doc-toggle-btn {
-  pointer-events: auto;
-  background: var(--bg); border: 1px solid var(--brd); color: var(--muted);
-  border-radius: 999px; padding: 6px 14px; font-size: 12px; cursor: pointer;
-  transition: color .15s, border-color .15s;
-}
-.doc-toggle-btn:hover { color: var(--tx); border-color: var(--acc); }
 .doc-sidebar a {
   display: block; padding: 6px 22px;
   font-size: 13.5px; color: var(--muted); text-decoration: none;
@@ -622,26 +620,45 @@ footer {
   .nav-search-wrap { width: 160px; }
   .hero { padding: 26px 22px 24px; }
 }
-@media (max-width: 600px) {
+/* The two nav-integrated toggle buttons need the room text nav-links and the
+   GitHub label were taking; measured live across the whole range (not just a
+   couple of common breakpoints) with real rendered box widths -- this one
+   needs to be wider than the 900px content-layout breakpoint above it, or a
+   ~910-960px window still overflows by ~5-65px. */
+@media (max-width: 1000px) {
   .nav-links { display: none; }
   .nav-gh span { display: none; }
+}
+@media (max-width: 600px) {
   .doc-metrics { grid-template-columns: repeat(2, 1fr); }
   .footer { padding: 20px 16px; }
   .hero-actions { flex-direction: column; align-items: stretch; }
   .hero-actions .btn { justify-content: center; }
 }
-/* Below ~460px (small phones in portrait) even the icon-only GitHub button +
-   language toggle + search box no longer fit next to the brand in the fixed
-   nav; shrink the search box further and tighten the gaps so nothing is
-   pushed past the right edge of the viewport. */
-@media (max-width: 460px) {
-  .nav { padding: 0 12px; gap: 8px; }
-  .nav-right { gap: 8px; }
-  .nav-search-wrap { width: 92px; }
+/* Below ~600px (nav-links/GitHub-label already hidden above 900px, but the
+   icon-only GitHub button + language toggle + full-size search box + the two
+   sidebar/TOC toggle buttons still don't fit next to the brand on narrower
+   phones/small windows); shrink the search box further and tighten the
+   gaps/paddings so nothing is pushed past the right edge of the viewport. */
+@media (max-width: 600px) {
+  .nav { padding: 0 10px; gap: 6px; }
+  .nav-right { gap: 6px; }
+  .nav-search-wrap { width: 76px; }
   #nav-search-input { padding-right: 10px; }
   .s-kbd { display: none; }
   .nav-lang { margin-left: 0; }
   .nav-gh { margin-left: 0; padding: 7px 10px; }
+  .nav-brand { margin-right: 8px; }
+  .nav-toggle-btn { padding: 6px; }
+}
+/* Very narrow phones (iPhone SE and similar, ~360-375px): even after every other
+   squeeze above, the "binoracle" wordmark next to the logo + both toggle
+   buttons + icon-only search/lang/GitHub still don't fit. Drop the wordmark
+   text, keep just the logo glyph -- still a recognizable, clickable brand
+   link home, just without the text that no longer has room. */
+@media (max-width: 390px) {
+  .nav-brand span { display: none; }
+  .nav-brand { margin-right: 0; gap: 0; }
 }
 """
 
@@ -827,11 +844,16 @@ def nav(current="index", lang_other=None):
         desc = page_desc.get(href, "")
         search_items_js += f'  {{title:"{title}",href:"{href}",kw:[{kw_js}],icon:"{icon}",desc:"{desc}"}},\n'
     s_ico_svg = ico('search','').replace('width="20" height="20"','width="15" height="15"')
+    _nav_lbl = "Navegación" if is_es else "Navigation"
+    _sec_lbl = "En esta página" if is_es else "On this page"
     return f"""
 <nav class="nav">
+  <button class="nav-toggle-btn nav-toggle-left" type="button"
+          onclick="document.getElementById('doc-sidebar').classList.toggle('collapsed')"
+          aria-label="Toggle navigation" title="{_nav_lbl}">{ico('menu')}</button>
   <a class="nav-brand" href="{"index-es.html" if is_es else "index.html"}">
     <img src="assets/logo.svg" alt="binoracle logo">
-    binoracle
+    <span>binoracle</span>
   </a>
   <div class="nav-links">
     {items}
@@ -844,6 +866,9 @@ def nav(current="index", lang_other=None):
       <div id="search-results"></div>
     </div>
     {lang_html}
+    <button class="nav-toggle-btn nav-toggle-right" type="button"
+            onclick="document.getElementById('doc-toc').classList.toggle('collapsed')"
+            aria-label="Toggle page navigation" title="{_sec_lbl}">{ico('panel-right')}</button>
     <a class="nav-gh" href="https://github.com/beafn28/binoracle" target="_blank" rel="noopener">
       {ico('github')} <span>GitHub</span>
     </a>
@@ -1392,20 +1417,10 @@ def wiki_sidebar(current, lang="en"):
         f'<div class="doc-toc-links">{toc_html}</div>'
         f'</aside>'
     ) if toc_html else ""
-    # Fixed show/hide buttons for both columns, independent of either aside's
-    # own DOM state (position: fixed), so there's always a way back in once a
-    # bar is hidden -- not just a way to hide it.
-    toggles = (
-        f'<div class="doc-toggles">'
-        f'<button class="doc-toggle-btn" type="button" '
-        f'onclick="document.getElementById(\'doc-sidebar\').classList.toggle(\'collapsed\')" '
-        f'aria-label="Toggle navigation">{nav_lbl} ▾</button>'
-        + (f'<button class="doc-toggle-btn" type="button" '
-           f'onclick="document.getElementById(\'doc-toc\').classList.toggle(\'collapsed\')" '
-           f'aria-label="Toggle page navigation">{sec_lbl} ▾</button>' if toc_html else '')
-        + f'</div>'
-    )
-    return toggles + nav_aside + toc_aside
+    # The show/hide controls for both columns now live in the nav bar itself
+    # (.nav-toggle-left/.nav-toggle-right in nav()) -- the conventional
+    # placement on documentation sites -- not a separate floating row here.
+    return nav_aside + toc_aside
 
 # ---------------------------------------------------------------------------
 # Landing page (English wiki home)
