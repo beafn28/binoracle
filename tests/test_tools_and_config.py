@@ -18465,3 +18465,96 @@ def test_openwire_probe_frame_and_response_matcher_are_consistent():
     assert not is_wireformat_info_response(b"SSH-2.0-OpenSSH_8.9\r\n")
     assert not is_wireformat_info_response(b"")
     assert not is_wireformat_info_response(b"\x01")  # demasiado corto para tener longitud+tipo
+
+
+def test_rails_get_session_uses_status_code_and_text_not_status_body(monkeypatch):
+    # Bug real: _get_rails_session() leia r_get.status / r_get.body -- atributos que NO existen
+    # en un objeto requests.Response real (que usa .status_code / .text). _http_request()
+    # (wpverify.py) siempre devuelve un requests.Response real (o un transport compatible), nunca
+    # un objeto con .status/.body. El AttributeError resultante quedaba silenciado por el propio
+    # `except Exception: continue` de la funcion, asi que el login Devise NUNCA funcionaba para
+    # ningun CVE Rails con auth_required=True -- fallaba en la primerisima linea, y ningun test
+    # cubria esta funcion antes de hoy.
+    import binoracle.workflows.railsverify as rv
+
+    class _FakeResp:
+        """Mimica un requests.Response real: solo .status_code/.text/.headers, SIN .status/.body."""
+        def __init__(self, status_code, text, headers=None):
+            self.status_code = status_code
+            self.text = text
+            self.headers = headers or {}
+
+    calls = {"get": 0, "post": 0}
+
+    def _fake_http_request(method, url, **kw):
+        if method == "GET":
+            calls["get"] += 1
+            body = '<input type="hidden" name="authenticity_token" value="tok123">'
+            return _FakeResp(200, body, headers={"set-cookie": "_session_id=preauth; Path=/"})
+        calls["post"] += 1
+        return _FakeResp(302, "", headers={
+            "set-cookie": "_session_id=realsession123; Path=/, remember_user_token=abc; Path=/"})
+
+    monkeypatch.setattr(rv, "_http_request", _fake_http_request)
+
+    cookie = rv._get_rails_session("http://127.0.0.1:3000", lambda m: None)
+    assert cookie is not None, (
+        "la sesion Devise deberia haberse obtenido contra un requests.Response real; si esto es "
+        "None, _get_rails_session sigue leyendo .status/.body en vez de .status_code/.text y el "
+        "AttributeError se esta tragando en silencio")
+    assert "_session_id=realsession123" in cookie
+    assert calls["post"] >= 1
+
+
+def test_rails_verify_surfaces_docker_build_failure_detail(monkeypatch, tmp_path):
+    # Bug real: verify_rails_web_cve() descartaba el resultado de `docker build`/`docker run`
+    # (ambos vía el `_run()` de wpverify.py, que nunca lanza excepcion, solo devuelve un
+    # CompletedProcess) sin comprobar `.returncode` -- a diferencia de pythonverify.py, que SI
+    # captura _build_r/_run_r y aborta con el stderr real si el build falla. Una build Rails rota
+    # (Gemfile incompatible, bundler fallido) caia igualmente al poll de puerto de 45s y terminaba
+    # reportando "timeout esperando puerto" sin ningun detalle de diagnostico real.
+    import binoracle.workflows.railsverify as rv
+    import subprocess as _sp
+
+    monkeypatch.setattr(rv, "_docker_daemon_ok", lambda timeout=8.0: True)
+
+    def _fake_run(cmd, timeout=60.0, input_text=None):
+        if cmd[:2] == ["docker", "build"]:
+            return _sp.CompletedProcess(
+                cmd, 1, stdout="", stderr="REAL_RAILS_BUILD_ERROR: Could not find gem 'rails'")
+        raise AssertionError(f"docker run no deberia llamarse tras un build fallido: {cmd}")
+
+    monkeypatch.setattr(rv, "_run", _fake_run)
+    # Evita invocar `docker rm -f` real en el bloque finally (sin daemon real en este sandbox).
+    monkeypatch.setattr(rv.subprocess, "run", lambda *a, **kw: _sp.CompletedProcess(a, 0))
+
+    (tmp_path / "Gemfile").write_text("gem 'rails'\n")
+
+    res = rv.verify_rails_web_cve(str(tmp_path), "/", budget_s=240.0, on_step=lambda m: None)
+
+    assert "REAL_RAILS_BUILD_ERROR" in (res.detail or ""), (
+        f"el fallo real de docker build deberia aparecer en res.detail, se obtuvo: {res.detail!r}")
+    assert "timeout esperando puerto" not in (res.detail or "")
+
+
+def test_scan_go_routes_also_finds_rust_actix_axum_routes(tmp_path):
+    # Bug real: _scan_go_routes() (el pre-scan de rutas que alimenta verify_go_web_cve cuando no
+    # hay `endpoint` dado) solo leia ficheros .go con regexes de frameworks Go, aunque el propio
+    # modulo (docstring, detect_go_framework(), _RUST_FRAMEWORK_SIGNALS) se declara explicitamente
+    # como verificador "Go y Rust". Un CVE Rust (Actix/Axum/Warp) sin endpoint explicito nunca
+    # recibia ningun candidato de ruta derivado del codigo fuente real, a diferencia de un CVE Go
+    # equivalente -- mismo patron de "rama faltante" que _GREP_EXTS sin .rs en cve_agent.py.
+    import binoracle.workflows.goverify as gv
+
+    (tmp_path / "Cargo.toml").write_text('[dependencies]\nactix-web = "4"\n')
+    (tmp_path / "main.rs").write_text(
+        '#[get("/api/users/{id}")]\n'
+        'async fn get_user() -> impl Responder { "" }\n\n'
+        '#[post("/api/admin/reset")]\n'
+        'async fn admin_reset() -> impl Responder { "" }\n'
+    )
+
+    routes = gv._scan_go_routes(str(tmp_path))
+    assert "/api/users/{id}" in routes, (
+        f"ruta Rust (Actix attribute macro) no detectada por el pre-scan; rutas encontradas: {routes}")
+    assert "/api/admin/reset" in routes

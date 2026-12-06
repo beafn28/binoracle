@@ -95,9 +95,9 @@ def _get_rails_session(base_url: str, step: Callable) -> Optional[str]:
     for lpath in login_paths:
         try:
             r_get = _http_request("GET", base_url + lpath, timeout=8)
-            if r_get.status not in (200, 404):
+            if r_get.status_code not in (200, 404):
                 continue
-            body = r_get.body or ""
+            body = r_get.text or ""
             # Extract authenticity_token
             m = re.search(r'<input[^>]+name=["\']authenticity_token["\'][^>]+value=["\']([^"\']+)["\']',
                           body, re.IGNORECASE)
@@ -216,15 +216,25 @@ def verify_rails_web_cve(
             step("  rails: Dockerfile generado automáticamente")
 
         step(f"  rails: construyendo imagen {container}…")
-        _run(["docker", "build", "-t", container,
+        _build_r = _run(["docker", "build", "-t", container,
               "-f", df_path, source_dir], timeout=180)
+        if _build_r.returncode != 0:
+            res.detail = (
+                f"docker build failed (rc={_build_r.returncode}): "
+                f"{(_build_r.stderr or _build_r.stdout or '')[-400:]}")
+            return res
 
         step(f"  rails: arrancando en puerto {_RAILS_PORT}…")
-        _run(["docker", "run", "-d", "--rm", "--name", container,
+        _run_r = _run(["docker", "run", "-d", "--rm", "--name", container,
               "-p", f"{_RAILS_PORT}:{_RAILS_PORT}",
               "-e", "RAILS_ENV=development",
               "-e", "SECRET_KEY_BASE=binoracle_test_secret_key_base_32chars_min",
               container], timeout=30)
+        if _run_r.returncode != 0:
+            res.detail = (
+                f"docker run failed (rc={_run_r.returncode}): "
+                f"{(_run_r.stderr or _run_r.stdout or '')[-300:]}")
+            return res
 
         host = _lab_host()
         base_url = f"http://{host}:{_RAILS_PORT}"
