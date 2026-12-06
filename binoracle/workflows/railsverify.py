@@ -232,7 +232,8 @@ def verify_rails_web_cve(
         # Port polling (up to 45s)
         for _i in range(45):
             if time.time() - _t0 > budget_s - 30:
-                break
+                res.detail = "presupuesto agotado esperando el puerto Rails"
+                return res
             try:
                 with socket.create_connection((host, _RAILS_PORT), timeout=1):
                     break

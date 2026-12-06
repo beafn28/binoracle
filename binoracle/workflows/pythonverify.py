@@ -361,6 +361,9 @@ def verify_python_web_cve(source_path: str, endpoint: str,
         # Poll until port is open (up to 30s) instead of blind sleep
         host = _lab_host()
         for _i in range(30):
+            if time.time() - t0 >= budget_s:
+                step("  pythonverify: presupuesto agotado esperando el puerto")
+                break
             try:
                 with _sock.create_connection((host, port), timeout=1):
                     break

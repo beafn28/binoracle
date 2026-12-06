@@ -233,6 +233,8 @@ def verify_directus_web_cve(
         base_url = f"http://{host}:{_DIRECTUS_PORT}"
         _ready = False
         for _i in range(120):
+            if time.time() - t0 >= budget_s:
+                break  # presupuesto agotado: _ready sigue False -> timeout limpio
             try:
                 # Try a lightweight HTTP probe: ConnectionResetError means TCP open
                 # but HTTP not ready yet — keep waiting.
