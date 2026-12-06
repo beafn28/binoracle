@@ -24,8 +24,8 @@
   };
 })();
 </script>
-<title>Tutorial de binoracle</title>
-<meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
+<title>Tutorial de bin0racle</title>
+<meta name="description" content="bin0racle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
 
@@ -36,7 +36,7 @@
    color, and amber as the secondary/alert tone (both already present in
    assets/logo.svg). Headings run in Space Grotesk (geometric, schematic),
    body copy in Inter, and anything resembling data/code/numbers in IBM Plex
-   Mono, echoing the logo's own monospace "binoracle" readout. Deliberately
+   Mono, echoing the logo's own monospace "bin0racle" readout. Deliberately
    not a GitHub-dark clone (no blue-gray GitHub palette) and not a green-on-
    black terminal cliché.
 --------------------------------------------------------------------------- */
@@ -711,8 +711,8 @@ footer {
           onclick="document.getElementById('doc-sidebar').classList.toggle('collapsed')"
           aria-label="Toggle navigation" title="Navegación"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg></button>
   <a class="nav-brand" href="index-es.html">
-    <img src="assets/logo.svg" alt="binoracle logo">
-    <span>binoracle</span>
+    <img src="assets/logo.svg" alt="bin0racle logo">
+    <span>bin0racle</span>
   </a>
   <div class="nav-links">
     <a href="index-es.html">Inicio</a>
@@ -913,17 +913,17 @@ document.addEventListener('click',function(e){
   <main class="doc-content"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index-es.html">Inicio</a><span class="crumb-sep">/</span><span class="crumb-group">Empieza aquí</span><span class="crumb-sep">/</span><span class="crumb-current" aria-current="page">Tutorial</span></nav>
   
 
-    <h1 id="descripcion">Tutorial de binoracle</h1>
-    <p>Este tutorial recorre todas las capacidades de binoracle: desde la instalación inicial hasta ejecutar una investigación CVE completa y generar una cadena de exploit contra un binario local. Todo se ejecuta en tu máquina; no se requieren claves de API externas ni servicios en la nube.</p>
+    <h1 id="descripcion">Tutorial de bin0racle</h1>
+    <p>Este tutorial recorre todas las capacidades de bin0racle: desde la instalación inicial hasta ejecutar una investigación CVE completa y generar una cadena de exploit contra un binario local. Todo se ejecuta en tu máquina; no se requieren claves de API externas ni servicios en la nube.</p>
 
     <div class="doc-callout danger">
-      <strong>Aviso legal:</strong> binoracle es una herramienta de investigación y educación.
+      <strong>Aviso legal:</strong> bin0racle es una herramienta de investigación y educación.
       Todos los laboratorios CVE se ejecutan contra contenedores Docker que tú creas localmente.
       No la uses contra sistemas que no sean tuyos o para los que no tengas permiso escrito explícito.
     </div>
 
     <h2 id="instalacion">1. Instalación</h2>
-    <p>binoracle requiere Python 3.10 o superior y Docker 20+. Aún no está publicado en PyPI. Instálalo desde el código fuente:</p>
+    <p>bin0racle requiere Python 3.10 o superior y Docker 20+. Aún no está publicado en PyPI. Instálalo desde el código fuente:</p>
     <pre><code>git clone https://github.com/beafn28/binoracle
 cd binoracle
 pip install -r requirements.txt</code></pre>
@@ -936,7 +936,7 @@ pip install -e ".[all]"        # todos los backends opcionales</code></pre>
     <pre><code>binoracle doctor</code></pre>
 
     <h2 id="configuracion">2. Configuración</h2>
-    <p>binoracle necesita un LLM local para generar hipótesis de exploit. La configuración recomendada es <strong>Qwen 2.5 Coder 7B</strong> ejecutándose mediante <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>.</p>
+    <p>bin0racle necesita un LLM local para generar hipótesis de exploit. La configuración recomendada es <strong>Qwen 2.5 Coder 7B</strong> ejecutándose mediante <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>.</p>
 
     <h3>Instalar Ollama y descargar el modelo</h3>
     <pre><code># Linux / macOS
@@ -1048,7 +1048,7 @@ binoracle arsenal ./binario</code></pre>
     </table>
 
     <h3>Corpus de práctica</h3>
-    <p>binoracle incluye 40+ binarios intencionalmente vulnerables para práctica local.</p>
+    <p>bin0racle incluye 40+ binarios intencionalmente vulnerables para práctica local.</p>
     <pre><code># Compilar el corpus (requiere Docker o gcc)
 samples/build.sh
 
@@ -1063,7 +1063,7 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
     <p>Técnicas cubiertas: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, format string GOT overwrite, canary leak, PIE leak, CSU chain, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
 
     <h2 id="mcp">5. Servidor MCP</h2>
-    <p>Inicia el servidor MCP para exponer todas las capacidades de binoracle como ~100 herramientas a clientes compatibles con MCP como Claude Desktop, Cursor o Zed.</p>
+    <p>Inicia el servidor MCP para exponer todas las capacidades de bin0racle como ~100 herramientas a clientes compatibles con MCP como Claude Desktop, Cursor o Zed.</p>
     <pre><code>binoracle mcp</code></pre>
     <pre><code>// claude_desktop_config.json
 {
@@ -1091,7 +1091,7 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
 binoracle cve CVE-2025-27516 --html ./informes/mi-investigacion/CVE-2025-27516.html</code></pre>
 
     <h2 id="corpus">7. Corpus de práctica</h2>
-    <p>El corpus de práctica es un conjunto de binarios intencionalmente vulnerables diseñado para cubrir todas las técnicas de exploit que soporta binoracle. Compílalos con Docker o gcc nativo:</p>
+    <p>El corpus de práctica es un conjunto de binarios intencionalmente vulnerables diseñado para cubrir todas las técnicas de exploit que soporta bin0racle. Compílalos con Docker o gcc nativo:</p>
     <pre><code># Compilar el corpus -- el script detecta Docker automáticamente (prefiere una
 # imagen gcc:13 ya descargada) y usa el gcc del host en Linux si no está disponible;
 # no necesita flags.

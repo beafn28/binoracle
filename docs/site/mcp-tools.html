@@ -24,8 +24,8 @@
   };
 })();
 </script>
-<title>MCP Tools Reference: binoracle docs</title>
-<meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
+<title>MCP Tools Reference: bin0racle docs</title>
+<meta name="description" content="bin0racle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
 
@@ -36,7 +36,7 @@
    color, and amber as the secondary/alert tone (both already present in
    assets/logo.svg). Headings run in Space Grotesk (geometric, schematic),
    body copy in Inter, and anything resembling data/code/numbers in IBM Plex
-   Mono, echoing the logo's own monospace "binoracle" readout. Deliberately
+   Mono, echoing the logo's own monospace "bin0racle" readout. Deliberately
    not a GitHub-dark clone (no blue-gray GitHub palette) and not a green-on-
    black terminal cliché.
 --------------------------------------------------------------------------- */
@@ -711,8 +711,8 @@ footer {
           onclick="document.getElementById('doc-sidebar').classList.toggle('collapsed')"
           aria-label="Toggle navigation" title="Navigation"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg></button>
   <a class="nav-brand" href="index.html">
-    <img src="assets/logo.svg" alt="binoracle logo">
-    <span>binoracle</span>
+    <img src="assets/logo.svg" alt="bin0racle logo">
+    <span>bin0racle</span>
   </a>
   <div class="nav-links">
     <a href="index.html">Home</a>
@@ -912,15 +912,15 @@ document.addEventListener('click',function(e){
 <main class="doc-content" style="max-width:860px"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span class="crumb-sep">/</span><span class="crumb-group">Deep dives</span><span class="crumb-sep">/</span><span class="crumb-current" aria-current="page">MCP Tools</span></nav>
   
   <h1 id="overview">MCP Tools Reference</h1>
-  <p class="page-lead">binoracle exposes every capability as an MCP (Model Context Protocol) tool. Connect Claude Desktop, VS Code with Continue, Zed, or any MCP-compatible client to run binoracle's full exploit research pipeline from within your AI assistant.</p>
+  <p class="page-lead">bin0racle exposes every capability as an MCP (Model Context Protocol) tool. Connect Claude Desktop, VS Code with Continue, Zed, or any MCP-compatible client to run bin0racle's full exploit research pipeline from within your AI assistant.</p>
 
   <h2 id="setup">Setup</h2>
   <p>Start the MCP server:</p>
   <pre><code>binoracle mcp</code></pre>
-  <p>The server communicates over <strong>stdio</strong> and implements the <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">MCP specification</a> directly, over JSON-RPC 2.0 and with no dependency on any external MCP package. No network port is opened: the client process spawns binoracle as a subprocess and communicates via stdin/stdout pipes.</p>
+  <p>The server communicates over <strong>stdio</strong> and implements the <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">MCP specification</a> directly, over JSON-RPC 2.0 and with no dependency on any external MCP package. No network port is opened: the client process spawns bin0racle as a subprocess and communicates via stdin/stdout pipes.</p>
 
   <h2 id="claude-desktop">Claude Desktop</h2>
-  <p>Add binoracle to <code>~/.claude/claude_desktop_config.json</code>:</p>
+  <p>Add bin0racle to <code>~/.claude/claude_desktop_config.json</code>:</p>
   <pre><code>{
   "mcpServers": {
     "binoracle": {
@@ -933,7 +933,7 @@ document.addEventListener('click',function(e){
     }
   }
 }</code></pre>
-  <p>Restart Claude Desktop. You will see binoracle's tools appear in the tool picker. You can now ask Claude things like:</p>
+  <p>Restart Claude Desktop. You will see bin0racle's tools appear in the tool picker. You can now ask Claude things like:</p>
   <ul>
     <li>"Investigate CVE-2024-1071 and give me the HTML report"</li>
     <li>"Triage the binary at /path/to/binary and find vulnerabilities"</li>
@@ -973,7 +973,7 @@ document.addEventListener('click',function(e){
 <tr><td><code>kernel_exploit_chain</code></td><td><code style="font-size:.8em">cve_id: str, primitive?: str</code></td><td>Generates a kernel exploit chain (ret2usr, UAF driver, heap spray, ROP, Dirty Pipe, io_uring...) with hypothesis, pre/postconditions and a C skeleton.</td></tr>
 <tr><td><code>firmware_analyze</code></td><td><code style="font-size:.8em">image_path: str, out_dir?: str</code></td><td>Analyses a firmware image (SquashFS/JFFS2, UEFI, uImage/zImage): extracts the filesystem and flags credentials, SUID binaries, exposed services.</td></tr>
 <tr><td><code>finetune_dataset</code></td><td><code style="font-size:.8em">reports_dir?: str, model_id?: str, out_dir?: str</code></td><td>Exports the session's CVE investigations as a ChatML-style JSONL dataset plus a ready-to-run LoRA training script.</td></tr>
-<tr><td><code>kb_search</code></td><td><code style="font-size:.8em">query: str, k?: int</code></td><td>Queries binoracle's exploitation knowledge base (RAG): cheat sheets, methodology and verified playbooks.</td></tr>
+<tr><td><code>kb_search</code></td><td><code style="font-size:.8em">query: str, k?: int</code></td><td>Queries bin0racle's exploitation knowledge base (RAG): cheat sheets, methodology and verified playbooks.</td></tr>
 </tbody>
   </table></div>
 
@@ -993,7 +993,7 @@ document.addEventListener('click',function(e){
 
   <h2 id="examples">Examples</h2>
   <h3>Ask Claude to chain two CVEs</h3>
-  <p>In Claude Desktop, with binoracle connected:</p>
+  <p>In Claude Desktop, with bin0racle connected:</p>
   <pre><code>User: Investigate CVE-2024-1071 and CVE-2024-27956 as a chain and
        save the per-CVE reports to /tmp/chain/
 
@@ -1029,7 +1029,7 @@ Claude: [calls firmware_analyze(image_path="/tmp/firmware.bin")]
         miniupnpd: format string in AddPortMapping handler (HIGH)</code></pre>
 
   <div class="doc-callout">
-    <strong>Note:</strong> All file paths in MCP tool calls must be absolute paths accessible to the binoracle server process. If binoracle is running in a container or VM, paths must be accessible inside that environment.
+    <strong>Note:</strong> All file paths in MCP tool calls must be absolute paths accessible to the bin0racle server process. If bin0racle is running in a container or VM, paths must be accessible inside that environment.
   </div>
 
 </main>

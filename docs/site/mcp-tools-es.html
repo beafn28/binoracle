@@ -24,8 +24,8 @@
   };
 })();
 </script>
-<title>Referencia de herramientas MCP: documentación binoracle</title>
-<meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
+<title>Referencia de herramientas MCP: documentación bin0racle</title>
+<meta name="description" content="bin0racle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
 
@@ -36,7 +36,7 @@
    color, and amber as the secondary/alert tone (both already present in
    assets/logo.svg). Headings run in Space Grotesk (geometric, schematic),
    body copy in Inter, and anything resembling data/code/numbers in IBM Plex
-   Mono, echoing the logo's own monospace "binoracle" readout. Deliberately
+   Mono, echoing the logo's own monospace "bin0racle" readout. Deliberately
    not a GitHub-dark clone (no blue-gray GitHub palette) and not a green-on-
    black terminal cliché.
 --------------------------------------------------------------------------- */
@@ -711,8 +711,8 @@ footer {
           onclick="document.getElementById('doc-sidebar').classList.toggle('collapsed')"
           aria-label="Toggle navigation" title="Navegación"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg></button>
   <a class="nav-brand" href="index-es.html">
-    <img src="assets/logo.svg" alt="binoracle logo">
-    <span>binoracle</span>
+    <img src="assets/logo.svg" alt="bin0racle logo">
+    <span>bin0racle</span>
   </a>
   <div class="nav-links">
     <a href="index-es.html">Inicio</a>
@@ -912,15 +912,15 @@ document.addEventListener('click',function(e){
 <main class="doc-content" style="max-width:860px"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index-es.html">Inicio</a><span class="crumb-sep">/</span><span class="crumb-group">Profundización</span><span class="crumb-sep">/</span><span class="crumb-current" aria-current="page">Herramientas MCP</span></nav>
   
   <h1 id="overview">Referencia de herramientas MCP</h1>
-  <p class="page-lead">binoracle expone cada capacidad como una herramienta MCP (Model Context Protocol). Conecta Claude Desktop, VS Code con Continue, Zed, o cualquier cliente compatible con MCP para ejecutar el pipeline completo de investigación de exploits de binoracle desde tu asistente de IA.</p>
+  <p class="page-lead">bin0racle expone cada capacidad como una herramienta MCP (Model Context Protocol). Conecta Claude Desktop, VS Code con Continue, Zed, o cualquier cliente compatible con MCP para ejecutar el pipeline completo de investigación de exploits de bin0racle desde tu asistente de IA.</p>
 
   <h2 id="setup">Configuración</h2>
   <p>Arranca el servidor MCP:</p>
   <pre><code>binoracle mcp</code></pre>
-  <p>El servidor se comunica por <strong>stdio</strong> e implementa la <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">especificación MCP</a> directamente, sobre JSON-RPC 2.0 y sin dependencia de ningún paquete MCP externo. No se abre ningún puerto de red: el proceso cliente lanza binoracle como subproceso y se comunica vía stdin/stdout.</p>
+  <p>El servidor se comunica por <strong>stdio</strong> e implementa la <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">especificación MCP</a> directamente, sobre JSON-RPC 2.0 y sin dependencia de ningún paquete MCP externo. No se abre ningún puerto de red: el proceso cliente lanza bin0racle como subproceso y se comunica vía stdin/stdout.</p>
 
   <h2 id="claude-desktop">Claude Desktop</h2>
-  <p>Añade binoracle a <code>~/.claude/claude_desktop_config.json</code>:</p>
+  <p>Añade bin0racle a <code>~/.claude/claude_desktop_config.json</code>:</p>
   <pre><code>{
   "mcpServers": {
     "binoracle": {
@@ -933,7 +933,7 @@ document.addEventListener('click',function(e){
     }
   }
 }</code></pre>
-  <p>Reinicia Claude Desktop. Verás aparecer las herramientas de binoracle en el selector de herramientas. Ahora puedes pedirle a Claude cosas como:</p>
+  <p>Reinicia Claude Desktop. Verás aparecer las herramientas de bin0racle en el selector de herramientas. Ahora puedes pedirle a Claude cosas como:</p>
   <ul>
     <li>"Investiga la CVE-2024-1071 y dame el informe HTML"</li>
     <li>"Haz triage del binario en /ruta/al/binario y busca vulnerabilidades"</li>
@@ -953,7 +953,7 @@ document.addEventListener('click',function(e){
     }
   ]
 }</code></pre>
-  <p>Tras añadirlo, Continue descubrirá automáticamente todas las herramientas de binoracle. Usa <code>@binoracle</code> en el chat de Continue para acotar las llamadas a herramientas.</p>
+  <p>Tras añadirlo, Continue descubrirá automáticamente todas las herramientas de bin0racle. Usa <code>@binoracle</code> en el chat de Continue para acotar las llamadas a herramientas.</p>
 
   <h2 id="tools-list">Referencia de herramientas</h2>
   <div class="table-wrap"><table>
@@ -973,7 +973,7 @@ document.addEventListener('click',function(e){
 <tr><td><code>kernel_exploit_chain</code></td><td><code style="font-size:.8em">cve_id: str, primitive?: str</code></td><td>Genera una cadena de exploit de kernel (ret2usr, UAF en driver, heap spray, ROP, Dirty Pipe, io_uring...) con hipótesis, pre/postcondiciones y un esqueleto en C.</td></tr>
 <tr><td><code>firmware_analyze</code></td><td><code style="font-size:.8em">image_path: str, out_dir?: str</code></td><td>Analiza una imagen de firmware (SquashFS/JFFS2, UEFI, uImage/zImage): extrae el sistema de archivos y marca credenciales, binarios SUID, servicios expuestos.</td></tr>
 <tr><td><code>finetune_dataset</code></td><td><code style="font-size:.8em">reports_dir?: str, model_id?: str, out_dir?: str</code></td><td>Exporta las investigaciones de CVE de la sesión como un dataset JSONL al estilo ChatML más un script de entrenamiento LoRA listo para ejecutar.</td></tr>
-<tr><td><code>kb_search</code></td><td><code style="font-size:.8em">query: str, k?: int</code></td><td>Consulta la base de conocimiento de explotación (RAG) de binoracle: cheat sheets, metodología y playbooks verificados.</td></tr>
+<tr><td><code>kb_search</code></td><td><code style="font-size:.8em">query: str, k?: int</code></td><td>Consulta la base de conocimiento de explotación (RAG) de bin0racle: cheat sheets, metodología y playbooks verificados.</td></tr>
 </tbody>
   </table></div>
 
@@ -993,7 +993,7 @@ document.addEventListener('click',function(e){
 
   <h2 id="examples">Ejemplos</h2>
   <h3>Pedirle a Claude que encadene dos CVEs</h3>
-  <p>En Claude Desktop, con binoracle conectado:</p>
+  <p>En Claude Desktop, con bin0racle conectado:</p>
   <pre><code>Usuario: Investiga CVE-2024-1071 y CVE-2024-27956 como una cadena y
          guarda los informes por CVE en /tmp/chain/
 
@@ -1030,7 +1030,7 @@ Claude: [llama a firmware_analyze(image_path="/tmp/firmware.bin")]
         miniupnpd: format string en el handler AddPortMapping (ALTO)</code></pre>
 
   <div class="doc-callout">
-    <strong>Nota:</strong> todas las rutas de archivo en las llamadas a herramientas MCP deben ser rutas absolutas accesibles al proceso del servidor binoracle. Si binoracle corre dentro de un contenedor o VM, las rutas deben ser accesibles dentro de ese entorno.
+    <strong>Nota:</strong> todas las rutas de archivo en las llamadas a herramientas MCP deben ser rutas absolutas accesibles al proceso del servidor bin0racle. Si bin0racle corre dentro de un contenedor o VM, las rutas deben ser accesibles dentro de ese entorno.
   </div>
 
 </main>

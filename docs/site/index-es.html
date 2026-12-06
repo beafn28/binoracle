@@ -24,8 +24,8 @@
   };
 })();
 </script>
-<title>binoracle: documentación en español</title>
-<meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
+<title>bin0racle: documentación en español</title>
+<meta name="description" content="bin0racle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
 
@@ -36,7 +36,7 @@
    color, and amber as the secondary/alert tone (both already present in
    assets/logo.svg). Headings run in Space Grotesk (geometric, schematic),
    body copy in Inter, and anything resembling data/code/numbers in IBM Plex
-   Mono, echoing the logo's own monospace "binoracle" readout. Deliberately
+   Mono, echoing the logo's own monospace "bin0racle" readout. Deliberately
    not a GitHub-dark clone (no blue-gray GitHub palette) and not a green-on-
    black terminal cliché.
 --------------------------------------------------------------------------- */
@@ -711,8 +711,8 @@ footer {
           onclick="document.getElementById('doc-sidebar').classList.toggle('collapsed')"
           aria-label="Toggle navigation" title="Navegación"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg></button>
   <a class="nav-brand" href="index-es.html">
-    <img src="assets/logo.svg" alt="binoracle logo">
-    <span>binoracle</span>
+    <img src="assets/logo.svg" alt="bin0racle logo">
+    <span>bin0racle</span>
   </a>
   <div class="nav-links">
     <a href="index-es.html" class="active">Inicio</a>
@@ -927,7 +927,7 @@ document.addEventListener('click',function(e){
 
     <section class="hero">
       <span class="hero-eyebrow">Investigación autónoma de exploits &middot; 100% local</span>
-      <h1 id="descripcion">binoracle</h1>
+      <h1 id="descripcion">bin0racle</h1>
       <p class="page-lead">Herramienta de investigación autónoma de exploits CVE y reversing binario. Todo el análisis se ejecuta localmente. Ningún dato sale de tu máquina.</p>
       <div class="hero-actions">
         <a class="btn btn-primary" href="#instalacion"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg> Inicio rápido</a>
@@ -944,7 +944,7 @@ document.addEventListener('click',function(e){
     </section>
 
     <div class="doc-callout danger">
-      <strong>Aviso legal.</strong> binoracle es una herramienta de investigación y educación. Todos los laboratorios CVE se ejecutan contra contenedores Docker que tú aprovisionas localmente en tu propia máquina. No la uses contra sistemas que no sean tuyos o para los que no dispongas de autorización escrita explícita.
+      <strong>Aviso legal.</strong> bin0racle es una herramienta de investigación y educación. Todos los laboratorios CVE se ejecutan contra contenedores Docker que tú aprovisionas localmente en tu propia máquina. No la uses contra sistemas que no sean tuyos o para los que no dispongas de autorización escrita explícita.
     </div>
 
     <h2 id="instalacion">Instalación</h2>
@@ -974,7 +974,7 @@ binoracle triage ./binario_objetivo</code></pre>
     </div>
 
     <h2 id="dos-motores">Dos motores</h2>
-    <p>binoracle expone dos pipelines de análisis independientes que pueden usarse por separado o en combinación.</p>
+    <p>bin0racle expone dos pipelines de análisis independientes que pueden usarse por separado o en combinación.</p>
     <div class="doc-two-col">
       <div>
         <h4>Motor CVE</h4>
@@ -1090,7 +1090,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --paral
 binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
 
     <h2 id="benchmark">Tasa de verificación CVE</h2>
-    <p>binoracle se ha ejecutado sobre un corpus de 81 CVEs que abarca plugins de WordPress, frameworks Python, CMS Node.js / Ruby y objetivos Docker genéricos. Cada resultado exige un artefacto concreto en un laboratorio Docker aislado (datos extraídos para SQLi, código ejecutado para RCE, marcador disparado para XSS, recurso interno recuperado para SSRF) -- nunca se acepta un código de estado HTTP ni la propia confianza declarada del LLM como prueba. El listado completo, incluyendo cada CVE que NO se verificó y por qué, está en la página de <a href="cve-results-es.html">Resultados de CVEs</a>.</p>
+    <p>bin0racle se ha ejecutado sobre un corpus de 81 CVEs que abarca plugins de WordPress, frameworks Python, CMS Node.js / Ruby y objetivos Docker genéricos. Cada resultado exige un artefacto concreto en un laboratorio Docker aislado (datos extraídos para SQLi, código ejecutado para RCE, marcador disparado para XSS, recurso interno recuperado para SSRF) -- nunca se acepta un código de estado HTTP ni la propia confianza declarada del LLM como prueba. El listado completo, incluyendo cada CVE que NO se verificó y por qué, está en la página de <a href="cve-results-es.html">Resultados de CVEs</a>.</p>
 
     <div class="doc-metrics">
       <div class="doc-metric"><div class="metric-value">81</div><div class="metric-label">CVEs en corpus</div></div>
@@ -1103,7 +1103,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
       <thead><tr><th>Herramienta</th><th>Corpus CVE</th><th>Tasa verif.</th><th>Coste / CVE</th><th>Ejecución local</th></tr></thead>
       <tbody>
         <tr>
-          <td><strong>binoracle</strong></td>
+          <td><strong>bin0racle</strong></td>
           <td>81 (plugins WP, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
           <td class="cmp-yes">56.8 %</td>
           <td class="cmp-yes">$0 (Qwen 2.5 Coder via Ollama)</td>
@@ -1120,7 +1120,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
     </table>
 
     <div class="doc-callout tip">
-      <strong>Metodología y matices.</strong> Cada resultado de binoracle exige un artefacto concreto, nunca un código HTTP o un mensaje de error por sí solo. La fila de CVE-Genie se incluye como contexto, no como una comparación directa: los dos corpus son distintos (81 objetivos mayormente de WordPress aquí frente a 100 aplicaciones web generales allí), la mezcla de clases de vulnerabilidad difiere, y "verificado" puede no estar definido de forma idéntica entre ambos proyectos -- trata la comparación como orientativa, no como un benchmark controlado.
+      <strong>Metodología y matices.</strong> Cada resultado de bin0racle exige un artefacto concreto, nunca un código HTTP o un mensaje de error por sí solo. La fila de CVE-Genie se incluye como contexto, no como una comparación directa: los dos corpus son distintos (81 objetivos mayormente de WordPress aquí frente a 100 aplicaciones web generales allí), la mezcla de clases de vulnerabilidad difiere, y "verificado" puede no estar definido de forma idéntica entre ambos proyectos -- trata la comparación como orientativa, no como un benchmark controlado.
     </div>
 
     <h2 id="motor-re-binario">Motor RE Binario: Reversing y Explotación</h2>
@@ -1227,7 +1227,7 @@ binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html
 binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
 
     <h2 id="integracion-mcp">Integración MCP</h2>
-    <p>binoracle expone su conjunto completo de herramientas como servidor MCP, poniendo todas las capacidades de análisis a disposición de cualquier cliente compatible: Claude Desktop, Cursor, Zed y otros. El servidor se ejecuta localmente y no requiere acceso a red.</p>
+    <p>bin0racle expone su conjunto completo de herramientas como servidor MCP, poniendo todas las capacidades de análisis a disposición de cualquier cliente compatible: Claude Desktop, Cursor, Zed y otros. El servidor se ejecuta localmente y no requiere acceso a red.</p>
     <pre><code>binoracle mcp</code></pre>
     <p>Añade a la configuración de tu cliente:</p>
     <pre><code>{
@@ -1294,7 +1294,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
     </table>
 
     <h2 id="instalacion-paquete">Instalación</h2>
-    <p>binoracle todavía no está publicado en PyPI. Instálalo desde el código fuente:</p>
+    <p>bin0racle todavía no está publicado en PyPI. Instálalo desde el código fuente:</p>
     <pre><code>git clone https://github.com/beafn28/binoracle
 cd binoracle
 pip install -r requirements.txt</code></pre>
@@ -1342,7 +1342,7 @@ export BINORACLE_MODEL=gpt-4o-mini
 export BINORACLE_LANG=en</code></pre>
 
     <h2 id="arquitectura">Arquitectura</h2>
-    <img src="assets/architecture.svg" alt="Arquitectura de binoracle" style="width:100%;border-radius:var(--r);border:1px solid var(--brd);margin:1rem 0;">
+    <img src="assets/architecture.svg" alt="Arquitectura de bin0racle" style="width:100%;border-radius:var(--r);border:1px solid var(--brd);margin:1rem 0;">
 
     <h2 id="corpus">Corpus de práctica</h2>
     <p>El repositorio incluye 40+ binarios vulnerables intencionalmente para practicar explotación local. Cada binario está compilado con una vulnerabilidad específica y un conjunto de mitigaciones para ejercitar una técnica concreta.</p>

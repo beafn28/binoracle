@@ -24,8 +24,8 @@
   };
 })();
 </script>
-<title>Architecture: binoracle docs</title>
-<meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
+<title>Architecture: bin0racle docs</title>
+<meta name="description" content="bin0racle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
 
@@ -36,7 +36,7 @@
    color, and amber as the secondary/alert tone (both already present in
    assets/logo.svg). Headings run in Space Grotesk (geometric, schematic),
    body copy in Inter, and anything resembling data/code/numbers in IBM Plex
-   Mono, echoing the logo's own monospace "binoracle" readout. Deliberately
+   Mono, echoing the logo's own monospace "bin0racle" readout. Deliberately
    not a GitHub-dark clone (no blue-gray GitHub palette) and not a green-on-
    black terminal cliché.
 --------------------------------------------------------------------------- */
@@ -711,8 +711,8 @@ footer {
           onclick="document.getElementById('doc-sidebar').classList.toggle('collapsed')"
           aria-label="Toggle navigation" title="Navigation"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg></button>
   <a class="nav-brand" href="index.html">
-    <img src="assets/logo.svg" alt="binoracle logo">
-    <span>binoracle</span>
+    <img src="assets/logo.svg" alt="bin0racle logo">
+    <span>bin0racle</span>
   </a>
   <div class="nav-links">
     <a href="index.html">Home</a>
@@ -919,7 +919,7 @@ document.addEventListener('click',function(e){
 <main class="doc-content" style="max-width:860px"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span class="crumb-sep">/</span><span class="crumb-group">Reference</span><span class="crumb-sep">/</span><span class="crumb-current" aria-current="page">Architecture</span></nav>
   
   <h1 id="overview">Architecture</h1>
-  <p class="page-lead">binoracle is built as a layered, modular Python package. Each layer has a single responsibility: the CLI wires them together, but every component can be imported and used independently.</p>
+  <p class="page-lead">bin0racle is built as a layered, modular Python package. Each layer has a single responsibility: the CLI wires them together, but every component can be imported and used independently.</p>
 
   <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
     <svg viewBox="0 0 900 500" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-height:500px;font-family:system-ui,sans-serif">
@@ -1066,7 +1066,7 @@ binoracle mcp</code></pre>
     <li><code>oracles/pe_meta.py</code>: PE header analysis (architecture, NX/ASLR flags via <code>DllCharacteristics</code>, sections).</li>
     <li><code>oracles/elf_meta.py</code> (<code>ElfMetaOracle</code>): ELF analysis (headers, sections, symbols).</li>
   </ul>
-  <p>All oracles are <em>lazily imported</em>: they only load when the tool they wrap is actually available. Missing an oracle never crashes binoracle; it degrades gracefully to what is installed.</p>
+  <p>All oracles are <em>lazily imported</em>: they only load when the tool they wrap is actually available. Missing an oracle never crashes bin0racle; it degrades gracefully to what is installed.</p>
 
   <h2 id="web-verify">Generic Web Vulnerability Verification</h2>
   <p>CMS-specific CVEs (WordPress, Drupal, Joomla, ...) are verified by a matching module that knows the target's login flow and database schema (<code>wpverify.py</code> and siblings). For everything else &mdash; a CVE in an arbitrary package that ships its own Dockerfile/compose file &mdash; <code>workflows/genericverify.py</code> (~16,600 lines) provides one <code>verify_generic_*</code> function per vulnerability class. Each one spins up the target's real container via <code>_bootstrap_generic_lab()</code> and attacks it over HTTP; what differs per class is <strong>what counts as proof</strong>, because none of them can assume a stack (Python/Node/Go/PHP/Java/Ruby all behave differently once you're past "send an HTTP request"). The table below is grounded directly in each function's own docstring and logic &mdash; the italicized CVE IDs are ones its docstring names as the concrete case that motivated or validated the mechanism.</p>
@@ -1119,10 +1119,10 @@ binoracle mcp</code></pre>
   <p>All reports are <em>self-contained</em>: fonts are loaded from Google Fonts, everything else is inline or base64-embedded. No internet connection is needed to open a saved report.</p>
 
   <h2 id="store">Session Store</h2>
-  <p><code>store/session.py</code> provides a SQLite-backed per-binary store (<code>sessions.sqlite</code> under <code>.binoracle/</code> by default, or <code>BINORACLE_STATE_DIR</code>). Each <code>Finding</code> is a dataclass with title, severity, verdict, evidence, and location, keyed to a hash of the binary's contents so re-running binoracle on the same target is incremental instead of starting over.</p>
+  <p><code>store/session.py</code> provides a SQLite-backed per-binary store (<code>sessions.sqlite</code> under <code>.bin0racle/</code> by default, or <code>BINORACLE_STATE_DIR</code>). Each <code>Finding</code> is a dataclass with title, severity, verdict, evidence, and location, keyed to a hash of the binary's contents so re-running bin0racle on the same target is incremental instead of starting over.</p>
 
   <h2 id="mcp-layer">MCP Server</h2>
-  <p><code>mcp_server.py</code> (~1600 lines) exposes binoracle's grounded analysis and (authorized) exploit-development workflows as MCP tools (119 of them, from binary triage to a single-CVE autonomous investigation, source-dir static scanning, and firmware/kernel-exploit chain generation). It implements the MCP JSON-RPC 2.0 protocol directly over stdio with <strong>no external MCP package dependency</strong>, matching binoracle's dependency-light design. See the <a href="mcp-tools.html">MCP Tools Reference</a> for a curated tool list.</p>
+  <p><code>mcp_server.py</code> (~1600 lines) exposes bin0racle's grounded analysis and (authorized) exploit-development workflows as MCP tools (119 of them, from binary triage to a single-CVE autonomous investigation, source-dir static scanning, and firmware/kernel-exploit chain generation). It implements the MCP JSON-RPC 2.0 protocol directly over stdio with <strong>no external MCP package dependency</strong>, matching bin0racle's dependency-light design. See the <a href="mcp-tools.html">MCP Tools Reference</a> for a curated tool list.</p>
   <p>Start the server with:</p>
   <pre><code>binoracle mcp</code></pre>
 

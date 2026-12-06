@@ -100,7 +100,7 @@ CSS = """
    color, and amber as the secondary/alert tone (both already present in
    assets/logo.svg). Headings run in Space Grotesk (geometric, schematic),
    body copy in Inter, and anything resembling data/code/numbers in IBM Plex
-   Mono, echoing the logo's own monospace "binoracle" readout. Deliberately
+   Mono, echoing the logo's own monospace "bin0racle" readout. Deliberately
    not a GitHub-dark clone (no blue-gray GitHub palette) and not a green-on-
    black terminal cliché.
 --------------------------------------------------------------------------- */
@@ -773,7 +773,7 @@ _TEMPLATE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title} - binoracle docs</title>
+<title>{title} - bin0racle docs</title>
 <style>
 :root {{ --bg:#0e1116; --panel:#151a21; --line:#242b34; --tx:#e6e9ee; --mut:#8b97a6; --acc:#6f9bff;
         --code:#0b0f14; --codetx:#7ee2b8; }}
@@ -807,7 +807,7 @@ blockquote {{ border-left:3px solid var(--acc); margin:12px 0; padding:4px 14px;
 </head>
 <body>
 <nav>
-  <div class="brand"><img src="assets/logo.svg" alt="binoracle" width="64" height="70" style="display:block;margin:0 auto 10px;"><span style="display:block;text-align:center;">binoracle docs</span></div>
+  <div class="brand"><img src="assets/logo.svg" alt="bin0racle" width="64" height="70" style="display:block;margin:0 auto 10px;"><span style="display:block;text-align:center;">bin0racle docs</span></div>
   {navlinks}
 </nav>
 <main>
@@ -973,8 +973,8 @@ def nav(current="index", lang_other=None):
           onclick="document.getElementById('doc-sidebar').classList.toggle('collapsed')"
           aria-label="Toggle navigation" title="{_nav_lbl}">{ico('panel-left')}</button>
   <a class="nav-brand" href="{"index-es.html" if is_es else "index.html"}">
-    <img src="assets/logo.svg" alt="binoracle logo">
-    <span>binoracle</span>
+    <img src="assets/logo.svg" alt="bin0racle logo">
+    <span>bin0racle</span>
   </a>
   <div class="nav-links">
     {items}
@@ -1135,7 +1135,7 @@ def shell(title, current, body, lang_other=None):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {THEME_SCRIPT}
 <title>{title}</title>
-<meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
+<meta name="description" content="bin0racle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>{CSS}</style>
 </head>
 <body>
@@ -1799,7 +1799,7 @@ def index_page():
 
     <section class="hero">
       <span class="hero-eyebrow">Autonomous exploit research &middot; fully local</span>
-      <h1 id="overview">binoracle</h1>
+      <h1 id="overview">bin0racle</h1>
     <p class="page-lead">Autonomous CVE exploit research and binary reverse engineering tool. All analysis runs locally. No data is sent to external services.</p>
       <div class="hero-actions">
         <a class="btn btn-primary" href="#quick-start">{ico('zap')} Quick Start</a>
@@ -1816,7 +1816,7 @@ def index_page():
     </section>
 
     <div class="doc-callout danger">
-      <strong>Legal notice.</strong> binoracle is a research and educational tool. All CVE labs run exclusively against Docker containers you provision locally on your own machine. Do not use this tool against systems you do not own or for which you lack explicit written authorization.
+      <strong>Legal notice.</strong> bin0racle is a research and educational tool. All CVE labs run exclusively against Docker containers you provision locally on your own machine. Do not use this tool against systems you do not own or for which you lack explicit written authorization.
     </div>
 
     <h2 id="quick-start">Quick Start</h2>
@@ -1846,7 +1846,7 @@ binoracle triage ./target_binary</code></pre>
     </div>
 
     <h2 id="two-pipelines">Two Pipelines</h2>
-    <p>binoracle exposes two independent analysis pipelines that can be used separately or combined.</p>
+    <p>bin0racle exposes two independent analysis pipelines that can be used separately or combined.</p>
     <div class="doc-two-col">
       <div>
         <h4>CVE Pipeline</h4>
@@ -1940,7 +1940,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --paral
 binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parallel 2</code></pre>
 
     <h2 id="benchmark">CVE Verification Rate</h2>
-    <p>binoracle has been run against a {_cve_total}-CVE corpus spanning WordPress plugins, Python frameworks, Node.js / Ruby CMS, and generic Docker targets. Each CVE result requires a concrete artifact in an isolated Docker lab (extracted data for SQLi, executed code for RCE, a fired marker for XSS, a retrieved internal resource for SSRF) -- an HTTP status code or the LLM's own confidence statement is never accepted as proof. The full list, including every CVE that did <em>not</em> verify and why, is on the <a href="cve-results.html">CVE Results</a> page.</p>
+    <p>bin0racle has been run against a {_cve_total}-CVE corpus spanning WordPress plugins, Python frameworks, Node.js / Ruby CMS, and generic Docker targets. Each CVE result requires a concrete artifact in an isolated Docker lab (extracted data for SQLi, executed code for RCE, a fired marker for XSS, a retrieved internal resource for SSRF) -- an HTTP status code or the LLM's own confidence statement is never accepted as proof. The full list, including every CVE that did <em>not</em> verify and why, is on the <a href="cve-results.html">CVE Results</a> page.</p>
 
     <div class="doc-metrics">
       <div class="doc-metric"><div class="metric-value">{_cve_total}</div><div class="metric-label">CVEs in corpus</div></div>
@@ -1953,7 +1953,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ 
       <thead><tr><th>Tool</th><th>CVE corpus</th><th>Verif. rate</th><th>Cost / CVE</th><th>Runs locally</th></tr></thead>
       <tbody>
         <tr>
-          <td><strong>binoracle</strong></td>
+          <td><strong>bin0racle</strong></td>
           <td>{_cve_total} (WP plugins, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
           <td class="cmp-yes">{_cve_rate} %</td>
           <td class="cmp-yes">$0 (Qwen 2.5 Coder via Ollama)</td>
@@ -1970,7 +1970,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ 
     </table>
 
     <div class="doc-callout tip">
-      <strong>Methodology and caveats.</strong> Every binoracle result requires a concrete artifact, never an HTTP status code or error message alone. The CVE-Genie row is included for context, not as a head-to-head claim: the two corpora are different ({_cve_total} WordPress-heavy targets here vs. 100 general web apps there), the vulnerability-class mix differs, and "verified" may not be defined identically between the two projects -- treat the comparison as directional, not a controlled benchmark.
+      <strong>Methodology and caveats.</strong> Every bin0racle result requires a concrete artifact, never an HTTP status code or error message alone. The CVE-Genie row is included for context, not as a head-to-head claim: the two corpora are different ({_cve_total} WordPress-heavy targets here vs. 100 general web apps there), the vulnerability-class mix differs, and "verified" may not be defined identically between the two projects -- treat the comparison as directional, not a controlled benchmark.
     </div>
 
     <h2 id="binary-re">Binary RE Engine: Reversing &amp; Exploitation</h2>
@@ -2063,7 +2063,7 @@ binoracle cve CVE-2025-27516 --html ./reports/CVE-2025-27516.html
 binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parallel 2</code></pre>
 
     <h2 id="mcp-server">MCP Integration</h2>
-    <p>binoracle exposes its full toolkit as an MCP server, making all analysis capabilities available to any MCP-compatible client: Claude Desktop, Cursor, Zed, and others. The server runs locally and does not require network access.</p>
+    <p>bin0racle exposes its full toolkit as an MCP server, making all analysis capabilities available to any MCP-compatible client: Claude Desktop, Cursor, Zed, and others. The server runs locally and does not require network access.</p>
     <pre><code>binoracle mcp</code></pre>
     <p>Add to your client configuration:</p>
     <pre><code>{{
@@ -2089,7 +2089,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ 
     </table>
 
     <h2 id="installation">Installation</h2>
-    <p>binoracle is not published on PyPI yet. Install from source:</p>
+    <p>bin0racle is not published on PyPI yet. Install from source:</p>
     <pre><code>git clone https://github.com/beafn28/binoracle
 cd binoracle
 pip install -r requirements.txt</code></pre>
@@ -2137,7 +2137,7 @@ export BINORACLE_MODEL=gpt-4o-mini
 export BINORACLE_LANG=en</code></pre>
 
     <h2 id="architecture">Architecture</h2>
-    <img src="assets/architecture.svg" alt="binoracle architecture diagram" style="width:100%;border-radius:var(--r);border:1px solid var(--brd);margin:1rem 0;">
+    <img src="assets/architecture.svg" alt="bin0racle architecture diagram" style="width:100%;border-radius:var(--r);border:1px solid var(--brd);margin:1rem 0;">
 
     <h2 id="corpus">Practice Corpus</h2>
     <p>The repository includes 40+ intentionally vulnerable binaries for local exploitation practice. Each binary is built with a specific vulnerability and mitigations set to exercise a particular technique.</p>
@@ -2157,7 +2157,7 @@ binoracle autopwn samples/bin/srop</code></pre>
 
   </main>
 </div>"""
-    return shell("binoracle: autonomous security research tool", "index", body, lang_other=("ES", "index-es.html"))
+    return shell("bin0racle: autonomous security research tool", "index", body, lang_other=("ES", "index-es.html"))
 
 # ---------------------------------------------------------------------------
 # Doc page renderer
@@ -2335,7 +2335,7 @@ def docs_es_page():
 
     <section class="hero">
       <span class="hero-eyebrow">Investigación autónoma de exploits &middot; 100% local</span>
-      <h1 id="descripcion">binoracle</h1>
+      <h1 id="descripcion">bin0racle</h1>
       <p class="page-lead">Herramienta de investigación autónoma de exploits CVE y reversing binario. Todo el análisis se ejecuta localmente. Ningún dato sale de tu máquina.</p>
       <div class="hero-actions">
         <a class="btn btn-primary" href="#instalacion">{ico('zap')} Inicio rápido</a>
@@ -2352,7 +2352,7 @@ def docs_es_page():
     </section>
 
     <div class="doc-callout danger">
-      <strong>Aviso legal.</strong> binoracle es una herramienta de investigación y educación. Todos los laboratorios CVE se ejecutan contra contenedores Docker que tú aprovisionas localmente en tu propia máquina. No la uses contra sistemas que no sean tuyos o para los que no dispongas de autorización escrita explícita.
+      <strong>Aviso legal.</strong> bin0racle es una herramienta de investigación y educación. Todos los laboratorios CVE se ejecutan contra contenedores Docker que tú aprovisionas localmente en tu propia máquina. No la uses contra sistemas que no sean tuyos o para los que no dispongas de autorización escrita explícita.
     </div>
 
     <h2 id="instalacion">Instalación</h2>
@@ -2382,7 +2382,7 @@ binoracle triage ./binario_objetivo</code></pre>
     </div>
 
     <h2 id="dos-motores">Dos motores</h2>
-    <p>binoracle expone dos pipelines de análisis independientes que pueden usarse por separado o en combinación.</p>
+    <p>bin0racle expone dos pipelines de análisis independientes que pueden usarse por separado o en combinación.</p>
     <div class="doc-two-col">
       <div>
         <h4>Motor CVE</h4>
@@ -2476,7 +2476,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --paral
 binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
 
     <h2 id="benchmark">Tasa de verificación CVE</h2>
-    <p>binoracle se ha ejecutado sobre un corpus de {_cve_total} CVEs que abarca plugins de WordPress, frameworks Python, CMS Node.js / Ruby y objetivos Docker genéricos. Cada resultado exige un artefacto concreto en un laboratorio Docker aislado (datos extraídos para SQLi, código ejecutado para RCE, marcador disparado para XSS, recurso interno recuperado para SSRF) -- nunca se acepta un código de estado HTTP ni la propia confianza declarada del LLM como prueba. El listado completo, incluyendo cada CVE que NO se verificó y por qué, está en la página de <a href="cve-results-es.html">Resultados de CVEs</a>.</p>
+    <p>bin0racle se ha ejecutado sobre un corpus de {_cve_total} CVEs que abarca plugins de WordPress, frameworks Python, CMS Node.js / Ruby y objetivos Docker genéricos. Cada resultado exige un artefacto concreto en un laboratorio Docker aislado (datos extraídos para SQLi, código ejecutado para RCE, marcador disparado para XSS, recurso interno recuperado para SSRF) -- nunca se acepta un código de estado HTTP ni la propia confianza declarada del LLM como prueba. El listado completo, incluyendo cada CVE que NO se verificó y por qué, está en la página de <a href="cve-results-es.html">Resultados de CVEs</a>.</p>
 
     <div class="doc-metrics">
       <div class="doc-metric"><div class="metric-value">{_cve_total}</div><div class="metric-label">CVEs en corpus</div></div>
@@ -2489,7 +2489,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
       <thead><tr><th>Herramienta</th><th>Corpus CVE</th><th>Tasa verif.</th><th>Coste / CVE</th><th>Ejecución local</th></tr></thead>
       <tbody>
         <tr>
-          <td><strong>binoracle</strong></td>
+          <td><strong>bin0racle</strong></td>
           <td>{_cve_total} (plugins WP, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
           <td class="cmp-yes">{_cve_rate} %</td>
           <td class="cmp-yes">$0 (Qwen 2.5 Coder via Ollama)</td>
@@ -2506,7 +2506,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
     </table>
 
     <div class="doc-callout tip">
-      <strong>Metodología y matices.</strong> Cada resultado de binoracle exige un artefacto concreto, nunca un código HTTP o un mensaje de error por sí solo. La fila de CVE-Genie se incluye como contexto, no como una comparación directa: los dos corpus son distintos ({_cve_total} objetivos mayormente de WordPress aquí frente a 100 aplicaciones web generales allí), la mezcla de clases de vulnerabilidad difiere, y "verificado" puede no estar definido de forma idéntica entre ambos proyectos -- trata la comparación como orientativa, no como un benchmark controlado.
+      <strong>Metodología y matices.</strong> Cada resultado de bin0racle exige un artefacto concreto, nunca un código HTTP o un mensaje de error por sí solo. La fila de CVE-Genie se incluye como contexto, no como una comparación directa: los dos corpus son distintos ({_cve_total} objetivos mayormente de WordPress aquí frente a 100 aplicaciones web generales allí), la mezcla de clases de vulnerabilidad difiere, y "verificado" puede no estar definido de forma idéntica entre ambos proyectos -- trata la comparación como orientativa, no como un benchmark controlado.
     </div>
 
     <h2 id="motor-re-binario">Motor RE Binario: Reversing y Explotación</h2>
@@ -2599,7 +2599,7 @@ binoracle cve CVE-2025-27516 --html ./informes/CVE-2025-27516.html
 binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
 
     <h2 id="integracion-mcp">Integración MCP</h2>
-    <p>binoracle expone su conjunto completo de herramientas como servidor MCP, poniendo todas las capacidades de análisis a disposición de cualquier cliente compatible: Claude Desktop, Cursor, Zed y otros. El servidor se ejecuta localmente y no requiere acceso a red.</p>
+    <p>bin0racle expone su conjunto completo de herramientas como servidor MCP, poniendo todas las capacidades de análisis a disposición de cualquier cliente compatible: Claude Desktop, Cursor, Zed y otros. El servidor se ejecuta localmente y no requiere acceso a red.</p>
     <pre><code>binoracle mcp</code></pre>
     <p>Añade a la configuración de tu cliente:</p>
     <pre><code>{{
@@ -2625,7 +2625,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
     </table>
 
     <h2 id="instalacion-paquete">Instalación</h2>
-    <p>binoracle todavía no está publicado en PyPI. Instálalo desde el código fuente:</p>
+    <p>bin0racle todavía no está publicado en PyPI. Instálalo desde el código fuente:</p>
     <pre><code>git clone https://github.com/beafn28/binoracle
 cd binoracle
 pip install -r requirements.txt</code></pre>
@@ -2673,7 +2673,7 @@ export BINORACLE_MODEL=gpt-4o-mini
 export BINORACLE_LANG=en</code></pre>
 
     <h2 id="arquitectura">Arquitectura</h2>
-    <img src="assets/architecture.svg" alt="Arquitectura de binoracle" style="width:100%;border-radius:var(--r);border:1px solid var(--brd);margin:1rem 0;">
+    <img src="assets/architecture.svg" alt="Arquitectura de bin0racle" style="width:100%;border-radius:var(--r);border:1px solid var(--brd);margin:1rem 0;">
 
     <h2 id="corpus">Corpus de práctica</h2>
     <p>El repositorio incluye 40+ binarios vulnerables intencionalmente para practicar explotación local. Cada binario está compilado con una vulnerabilidad específica y un conjunto de mitigaciones para ejercitar una técnica concreta.</p>
@@ -2693,7 +2693,7 @@ binoracle autopwn samples/bin/srop</code></pre>
 
   </main>
 </div>"""
-    return shell("binoracle: documentación en español", "docs", body, lang_other=("EN", "index.html"))
+    return shell("bin0racle: documentación en español", "docs", body, lang_other=("EN", "index.html"))
 
 # ---------------------------------------------------------------------------
 # Roadmap page
@@ -2836,7 +2836,7 @@ def roadmap_page():
     {cards_html}
   </main>
 </div>"""
-    return shell("Roadmap: binoracle", "roadmap", body, lang_other=("ES", "roadmap-es.html"))
+    return shell("Roadmap: bin0racle", "roadmap", body, lang_other=("ES", "roadmap-es.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -2963,7 +2963,7 @@ def roadmap_es_page():
     <p style="margin-top:1.5rem;font-size:.85rem;color:var(--muted)">Esta página es un resumen traducido de <code>ROADMAP.md</code> en la raíz del repositorio; para el detalle técnico completo de cada punto (commits, archivos, casos límite verificados), consulta el archivo original en inglés.</p>
   </main>
 </div>"""
-    return shell("Hoja de Ruta: binoracle", "roadmap", body, lang_other=("EN", "roadmap.html"))
+    return shell("Hoja de Ruta: bin0racle", "roadmap", body, lang_other=("EN", "roadmap.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -2975,17 +2975,17 @@ def tutorial_page():
   {wiki_sidebar("tutorial", "en")}
   <main class="doc-content">
 
-    <h1 id="overview">binoracle Tutorial</h1>
-    <p>This tutorial walks through every capability binoracle provides: from initial setup to running a full CVE investigation and generating an exploit chain against a local binary. All operations run entirely on your machine; no external API keys or cloud services are required.</p>
+    <h1 id="overview">bin0racle Tutorial</h1>
+    <p>This tutorial walks through every capability bin0racle provides: from initial setup to running a full CVE investigation and generating an exploit chain against a local binary. All operations run entirely on your machine; no external API keys or cloud services are required.</p>
 
     <div class="doc-callout danger">
-      <strong>Legal notice:</strong> binoracle is a research and educational tool.
+      <strong>Legal notice:</strong> bin0racle is a research and educational tool.
       All CVE labs run against Docker containers you provision locally.
       Do not use this tool against systems you do not own or lack explicit written authorization to test.
     </div>
 
     <h2 id="install">1. Installation</h2>
-    <p>binoracle requires Python 3.10 or later and Docker 20+. It is not yet published on PyPI. Install from source:</p>
+    <p>bin0racle requires Python 3.10 or later and Docker 20+. It is not yet published on PyPI. Install from source:</p>
     <pre><code>git clone https://github.com/beafn28/binoracle
 cd binoracle
 pip install -r requirements.txt</code></pre>
@@ -2999,7 +2999,7 @@ pip install -e ".[all]"        # every optional backend</code></pre>
     <pre><code>binoracle doctor</code></pre>
 
     <h2 id="configure">2. Configuration</h2>
-    <p>binoracle needs a local LLM to generate exploit hypotheses. The recommended setup is <strong>Qwen 2.5 Coder 7B</strong> running via <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>.</p>
+    <p>bin0racle needs a local LLM to generate exploit hypotheses. The recommended setup is <strong>Qwen 2.5 Coder 7B</strong> running via <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>.</p>
 
     <h3>Install Ollama and pull the model</h3>
     <pre><code># Linux / macOS
@@ -3111,7 +3111,7 @@ binoracle arsenal ./binary</code></pre>
     </table>
 
     <h3>Working with the practice corpus</h3>
-    <p>binoracle ships 40+ intentionally vulnerable binaries for local practice.</p>
+    <p>bin0racle ships 40+ intentionally vulnerable binaries for local practice.</p>
     <pre><code># Compile the corpus (requires Docker or gcc)
 samples/build.sh
 
@@ -3126,7 +3126,7 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
     <p>Techniques covered: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, format string GOT overwrite, canary leak, PIE leak, CSU chain, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
 
     <h2 id="mcp">5. MCP Server</h2>
-    <p>Start the MCP server to expose all binoracle capabilities as ~100 tools to MCP-compatible clients such as Claude Desktop, Cursor, or Zed.</p>
+    <p>Start the MCP server to expose all bin0racle capabilities as ~100 tools to MCP-compatible clients such as Claude Desktop, Cursor, or Zed.</p>
     <pre><code>binoracle mcp</code></pre>
 
     <p>Add the server to your client configuration:</p>
@@ -3156,7 +3156,7 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
 binoracle cve CVE-2025-27516 --html ./reports/my-research/CVE-2025-27516.html</code></pre>
 
     <h2 id="corpus">7. Practice Corpus</h2>
-    <p>The practice corpus is a set of intentionally vulnerable binaries designed to cover every exploit technique binoracle supports. Compile them with Docker or native gcc:</p>
+    <p>The practice corpus is a set of intentionally vulnerable binaries designed to cover every exploit technique bin0racle supports. Compile them with Docker or native gcc:</p>
     <pre><code># Build the corpus -- the script auto-detects Docker (prefers an already-pulled
 # gcc:13 image) and falls back to the host gcc on Linux; it takes no flags.
 samples/build.sh</code></pre>
@@ -3178,7 +3178,7 @@ samples/build.sh</code></pre>
 
   </main>
 </div>"""
-    return shell("Tutorial: binoracle", "tutorial", body, lang_other=("ES", "tutorial-es.html"))
+    return shell("Tutorial: bin0racle", "tutorial", body, lang_other=("ES", "tutorial-es.html"))
 
 # ---------------------------------------------------------------------------
 # Tutorial page (Spanish)
@@ -3189,17 +3189,17 @@ def tutorial_es_page():
   {wiki_sidebar("tutorial", "es")}
   <main class="doc-content">
 
-    <h1 id="descripcion">Tutorial de binoracle</h1>
-    <p>Este tutorial recorre todas las capacidades de binoracle: desde la instalación inicial hasta ejecutar una investigación CVE completa y generar una cadena de exploit contra un binario local. Todo se ejecuta en tu máquina; no se requieren claves de API externas ni servicios en la nube.</p>
+    <h1 id="descripcion">Tutorial de bin0racle</h1>
+    <p>Este tutorial recorre todas las capacidades de bin0racle: desde la instalación inicial hasta ejecutar una investigación CVE completa y generar una cadena de exploit contra un binario local. Todo se ejecuta en tu máquina; no se requieren claves de API externas ni servicios en la nube.</p>
 
     <div class="doc-callout danger">
-      <strong>Aviso legal:</strong> binoracle es una herramienta de investigación y educación.
+      <strong>Aviso legal:</strong> bin0racle es una herramienta de investigación y educación.
       Todos los laboratorios CVE se ejecutan contra contenedores Docker que tú creas localmente.
       No la uses contra sistemas que no sean tuyos o para los que no tengas permiso escrito explícito.
     </div>
 
     <h2 id="instalacion">1. Instalación</h2>
-    <p>binoracle requiere Python 3.10 o superior y Docker 20+. Aún no está publicado en PyPI. Instálalo desde el código fuente:</p>
+    <p>bin0racle requiere Python 3.10 o superior y Docker 20+. Aún no está publicado en PyPI. Instálalo desde el código fuente:</p>
     <pre><code>git clone https://github.com/beafn28/binoracle
 cd binoracle
 pip install -r requirements.txt</code></pre>
@@ -3212,7 +3212,7 @@ pip install -e ".[all]"        # todos los backends opcionales</code></pre>
     <pre><code>binoracle doctor</code></pre>
 
     <h2 id="configuracion">2. Configuración</h2>
-    <p>binoracle necesita un LLM local para generar hipótesis de exploit. La configuración recomendada es <strong>Qwen 2.5 Coder 7B</strong> ejecutándose mediante <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>.</p>
+    <p>bin0racle necesita un LLM local para generar hipótesis de exploit. La configuración recomendada es <strong>Qwen 2.5 Coder 7B</strong> ejecutándose mediante <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>.</p>
 
     <h3>Instalar Ollama y descargar el modelo</h3>
     <pre><code># Linux / macOS
@@ -3324,7 +3324,7 @@ binoracle arsenal ./binario</code></pre>
     </table>
 
     <h3>Corpus de práctica</h3>
-    <p>binoracle incluye 40+ binarios intencionalmente vulnerables para práctica local.</p>
+    <p>bin0racle incluye 40+ binarios intencionalmente vulnerables para práctica local.</p>
     <pre><code># Compilar el corpus (requiere Docker o gcc)
 samples/build.sh
 
@@ -3339,7 +3339,7 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
     <p>Técnicas cubiertas: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, format string GOT overwrite, canary leak, PIE leak, CSU chain, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.</p>
 
     <h2 id="mcp">5. Servidor MCP</h2>
-    <p>Inicia el servidor MCP para exponer todas las capacidades de binoracle como ~100 herramientas a clientes compatibles con MCP como Claude Desktop, Cursor o Zed.</p>
+    <p>Inicia el servidor MCP para exponer todas las capacidades de bin0racle como ~100 herramientas a clientes compatibles con MCP como Claude Desktop, Cursor o Zed.</p>
     <pre><code>binoracle mcp</code></pre>
     <pre><code>// claude_desktop_config.json
 {{
@@ -3367,7 +3367,7 @@ binoracle autopwn samples/bin/fastbindup</code></pre>
 binoracle cve CVE-2025-27516 --html ./informes/mi-investigacion/CVE-2025-27516.html</code></pre>
 
     <h2 id="corpus">7. Corpus de práctica</h2>
-    <p>El corpus de práctica es un conjunto de binarios intencionalmente vulnerables diseñado para cubrir todas las técnicas de exploit que soporta binoracle. Compílalos con Docker o gcc nativo:</p>
+    <p>El corpus de práctica es un conjunto de binarios intencionalmente vulnerables diseñado para cubrir todas las técnicas de exploit que soporta bin0racle. Compílalos con Docker o gcc nativo:</p>
     <pre><code># Compilar el corpus -- el script detecta Docker automáticamente (prefiere una
 # imagen gcc:13 ya descargada) y usa el gcc del host en Linux si no está disponible;
 # no necesita flags.
@@ -3390,7 +3390,7 @@ samples/build.sh</code></pre>
 
   </main>
 </div>"""
-    return shell("Tutorial de binoracle", "tutorial", body, lang_other=("EN", "tutorial.html"))
+    return shell("Tutorial de bin0racle", "tutorial", body, lang_other=("EN", "tutorial.html"))
 
 # ---------------------------------------------------------------------------
 # Architecture page
@@ -3464,7 +3464,7 @@ def architecture_page():
 {wiki_sidebar("architecture", "en")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Architecture</h1>
-  <p class="page-lead">binoracle is built as a layered, modular Python package. Each layer has a single responsibility: the CLI wires them together, but every component can be imported and used independently.</p>
+  <p class="page-lead">bin0racle is built as a layered, modular Python package. Each layer has a single responsibility: the CLI wires them together, but every component can be imported and used independently.</p>
 
   <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
     {arch_svg}
@@ -3550,7 +3550,7 @@ binoracle mcp</code></pre>
     <li><code>oracles/pe_meta.py</code>: PE header analysis (architecture, NX/ASLR flags via <code>DllCharacteristics</code>, sections).</li>
     <li><code>oracles/elf_meta.py</code> (<code>ElfMetaOracle</code>): ELF analysis (headers, sections, symbols).</li>
   </ul>
-  <p>All oracles are <em>lazily imported</em>: they only load when the tool they wrap is actually available. Missing an oracle never crashes binoracle; it degrades gracefully to what is installed.</p>
+  <p>All oracles are <em>lazily imported</em>: they only load when the tool they wrap is actually available. Missing an oracle never crashes bin0racle; it degrades gracefully to what is installed.</p>
 
   <h2 id="web-verify">Generic Web Vulnerability Verification</h2>
   <p>CMS-specific CVEs (WordPress, Drupal, Joomla, ...) are verified by a matching module that knows the target's login flow and database schema (<code>wpverify.py</code> and siblings). For everything else &mdash; a CVE in an arbitrary package that ships its own Dockerfile/compose file &mdash; <code>workflows/genericverify.py</code> (~16,600 lines) provides one <code>verify_generic_*</code> function per vulnerability class. Each one spins up the target's real container via <code>_bootstrap_generic_lab()</code> and attacks it over HTTP; what differs per class is <strong>what counts as proof</strong>, because none of them can assume a stack (Python/Node/Go/PHP/Java/Ruby all behave differently once you're past "send an HTTP request"). The table below is grounded directly in each function's own docstring and logic &mdash; the italicized CVE IDs are ones its docstring names as the concrete case that motivated or validated the mechanism.</p>
@@ -3603,16 +3603,16 @@ binoracle mcp</code></pre>
   <p>All reports are <em>self-contained</em>: fonts are loaded from Google Fonts, everything else is inline or base64-embedded. No internet connection is needed to open a saved report.</p>
 
   <h2 id="store">Session Store</h2>
-  <p><code>store/session.py</code> provides a SQLite-backed per-binary store (<code>sessions.sqlite</code> under <code>.binoracle/</code> by default, or <code>BINORACLE_STATE_DIR</code>). Each <code>Finding</code> is a dataclass with title, severity, verdict, evidence, and location, keyed to a hash of the binary's contents so re-running binoracle on the same target is incremental instead of starting over.</p>
+  <p><code>store/session.py</code> provides a SQLite-backed per-binary store (<code>sessions.sqlite</code> under <code>.bin0racle/</code> by default, or <code>BINORACLE_STATE_DIR</code>). Each <code>Finding</code> is a dataclass with title, severity, verdict, evidence, and location, keyed to a hash of the binary's contents so re-running bin0racle on the same target is incremental instead of starting over.</p>
 
   <h2 id="mcp-layer">MCP Server</h2>
-  <p><code>mcp_server.py</code> (~1600 lines) exposes binoracle's grounded analysis and (authorized) exploit-development workflows as MCP tools (119 of them, from binary triage to a single-CVE autonomous investigation, source-dir static scanning, and firmware/kernel-exploit chain generation). It implements the MCP JSON-RPC 2.0 protocol directly over stdio with <strong>no external MCP package dependency</strong>, matching binoracle's dependency-light design. See the <a href="mcp-tools.html">MCP Tools Reference</a> for a curated tool list.</p>
+  <p><code>mcp_server.py</code> (~1600 lines) exposes bin0racle's grounded analysis and (authorized) exploit-development workflows as MCP tools (119 of them, from binary triage to a single-CVE autonomous investigation, source-dir static scanning, and firmware/kernel-exploit chain generation). It implements the MCP JSON-RPC 2.0 protocol directly over stdio with <strong>no external MCP package dependency</strong>, matching bin0racle's dependency-light design. See the <a href="mcp-tools.html">MCP Tools Reference</a> for a curated tool list.</p>
   <p>Start the server with:</p>
   <pre><code>binoracle mcp</code></pre>
 
 </main>
 </div>"""
-    return shell("Architecture: binoracle docs", "architecture", body, lang_other=("ES", "architecture-es.html"))
+    return shell("Architecture: bin0racle docs", "architecture", body, lang_other=("ES", "architecture-es.html"))
 
 
 def architecture_es_page():
@@ -3684,7 +3684,7 @@ def architecture_es_page():
 {wiki_sidebar("architecture", "es")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Arquitectura</h1>
-  <p class="page-lead">binoracle está construido como un paquete Python modular en capas. Cada capa tiene una única responsabilidad: la CLI las conecta entre sí, pero cada componente se puede importar y usar de forma independiente.</p>
+  <p class="page-lead">bin0racle está construido como un paquete Python modular en capas. Cada capa tiene una única responsabilidad: la CLI las conecta entre sí, pero cada componente se puede importar y usar de forma independiente.</p>
 
   <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
     {arch_svg}
@@ -3700,7 +3700,7 @@ def architecture_es_page():
       <tr><td>Workflows</td><td>workflows/*.py</td><td>Workflows de RE de binarios: autopwn, cveplan, wpverify, drupalverify, firmware, kernel, finetune…</td></tr>
       <tr><td>Oráculos</td><td>oracles/*.py</td><td>Extracción de datos fundamentada: radare2 (<code>static_r2.py</code>), angr (<code>symbolic_angr.py</code>), fallback de capstone, metadata ELF/PE (<code>elf_meta.py</code>, <code>pe_meta.py</code>), debugger dinámico/Frida</td></tr>
       <tr><td>Informe</td><td>report/html.py</td><td>Generación de informes HTML autocontenidos (CVE, binario, dataset)</td></tr>
-      <tr><td>Almacén de sesión</td><td>store/session.py</td><td>Almacén por binario respaldado por SQLite para hechos fundamentados y <code>Finding</code>s verificados, de modo que re-ejecutar binoracle sobre el mismo objetivo sea incremental</td></tr>
+      <tr><td>Almacén de sesión</td><td>store/session.py</td><td>Almacén por binario respaldado por SQLite para hechos fundamentados y <code>Finding</code>s verificados, de modo que re-ejecutar bin0racle sobre el mismo objetivo sea incremental</td></tr>
       <tr><td>RAG / KB</td><td>rag.py + kb/</td><td>Generación aumentada por recuperación: busca en la base de conocimiento en markdown contexto de técnica</td></tr>
       <tr><td>Servidor MCP</td><td>mcp_server.py</td><td>Expone cada herramienta como un endpoint MCP para Claude Desktop / VS Code / Zed</td></tr>
     </tbody>
@@ -3770,7 +3770,7 @@ binoracle mcp</code></pre>
     <li><code>oracles/pe_meta.py</code>: análisis de cabecera PE (arquitectura, flags NX/ASLR vía <code>DllCharacteristics</code>, secciones).</li>
     <li><code>oracles/elf_meta.py</code> (<code>ElfMetaOracle</code>): análisis ELF (cabeceras, secciones, símbolos).</li>
   </ul>
-  <p>Todos los oráculos se <em>importan de forma perezosa</em>: solo cargan cuando la herramienta que envuelven está realmente disponible. La falta de un oráculo nunca hace caer a binoracle; degrada con elegancia a lo que esté instalado.</p>
+  <p>Todos los oráculos se <em>importan de forma perezosa</em>: solo cargan cuando la herramienta que envuelven está realmente disponible. La falta de un oráculo nunca hace caer a bin0racle; degrada con elegancia a lo que esté instalado.</p>
 
   <h2 id="web-verify">Verificación Genérica de Vulnerabilidades Web</h2>
   <p>Los CVEs específicos de CMS (WordPress, Drupal, Joomla, ...) se verifican con un módulo a medida que conoce el flujo de login y el esquema de base de datos del objetivo (<code>wpverify.py</code> y sus análogos). Para todo lo demás &mdash; un CVE en un paquete arbitrario que trae su propio Dockerfile/compose &mdash; <code>workflows/genericverify.py</code> (~16.600 líneas) ofrece una función <code>verify_generic_*</code> por clase de vulnerabilidad. Cada una levanta el contenedor real del objetivo vía <code>_bootstrap_generic_lab()</code> y lo ataca por HTTP; lo que cambia según la clase es <strong>qué cuenta como prueba</strong>, porque ninguna puede asumir un stack concreto (Python/Node/Go/PHP/Java/Ruby se comportan de forma distinta en cuanto se pasa de "enviar una petición HTTP"). La tabla siguiente está fundamentada directamente en el docstring y la lógica de cada función &mdash; los CVE en cursiva son los que su propio docstring nombra como el caso concreto que motivó o validó el mecanismo.</p>
@@ -3823,16 +3823,16 @@ binoracle mcp</code></pre>
   <p>Todos los informes son <em>autocontenidos</em>: las fuentes se cargan desde Google Fonts, todo lo demás va inline o embebido en base64. No se necesita conexión a internet para abrir un informe guardado.</p>
 
   <h2 id="store">Almacén de sesión</h2>
-  <p><code>store/session.py</code> provee un almacén por binario respaldado por SQLite (<code>sessions.sqlite</code> bajo <code>.binoracle/</code> por defecto, o <code>BINORACLE_STATE_DIR</code>). Cada <code>Finding</code> es un dataclass con título, severidad, veredicto, evidencia y ubicación, indexado por un hash del contenido del binario, de modo que re-ejecutar binoracle sobre el mismo objetivo sea incremental en vez de empezar de cero.</p>
+  <p><code>store/session.py</code> provee un almacén por binario respaldado por SQLite (<code>sessions.sqlite</code> bajo <code>.bin0racle/</code> por defecto, o <code>BINORACLE_STATE_DIR</code>). Cada <code>Finding</code> es un dataclass con título, severidad, veredicto, evidencia y ubicación, indexado por un hash del contenido del binario, de modo que re-ejecutar bin0racle sobre el mismo objetivo sea incremental en vez de empezar de cero.</p>
 
   <h2 id="mcp-layer">Servidor MCP</h2>
-  <p><code>mcp_server.py</code> (~1600 líneas) expone el análisis fundamentado de binoracle y sus workflows de desarrollo de exploits (autorizados) como herramientas MCP (119 de ellas, desde triage de binarios hasta investigación autónoma de una sola CVE, escaneo estático de directorios, y generación de cadenas de exploit de firmware y kernel). Implementa el protocolo MCP JSON-RPC 2.0 directamente sobre stdio <strong>sin dependencia externa del paquete MCP</strong>, acorde al diseño de binoracle con pocas dependencias. Ver la <a href="mcp-tools-es.html">Referencia de herramientas MCP</a> para un listado curado.</p>
+  <p><code>mcp_server.py</code> (~1600 líneas) expone el análisis fundamentado de bin0racle y sus workflows de desarrollo de exploits (autorizados) como herramientas MCP (119 de ellas, desde triage de binarios hasta investigación autónoma de una sola CVE, escaneo estático de directorios, y generación de cadenas de exploit de firmware y kernel). Implementa el protocolo MCP JSON-RPC 2.0 directamente sobre stdio <strong>sin dependencia externa del paquete MCP</strong>, acorde al diseño de bin0racle con pocas dependencias. Ver la <a href="mcp-tools-es.html">Referencia de herramientas MCP</a> para un listado curado.</p>
   <p>Arranca el servidor con:</p>
   <pre><code>binoracle mcp</code></pre>
 
 </main>
 </div>"""
-    return shell("Arquitectura: documentación binoracle", "architecture", body, lang_other=("EN", "architecture.html"))
+    return shell("Arquitectura: documentación bin0racle", "architecture", body, lang_other=("EN", "architecture.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -3849,7 +3849,7 @@ def getting_started_page():
   <h2 id="requirements">Requirements</h2>
   <ul>
     <li>Python &ge;3.10</li>
-    <li>A local <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> install (binoracle talks to it through Ollama's OpenAI-compatible endpoint, no cloud LLM calls)</li>
+    <li>A local <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> install (bin0racle talks to it through Ollama's OpenAI-compatible endpoint, no cloud LLM calls)</li>
     <li>Docker (for the ephemeral CVE verification labs and binary analysis sandboxes)</li>
   </ul>
 
@@ -3862,7 +3862,7 @@ curl -fsSL https://ollama.com/install.sh | sh &amp;&amp; ollama pull qwen2.5-cod
 export BINORACLE_BACKEND=openai
 export BINORACLE_BASE_URL=http://127.0.0.1:11434/v1
 export BINORACLE_MODEL=qwen2.5-coder:7b</code></pre>
-  <p><code>BINORACLE_BACKEND=openai</code> is not a contradiction of "fully local": Ollama serves an OpenAI-compatible API at <code>127.0.0.1:11434</code>, and binoracle's LLM client speaks that wire format. No request ever leaves the machine.</p>
+  <p><code>BINORACLE_BACKEND=openai</code> is not a contradiction of "fully local": Ollama serves an OpenAI-compatible API at <code>127.0.0.1:11434</code>, and bin0racle's LLM client speaks that wire format. No request ever leaves the machine.</p>
   <p><code>Pillow</code> is required for terminal and HTTP screenshot generation in HTML reports. It's included in <code>requirements.txt</code>.</p>
 
   <h2 id="verify-setup">Verify the setup</h2>
@@ -3886,7 +3886,7 @@ export BINORACLE_MODEL=qwen2.5-coder:7b</code></pre>
 
 </main>
 </div>"""
-    return shell("Getting Started: binoracle docs", "getting-started", body, lang_other=("ES", "getting-started-es.html"))
+    return shell("Getting Started: bin0racle docs", "getting-started", body, lang_other=("ES", "getting-started-es.html"))
 
 
 def getting_started_es_page():
@@ -3900,7 +3900,7 @@ def getting_started_es_page():
   <h2 id="requirements">Requisitos</h2>
   <ul>
     <li>Python &ge;3.10</li>
-    <li>Una instalación local de <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> (binoracle habla con él a través del endpoint compatible con OpenAI de Ollama, sin llamadas a LLM en la nube)</li>
+    <li>Una instalación local de <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> (bin0racle habla con él a través del endpoint compatible con OpenAI de Ollama, sin llamadas a LLM en la nube)</li>
     <li>Docker (para los laboratorios efímeros de verificación de CVEs y los sandboxes de análisis de binarios)</li>
   </ul>
 
@@ -3913,7 +3913,7 @@ curl -fsSL https://ollama.com/install.sh | sh &amp;&amp; ollama pull qwen2.5-cod
 export BINORACLE_BACKEND=openai
 export BINORACLE_BASE_URL=http://127.0.0.1:11434/v1
 export BINORACLE_MODEL=qwen2.5-coder:7b</code></pre>
-  <p><code>BINORACLE_BACKEND=openai</code> no contradice "totalmente local": Ollama sirve una API compatible con OpenAI en <code>127.0.0.1:11434</code>, y el cliente LLM de binoracle habla ese formato de protocolo. Ninguna petición sale de la máquina.</p>
+  <p><code>BINORACLE_BACKEND=openai</code> no contradice "totalmente local": Ollama sirve una API compatible con OpenAI en <code>127.0.0.1:11434</code>, y el cliente LLM de bin0racle habla ese formato de protocolo. Ninguna petición sale de la máquina.</p>
   <p><code>Pillow</code> es necesario para la generación de capturas de pantalla (terminal y HTTP) en los informes HTML. Está incluido en <code>requirements.txt</code>.</p>
 
   <h2 id="verify-setup">Verifica la instalación</h2>
@@ -3937,7 +3937,7 @@ export BINORACLE_MODEL=qwen2.5-coder:7b</code></pre>
 
 </main>
 </div>"""
-    return shell("Primeros Pasos: documentación binoracle", "getting-started", body, lang_other=("EN", "getting-started.html"))
+    return shell("Primeros Pasos: documentación bin0racle", "getting-started", body, lang_other=("EN", "getting-started.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -4092,7 +4092,7 @@ def reference_page():
 
 </main>
 </div>"""
-    return shell("Reference: binoracle docs", "reference", body, lang_other=("ES", "reference-es.html"))
+    return shell("Reference: bin0racle docs", "reference", body, lang_other=("ES", "reference-es.html"))
 
 
 def reference_es_page():
@@ -4244,7 +4244,7 @@ def reference_es_page():
 
 </main>
 </div>"""
-    return shell("Referencia: documentación binoracle", "reference", body, lang_other=("EN", "reference.html"))
+    return shell("Referencia: documentación bin0racle", "reference", body, lang_other=("EN", "reference.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -4260,7 +4260,7 @@ def deployment_page():
   <rect x="20" y="20" width="400" height="300" rx="12" fill="#0d1420" stroke="#58a6ff" stroke-width="1.5"/>
   <text x="40" y="44" fill="#58a6ff" font-size="12" font-weight="700">YOUR MACHINE (local, no hosted service)</text>
   <rect x="40" y="60" width="155" height="55" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
-  <text x="117" y="83" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">binoracle CLI</text>
+  <text x="117" y="83" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">bin0racle CLI</text>
   <text x="117" y="100" text-anchor="middle" fill="#b3d4ff" font-size="9">one-off process</text>
   <rect x="225" y="60" width="175" height="55" rx="8" fill="#0d2847" stroke="#3fb950"/>
   <text x="312" y="83" text-anchor="middle" fill="#3fb950" font-size="12" font-weight="700">binoracle web</text>
@@ -4276,7 +4276,7 @@ def deployment_page():
   <text x="220" y="260" text-anchor="middle" fill="#8b949e" font-size="9">~/.cache/binoracle · ~/.binoracle · HTML/PDF reports — never leaves the machine</text>
   <text x="220" y="300" text-anchor="middle" fill="#8b949e" font-size="9.5">No production/cloud deployment exists for the engine itself.</text>
   <rect x="460" y="20" width="420" height="300" rx="12" fill="#0d1420" stroke="#bc8cff" stroke-width="1.5"/>
-  <text x="480" y="44" fill="#bc8cff" font-size="12" font-weight="700">GITHUB (project's own CI/CD, not binoracle's runtime)</text>
+  <text x="480" y="44" fill="#bc8cff" font-size="12" font-weight="700">GITHUB (project's own CI/CD, not bin0racle's runtime)</text>
   <rect x="480" y="60" width="170" height="55" rx="8" fill="#0d2847" stroke="#bc8cff"/>
   <text x="565" y="83" text-anchor="middle" fill="#bc8cff" font-size="12" font-weight="700">ci.yml</text>
   <text x="565" y="100" text-anchor="middle" fill="#8b949e" font-size="9">on push / PR to binoracle/** tests/**</text>
@@ -4306,7 +4306,7 @@ def deployment_page():
   <line x1="765" y1="230" x2="700" y2="253" stroke="#3fb950" stroke-width="1.5" marker-end="url(#darr)"/>
   <text x="450" y="345" text-anchor="middle" fill="#30363d" font-size="40" font-weight="700">×</text>
   <text x="450" y="375" text-anchor="middle" fill="#8b949e" font-size="10.5">No arrow connects these two boxes on purpose:</text>
-  <text x="450" y="392" text-anchor="middle" fill="#8b949e" font-size="10.5">running binoracle never talks to GitHub, and GitHub's pipelines never run binoracle against a live target.</text>
+  <text x="450" y="392" text-anchor="middle" fill="#8b949e" font-size="10.5">running bin0racle never talks to GitHub, and GitHub's pipelines never run bin0racle against a live target.</text>
 </svg>"""
 
     body = f"""
@@ -4314,12 +4314,12 @@ def deployment_page():
 {wiki_sidebar("deployment", "en")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Deployment &amp; Operation</h1>
-  <p class="page-lead">binoracle is a local CLI tool, not a hosted service: "deployment" here means running it on your own machine, plus the project's own CI and docs-publishing pipelines.</p>
+  <p class="page-lead">bin0racle is a local CLI tool, not a hosted service: "deployment" here means running it on your own machine, plus the project's own CI and docs-publishing pipelines.</p>
 
   <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
     {deploy_svg}
   </div>
-  <p style="font-size:.82rem;color:var(--muted);text-align:center;margin-top:.25rem">Figure 1. The two independent deployment models: your own machine (where binoracle actually runs) and this project's own GitHub CI/Pages pipelines (which never touch a live target).</p>
+  <p style="font-size:.82rem;color:var(--muted);text-align:center;margin-top:.25rem">Figure 1. The two independent deployment models: your own machine (where bin0racle actually runs) and this project's own GitHub CI/Pages pipelines (which never touch a live target).</p>
 
   <h2 id="local">Running Locally</h2>
   <p>Everything runs on the machine you invoke it from: the CLI process, the LLM calls (to a local Ollama instance), and the Docker labs it spins up per investigation. There is no server component to deploy except the optional web UI (<code>binoracle web</code>), which binds to <code>localhost:8000</code> by default and is meant for local or LAN use, not public exposure.</p>
@@ -4342,7 +4342,7 @@ def deployment_page():
 
 </main>
 </div>"""
-    return shell("Deployment: binoracle docs", "deployment", body, lang_other=("ES", "deployment-es.html"))
+    return shell("Deployment: bin0racle docs", "deployment", body, lang_other=("ES", "deployment-es.html"))
 
 
 def deployment_es_page():
@@ -4355,7 +4355,7 @@ def deployment_es_page():
   <rect x="20" y="20" width="400" height="300" rx="12" fill="#0d1420" stroke="#58a6ff" stroke-width="1.5"/>
   <text x="40" y="44" fill="#58a6ff" font-size="12" font-weight="700">TU MÁQUINA (local, sin servicio alojado)</text>
   <rect x="40" y="60" width="155" height="55" rx="8" fill="#1f6feb" stroke="#58a6ff"/>
-  <text x="117" y="83" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">CLI binoracle</text>
+  <text x="117" y="83" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">CLI bin0racle</text>
   <text x="117" y="100" text-anchor="middle" fill="#b3d4ff" font-size="9">proceso puntual</text>
   <rect x="225" y="60" width="175" height="55" rx="8" fill="#0d2847" stroke="#3fb950"/>
   <text x="312" y="83" text-anchor="middle" fill="#3fb950" font-size="12" font-weight="700">binoracle web</text>
@@ -4371,7 +4371,7 @@ def deployment_es_page():
   <text x="220" y="260" text-anchor="middle" fill="#8b949e" font-size="9">~/.cache/binoracle · ~/.binoracle · informes HTML/PDF — nunca sale de la máquina</text>
   <text x="220" y="300" text-anchor="middle" fill="#8b949e" font-size="9.5">No existe ningún despliegue en producción/nube para el propio motor.</text>
   <rect x="460" y="20" width="420" height="300" rx="12" fill="#0d1420" stroke="#bc8cff" stroke-width="1.5"/>
-  <text x="480" y="44" fill="#bc8cff" font-size="12" font-weight="700">GITHUB (CI/CD propio del proyecto, no el runtime de binoracle)</text>
+  <text x="480" y="44" fill="#bc8cff" font-size="12" font-weight="700">GITHUB (CI/CD propio del proyecto, no el runtime de bin0racle)</text>
   <rect x="480" y="60" width="170" height="55" rx="8" fill="#0d2847" stroke="#bc8cff"/>
   <text x="565" y="83" text-anchor="middle" fill="#bc8cff" font-size="12" font-weight="700">ci.yml</text>
   <text x="565" y="100" text-anchor="middle" fill="#8b949e" font-size="9">en push/PR a binoracle/** tests/**</text>
@@ -4401,7 +4401,7 @@ def deployment_es_page():
   <line x1="765" y1="230" x2="700" y2="253" stroke="#3fb950" stroke-width="1.5" marker-end="url(#darres)"/>
   <text x="450" y="345" text-anchor="middle" fill="#30363d" font-size="40" font-weight="700">×</text>
   <text x="450" y="375" text-anchor="middle" fill="#8b949e" font-size="10.5">No hay flecha entre estas dos cajas a propósito:</text>
-  <text x="450" y="392" text-anchor="middle" fill="#8b949e" font-size="10.5">ejecutar binoracle nunca habla con GitHub, y los pipelines de GitHub nunca ejecutan binoracle contra un objetivo real.</text>
+  <text x="450" y="392" text-anchor="middle" fill="#8b949e" font-size="10.5">ejecutar bin0racle nunca habla con GitHub, y los pipelines de GitHub nunca ejecutan bin0racle contra un objetivo real.</text>
 </svg>"""
 
     body = f"""
@@ -4409,12 +4409,12 @@ def deployment_es_page():
 {wiki_sidebar("deployment", "es")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Despliegue y operación</h1>
-  <p class="page-lead">binoracle es una herramienta CLI local, no un servicio alojado: "despliegue" aquí significa ejecutarlo en tu propia máquina, más los pipelines propios de CI y publicación de docs del proyecto.</p>
+  <p class="page-lead">bin0racle es una herramienta CLI local, no un servicio alojado: "despliegue" aquí significa ejecutarlo en tu propia máquina, más los pipelines propios de CI y publicación de docs del proyecto.</p>
 
   <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
     {deploy_svg}
   </div>
-  <p style="font-size:.82rem;color:var(--muted);text-align:center;margin-top:.25rem">Figura 1. Los dos modelos de despliegue independientes: tu propia máquina (donde binoracle realmente corre) y los pipelines propios de CI/Pages de GitHub de este proyecto (que nunca tocan un objetivo real).</p>
+  <p style="font-size:.82rem;color:var(--muted);text-align:center;margin-top:.25rem">Figura 1. Los dos modelos de despliegue independientes: tu propia máquina (donde bin0racle realmente corre) y los pipelines propios de CI/Pages de GitHub de este proyecto (que nunca tocan un objetivo real).</p>
 
   <h2 id="local">Ejecución local</h2>
   <p>Todo corre en la máquina desde la que lo invocas: el proceso CLI, las llamadas al LLM (a una instancia local de Ollama), y los laboratorios Docker que levanta por cada investigación. No hay componente de servidor que desplegar salvo la interfaz web opcional (<code>binoracle web</code>), que se enlaza a <code>localhost:8000</code> por defecto y está pensada para uso local o de LAN, no exposición pública.</p>
@@ -4437,7 +4437,7 @@ def deployment_es_page():
 
 </main>
 </div>"""
-    return shell("Despliegue: documentación binoracle", "deployment", body, lang_other=("EN", "deployment.html"))
+    return shell("Despliegue: documentación bin0racle", "deployment", body, lang_other=("EN", "deployment.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -4481,7 +4481,7 @@ cd binoracle &amp;&amp; pip install -e ".[all]" &amp;&amp; pre-commit install</c
 
 </main>
 </div>"""
-    return shell("Contributing: binoracle docs", "contributing", body, lang_other=("ES", "contributing-es.html"))
+    return shell("Contributing: bin0racle docs", "contributing", body, lang_other=("ES", "contributing-es.html"))
 
 
 def contributing_es_page():
@@ -4522,7 +4522,7 @@ cd binoracle &amp;&amp; pip install -e ".[all]" &amp;&amp; pre-commit install</c
 
 </main>
 </div>"""
-    return shell("Contribuir: documentación binoracle", "contributing", body, lang_other=("EN", "contributing.html"))
+    return shell("Contribuir: documentación bin0racle", "contributing", body, lang_other=("EN", "contributing.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -4559,7 +4559,7 @@ def troubleshooting_page():
 
 </main>
 </div>"""
-    return shell("Troubleshooting: binoracle docs", "troubleshooting", body, lang_other=("ES", "troubleshooting-es.html"))
+    return shell("Troubleshooting: bin0racle docs", "troubleshooting", body, lang_other=("ES", "troubleshooting-es.html"))
 
 
 def troubleshooting_es_page():
@@ -4593,7 +4593,7 @@ def troubleshooting_es_page():
 
 </main>
 </div>"""
-    return shell("Solución de Problemas: documentación binoracle", "troubleshooting", body, lang_other=("EN", "troubleshooting.html"))
+    return shell("Solución de Problemas: documentación bin0racle", "troubleshooting", body, lang_other=("EN", "troubleshooting.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -4647,7 +4647,7 @@ def changelog_page():
 {wiki_sidebar("changelog", "en")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Changelog</h1>
-  <p class="page-lead">binoracle is at <code>0.1.0</code> (per <code>pyproject.toml</code>) with no tagged releases yet, so this is recent changes by date rather than a versioned release log. Generated from the project's own commit history.</p>
+  <p class="page-lead">bin0racle is at <code>0.1.0</code> (per <code>pyproject.toml</code>) with no tagged releases yet, so this is recent changes by date rather than a versioned release log. Generated from the project's own commit history.</p>
 
   <h2 id="d2026-12-05">2026-12-05</h2>
   <ul>
@@ -4673,7 +4673,7 @@ def changelog_page():
 
 </main>
 </div>"""
-    return shell("Changelog: binoracle docs", "changelog", body, lang_other=("ES", "changelog-es.html"))
+    return shell("Changelog: bin0racle docs", "changelog", body, lang_other=("ES", "changelog-es.html"))
 
 
 def changelog_es_page():
@@ -4724,7 +4724,7 @@ def changelog_es_page():
 {wiki_sidebar("changelog", "es")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Changelog</h1>
-  <p class="page-lead">binoracle está en la versión <code>0.1.0</code> (según <code>pyproject.toml</code>) sin releases etiquetados todavía, así que esto son cambios recientes por fecha en vez de un log de versiones. Generado a partir del propio historial de commits del proyecto.</p>
+  <p class="page-lead">bin0racle está en la versión <code>0.1.0</code> (según <code>pyproject.toml</code>) sin releases etiquetados todavía, así que esto son cambios recientes por fecha en vez de un log de versiones. Generado a partir del propio historial de commits del proyecto.</p>
 
   <h2 id="d2026-12-05">05-12-2026</h2>
   <ul>
@@ -4750,7 +4750,7 @@ def changelog_es_page():
 
 </main>
 </div>"""
-    return shell("Changelog: documentación binoracle", "changelog", body, lang_other=("EN", "changelog.html"))
+    return shell("Changelog: documentación bin0racle", "changelog", body, lang_other=("EN", "changelog.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -4793,7 +4793,7 @@ def cve_chains_page():
 {wiki_sidebar("cve-chains", "en")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">CVE Chains</h1>
-  <p class="page-lead">A CVE chain is an ordered sequence of two or more vulnerabilities that, when exploited in sequence, achieve an impact impossible with any single CVE alone. binoracle's <code>cve-chain</code> command investigates every CVE in the chain and synthesises an end-to-end attack narrative.</p>
+  <p class="page-lead">A CVE chain is an ordered sequence of two or more vulnerabilities that, when exploited in sequence, achieve an impact impossible with any single CVE alone. bin0racle's <code>cve-chain</code> command investigates every CVE in the chain and synthesises an end-to-end attack narrative.</p>
 
   <h2 id="what-is">What are CVE chains?</h2>
   <p>Many real-world attacks require multiple steps:</p>
@@ -4802,7 +4802,7 @@ def cve_chains_page():
     <li>From that session they exploit a <strong>local privilege escalation</strong> (CVE-B) to gain root on the host.</li>
     <li>From root they pivot via an <strong>SSRF or RCE</strong> (CVE-C) to reach an internal service.</li>
   </ol>
-  <p>Each CVE alone might be rated MEDIUM. The chain is effectively CRITICAL. binoracle classifies each CVE's role in the chain and tracks the precondition/postcondition hand-off between consecutive stages across the full sequence.</p>
+  <p>Each CVE alone might be rated MEDIUM. The chain is effectively CRITICAL. bin0racle classifies each CVE's role in the chain and tracks the precondition/postcondition hand-off between consecutive stages across the full sequence.</p>
 
   <div id="diagram" style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
     {chain_svg}
@@ -4879,7 +4879,7 @@ Duration: 142.3s
 
 </main>
 </div>"""
-    return shell("CVE Chains: binoracle docs", "cve-chains", body, lang_other=("ES", "cve-chains-es.html"))
+    return shell("CVE Chains: bin0racle docs", "cve-chains", body, lang_other=("ES", "cve-chains-es.html"))
 
 
 def cve_chains_es_page():
@@ -4919,7 +4919,7 @@ def cve_chains_es_page():
 {wiki_sidebar("cve-chains", "es")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Cadenas de CVEs</h1>
-  <p class="page-lead">Una cadena de CVEs es una secuencia ordenada de dos o más vulnerabilidades que, explotadas en secuencia, logran un impacto imposible con cualquier CVE individual. El comando <code>cve-chain</code> de binoracle investiga cada CVE de la cadena y sintetiza una narrativa de ataque de extremo a extremo.</p>
+  <p class="page-lead">Una cadena de CVEs es una secuencia ordenada de dos o más vulnerabilidades que, explotadas en secuencia, logran un impacto imposible con cualquier CVE individual. El comando <code>cve-chain</code> de bin0racle investiga cada CVE de la cadena y sintetiza una narrativa de ataque de extremo a extremo.</p>
 
   <h2 id="what-is">¿Qué son las cadenas de CVEs?</h2>
   <p>Muchos ataques reales requieren varios pasos:</p>
@@ -4928,7 +4928,7 @@ def cve_chains_es_page():
     <li>Desde esa sesión explota una <strong>escalada de privilegios local</strong> (CVE-B) para obtener root en el host.</li>
     <li>Desde root pivota mediante un <strong>SSRF o RCE</strong> (CVE-C) para alcanzar un servicio interno.</li>
   </ol>
-  <p>Cada CVE por separado podría clasificarse como MEDIO. La cadena es, en la práctica, CRÍTICA. binoracle clasifica el rol de cada CVE en la cadena y rastrea el traspaso de precondición/postcondición entre etapas consecutivas a lo largo de toda la secuencia.</p>
+  <p>Cada CVE por separado podría clasificarse como MEDIO. La cadena es, en la práctica, CRÍTICA. bin0racle clasifica el rol de cada CVE en la cadena y rastrea el traspaso de precondición/postcondición entre etapas consecutivas a lo largo de toda la secuencia.</p>
 
   <div id="diagram" style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
     {chain_svg}
@@ -5005,7 +5005,7 @@ Duration: 142.3s
 
 </main>
 </div>"""
-    return shell("Cadenas de CVEs: documentación binoracle", "cve-chains", body, lang_other=("EN", "cve-chains.html"))
+    return shell("Cadenas de CVEs: documentación bin0racle", "cve-chains", body, lang_other=("EN", "cve-chains.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -5137,7 +5137,7 @@ def cve_results_page():
 
   </main>
 </div>"""
-    return shell("CVE Results: binoracle docs", "cve-results", body, lang_other=("ES", "cve-results-es.html"))
+    return shell("CVE Results: bin0racle docs", "cve-results", body, lang_other=("ES", "cve-results-es.html"))
 
 
 def cve_results_es_page():
@@ -5194,7 +5194,7 @@ def cve_results_es_page():
 
   </main>
 </div>"""
-    return shell("Resultados de CVEs: documentación binoracle", "cve-results", body, lang_other=("EN", "cve-results.html"))
+    return shell("Resultados de CVEs: documentación bin0racle", "cve-results", body, lang_other=("EN", "cve-results.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -5220,13 +5220,13 @@ def firmware_page():
 {wiki_sidebar("firmware", "en")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Firmware Analysis</h1>
-  <p class="page-lead">binoracle can analyse firmware images from IoT devices, routers, embedded systems and UEFI-based platforms. It detects the format, extracts the filesystem (or the UEFI volume), and statically scans the result for credentials, SUID binaries, exposed services and risky kernel configuration, before you hand any individual binary it finds to binoracle's regular binary-RE tools.</p>
+  <p class="page-lead">bin0racle can analyse firmware images from IoT devices, routers, embedded systems and UEFI-based platforms. It detects the format, extracts the filesystem (or the UEFI volume), and statically scans the result for credentials, SUID binaries, exposed services and risky kernel configuration, before you hand any individual binary it finds to bin0racle's regular binary-RE tools.</p>
 
   <h2 id="layers">Firmware Layers</h2>
   <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
     {layers_svg}
   </div>
-  <p>A typical embedded Linux firmware image packages several layers: a bootloader, a compressed kernel, and a compressed root filesystem. binoracle's <code>firmware</code> command works at the <strong>filesystem / volume layer</strong>: for Linux images it extracts the SquashFS or JFFS2 rootfs; for UEFI images (<code>.fd</code>/<code>.rom</code>/<code>.efi</code>) it parses the firmware volume directly.</p>
+  <p>A typical embedded Linux firmware image packages several layers: a bootloader, a compressed kernel, and a compressed root filesystem. bin0racle's <code>firmware</code> command works at the <strong>filesystem / volume layer</strong>: for Linux images it extracts the SquashFS or JFFS2 rootfs; for UEFI images (<code>.fd</code>/<code>.rom</code>/<code>.efi</code>) it parses the firmware volume directly.</p>
 
   <h2 id="extraction">Extraction</h2>
   <pre><code>binoracle firmware &lt;image&gt; [--out DIR]
@@ -5241,7 +5241,7 @@ Options:
     <li><strong>SquashFS</strong>: extracted with <code>unsquashfs</code>.</li>
     <li><strong>JFFS2</strong>: extracted with <code>jefferson</code>.</li>
     <li><strong>uImage / gzip / xz / raw / Android boot</strong>: carved with <code>binwalk</code>, then any <code>squashfs-root</code>/<code>jffs2-root</code> found inside is scanned.</li>
-    <li><strong>Bare ELF / PE</strong>: recorded as a single binary; binoracle just points you at its own binary-RE commands for that file rather than re-implementing them here.</li>
+    <li><strong>Bare ELF / PE</strong>: recorded as a single binary; bin0racle just points you at its own binary-RE commands for that file rather than re-implementing them here.</li>
   </ol>
   <p>Whichever path extracts a filesystem, the same rootfs scanner then runs over it (see below).</p>
 
@@ -5259,7 +5259,7 @@ Options:
     <li><strong>Debug interfaces</strong>: paths mentioning <code>telnetd</code>, <code>debug</code>, <code>uart</code>, <code>serial</code>, <code>jtag</code>.</li>
     <li><strong>Risky kernel config flags</strong>: e.g. <code>CONFIG_DEVMEM=y</code>, <code>CONFIG_KGDB=y</code>, a fully exposed <code>CONFIG_KALLSYMS_ALL=y</code> symbol table.</li>
   </ul>
-  <p>For any individual ELF/PE the scan turns up and you want to go deeper on (checksec, static vulnerability hunting, decompilation, autopwn), hand that extracted path to binoracle's regular binary-RE commands:</p>
+  <p>For any individual ELF/PE the scan turns up and you want to go deeper on (checksec, static vulnerability hunting, decompilation, autopwn), hand that extracted path to bin0racle's regular binary-RE commands:</p>
   <pre><code># Scan a router's firmware image
 binoracle firmware tplink_archer_c7.bin --out ./extracted
 
@@ -5285,17 +5285,17 @@ binoracle firmware bios_image.fd --out ./uefi_extracted</code></pre>
 
   <h2 id="use-cases">Use Cases</h2>
   <h3>Router hardcoded credentials</h3>
-  <p>Many routers embed credentials or password hashes directly in their rootfs config files or <code>etc/passwd</code>/<code>etc/shadow</code>. binoracle's rootfs scan flags these as <code>hardcoded_cred</code> findings without needing to disassemble anything.</p>
+  <p>Many routers embed credentials or password hashes directly in their rootfs config files or <code>etc/passwd</code>/<code>etc/shadow</code>. bin0racle's rootfs scan flags these as <code>hardcoded_cred</code> findings without needing to disassemble anything.</p>
 
   <h3>MIPS/ARM buffer overflows in httpd</h3>
   <p>The most common vulnerability class in embedded web servers is an unchecked <code>strcpy</code> from a URL or CGI parameter into a stack buffer. Once <code>firmware</code> has extracted the daemon binary, <code>hunt</code> identifies this statically, and for x86/x64 test builds <code>autopwn</code> can symbolically verify it with angr.</p>
 
   <h3>UEFI firmware</h3>
-  <p>For UEFI images, binoracle surfaces SMM/SMI handlers and DXE/PEI modules so you know where to focus a deeper, manual UEFI-specific review: SMM handler bugs are a well-known high-impact class on these platforms.</p>
+  <p>For UEFI images, bin0racle surfaces SMM/SMI handlers and DXE/PEI modules so you know where to focus a deeper, manual UEFI-specific review: SMM handler bugs are a well-known high-impact class on these platforms.</p>
 
 </main>
 </div>"""
-    return shell("Firmware Analysis: binoracle docs", "firmware", body, lang_other=("ES", "firmware-es.html"))
+    return shell("Firmware Analysis: bin0racle docs", "firmware", body, lang_other=("ES", "firmware-es.html"))
 
 
 def firmware_es_page():
@@ -5318,13 +5318,13 @@ def firmware_es_page():
 {wiki_sidebar("firmware", "es")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Análisis de firmware</h1>
-  <p class="page-lead">binoracle puede analizar imágenes de firmware de dispositivos IoT, routers, sistemas embebidos y plataformas basadas en UEFI. Detecta el formato, extrae el sistema de archivos (o el volumen UEFI), y escanea estáticamente el resultado buscando credenciales, binarios SUID, servicios expuestos y configuración de kernel arriesgada, antes de que entregues cualquier binario individual que encuentre a las herramientas normales de RE de binarios de binoracle.</p>
+  <p class="page-lead">bin0racle puede analizar imágenes de firmware de dispositivos IoT, routers, sistemas embebidos y plataformas basadas en UEFI. Detecta el formato, extrae el sistema de archivos (o el volumen UEFI), y escanea estáticamente el resultado buscando credenciales, binarios SUID, servicios expuestos y configuración de kernel arriesgada, antes de que entregues cualquier binario individual que encuentre a las herramientas normales de RE de binarios de bin0racle.</p>
 
   <h2 id="layers">Capas del firmware</h2>
   <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
     {layers_svg}
   </div>
-  <p>Una imagen de firmware Linux embebido típica empaqueta varias capas: un bootloader, un kernel comprimido y un sistema de archivos raíz comprimido. El comando <code>firmware</code> de binoracle trabaja a nivel de <strong>sistema de archivos / volumen</strong>: para imágenes Linux extrae el rootfs SquashFS o JFFS2; para imágenes UEFI (<code>.fd</code>/<code>.rom</code>/<code>.efi</code>) parsea directamente el volumen de firmware.</p>
+  <p>Una imagen de firmware Linux embebido típica empaqueta varias capas: un bootloader, un kernel comprimido y un sistema de archivos raíz comprimido. El comando <code>firmware</code> de bin0racle trabaja a nivel de <strong>sistema de archivos / volumen</strong>: para imágenes Linux extrae el rootfs SquashFS o JFFS2; para imágenes UEFI (<code>.fd</code>/<code>.rom</code>/<code>.efi</code>) parsea directamente el volumen de firmware.</p>
 
   <h2 id="extraction">Extracción</h2>
   <pre><code>binoracle firmware &lt;imagen&gt; [--out DIR]
@@ -5339,7 +5339,7 @@ Opciones:
     <li><strong>SquashFS</strong>: extraído con <code>unsquashfs</code>.</li>
     <li><strong>JFFS2</strong>: extraído con <code>jefferson</code>.</li>
     <li><strong>uImage / gzip / xz / raw / Android boot</strong>: tallado con <code>binwalk</code>, y luego se escanea cualquier <code>squashfs-root</code>/<code>jffs2-root</code> encontrado dentro.</li>
-    <li><strong>ELF / PE suelto</strong>: se registra como un único binario; binoracle simplemente te remite a sus propios comandos de RE de binarios para ese archivo en lugar de reimplementarlos aquí.</li>
+    <li><strong>ELF / PE suelto</strong>: se registra como un único binario; bin0racle simplemente te remite a sus propios comandos de RE de binarios para ese archivo en lugar de reimplementarlos aquí.</li>
   </ol>
   <p>Sea cual sea la ruta que extraiga un sistema de archivos, el mismo escáner de rootfs corre después sobre él (ver abajo).</p>
 
@@ -5357,7 +5357,7 @@ Opciones:
     <li><strong>Interfaces de debug</strong>: rutas que mencionan <code>telnetd</code>, <code>debug</code>, <code>uart</code>, <code>serial</code>, <code>jtag</code>.</li>
     <li><strong>Flags de configuración de kernel arriesgados</strong>: p. ej. <code>CONFIG_DEVMEM=y</code>, <code>CONFIG_KGDB=y</code>, una tabla de símbolos <code>CONFIG_KALLSYMS_ALL=y</code> completamente expuesta.</li>
   </ul>
-  <p>Para cualquier ELF/PE individual que el escaneo encuentre y sobre el que quieras profundizar (checksec, caza estática de vulnerabilidades, decompilación, autopwn), entrega esa ruta extraída a los comandos normales de RE de binarios de binoracle:</p>
+  <p>Para cualquier ELF/PE individual que el escaneo encuentre y sobre el que quieras profundizar (checksec, caza estática de vulnerabilidades, decompilación, autopwn), entrega esa ruta extraída a los comandos normales de RE de binarios de bin0racle:</p>
   <pre><code># Escanear la imagen de firmware de un router
 binoracle firmware tplink_archer_c7.bin --out ./extraido
 
@@ -5383,17 +5383,17 @@ binoracle firmware bios_image.fd --out ./uefi_extraido</code></pre>
 
   <h2 id="use-cases">Casos de uso</h2>
   <h3>Credenciales hardcodeadas en routers</h3>
-  <p>Muchos routers embeben credenciales o hashes de contraseña directamente en sus archivos de configuración del rootfs o en <code>etc/passwd</code>/<code>etc/shadow</code>. El escaneo de rootfs de binoracle marca estos como hallazgos <code>hardcoded_cred</code> sin necesidad de desensamblar nada.</p>
+  <p>Muchos routers embeben credenciales o hashes de contraseña directamente en sus archivos de configuración del rootfs o en <code>etc/passwd</code>/<code>etc/shadow</code>. El escaneo de rootfs de bin0racle marca estos como hallazgos <code>hardcoded_cred</code> sin necesidad de desensamblar nada.</p>
 
   <h3>Desbordamientos de buffer MIPS/ARM en httpd</h3>
   <p>La clase de vulnerabilidad más común en servidores web embebidos es un <code>strcpy</code> sin comprobar desde una URL o parámetro CGI hacia un buffer de pila. Una vez que <code>firmware</code> ha extraído el binario del daemon, <code>hunt</code> lo identifica estáticamente, y para builds de prueba x86/x64 <code>autopwn</code> puede verificarlo simbólicamente con angr.</p>
 
   <h3>Firmware UEFI</h3>
-  <p>Para imágenes UEFI, binoracle expone los handlers SMM/SMI y los módulos DXE/PEI para que sepas dónde enfocar una revisión manual más profunda, específica de UEFI: los bugs en handlers SMM son una clase de alto impacto bien conocida en estas plataformas.</p>
+  <p>Para imágenes UEFI, bin0racle expone los handlers SMM/SMI y los módulos DXE/PEI para que sepas dónde enfocar una revisión manual más profunda, específica de UEFI: los bugs en handlers SMM son una clase de alto impacto bien conocida en estas plataformas.</p>
 
 </main>
 </div>"""
-    return shell("Análisis de firmware: documentación binoracle", "firmware", body, lang_other=("EN", "firmware.html"))
+    return shell("Análisis de firmware: documentación bin0racle", "firmware", body, lang_other=("EN", "firmware.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -5405,7 +5405,7 @@ def kernel_exploits_page():
 {wiki_sidebar("kernel-exploits", "en")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Kernel Exploits</h1>
-  <p class="page-lead">binoracle's kernel exploit module generates exploit-development skeletons for common Linux kernel memory-corruption primitives (ret2usr, use-after-free in a driver, heap spray, kernel ROP, Dirty Pipe, io_uring misuse, and more), given a CVE ID or an explicit primitive choice.</p>
+  <p class="page-lead">bin0racle's kernel exploit module generates exploit-development skeletons for common Linux kernel memory-corruption primitives (ret2usr, use-after-free in a driver, heap spray, kernel ROP, Dirty Pipe, io_uring misuse, and more), given a CVE ID or an explicit primitive choice.</p>
 
   <div class="doc-callout warning">
     <strong>Warning:</strong> Kernel exploitation is inherently dangerous. Always work in an isolated VM or container of your own. Never run kernel exploits on production systems. The generated skeletons are a starting point for manual exploit development against a target you already control: they are not a safe sandbox by themselves.
@@ -5413,7 +5413,7 @@ def kernel_exploits_page():
 
   <h2 id="techniques">Primitive Catalogue</h2>
   <div class="table-wrap"><table>
-    <thead><tr><th>Primitive</th><th>Target</th><th>What binoracle generates</th></tr></thead>
+    <thead><tr><th>Primitive</th><th>Target</th><th>What bin0racle generates</th></tr></thead>
     <tbody>
       <tr><td>ret2usr</td><td>x86/x64: corrupt a kernel pointer to jump to user-space shellcode (optionally with SMEP/SMAP bypass via pivot or mprotect)</td><td>Hypothesis + C skeleton for a ret2usr PoC</td></tr>
       <tr><td>uaf_driver</td><td>cdev / character device ioctl path</td><td>Skeleton exploiting a use-after-free in a driver's ioctl handler</td></tr>
@@ -5450,7 +5450,7 @@ binoracle kernel-exploit --primitive dirty_pipe</code></pre>
 
 </main>
 </div>"""
-    return shell("Kernel Exploits: binoracle docs", "kernel-exploits", body, lang_other=("ES", "kernel-exploits-es.html"))
+    return shell("Kernel Exploits: bin0racle docs", "kernel-exploits", body, lang_other=("ES", "kernel-exploits-es.html"))
 
 
 def kernel_exploits_es_page():
@@ -5459,7 +5459,7 @@ def kernel_exploits_es_page():
 {wiki_sidebar("kernel-exploits", "es")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Exploits de kernel</h1>
-  <p class="page-lead">El módulo de exploits de kernel de binoracle genera esqueletos de desarrollo de exploits para primitivas comunes de corrupción de memoria del kernel de Linux (ret2usr, use-after-free en un driver, heap spray, ROP de kernel, Dirty Pipe, mal uso de io_uring, y más), a partir de un CVE ID o de una primitiva explícita.</p>
+  <p class="page-lead">El módulo de exploits de kernel de bin0racle genera esqueletos de desarrollo de exploits para primitivas comunes de corrupción de memoria del kernel de Linux (ret2usr, use-after-free en un driver, heap spray, ROP de kernel, Dirty Pipe, mal uso de io_uring, y más), a partir de un CVE ID o de una primitiva explícita.</p>
 
   <div class="doc-callout warning">
     <strong>Advertencia:</strong> la explotación de kernel es inherentemente peligrosa. Trabaja siempre en una VM o contenedor aislado propio. Nunca ejecutes exploits de kernel en sistemas de producción. Los esqueletos generados son un punto de partida para el desarrollo manual del exploit contra un objetivo que ya controlas: no son, por sí mismos, un sandbox seguro.
@@ -5467,7 +5467,7 @@ def kernel_exploits_es_page():
 
   <h2 id="techniques">Catálogo de primitivas</h2>
   <div class="table-wrap"><table>
-    <thead><tr><th>Primitiva</th><th>Objetivo</th><th>Qué genera binoracle</th></tr></thead>
+    <thead><tr><th>Primitiva</th><th>Objetivo</th><th>Qué genera bin0racle</th></tr></thead>
     <tbody>
       <tr><td>ret2usr</td><td>x86/x64: corrompe un puntero de kernel para saltar a shellcode en espacio de usuario (opcionalmente con bypass de SMEP/SMAP vía pivote o mprotect)</td><td>Hipótesis + esqueleto en C para un PoC ret2usr</td></tr>
       <tr><td>uaf_driver</td><td>Ruta ioctl de cdev / dispositivo de carácter</td><td>Esqueleto explotando un use-after-free en el handler ioctl de un driver</td></tr>
@@ -5504,7 +5504,7 @@ binoracle kernel-exploit --primitive dirty_pipe</code></pre>
 
 </main>
 </div>"""
-    return shell("Exploits de kernel: documentación binoracle", "kernel-exploits", body, lang_other=("EN", "kernel-exploits.html"))
+    return shell("Exploits de kernel: documentación bin0racle", "kernel-exploits", body, lang_other=("EN", "kernel-exploits.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -5516,7 +5516,7 @@ def finetune_page():
 {wiki_sidebar("finetune", "en")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">LoRA Fine-tuning</h1>
-  <p class="page-lead">binoracle can generate a supervised fine-tuning (SFT) dataset from your own CVE investigations and binary analysis sessions, then fine-tune a local LLM with LoRA adapters, producing a model adapted to your specific technology stack and vulnerability classes.</p>
+  <p class="page-lead">bin0racle can generate a supervised fine-tuning (SFT) dataset from your own CVE investigations and binary analysis sessions, then fine-tune a local LLM with LoRA adapters, producing a model adapted to your specific technology stack and vulnerability classes.</p>
 
   <h2 id="architecture">LoRA Architecture</h2>
   <p>LoRA (Low-Rank Adaptation) adds a small number of trainable parameters to a frozen base model. Instead of updating all weights (which requires 40–80 GB of GPU RAM for a 7B model), LoRA injects trainable rank-decomposition matrices into the attention layers:</p>
@@ -5535,7 +5535,7 @@ def finetune_page():
   </table></div>
 
   <h2 id="dataset">Dataset Generation</h2>
-  <p>Every CVE investigation binoracle completes (stored as a JSON report) is a potential training example. The <code>finetune</code> command converts a directory of completed investigation reports into ChatML-style SFT examples, plus a ready-to-run LoRA training script:</p>
+  <p>Every CVE investigation bin0racle completes (stored as a JSON report) is a potential training example. The <code>finetune</code> command converts a directory of completed investigation reports into ChatML-style SFT examples, plus a ready-to-run LoRA training script:</p>
   <pre><code>binoracle finetune --reports-dir binoracle_batch_reports --model Qwen/Qwen2.5-Coder-7B-Instruct --out ./lora_run</code></pre>
   <p>Each collected session becomes one or more training examples: a <strong>hypothesis example</strong> (system prompt + CVE description → target, trigger, attack plan) and a <strong>verdict example</strong> (system prompt + CVE + lab output → verification verdict).</p>
 
@@ -5543,12 +5543,12 @@ def finetune_page():
   <pre><code>binoracle finetune [options]
 
 Options:
-  --reports-dir DIR    Directory of binoracle JSON report files to include
+  --reports-dir DIR    Directory of bin0racle JSON report files to include
   --model ID           HuggingFace model ID for the LoRA script
                         (default: Qwen/Qwen2.5-Coder-7B-Instruct)
   --out DIR            Output directory for train.jsonl, val.jsonl and
                         run_lora.py (default: current directory)</code></pre>
-  <p>The command writes <code>train.jsonl</code>, <code>val.jsonl</code> and a <code>run_lora.py</code> training script to <code>--out</code>; running that script does the actual LoRA training (it is a generated, standalone script, not something the <code>binoracle</code> CLI itself executes).</p>
+  <p>The command writes <code>train.jsonl</code>, <code>val.jsonl</code> and a <code>run_lora.py</code> training script to <code>--out</code>; running that script does the actual LoRA training (it is a generated, standalone script, not something the <code>bin0racle</code> CLI itself executes).</p>
 
   <h2 id="jsonl">JSONL Format</h2>
   <p><code>_example_to_jsonl()</code> writes a ChatML-style record: the format most fine-tuning frameworks that accept plain <code>messages</code> arrays (Axolotl, Unsloth, and the generated <code>run_lora.py</code> itself) can read directly:</p>
@@ -5616,7 +5616,7 @@ BINORACLE_MODEL=binoracle-custom:latest binoracle cve CVE-2024-1234 -o report.ht
 
 </main>
 </div>"""
-    return shell("LoRA Fine-tuning: binoracle docs", "finetune", body, lang_other=("ES", "finetune-es.html"))
+    return shell("LoRA Fine-tuning: bin0racle docs", "finetune", body, lang_other=("ES", "finetune-es.html"))
 
 
 def finetune_es_page():
@@ -5625,7 +5625,7 @@ def finetune_es_page():
 {wiki_sidebar("finetune", "es")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Fine-tuning LoRA</h1>
-  <p class="page-lead">binoracle puede generar un dataset de fine-tuning supervisado (SFT) a partir de tus propias investigaciones de CVE y sesiones de análisis de binarios, y luego hacer fine-tuning de un LLM local con adaptadores LoRA, produciendo un modelo adaptado a tu stack tecnológico y clases de vulnerabilidad específicas.</p>
+  <p class="page-lead">bin0racle puede generar un dataset de fine-tuning supervisado (SFT) a partir de tus propias investigaciones de CVE y sesiones de análisis de binarios, y luego hacer fine-tuning de un LLM local con adaptadores LoRA, produciendo un modelo adaptado a tu stack tecnológico y clases de vulnerabilidad específicas.</p>
 
   <h2 id="architecture">Arquitectura LoRA</h2>
   <p>LoRA (Low-Rank Adaptation) añade un pequeño número de parámetros entrenables a un modelo base congelado. En lugar de actualizar todos los pesos (lo que requiere 40–80 GB de VRAM para un modelo de 7B), LoRA inyecta matrices de descomposición de rango entrenables en las capas de atención:</p>
@@ -5644,7 +5644,7 @@ def finetune_es_page():
   </table></div>
 
   <h2 id="dataset">Generación del dataset</h2>
-  <p>Cada investigación de CVE que binoracle completa (guardada como informe JSON) es un ejemplo de entrenamiento potencial. El comando <code>finetune</code> convierte un directorio de informes de investigación completados en ejemplos SFT al estilo ChatML, más un script de entrenamiento LoRA listo para ejecutar:</p>
+  <p>Cada investigación de CVE que bin0racle completa (guardada como informe JSON) es un ejemplo de entrenamiento potencial. El comando <code>finetune</code> convierte un directorio de informes de investigación completados en ejemplos SFT al estilo ChatML, más un script de entrenamiento LoRA listo para ejecutar:</p>
   <pre><code>binoracle finetune --reports-dir binoracle_batch_reports --model Qwen/Qwen2.5-Coder-7B-Instruct --out ./lora_run</code></pre>
   <p>Cada sesión recogida se convierte en uno o más ejemplos de entrenamiento: un <strong>ejemplo de hipótesis</strong> (prompt de sistema + descripción del CVE → objetivo, disparador, plan de ataque) y, cuando aplica, un <strong>ejemplo de veredicto</strong> (prompt de sistema + CVE + salida del laboratorio → veredicto de verificación).</p>
 
@@ -5652,12 +5652,12 @@ def finetune_es_page():
   <pre><code>binoracle finetune [opciones]
 
 Opciones:
-  --reports-dir DIR    Directorio de archivos de informe JSON de binoracle a incluir
+  --reports-dir DIR    Directorio de archivos de informe JSON de bin0racle a incluir
   --model ID           ID de modelo de HuggingFace para el script LoRA
                         (por defecto: Qwen/Qwen2.5-Coder-7B-Instruct)
   --out DIR            Directorio de salida para train.jsonl, val.jsonl y
                         run_lora.py (por defecto: directorio actual)</code></pre>
-  <p>El comando escribe <code>train.jsonl</code>, <code>val.jsonl</code> y un script de entrenamiento <code>run_lora.py</code> en <code>--out</code>; ejecutar ese script hace el entrenamiento LoRA real (es un script generado, independiente, no algo que la propia CLI de <code>binoracle</code> ejecute).</p>
+  <p>El comando escribe <code>train.jsonl</code>, <code>val.jsonl</code> y un script de entrenamiento <code>run_lora.py</code> en <code>--out</code>; ejecutar ese script hace el entrenamiento LoRA real (es un script generado, independiente, no algo que la propia CLI de <code>bin0racle</code> ejecute).</p>
 
   <h2 id="jsonl">Formato JSONL</h2>
   <p><code>_example_to_jsonl()</code> escribe un registro al estilo ChatML: el formato que la mayoría de frameworks de fine-tuning que aceptan arrays <code>messages</code> planos (Axolotl, Unsloth, y el propio <code>run_lora.py</code> generado) pueden leer directamente:</p>
@@ -5683,7 +5683,7 @@ Opciones:
     "vuln_class": "sqli"
   }}
 }}</code></pre>
-  <p>El prompt de sistema real está en inglés (<code>_SYSTEM_PROMPT</code> en <code>workflows/finetune.py</code>) tal como se muestra arriba: binoracle no lo traduce al generar el dataset.</p>
+  <p>El prompt de sistema real está en inglés (<code>_SYSTEM_PROMPT</code> en <code>workflows/finetune.py</code>) tal como se muestra arriba: bin0racle no lo traduce al generar el dataset.</p>
 
   <h2 id="workflow">Flujo completo</h2>
   <p>Un flujo de fine-tuning completo desde la investigación hasta el modelo desplegado:</p>
@@ -5726,7 +5726,7 @@ BINORACLE_MODEL=binoracle-custom:latest binoracle cve CVE-2024-1234 -o report.ht
 
 </main>
 </div>"""
-    return shell("Fine-tuning LoRA: documentación binoracle", "finetune", body, lang_other=("EN", "finetune.html"))
+    return shell("Fine-tuning LoRA: documentación bin0racle", "finetune", body, lang_other=("EN", "finetune.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -5749,7 +5749,7 @@ def mcp_tools_page():
         ("kernel_exploit_chain", "cve_id: str, primitive?: str", "Generates a kernel exploit chain (ret2usr, UAF driver, heap spray, ROP, Dirty Pipe, io_uring...) with hypothesis, pre/postconditions and a C skeleton."),
         ("firmware_analyze", "image_path: str, out_dir?: str", "Analyses a firmware image (SquashFS/JFFS2, UEFI, uImage/zImage): extracts the filesystem and flags credentials, SUID binaries, exposed services."),
         ("finetune_dataset", "reports_dir?: str, model_id?: str, out_dir?: str", "Exports the session's CVE investigations as a ChatML-style JSONL dataset plus a ready-to-run LoRA training script."),
-        ("kb_search", "query: str, k?: int", "Queries binoracle's exploitation knowledge base (RAG): cheat sheets, methodology and verified playbooks."),
+        ("kb_search", "query: str, k?: int", "Queries bin0racle's exploitation knowledge base (RAG): cheat sheets, methodology and verified playbooks."),
     ]
     rows = ""
     for name, params, desc in tools:
@@ -5760,15 +5760,15 @@ def mcp_tools_page():
 {wiki_sidebar("mcp-tools", "en")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">MCP Tools Reference</h1>
-  <p class="page-lead">binoracle exposes every capability as an MCP (Model Context Protocol) tool. Connect Claude Desktop, VS Code with Continue, Zed, or any MCP-compatible client to run binoracle's full exploit research pipeline from within your AI assistant.</p>
+  <p class="page-lead">bin0racle exposes every capability as an MCP (Model Context Protocol) tool. Connect Claude Desktop, VS Code with Continue, Zed, or any MCP-compatible client to run bin0racle's full exploit research pipeline from within your AI assistant.</p>
 
   <h2 id="setup">Setup</h2>
   <p>Start the MCP server:</p>
   <pre><code>binoracle mcp</code></pre>
-  <p>The server communicates over <strong>stdio</strong> and implements the <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">MCP specification</a> directly, over JSON-RPC 2.0 and with no dependency on any external MCP package. No network port is opened: the client process spawns binoracle as a subprocess and communicates via stdin/stdout pipes.</p>
+  <p>The server communicates over <strong>stdio</strong> and implements the <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">MCP specification</a> directly, over JSON-RPC 2.0 and with no dependency on any external MCP package. No network port is opened: the client process spawns bin0racle as a subprocess and communicates via stdin/stdout pipes.</p>
 
   <h2 id="claude-desktop">Claude Desktop</h2>
-  <p>Add binoracle to <code>~/.claude/claude_desktop_config.json</code>:</p>
+  <p>Add bin0racle to <code>~/.claude/claude_desktop_config.json</code>:</p>
   <pre><code>{{
   "mcpServers": {{
     "binoracle": {{
@@ -5781,7 +5781,7 @@ def mcp_tools_page():
     }}
   }}
 }}</code></pre>
-  <p>Restart Claude Desktop. You will see binoracle's tools appear in the tool picker. You can now ask Claude things like:</p>
+  <p>Restart Claude Desktop. You will see bin0racle's tools appear in the tool picker. You can now ask Claude things like:</p>
   <ul>
     <li>"Investigate CVE-2024-1071 and give me the HTML report"</li>
     <li>"Triage the binary at /path/to/binary and find vulnerabilities"</li>
@@ -5825,7 +5825,7 @@ def mcp_tools_page():
 
   <h2 id="examples">Examples</h2>
   <h3>Ask Claude to chain two CVEs</h3>
-  <p>In Claude Desktop, with binoracle connected:</p>
+  <p>In Claude Desktop, with bin0racle connected:</p>
   <pre><code>User: Investigate CVE-2024-1071 and CVE-2024-27956 as a chain and
        save the per-CVE reports to /tmp/chain/
 
@@ -5861,12 +5861,12 @@ Claude: [calls firmware_analyze(image_path="/tmp/firmware.bin")]
         miniupnpd: format string in AddPortMapping handler (HIGH)</code></pre>
 
   <div class="doc-callout">
-    <strong>Note:</strong> All file paths in MCP tool calls must be absolute paths accessible to the binoracle server process. If binoracle is running in a container or VM, paths must be accessible inside that environment.
+    <strong>Note:</strong> All file paths in MCP tool calls must be absolute paths accessible to the bin0racle server process. If bin0racle is running in a container or VM, paths must be accessible inside that environment.
   </div>
 
 </main>
 </div>"""
-    return shell("MCP Tools Reference: binoracle docs", "mcp-tools", body, lang_other=("ES", "mcp-tools-es.html"))
+    return shell("MCP Tools Reference: bin0racle docs", "mcp-tools", body, lang_other=("ES", "mcp-tools-es.html"))
 
 
 def mcp_tools_es_page():
@@ -5886,7 +5886,7 @@ def mcp_tools_es_page():
         ("kernel_exploit_chain", "cve_id: str, primitive?: str", "Genera una cadena de exploit de kernel (ret2usr, UAF en driver, heap spray, ROP, Dirty Pipe, io_uring...) con hipótesis, pre/postcondiciones y un esqueleto en C."),
         ("firmware_analyze", "image_path: str, out_dir?: str", "Analiza una imagen de firmware (SquashFS/JFFS2, UEFI, uImage/zImage): extrae el sistema de archivos y marca credenciales, binarios SUID, servicios expuestos."),
         ("finetune_dataset", "reports_dir?: str, model_id?: str, out_dir?: str", "Exporta las investigaciones de CVE de la sesión como un dataset JSONL al estilo ChatML más un script de entrenamiento LoRA listo para ejecutar."),
-        ("kb_search", "query: str, k?: int", "Consulta la base de conocimiento de explotación (RAG) de binoracle: cheat sheets, metodología y playbooks verificados."),
+        ("kb_search", "query: str, k?: int", "Consulta la base de conocimiento de explotación (RAG) de bin0racle: cheat sheets, metodología y playbooks verificados."),
     ]
     rows = ""
     for name, params, desc in tools:
@@ -5897,15 +5897,15 @@ def mcp_tools_es_page():
 {wiki_sidebar("mcp-tools", "es")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Referencia de herramientas MCP</h1>
-  <p class="page-lead">binoracle expone cada capacidad como una herramienta MCP (Model Context Protocol). Conecta Claude Desktop, VS Code con Continue, Zed, o cualquier cliente compatible con MCP para ejecutar el pipeline completo de investigación de exploits de binoracle desde tu asistente de IA.</p>
+  <p class="page-lead">bin0racle expone cada capacidad como una herramienta MCP (Model Context Protocol). Conecta Claude Desktop, VS Code con Continue, Zed, o cualquier cliente compatible con MCP para ejecutar el pipeline completo de investigación de exploits de bin0racle desde tu asistente de IA.</p>
 
   <h2 id="setup">Configuración</h2>
   <p>Arranca el servidor MCP:</p>
   <pre><code>binoracle mcp</code></pre>
-  <p>El servidor se comunica por <strong>stdio</strong> e implementa la <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">especificación MCP</a> directamente, sobre JSON-RPC 2.0 y sin dependencia de ningún paquete MCP externo. No se abre ningún puerto de red: el proceso cliente lanza binoracle como subproceso y se comunica vía stdin/stdout.</p>
+  <p>El servidor se comunica por <strong>stdio</strong> e implementa la <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">especificación MCP</a> directamente, sobre JSON-RPC 2.0 y sin dependencia de ningún paquete MCP externo. No se abre ningún puerto de red: el proceso cliente lanza bin0racle como subproceso y se comunica vía stdin/stdout.</p>
 
   <h2 id="claude-desktop">Claude Desktop</h2>
-  <p>Añade binoracle a <code>~/.claude/claude_desktop_config.json</code>:</p>
+  <p>Añade bin0racle a <code>~/.claude/claude_desktop_config.json</code>:</p>
   <pre><code>{{
   "mcpServers": {{
     "binoracle": {{
@@ -5918,7 +5918,7 @@ def mcp_tools_es_page():
     }}
   }}
 }}</code></pre>
-  <p>Reinicia Claude Desktop. Verás aparecer las herramientas de binoracle en el selector de herramientas. Ahora puedes pedirle a Claude cosas como:</p>
+  <p>Reinicia Claude Desktop. Verás aparecer las herramientas de bin0racle en el selector de herramientas. Ahora puedes pedirle a Claude cosas como:</p>
   <ul>
     <li>"Investiga la CVE-2024-1071 y dame el informe HTML"</li>
     <li>"Haz triage del binario en /ruta/al/binario y busca vulnerabilidades"</li>
@@ -5938,7 +5938,7 @@ def mcp_tools_es_page():
     }}
   ]
 }}</code></pre>
-  <p>Tras añadirlo, Continue descubrirá automáticamente todas las herramientas de binoracle. Usa <code>@binoracle</code> en el chat de Continue para acotar las llamadas a herramientas.</p>
+  <p>Tras añadirlo, Continue descubrirá automáticamente todas las herramientas de bin0racle. Usa <code>@binoracle</code> en el chat de Continue para acotar las llamadas a herramientas.</p>
 
   <h2 id="tools-list">Referencia de herramientas</h2>
   <div class="table-wrap"><table>
@@ -5962,7 +5962,7 @@ def mcp_tools_es_page():
 
   <h2 id="examples">Ejemplos</h2>
   <h3>Pedirle a Claude que encadene dos CVEs</h3>
-  <p>En Claude Desktop, con binoracle conectado:</p>
+  <p>En Claude Desktop, con bin0racle conectado:</p>
   <pre><code>Usuario: Investiga CVE-2024-1071 y CVE-2024-27956 como una cadena y
          guarda los informes por CVE en /tmp/chain/
 
@@ -5999,12 +5999,12 @@ Claude: [llama a firmware_analyze(image_path="/tmp/firmware.bin")]
         miniupnpd: format string en el handler AddPortMapping (ALTO)</code></pre>
 
   <div class="doc-callout">
-    <strong>Nota:</strong> todas las rutas de archivo en las llamadas a herramientas MCP deben ser rutas absolutas accesibles al proceso del servidor binoracle. Si binoracle corre dentro de un contenedor o VM, las rutas deben ser accesibles dentro de ese entorno.
+    <strong>Nota:</strong> todas las rutas de archivo en las llamadas a herramientas MCP deben ser rutas absolutas accesibles al proceso del servidor bin0racle. Si bin0racle corre dentro de un contenedor o VM, las rutas deben ser accesibles dentro de ese entorno.
   </div>
 
 </main>
 </div>"""
-    return shell("Referencia de herramientas MCP: documentación binoracle", "mcp-tools", body, lang_other=("EN", "mcp-tools.html"))
+    return shell("Referencia de herramientas MCP: documentación bin0racle", "mcp-tools", body, lang_other=("EN", "mcp-tools.html"))
 
 
 def web_ui_page():
@@ -6013,7 +6013,7 @@ def web_ui_page():
 {wiki_sidebar("web-ui", "en")}
 <main class="doc-content">
 <h1 id="overview">Web UI</h1>
-<p class="page-lead">A full visual interface for every binoracle capability. No terminal needed. Output streams live via Server-Sent Events as investigations run.</p>
+<p class="page-lead">A full visual interface for every bin0racle capability. No terminal needed. Output streams live via Server-Sent Events as investigations run.</p>
 
 <h2 id="start">Starting the UI</h2>
 <pre><code># default port 8000
@@ -6078,7 +6078,7 @@ binoracle web --port 9090</code></pre>
 </table>
 </main>
 </div>"""
-    return shell("Web UI Reference: binoracle docs", "web-ui", body, lang_other=("ES", "web-ui-es.html"))
+    return shell("Web UI Reference: bin0racle docs", "web-ui", body, lang_other=("ES", "web-ui-es.html"))
 
 
 def web_ui_es_page():
@@ -6087,7 +6087,7 @@ def web_ui_es_page():
 {wiki_sidebar("web-ui", "es")}
 <main class="doc-content">
 <h1 id="overview">Interfaz web</h1>
-<p class="page-lead">Una interfaz visual completa para cada capacidad de binoracle. Sin necesidad de terminal. La salida se transmite en vivo vía Server-Sent Events mientras corren las investigaciones.</p>
+<p class="page-lead">Una interfaz visual completa para cada capacidad de bin0racle. Sin necesidad de terminal. La salida se transmite en vivo vía Server-Sent Events mientras corren las investigaciones.</p>
 
 <h2 id="start">Arrancar la Interfaz</h2>
 <pre><code># puerto por defecto 8000
@@ -6152,7 +6152,7 @@ binoracle web --port 9090</code></pre>
 </table>
 </main>
 </div>"""
-    return shell("Interfaz Web: documentación binoracle", "web-ui", body, lang_other=("EN", "web-ui.html"))
+    return shell("Interfaz Web: documentación bin0racle", "web-ui", body, lang_other=("EN", "web-ui.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -6164,7 +6164,7 @@ def security_page():
 {wiki_sidebar("security", "en")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Security Model</h1>
-  <p class="page-lead">binoracle is an offensive security research tool: it builds and runs real exploits. This page covers what is actually isolated, what "verified" actually means, what data it touches, where its CVE intelligence comes from, and the boundary of what it is designed to be used against — each claim below is grounded in the code that implements it, not a generic policy statement.</p>
+  <p class="page-lead">bin0racle is an offensive security research tool: it builds and runs real exploits. This page covers what is actually isolated, what "verified" actually means, what data it touches, where its CVE intelligence comes from, and the boundary of what it is designed to be used against — each claim below is grounded in the code that implements it, not a generic policy statement.</p>
 
   <h2 id="isolation">Lab Isolation</h2>
   <p>Every dynamic verification step — reproducing a CVE's PoC against a real application, or running a binary exploit — happens inside an ephemeral Docker container, never on the host and never against the live system a CVE was originally reported against.</p>
@@ -6193,8 +6193,8 @@ def security_page():
   <p><code>verified = True</code> is only ever set from the result of a real lab run against the isolated container described above — never from the LLM's own stated confidence, and never from pattern-matching a PoC's description. This is an engineering discipline the project actively enforces, not a mathematical guarantee: several concrete false-positive bugs (a confirm-string that matched regardless of whether the exploit actually worked, a header-bypass heuristic that over-triggered on ordinary browser requests) were found and fixed in this project's own history — see <a href="troubleshooting.html#engine">Troubleshooting → Engine / Verification</a> for the specific bugs and fixes. Treat any "verified" result carrying a low-confidence or inconsistent evidence field with the same suspicion this project's own maintainers do.</p>
 
   <h2 id="data-local">Data Handling &amp; Local-First by Default</h2>
-  <p>The default configuration runs entirely on your own machine: the LLM backend is a local <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> instance serving <code>qwen2.5-coder</code> over its own OpenAI-compatible wire format at <code>127.0.0.1:11434</code> — no request leaves the machine. The backend is also configurable (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>): if you explicitly point it at a cloud endpoint — an OpenAI-compatible API, or <code>BINORACLE_BACKEND=anthropic</code> with the optional <code>anthropic</code> extra installed — and supply your own API key, binoracle will use it. That is configuration the operator opts into; it is never the default, and nothing binoracle ships with calls a paid API on its own.</p>
-  <p>Everything written to disk stays local, and none of it is uploaded anywhere by binoracle itself:</p>
+  <p>The default configuration runs entirely on your own machine: the LLM backend is a local <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> instance serving <code>qwen2.5-coder</code> over its own OpenAI-compatible wire format at <code>127.0.0.1:11434</code> — no request leaves the machine. The backend is also configurable (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>): if you explicitly point it at a cloud endpoint — an OpenAI-compatible API, or <code>BINORACLE_BACKEND=anthropic</code> with the optional <code>anthropic</code> extra installed — and supply your own API key, bin0racle will use it. That is configuration the operator opts into; it is never the default, and nothing bin0racle ships with calls a paid API on its own.</p>
+  <p>Everything written to disk stays local, and none of it is uploaded anywhere by bin0racle itself:</p>
   <div class="table-wrap"><table>
     <thead><tr><th>Path</th><th>Contents</th></tr></thead>
     <tbody>
@@ -6225,12 +6225,12 @@ def security_page():
   <h2 id="authorized-use">Authorized Use Only</h2>
   <p>The phrase <strong>"SOLO USO AUTORIZADO"</strong> (authorized use only) appears across the offensive modules — <code>cve_chain.py</code>, <code>kernel_exploit.py</code>, <code>firmware.py</code>, <code>libfuzzer_corpus.py</code>, <code>finetune.py</code>, <code>poc_pipeline.py</code> — and in the MCP server's own tool descriptions (<code>mcp_server.py</code>), both as a module docstring and embedded directly into generated reports and exploit skeletons.</p>
   <div class="doc-callout warning">
-    <strong>What this actually covers.</strong> binoracle's real target surface, by how the tool is actually built: ephemeral Docker containers you provision locally (every CVE web/CMS verifier), binaries/kernels/firmware you already own and run in your own VM or container, and CTF/lab environments. It is not built to — and in the CVE pipeline does not — scan or attack an arbitrary live third party over the internet without you first feeding it a target: a package source, a binary, a Docker image. The disclaimer text itself is advisory, written into every generated report and exploit skeleton as a reminder of intended scope; the one place that backs it with an actual runtime check is the <code>phpestate --url</code> gate described above. Treat every other "authorized use" notice in this project for what it is: a statement of intended scope, not a technical lock — staying inside it is on you.
+    <strong>What this actually covers.</strong> bin0racle's real target surface, by how the tool is actually built: ephemeral Docker containers you provision locally (every CVE web/CMS verifier), binaries/kernels/firmware you already own and run in your own VM or container, and CTF/lab environments. It is not built to — and in the CVE pipeline does not — scan or attack an arbitrary live third party over the internet without you first feeding it a target: a package source, a binary, a Docker image. The disclaimer text itself is advisory, written into every generated report and exploit skeleton as a reminder of intended scope; the one place that backs it with an actual runtime check is the <code>phpestate --url</code> gate described above. Treat every other "authorized use" notice in this project for what it is: a statement of intended scope, not a technical lock — staying inside it is on you.
   </div>
 
 </main>
 </div>"""
-    return shell("Security Model: binoracle docs", "security", body, lang_other=("ES", "security-es.html"))
+    return shell("Security Model: bin0racle docs", "security", body, lang_other=("ES", "security-es.html"))
 
 
 def security_es_page():
@@ -6239,7 +6239,7 @@ def security_es_page():
 {wiki_sidebar("security", "es")}
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Modelo de seguridad</h1>
-  <p class="page-lead">binoracle es una herramienta de investigación de seguridad ofensiva: construye y ejecuta exploits reales. Esta página explica qué está realmente aislado, qué significa de verdad "verificado", qué datos toca, de dónde viene su inteligencia de CVEs, y el límite de contra qué está pensado usarse — cada afirmación está respaldada por el código que la implementa, no es una declaración de política genérica.</p>
+  <p class="page-lead">bin0racle es una herramienta de investigación de seguridad ofensiva: construye y ejecuta exploits reales. Esta página explica qué está realmente aislado, qué significa de verdad "verificado", qué datos toca, de dónde viene su inteligencia de CVEs, y el límite de contra qué está pensado usarse — cada afirmación está respaldada por el código que la implementa, no es una declaración de política genérica.</p>
 
   <h2 id="isolation">Aislamiento de los Laboratorios</h2>
   <p>Cada paso de verificación dinámica —reproducir el PoC de un CVE contra una aplicación real, o ejecutar un exploit de binario— ocurre dentro de un contenedor Docker efímero, nunca en el host y nunca contra el sistema real contra el que se reportó originalmente el CVE.</p>
@@ -6268,8 +6268,8 @@ def security_es_page():
   <p><code>verified = True</code> solo se establece a partir del resultado de una ejecución real de laboratorio contra el contenedor aislado descrito arriba — nunca a partir de la propia confianza declarada por el LLM, ni de un simple pattern-matching sobre la descripción de un PoC. Esta es una disciplina de ingeniería que el proyecto aplica activamente, no una garantía matemática: varios bugs de falso positivo concretos (una cadena de confirmación que coincidía sin importar si el exploit funcionaba de verdad, una heurística de bypass de cabecera que se disparaba de más con peticiones de navegador normales) se encontraron y arreglaron en la propia historia de este proyecto — ver <a href="troubleshooting-es.html#engine">Solución de Problemas → Motor / Verificación</a> para los bugs y arreglos concretos. Trata cualquier resultado "verificado" con un campo de evidencia de baja confianza o inconsistente con la misma sospecha con la que lo tratan los propios mantenedores del proyecto.</p>
 
   <h2 id="data-local">Manejo de datos y local por defecto</h2>
-  <p>La configuración por defecto corre enteramente en tu propia máquina: el backend de LLM es una instancia local de <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> sirviendo <code>qwen2.5-coder</code> sobre su propio formato de cable compatible con OpenAI en <code>127.0.0.1:11434</code> — ninguna petición sale de la máquina. El backend también es configurable (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>): si lo apuntas explícitamente a un endpoint en la nube —una API compatible con OpenAI, o <code>BINORACLE_BACKEND=anthropic</code> con el extra opcional <code>anthropic</code> instalado— y aportas tu propia API key, binoracle la usará. Eso es una configuración que el operador elige voluntariamente; nunca es el valor por defecto, y nada de lo que trae binoracle de fábrica llama a una API de pago por sí mismo.</p>
-  <p>Todo lo que se escribe a disco se queda en local, y nada de ello se sube a ningún sitio por parte de binoracle:</p>
+  <p>La configuración por defecto corre enteramente en tu propia máquina: el backend de LLM es una instancia local de <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> sirviendo <code>qwen2.5-coder</code> sobre su propio formato de cable compatible con OpenAI en <code>127.0.0.1:11434</code> — ninguna petición sale de la máquina. El backend también es configurable (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>): si lo apuntas explícitamente a un endpoint en la nube —una API compatible con OpenAI, o <code>BINORACLE_BACKEND=anthropic</code> con el extra opcional <code>anthropic</code> instalado— y aportas tu propia API key, bin0racle la usará. Eso es una configuración que el operador elige voluntariamente; nunca es el valor por defecto, y nada de lo que trae bin0racle de fábrica llama a una API de pago por sí mismo.</p>
+  <p>Todo lo que se escribe a disco se queda en local, y nada de ello se sube a ningún sitio por parte de bin0racle:</p>
   <div class="table-wrap"><table>
     <thead><tr><th>Ruta</th><th>Contenido</th></tr></thead>
     <tbody>
@@ -6300,12 +6300,12 @@ def security_es_page():
   <h2 id="authorized-use">Solo uso autorizado</h2>
   <p>La frase <strong>"SOLO USO AUTORIZADO"</strong> aparece a través de los módulos ofensivos —<code>cve_chain.py</code>, <code>kernel_exploit.py</code>, <code>firmware.py</code>, <code>libfuzzer_corpus.py</code>, <code>finetune.py</code>, <code>poc_pipeline.py</code>— y en las propias descripciones de herramientas del servidor MCP (<code>mcp_server.py</code>), tanto como docstring de módulo como incrustada directamente en los informes y esqueletos de exploit generados.</p>
   <div class="doc-callout warning">
-    <strong>Qué cubre esto realmente.</strong> La superficie de objetivo real de binoracle, por cómo está construida la herramienta: contenedores Docker efímeros que tú mismo provisionas localmente (todo verificador de CVE web/CMS), binarios/kernels/firmware que ya posees y ejecutas en tu propia VM o contenedor, y entornos de CTF/laboratorio. No está construida para —y en el pipeline de CVE no— escanear ni atacar a un tercero real arbitrario a través de internet sin que tú primero le proporciones un objetivo: una fuente de paquete, un binario, una imagen Docker. El texto del aviso en sí es informativo, escrito en cada informe y esqueleto de exploit generado como recordatorio del alcance previsto; el único lugar que lo respalda con una comprobación real en tiempo de ejecución es la puerta <code>phpestate --url</code> descrita arriba. Trata cualquier otro aviso de "uso autorizado" de este proyecto por lo que es: una declaración de alcance previsto, no un bloqueo técnico — mantenerte dentro de él depende de ti.
+    <strong>Qué cubre esto realmente.</strong> La superficie de objetivo real de bin0racle, por cómo está construida la herramienta: contenedores Docker efímeros que tú mismo provisionas localmente (todo verificador de CVE web/CMS), binarios/kernels/firmware que ya posees y ejecutas en tu propia VM o contenedor, y entornos de CTF/laboratorio. No está construida para —y en el pipeline de CVE no— escanear ni atacar a un tercero real arbitrario a través de internet sin que tú primero le proporciones un objetivo: una fuente de paquete, un binario, una imagen Docker. El texto del aviso en sí es informativo, escrito en cada informe y esqueleto de exploit generado como recordatorio del alcance previsto; el único lugar que lo respalda con una comprobación real en tiempo de ejecución es la puerta <code>phpestate --url</code> descrita arriba. Trata cualquier otro aviso de "uso autorizado" de este proyecto por lo que es: una declaración de alcance previsto, no un bloqueo técnico — mantenerte dentro de él depende de ti.
   </div>
 
 </main>
 </div>"""
-    return shell("Modelo de seguridad: documentación binoracle", "security", body, lang_other=("EN", "security.html"))
+    return shell("Modelo de seguridad: documentación bin0racle", "security", body, lang_other=("EN", "security.html"))
 
 
 # ---------------------------------------------------------------------------
@@ -6323,7 +6323,7 @@ def faq_page():
   <h2 id="cost">Cost &amp; backend</h2>
 
   <h3>Do I need a paid account or API key?</h3>
-  <p>No. The default setup runs entirely against a local <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> instance serving <code>qwen2.5-coder</code>; no request leaves the machine and there's no signup. You can optionally point binoracle at a paid cloud LLM (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>, or the <code>anthropic</code> backend) with your own key, but that's opt-in configuration, not a requirement.</p>
+  <p>No. The default setup runs entirely against a local <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> instance serving <code>qwen2.5-coder</code>; no request leaves the machine and there's no signup. You can optionally point bin0racle at a paid cloud LLM (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>, or the <code>anthropic</code> backend) with your own key, but that's opt-in configuration, not a requirement.</p>
 
   <h3>Are any of the CVE intelligence lookups paid?</h3>
   <p>No. NVD, OSV.dev, GitHub Advisories, EPSS, CISA KEV, WPScan's vulnerability DB, Patchstack, Wordfence, vulners.com, and Exploit-DB are all queried as free, unauthenticated public endpoints — see <a href="security.html#cve-intel">Security → Public CVE Intelligence Sources</a>. No API key is sent to any of them.</p>
@@ -6335,7 +6335,7 @@ def faq_page():
 
   <h2 id="legal-faq">Legal &amp; scope</h2>
 
-  <h3>Does binoracle attack real systems without my permission?</h3>
+  <h3>Does bin0racle attack real systems without my permission?</h3>
   <p>No. The CVE pipeline builds its own disposable Docker lab from a package source you point it at (a WordPress.org/Drupal.org slug, a git URL, a .zip) and attacks that container — never the live system a CVE was originally reported against. The one feature that reaches out to an arbitrary URL at all, a passive PHP-version fingerprint in <code>binoracle phpestate --url</code>, refuses to send even that single read-only request unless you also pass <code>--authorized</code>. See <a href="security.html">Security Model</a> for the full picture.</p>
 
   <h3>What does "NOT CONFIRMED" mean in a report?</h3>
@@ -6347,14 +6347,14 @@ def faq_page():
   <p>CI only runs on Ubuntu (Linux). macOS is used in practice — the codebase has macOS-specific handling (opening reports with <code>open</code> instead of <code>xdg-open</code>, and a documented <code>BINORACLE_FORCE_AMD64</code> workaround for Apple Silicon against x86-only Docker images). Windows support is <strong>unconfirmed</strong>: no Windows-specific code path or CI job was found, and the native (non-Docker) binary-exploit sandbox fallback explicitly requires Linux.</p>
 
   <h3>Can I use it from Claude Desktop or VS Code?</h3>
-  <p>Yes, via MCP: binoracle exposes its tools ({_mcp_tool_count or "~100"} registered with <code>@_tool(...)</code> in <code>mcp_server.py</code>, counted at build time) through its MCP server, connectable from Claude Desktop, VS Code (Continue), Zed, or any other MCP-compatible client. See <a href="mcp-tools.html">MCP Tools</a> for setup.</p>
+  <p>Yes, via MCP: bin0racle exposes its tools ({_mcp_tool_count or "~100"} registered with <code>@_tool(...)</code> in <code>mcp_server.py</code>, counted at build time) through its MCP server, connectable from Claude Desktop, VS Code (Continue), Zed, or any other MCP-compatible client. See <a href="mcp-tools.html">MCP Tools</a> for setup.</p>
 
   <h3>What's the difference between <code>binoracle investigate</code> and <code>binoracle cve-chain</code>?</h3>
   <p><code>investigate</code> runs the full pipeline for a single CVE: NVD lookup, LLM hypothesis, lab build, PoC verification, report. <code>cve-chain</code> orchestrates several CVEs as stages of one attack path (for example, a web RCE CVE that gets you a shell, feeding into a local-privilege-escalation CVE that gets you root), carrying each stage's assumed outcome forward as the next stage's precondition, and produces one combined chain report. See <a href="cve-chains.html">CVE Chains</a> for details.</p>
 
 </main>
 </div>"""
-    return shell("FAQ: binoracle docs", "faq", body, lang_other=("ES", "faq-es.html"))
+    return shell("FAQ: bin0racle docs", "faq", body, lang_other=("ES", "faq-es.html"))
 
 
 def faq_es_page():
@@ -6369,7 +6369,7 @@ def faq_es_page():
   <h2 id="cost">Coste y backend</h2>
 
   <h3>¿Necesito una cuenta o API key de pago?</h3>
-  <p>No. La configuración por defecto corre enteramente contra una instancia local de <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> sirviendo <code>qwen2.5-coder</code>; ninguna petición sale de la máquina y no hay registro de ningún tipo. Opcionalmente puedes apuntar binoracle a un LLM de pago en la nube (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>, o el backend <code>anthropic</code>) con tu propia clave, pero eso es una configuración opt-in, no un requisito.</p>
+  <p>No. La configuración por defecto corre enteramente contra una instancia local de <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> sirviendo <code>qwen2.5-coder</code>; ninguna petición sale de la máquina y no hay registro de ningún tipo. Opcionalmente puedes apuntar bin0racle a un LLM de pago en la nube (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>, o el backend <code>anthropic</code>) con tu propia clave, pero eso es una configuración opt-in, no un requisito.</p>
 
   <h3>¿Alguna de las consultas de inteligencia de CVEs es de pago?</h3>
   <p>No. NVD, OSV.dev, GitHub Advisories, EPSS, CISA KEV, la base de vulnerabilidades de WPScan, Patchstack, Wordfence, vulners.com y Exploit-DB se consultan todas como endpoints públicos gratuitos y sin autenticación — ver <a href="security-es.html#cve-intel">Modelo de seguridad → Fuentes Públicas de Inteligencia de CVEs</a>. No se envía ninguna API key a ninguna de ellas.</p>
@@ -6381,7 +6381,7 @@ def faq_es_page():
 
   <h2 id="legal-faq">Legal y alcance</h2>
 
-  <h3>¿binoracle ataca sistemas reales sin mi permiso?</h3>
+  <h3>¿bin0racle ataca sistemas reales sin mi permiso?</h3>
   <p>No. El pipeline de CVE construye su propio laboratorio Docker descartable a partir de una fuente de paquete que tú le indicas (un slug de WordPress.org/Drupal.org, una URL de git, un .zip) y ataca ese contenedor — nunca el sistema real contra el que se reportó originalmente un CVE. La única función que llega a alcanzar una URL arbitraria, una huella pasiva de versión de PHP en <code>binoracle phpestate --url</code>, se niega a enviar incluso esa única petición de solo lectura a menos que también pases <code>--authorized</code>. Ver <a href="security-es.html">Modelo de seguridad</a> para el panorama completo.</p>
 
   <h3>¿Qué significa "NOT CONFIRMED" en un informe?</h3>
@@ -6393,14 +6393,14 @@ def faq_es_page():
   <p>El CI solo corre en Ubuntu (Linux). macOS se usa en la práctica — el código tiene manejo específico de macOS (abrir informes con <code>open</code> en vez de <code>xdg-open</code>, y un workaround documentado <code>BINORACLE_FORCE_AMD64</code> para Apple Silicon contra imágenes Docker solo-x86). El soporte de Windows está <strong>sin confirmar</strong>: no se encontró ninguna ruta de código específica de Windows ni ningún job de CI, y el fallback nativo (sin Docker) del sandbox de exploits de binarios exige Linux explícitamente.</p>
 
   <h3>¿Puedo usarlo desde Claude Desktop o VS Code?</h3>
-  <p>Sí, vía MCP: binoracle expone sus herramientas ({_mcp_tool_count or "~100"} registradas con <code>@_tool(...)</code> en <code>mcp_server.py</code>, contadas en el momento de construir el sitio) a través de su servidor MCP, conectable desde Claude Desktop, VS Code (Continue), Zed, o cualquier otro cliente compatible con MCP. Ver <a href="mcp-tools-es.html">Herramientas MCP</a> para la configuración.</p>
+  <p>Sí, vía MCP: bin0racle expone sus herramientas ({_mcp_tool_count or "~100"} registradas con <code>@_tool(...)</code> en <code>mcp_server.py</code>, contadas en el momento de construir el sitio) a través de su servidor MCP, conectable desde Claude Desktop, VS Code (Continue), Zed, o cualquier otro cliente compatible con MCP. Ver <a href="mcp-tools-es.html">Herramientas MCP</a> para la configuración.</p>
 
   <h3>¿Cuál es la diferencia entre <code>binoracle investigate</code> y <code>binoracle cve-chain</code>?</h3>
   <p><code>investigate</code> ejecuta el pipeline completo para un único CVE: consulta NVD, hipótesis del LLM, construcción del laboratorio, verificación del PoC, informe. <code>cve-chain</code> orquesta varios CVEs como etapas de una sola ruta de ataque (por ejemplo, un CVE de RCE web que te da una shell, alimentando a un CVE de escalada de privilegios local que te da root), llevando el resultado asumido de cada etapa como precondición de la siguiente, y produce un único informe de cadena combinado. Ver <a href="cve-chains-es.html">Cadenas de CVEs</a> para más detalles.</p>
 
 </main>
 </div>"""
-    return shell("Preguntas Frecuentes: documentación binoracle", "faq", body, lang_other=("EN", "faq.html"))
+    return shell("Preguntas Frecuentes: documentación bin0racle", "faq", body, lang_other=("EN", "faq.html"))
 
 
 # ---------------------------------------------------------------------------

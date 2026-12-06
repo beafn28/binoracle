@@ -24,8 +24,8 @@
   };
 })();
 </script>
-<title>Preguntas Frecuentes: documentación binoracle</title>
-<meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
+<title>Preguntas Frecuentes: documentación bin0racle</title>
+<meta name="description" content="bin0racle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
 
@@ -36,7 +36,7 @@
    color, and amber as the secondary/alert tone (both already present in
    assets/logo.svg). Headings run in Space Grotesk (geometric, schematic),
    body copy in Inter, and anything resembling data/code/numbers in IBM Plex
-   Mono, echoing the logo's own monospace "binoracle" readout. Deliberately
+   Mono, echoing the logo's own monospace "bin0racle" readout. Deliberately
    not a GitHub-dark clone (no blue-gray GitHub palette) and not a green-on-
    black terminal cliché.
 --------------------------------------------------------------------------- */
@@ -711,8 +711,8 @@ footer {
           onclick="document.getElementById('doc-sidebar').classList.toggle('collapsed')"
           aria-label="Toggle navigation" title="Navegación"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg></button>
   <a class="nav-brand" href="index-es.html">
-    <img src="assets/logo.svg" alt="binoracle logo">
-    <span>binoracle</span>
+    <img src="assets/logo.svg" alt="bin0racle logo">
+    <span>bin0racle</span>
   </a>
   <div class="nav-links">
     <a href="index-es.html">Inicio</a>
@@ -915,7 +915,7 @@ document.addEventListener('click',function(e){
   <h2 id="cost">Coste y backend</h2>
 
   <h3>¿Necesito una cuenta o API key de pago?</h3>
-  <p>No. La configuración por defecto corre enteramente contra una instancia local de <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> sirviendo <code>qwen2.5-coder</code>; ninguna petición sale de la máquina y no hay registro de ningún tipo. Opcionalmente puedes apuntar binoracle a un LLM de pago en la nube (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>, o el backend <code>anthropic</code>) con tu propia clave, pero eso es una configuración opt-in, no un requisito.</p>
+  <p>No. La configuración por defecto corre enteramente contra una instancia local de <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> sirviendo <code>qwen2.5-coder</code>; ninguna petición sale de la máquina y no hay registro de ningún tipo. Opcionalmente puedes apuntar bin0racle a un LLM de pago en la nube (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>, o el backend <code>anthropic</code>) con tu propia clave, pero eso es una configuración opt-in, no un requisito.</p>
 
   <h3>¿Alguna de las consultas de inteligencia de CVEs es de pago?</h3>
   <p>No. NVD, OSV.dev, GitHub Advisories, EPSS, CISA KEV, la base de vulnerabilidades de WPScan, Patchstack, Wordfence, vulners.com y Exploit-DB se consultan todas como endpoints públicos gratuitos y sin autenticación — ver <a href="security-es.html#cve-intel">Modelo de seguridad → Fuentes Públicas de Inteligencia de CVEs</a>. No se envía ninguna API key a ninguna de ellas.</p>
@@ -927,7 +927,7 @@ document.addEventListener('click',function(e){
 
   <h2 id="legal-faq">Legal y alcance</h2>
 
-  <h3>¿binoracle ataca sistemas reales sin mi permiso?</h3>
+  <h3>¿bin0racle ataca sistemas reales sin mi permiso?</h3>
   <p>No. El pipeline de CVE construye su propio laboratorio Docker descartable a partir de una fuente de paquete que tú le indicas (un slug de WordPress.org/Drupal.org, una URL de git, un .zip) y ataca ese contenedor — nunca el sistema real contra el que se reportó originalmente un CVE. La única función que llega a alcanzar una URL arbitraria, una huella pasiva de versión de PHP en <code>binoracle phpestate --url</code>, se niega a enviar incluso esa única petición de solo lectura a menos que también pases <code>--authorized</code>. Ver <a href="security-es.html">Modelo de seguridad</a> para el panorama completo.</p>
 
   <h3>¿Qué significa "NOT CONFIRMED" en un informe?</h3>
@@ -939,7 +939,7 @@ document.addEventListener('click',function(e){
   <p>El CI solo corre en Ubuntu (Linux). macOS se usa en la práctica — el código tiene manejo específico de macOS (abrir informes con <code>open</code> en vez de <code>xdg-open</code>, y un workaround documentado <code>BINORACLE_FORCE_AMD64</code> para Apple Silicon contra imágenes Docker solo-x86). El soporte de Windows está <strong>sin confirmar</strong>: no se encontró ninguna ruta de código específica de Windows ni ningún job de CI, y el fallback nativo (sin Docker) del sandbox de exploits de binarios exige Linux explícitamente.</p>
 
   <h3>¿Puedo usarlo desde Claude Desktop o VS Code?</h3>
-  <p>Sí, vía MCP: binoracle expone sus herramientas (95 registradas con <code>@_tool(...)</code> en <code>mcp_server.py</code>, contadas en el momento de construir el sitio) a través de su servidor MCP, conectable desde Claude Desktop, VS Code (Continue), Zed, o cualquier otro cliente compatible con MCP. Ver <a href="mcp-tools-es.html">Herramientas MCP</a> para la configuración.</p>
+  <p>Sí, vía MCP: bin0racle expone sus herramientas (95 registradas con <code>@_tool(...)</code> en <code>mcp_server.py</code>, contadas en el momento de construir el sitio) a través de su servidor MCP, conectable desde Claude Desktop, VS Code (Continue), Zed, o cualquier otro cliente compatible con MCP. Ver <a href="mcp-tools-es.html">Herramientas MCP</a> para la configuración.</p>
 
   <h3>¿Cuál es la diferencia entre <code>binoracle investigate</code> y <code>binoracle cve-chain</code>?</h3>
   <p><code>investigate</code> ejecuta el pipeline completo para un único CVE: consulta NVD, hipótesis del LLM, construcción del laboratorio, verificación del PoC, informe. <code>cve-chain</code> orquesta varios CVEs como etapas de una sola ruta de ataque (por ejemplo, un CVE de RCE web que te da una shell, alimentando a un CVE de escalada de privilegios local que te da root), llevando el resultado asumido de cada etapa como precondición de la siguiente, y produce un único informe de cadena combinado. Ver <a href="cve-chains-es.html">Cadenas de CVEs</a> para más detalles.</p>

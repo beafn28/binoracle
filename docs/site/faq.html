@@ -24,8 +24,8 @@
   };
 })();
 </script>
-<title>FAQ: binoracle docs</title>
-<meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
+<title>FAQ: bin0racle docs</title>
+<meta name="description" content="bin0racle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
 
@@ -36,7 +36,7 @@
    color, and amber as the secondary/alert tone (both already present in
    assets/logo.svg). Headings run in Space Grotesk (geometric, schematic),
    body copy in Inter, and anything resembling data/code/numbers in IBM Plex
-   Mono, echoing the logo's own monospace "binoracle" readout. Deliberately
+   Mono, echoing the logo's own monospace "bin0racle" readout. Deliberately
    not a GitHub-dark clone (no blue-gray GitHub palette) and not a green-on-
    black terminal cliché.
 --------------------------------------------------------------------------- */
@@ -711,8 +711,8 @@ footer {
           onclick="document.getElementById('doc-sidebar').classList.toggle('collapsed')"
           aria-label="Toggle navigation" title="Navigation"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg></button>
   <a class="nav-brand" href="index.html">
-    <img src="assets/logo.svg" alt="binoracle logo">
-    <span>binoracle</span>
+    <img src="assets/logo.svg" alt="bin0racle logo">
+    <span>bin0racle</span>
   </a>
   <div class="nav-links">
     <a href="index.html">Home</a>
@@ -915,7 +915,7 @@ document.addEventListener('click',function(e){
   <h2 id="cost">Cost &amp; backend</h2>
 
   <h3>Do I need a paid account or API key?</h3>
-  <p>No. The default setup runs entirely against a local <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> instance serving <code>qwen2.5-coder</code>; no request leaves the machine and there's no signup. You can optionally point binoracle at a paid cloud LLM (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>, or the <code>anthropic</code> backend) with your own key, but that's opt-in configuration, not a requirement.</p>
+  <p>No. The default setup runs entirely against a local <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> instance serving <code>qwen2.5-coder</code>; no request leaves the machine and there's no signup. You can optionally point bin0racle at a paid cloud LLM (<code>BINORACLE_BACKEND</code> / <code>BINORACLE_BASE_URL</code>, or the <code>anthropic</code> backend) with your own key, but that's opt-in configuration, not a requirement.</p>
 
   <h3>Are any of the CVE intelligence lookups paid?</h3>
   <p>No. NVD, OSV.dev, GitHub Advisories, EPSS, CISA KEV, WPScan's vulnerability DB, Patchstack, Wordfence, vulners.com, and Exploit-DB are all queried as free, unauthenticated public endpoints — see <a href="security.html#cve-intel">Security → Public CVE Intelligence Sources</a>. No API key is sent to any of them.</p>
@@ -927,7 +927,7 @@ document.addEventListener('click',function(e){
 
   <h2 id="legal-faq">Legal &amp; scope</h2>
 
-  <h3>Does binoracle attack real systems without my permission?</h3>
+  <h3>Does bin0racle attack real systems without my permission?</h3>
   <p>No. The CVE pipeline builds its own disposable Docker lab from a package source you point it at (a WordPress.org/Drupal.org slug, a git URL, a .zip) and attacks that container — never the live system a CVE was originally reported against. The one feature that reaches out to an arbitrary URL at all, a passive PHP-version fingerprint in <code>binoracle phpestate --url</code>, refuses to send even that single read-only request unless you also pass <code>--authorized</code>. See <a href="security.html">Security Model</a> for the full picture.</p>
 
   <h3>What does "NOT CONFIRMED" mean in a report?</h3>
@@ -939,7 +939,7 @@ document.addEventListener('click',function(e){
   <p>CI only runs on Ubuntu (Linux). macOS is used in practice — the codebase has macOS-specific handling (opening reports with <code>open</code> instead of <code>xdg-open</code>, and a documented <code>BINORACLE_FORCE_AMD64</code> workaround for Apple Silicon against x86-only Docker images). Windows support is <strong>unconfirmed</strong>: no Windows-specific code path or CI job was found, and the native (non-Docker) binary-exploit sandbox fallback explicitly requires Linux.</p>
 
   <h3>Can I use it from Claude Desktop or VS Code?</h3>
-  <p>Yes, via MCP: binoracle exposes its tools (95 registered with <code>@_tool(...)</code> in <code>mcp_server.py</code>, counted at build time) through its MCP server, connectable from Claude Desktop, VS Code (Continue), Zed, or any other MCP-compatible client. See <a href="mcp-tools.html">MCP Tools</a> for setup.</p>
+  <p>Yes, via MCP: bin0racle exposes its tools (95 registered with <code>@_tool(...)</code> in <code>mcp_server.py</code>, counted at build time) through its MCP server, connectable from Claude Desktop, VS Code (Continue), Zed, or any other MCP-compatible client. See <a href="mcp-tools.html">MCP Tools</a> for setup.</p>
 
   <h3>What's the difference between <code>binoracle investigate</code> and <code>binoracle cve-chain</code>?</h3>
   <p><code>investigate</code> runs the full pipeline for a single CVE: NVD lookup, LLM hypothesis, lab build, PoC verification, report. <code>cve-chain</code> orchestrates several CVEs as stages of one attack path (for example, a web RCE CVE that gets you a shell, feeding into a local-privilege-escalation CVE that gets you root), carrying each stage's assumed outcome forward as the next stage's precondition, and produces one combined chain report. See <a href="cve-chains.html">CVE Chains</a> for details.</p>

@@ -24,8 +24,8 @@
   };
 })();
 </script>
-<title>Fine-tuning LoRA: documentación binoracle</title>
-<meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
+<title>Fine-tuning LoRA: documentación bin0racle</title>
+<meta name="description" content="bin0racle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
 
@@ -36,7 +36,7 @@
    color, and amber as the secondary/alert tone (both already present in
    assets/logo.svg). Headings run in Space Grotesk (geometric, schematic),
    body copy in Inter, and anything resembling data/code/numbers in IBM Plex
-   Mono, echoing the logo's own monospace "binoracle" readout. Deliberately
+   Mono, echoing the logo's own monospace "bin0racle" readout. Deliberately
    not a GitHub-dark clone (no blue-gray GitHub palette) and not a green-on-
    black terminal cliché.
 --------------------------------------------------------------------------- */
@@ -711,8 +711,8 @@ footer {
           onclick="document.getElementById('doc-sidebar').classList.toggle('collapsed')"
           aria-label="Toggle navigation" title="Navegación"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg></button>
   <a class="nav-brand" href="index-es.html">
-    <img src="assets/logo.svg" alt="binoracle logo">
-    <span>binoracle</span>
+    <img src="assets/logo.svg" alt="bin0racle logo">
+    <span>bin0racle</span>
   </a>
   <div class="nav-links">
     <a href="index-es.html">Inicio</a>
@@ -911,7 +911,7 @@ document.addEventListener('click',function(e){
 <main class="doc-content" style="max-width:860px"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index-es.html">Inicio</a><span class="crumb-sep">/</span><span class="crumb-group">Profundización</span><span class="crumb-sep">/</span><span class="crumb-current" aria-current="page">Fine-tuning</span></nav>
   
   <h1 id="overview">Fine-tuning LoRA</h1>
-  <p class="page-lead">binoracle puede generar un dataset de fine-tuning supervisado (SFT) a partir de tus propias investigaciones de CVE y sesiones de análisis de binarios, y luego hacer fine-tuning de un LLM local con adaptadores LoRA, produciendo un modelo adaptado a tu stack tecnológico y clases de vulnerabilidad específicas.</p>
+  <p class="page-lead">bin0racle puede generar un dataset de fine-tuning supervisado (SFT) a partir de tus propias investigaciones de CVE y sesiones de análisis de binarios, y luego hacer fine-tuning de un LLM local con adaptadores LoRA, produciendo un modelo adaptado a tu stack tecnológico y clases de vulnerabilidad específicas.</p>
 
   <h2 id="architecture">Arquitectura LoRA</h2>
   <p>LoRA (Low-Rank Adaptation) añade un pequeño número de parámetros entrenables a un modelo base congelado. En lugar de actualizar todos los pesos (lo que requiere 40–80 GB de VRAM para un modelo de 7B), LoRA inyecta matrices de descomposición de rango entrenables en las capas de atención:</p>
@@ -930,7 +930,7 @@ document.addEventListener('click',function(e){
   </table></div>
 
   <h2 id="dataset">Generación del dataset</h2>
-  <p>Cada investigación de CVE que binoracle completa (guardada como informe JSON) es un ejemplo de entrenamiento potencial. El comando <code>finetune</code> convierte un directorio de informes de investigación completados en ejemplos SFT al estilo ChatML, más un script de entrenamiento LoRA listo para ejecutar:</p>
+  <p>Cada investigación de CVE que bin0racle completa (guardada como informe JSON) es un ejemplo de entrenamiento potencial. El comando <code>finetune</code> convierte un directorio de informes de investigación completados en ejemplos SFT al estilo ChatML, más un script de entrenamiento LoRA listo para ejecutar:</p>
   <pre><code>binoracle finetune --reports-dir binoracle_batch_reports --model Qwen/Qwen2.5-Coder-7B-Instruct --out ./lora_run</code></pre>
   <p>Cada sesión recogida se convierte en uno o más ejemplos de entrenamiento: un <strong>ejemplo de hipótesis</strong> (prompt de sistema + descripción del CVE → objetivo, disparador, plan de ataque) y, cuando aplica, un <strong>ejemplo de veredicto</strong> (prompt de sistema + CVE + salida del laboratorio → veredicto de verificación).</p>
 
@@ -938,12 +938,12 @@ document.addEventListener('click',function(e){
   <pre><code>binoracle finetune [opciones]
 
 Opciones:
-  --reports-dir DIR    Directorio de archivos de informe JSON de binoracle a incluir
+  --reports-dir DIR    Directorio de archivos de informe JSON de bin0racle a incluir
   --model ID           ID de modelo de HuggingFace para el script LoRA
                         (por defecto: Qwen/Qwen2.5-Coder-7B-Instruct)
   --out DIR            Directorio de salida para train.jsonl, val.jsonl y
                         run_lora.py (por defecto: directorio actual)</code></pre>
-  <p>El comando escribe <code>train.jsonl</code>, <code>val.jsonl</code> y un script de entrenamiento <code>run_lora.py</code> en <code>--out</code>; ejecutar ese script hace el entrenamiento LoRA real (es un script generado, independiente, no algo que la propia CLI de <code>binoracle</code> ejecute).</p>
+  <p>El comando escribe <code>train.jsonl</code>, <code>val.jsonl</code> y un script de entrenamiento <code>run_lora.py</code> en <code>--out</code>; ejecutar ese script hace el entrenamiento LoRA real (es un script generado, independiente, no algo que la propia CLI de <code>bin0racle</code> ejecute).</p>
 
   <h2 id="jsonl">Formato JSONL</h2>
   <p><code>_example_to_jsonl()</code> escribe un registro al estilo ChatML: el formato que la mayoría de frameworks de fine-tuning que aceptan arrays <code>messages</code> planos (Axolotl, Unsloth, y el propio <code>run_lora.py</code> generado) pueden leer directamente:</p>
@@ -969,7 +969,7 @@ Opciones:
     "vuln_class": "sqli"
   }
 }</code></pre>
-  <p>El prompt de sistema real está en inglés (<code>_SYSTEM_PROMPT</code> en <code>workflows/finetune.py</code>) tal como se muestra arriba: binoracle no lo traduce al generar el dataset.</p>
+  <p>El prompt de sistema real está en inglés (<code>_SYSTEM_PROMPT</code> en <code>workflows/finetune.py</code>) tal como se muestra arriba: bin0racle no lo traduce al generar el dataset.</p>
 
   <h2 id="workflow">Flujo completo</h2>
   <p>Un flujo de fine-tuning completo desde la investigación hasta el modelo desplegado:</p>

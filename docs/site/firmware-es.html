@@ -24,8 +24,8 @@
   };
 })();
 </script>
-<title>Análisis de firmware: documentación binoracle</title>
-<meta name="description" content="binoracle: autonomous CVE exploit research and binary reverse engineering, fully local.">
+<title>Análisis de firmware: documentación bin0racle</title>
+<meta name="description" content="bin0racle: autonomous CVE exploit research and binary reverse engineering, fully local.">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
 
@@ -36,7 +36,7 @@
    color, and amber as the secondary/alert tone (both already present in
    assets/logo.svg). Headings run in Space Grotesk (geometric, schematic),
    body copy in Inter, and anything resembling data/code/numbers in IBM Plex
-   Mono, echoing the logo's own monospace "binoracle" readout. Deliberately
+   Mono, echoing the logo's own monospace "bin0racle" readout. Deliberately
    not a GitHub-dark clone (no blue-gray GitHub palette) and not a green-on-
    black terminal cliché.
 --------------------------------------------------------------------------- */
@@ -711,8 +711,8 @@ footer {
           onclick="document.getElementById('doc-sidebar').classList.toggle('collapsed')"
           aria-label="Toggle navigation" title="Navegación"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg></button>
   <a class="nav-brand" href="index-es.html">
-    <img src="assets/logo.svg" alt="binoracle logo">
-    <span>binoracle</span>
+    <img src="assets/logo.svg" alt="bin0racle logo">
+    <span>bin0racle</span>
   </a>
   <div class="nav-links">
     <a href="index-es.html">Inicio</a>
@@ -911,7 +911,7 @@ document.addEventListener('click',function(e){
 <main class="doc-content" style="max-width:860px"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="index-es.html">Inicio</a><span class="crumb-sep">/</span><span class="crumb-group">Profundización</span><span class="crumb-sep">/</span><span class="crumb-current" aria-current="page">Firmware</span></nav>
   
   <h1 id="overview">Análisis de firmware</h1>
-  <p class="page-lead">binoracle puede analizar imágenes de firmware de dispositivos IoT, routers, sistemas embebidos y plataformas basadas en UEFI. Detecta el formato, extrae el sistema de archivos (o el volumen UEFI), y escanea estáticamente el resultado buscando credenciales, binarios SUID, servicios expuestos y configuración de kernel arriesgada, antes de que entregues cualquier binario individual que encuentre a las herramientas normales de RE de binarios de binoracle.</p>
+  <p class="page-lead">bin0racle puede analizar imágenes de firmware de dispositivos IoT, routers, sistemas embebidos y plataformas basadas en UEFI. Detecta el formato, extrae el sistema de archivos (o el volumen UEFI), y escanea estáticamente el resultado buscando credenciales, binarios SUID, servicios expuestos y configuración de kernel arriesgada, antes de que entregues cualquier binario individual que encuentre a las herramientas normales de RE de binarios de bin0racle.</p>
 
   <h2 id="layers">Capas del firmware</h2>
   <div style="margin:1.5rem 0;border:1px solid var(--brd);border-radius:var(--r);overflow:hidden;padding:1.5rem;background:var(--surf)">
@@ -929,7 +929,7 @@ document.addEventListener('click',function(e){
   <text x="250" y="250" text-anchor="middle" fill="#8b949e" font-size="11">Flash / NAND / NOR: almacenamiento físico</text>
 </svg>
   </div>
-  <p>Una imagen de firmware Linux embebido típica empaqueta varias capas: un bootloader, un kernel comprimido y un sistema de archivos raíz comprimido. El comando <code>firmware</code> de binoracle trabaja a nivel de <strong>sistema de archivos / volumen</strong>: para imágenes Linux extrae el rootfs SquashFS o JFFS2; para imágenes UEFI (<code>.fd</code>/<code>.rom</code>/<code>.efi</code>) parsea directamente el volumen de firmware.</p>
+  <p>Una imagen de firmware Linux embebido típica empaqueta varias capas: un bootloader, un kernel comprimido y un sistema de archivos raíz comprimido. El comando <code>firmware</code> de bin0racle trabaja a nivel de <strong>sistema de archivos / volumen</strong>: para imágenes Linux extrae el rootfs SquashFS o JFFS2; para imágenes UEFI (<code>.fd</code>/<code>.rom</code>/<code>.efi</code>) parsea directamente el volumen de firmware.</p>
 
   <h2 id="extraction">Extracción</h2>
   <pre><code>binoracle firmware &lt;imagen&gt; [--out DIR]
@@ -944,7 +944,7 @@ Opciones:
     <li><strong>SquashFS</strong>: extraído con <code>unsquashfs</code>.</li>
     <li><strong>JFFS2</strong>: extraído con <code>jefferson</code>.</li>
     <li><strong>uImage / gzip / xz / raw / Android boot</strong>: tallado con <code>binwalk</code>, y luego se escanea cualquier <code>squashfs-root</code>/<code>jffs2-root</code> encontrado dentro.</li>
-    <li><strong>ELF / PE suelto</strong>: se registra como un único binario; binoracle simplemente te remite a sus propios comandos de RE de binarios para ese archivo en lugar de reimplementarlos aquí.</li>
+    <li><strong>ELF / PE suelto</strong>: se registra como un único binario; bin0racle simplemente te remite a sus propios comandos de RE de binarios para ese archivo en lugar de reimplementarlos aquí.</li>
   </ol>
   <p>Sea cual sea la ruta que extraiga un sistema de archivos, el mismo escáner de rootfs corre después sobre él (ver abajo).</p>
 
@@ -962,7 +962,7 @@ Opciones:
     <li><strong>Interfaces de debug</strong>: rutas que mencionan <code>telnetd</code>, <code>debug</code>, <code>uart</code>, <code>serial</code>, <code>jtag</code>.</li>
     <li><strong>Flags de configuración de kernel arriesgados</strong>: p. ej. <code>CONFIG_DEVMEM=y</code>, <code>CONFIG_KGDB=y</code>, una tabla de símbolos <code>CONFIG_KALLSYMS_ALL=y</code> completamente expuesta.</li>
   </ul>
-  <p>Para cualquier ELF/PE individual que el escaneo encuentre y sobre el que quieras profundizar (checksec, caza estática de vulnerabilidades, decompilación, autopwn), entrega esa ruta extraída a los comandos normales de RE de binarios de binoracle:</p>
+  <p>Para cualquier ELF/PE individual que el escaneo encuentre y sobre el que quieras profundizar (checksec, caza estática de vulnerabilidades, decompilación, autopwn), entrega esa ruta extraída a los comandos normales de RE de binarios de bin0racle:</p>
   <pre><code># Escanear la imagen de firmware de un router
 binoracle firmware tplink_archer_c7.bin --out ./extraido
 
@@ -988,13 +988,13 @@ binoracle firmware bios_image.fd --out ./uefi_extraido</code></pre>
 
   <h2 id="use-cases">Casos de uso</h2>
   <h3>Credenciales hardcodeadas en routers</h3>
-  <p>Muchos routers embeben credenciales o hashes de contraseña directamente en sus archivos de configuración del rootfs o en <code>etc/passwd</code>/<code>etc/shadow</code>. El escaneo de rootfs de binoracle marca estos como hallazgos <code>hardcoded_cred</code> sin necesidad de desensamblar nada.</p>
+  <p>Muchos routers embeben credenciales o hashes de contraseña directamente en sus archivos de configuración del rootfs o en <code>etc/passwd</code>/<code>etc/shadow</code>. El escaneo de rootfs de bin0racle marca estos como hallazgos <code>hardcoded_cred</code> sin necesidad de desensamblar nada.</p>
 
   <h3>Desbordamientos de buffer MIPS/ARM en httpd</h3>
   <p>La clase de vulnerabilidad más común en servidores web embebidos es un <code>strcpy</code> sin comprobar desde una URL o parámetro CGI hacia un buffer de pila. Una vez que <code>firmware</code> ha extraído el binario del daemon, <code>hunt</code> lo identifica estáticamente, y para builds de prueba x86/x64 <code>autopwn</code> puede verificarlo simbólicamente con angr.</p>
 
   <h3>Firmware UEFI</h3>
-  <p>Para imágenes UEFI, binoracle expone los handlers SMM/SMI y los módulos DXE/PEI para que sepas dónde enfocar una revisión manual más profunda, específica de UEFI: los bugs en handlers SMM son una clase de alto impacto bien conocida en estas plataformas.</p>
+  <p>Para imágenes UEFI, bin0racle expone los handlers SMM/SMI y los módulos DXE/PEI para que sepas dónde enfocar una revisión manual más profunda, específica de UEFI: los bugs en handlers SMM son una clase de alto impacto bien conocida en estas plataformas.</p>
 
 </main>
 </div>
