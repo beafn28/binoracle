@@ -2843,7 +2843,8 @@ def _http_request_retrying(method: str, url: str, *,
 
 
 def _http_request_raw_path(method: str, url: str, timeout: float = 15,
-                           extra_headers: Optional[dict] = None):
+                           extra_headers: Optional[dict] = None,
+                           _retries: int = 3, _delay: float = 3.0):
     """Como _http_request pero SIN normalizar los secuencias percent-encoded en el path de la URL.
     requests.request() llama a PreparedRequest.prepare_url() que decodifica %2e a '.' antes de
     enviar la peticion -- exactamente lo que rompe CVE-2021-41773 y CVE-2021-42013 (Apache 2.4.49/
@@ -2851,7 +2852,16 @@ def _http_request_raw_path(method: str, url: str, timeout: float = 15,
     urllib.request.urlopen usa http.client que envia el path tal cual, sin tocar el encoding.
     Solo usable para GET sin body -- suficiente para verificacion de path-traversal
     en URL_PATH mode donde el payload va en el path, no en un parametro POST.
-    extra_headers: dict de cabeceras adicionales (ej. Authorization para apps con auth)."""
+    extra_headers: dict de cabeceras adicionales (ej. Authorization para apps con auth).
+
+    Reintenta en errores TRANSITORIOS de capa TCP (mismo criterio/lista que _http_request,
+    _HTTP_TRANSIENT_ERRORS arriba) antes de rendirse: un laboratorio Docker que se reinicia o
+    queda momentaneamente no listo a mitad de esta verificacion (path-traversal via URL_PATH
+    mode, el unico caller de esta funcion) devolvia antes un _Resp(0, "") inmediato e
+    indistinguible de un fallo real del objetivo -- falso negativo silencioso. Los errores NO
+    transitorios (DNS, timeout, HTTPError 4xx/5xx) siguen degradando igual que antes, sin
+    reintento, para no cambiar el comportamiento ya probado en esos casos."""
+    import time as _time_retry
     import urllib.request
     import urllib.error
 
@@ -2862,20 +2872,26 @@ def _http_request_raw_path(method: str, url: str, timeout: float = 15,
             self.reason = reason
             self.headers = headers or {}
 
-    try:
-        req = urllib.request.Request(url, method=method.upper())
-        for _hk, _hv in (extra_headers or {}).items():
-            req.add_header(str(_hk), str(_hv))
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            body = r.read().decode("utf-8", errors="replace")
-            _hdrs = dict(r.info())
-            return _Resp(r.status, body, reason=getattr(r, "reason", ""), headers=_hdrs)
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", errors="replace")
-        _hdrs = dict(e.info()) if hasattr(e, "info") else {}
-        return _Resp(e.code, body, reason=getattr(e, "reason", ""), headers=_hdrs)
-    except Exception:
-        return _Resp(0, "")
+    for _attempt in range(_retries):
+        try:
+            req = urllib.request.Request(url, method=method.upper())
+            for _hk, _hv in (extra_headers or {}).items():
+                req.add_header(str(_hk), str(_hv))
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                body = r.read().decode("utf-8", errors="replace")
+                _hdrs = dict(r.info())
+                return _Resp(r.status, body, reason=getattr(r, "reason", ""), headers=_hdrs)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", errors="replace")
+            _hdrs = dict(e.info()) if hasattr(e, "info") else {}
+            return _Resp(e.code, body, reason=getattr(e, "reason", ""), headers=_hdrs)
+        except Exception as _exc:
+            _es = str(_exc).lower()
+            if any(_s in _es for _s in _HTTP_TRANSIENT_ERRORS) and _attempt < _retries - 1:
+                _time_retry.sleep(_delay)
+                continue
+            return _Resp(0, "")
+    return _Resp(0, "")
 
 
 def _make_session():
