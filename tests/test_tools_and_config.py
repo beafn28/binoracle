@@ -8705,6 +8705,47 @@ def test_cve_agent_drupal_sqli_retries_with_llm_suggestion(monkeypatch, tmp_path
     assert "sugerido por el LLM" in inv.verified_detail
 
 
+def test_cve_agent_drupal_core_dispatch_reaches_sqli_via_docker_image_only(monkeypatch, tmp_path):
+    # Complementa test_cve_agent_notes_signal_drupal_core (4d18f840), que solo prueba la
+    # logica booleana del helper _notes_signal_drupal_core de forma aislada. Esta prueba
+    # ejercita la CADENA COMPLETA de _run_web_investigation con la forma EXACTA de la
+    # hipotesis real del LLM contra CVE-2026-9082 (Drupal core, SA-CORE-2026-004, CISA KEV,
+    # ver CAMPAIGN_2026-12-05.md "3rd gap"): docker_image="drupal:10.3" con target_binary=""
+    # (ninguna clave en absoluto, en la corrida real), fr.kind=="git", plugin_dir="" -- para
+    # confirmar que el dispatch de verdad llega a verify_drupal_sqli() y no solo que el
+    # helper devuelve True en aislamiento.
+    import json as _json
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    from binoracle.workflows import websource, drupalverify
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="git", source=target,
+                                           local_path=str(tmp_path), plugin_dir="")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    calls = []
+    def fake_sqli(module_source_dir, slug, endpoint, http_method, parameters,
+                 sqli_param_hint="", on_step=None, budget_s=1200.0, **kw):
+        calls.append((endpoint, kw.get("db_backend")))
+        return drupalverify.WpVerifyResult(ok=True, available=True, verified=True,
+                                           detail="SQLI confirmada (fake)")
+    monkeypatch.setattr(drupalverify, "verify_drupal_sqli", fake_sqli)
+
+    inv = Investigation(cve_id="CVE-2026-9082")
+    inv.vuln_class = "sqli"
+    inv.description = "a specially crafted request can trigger arbitrary SQL injection on sites using PostgreSQL"
+    # La forma real: docker_image lleva la senal de Drupal, target_binary ausente.
+    inv.llm_notes = {"source_url": "git://example/drupal/drupal", "endpoint": "/node/1",
+                     "http_method": "GET", "parameters": {"id": "1"},
+                     "docker_image": "drupal:10.3", "vulnerable_functions": []}
+    _run_web_investigation(inv, lang="es", step=lambda m: None, llm=None)
+
+    assert calls, "verify_drupal_sqli() nunca se disparo -- el gate no reconocio docker_image"
+    assert calls[0][0] == "/node/1"
+    assert inv.verified is True
+
+
 def test_cve_agent_drupal_path_traversal_retries_with_llm_suggestion(monkeypatch, tmp_path):
     import json as _json
     from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
