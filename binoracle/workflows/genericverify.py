@@ -10931,6 +10931,36 @@ def verify_generic_http_confirm(
             except Exception:
                 pass
 
+        # Found live on CVE-2025-64459 (Django SQLi): the response body was a raw DB
+        # error ('{"error": "near \"1\": syntax error"}') -- genuinely strong evidence
+        # that unsanitized input reached the SQL layer -- but this function only checked
+        # for the ONE exact confirm_string it was given, so a real error signal got
+        # reported as a flat "nothing found" with no further insight. A single request's
+        # error alone isn't a safe VERIFIED claim (no control/baseline to prove it's the
+        # attacker's input causing it, not some unrelated server-side issue), so this
+        # stays inconclusive-but-flagged rather than res.verified=True -- but it's surfaced
+        # explicitly instead of silently discarded, so a human reviewing the report (or a
+        # future retry/escalation) can see it and act on it.
+        # Second bug caught by this exact live case: a JSON API wraps the error message
+        # (json.dumps({"error": msg})), which backslash-escapes the error's OWN internal
+        # quotes -- 'near "1"' becomes 'near \"1\"' in the HTTP body -- so a signature
+        # like 'near "' (no backslash) never matches the JSON-escaped text even though the
+        # real error is right there. Un-escape JSON-style '\"' back to '"' before matching,
+        # so both a raw/unwrapped error and a JSON-wrapped one are caught the same way.
+        _body_unescaped = body.lower().replace('\\"', '"')
+        _sql_err_hit = next((s for s in _SQL_ERROR_SIGNATURES
+                            if s in body.lower() or s in _body_unescaped), None)
+        if _sql_err_hit:
+            res.detail = (f"confirm_string {confirm_string!r} NO encontrado, pero la respuesta "
+                          f"de {m} {endpoint} contiene un error de base de datos crudo "
+                          f"('{_sql_err_hit}') -- posible SQLi sin confirmar: se necesita un "
+                          f"diferencial control/inyeccion, no solo esta unica peticion")
+            res.evidence = {"respuesta_cuerpo_recorte": body[:300],
+                            "posible_sqli_sin_confirmar": _sql_err_hit}
+            step(f"confirm_string no encontrado, pero error SQL crudo detectado en la "
+                 f"respuesta: {_sql_err_hit!r} — ver evidencia para diferencial manual")
+            return res
+
         res.detail = (f"confirm_string {confirm_string!r} NO encontrado en la respuesta "
                       f"de {m} {endpoint} (len={len(body)})")
         res.evidence = {"respuesta_cuerpo_recorte": body[:300]}

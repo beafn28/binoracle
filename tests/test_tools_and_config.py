@@ -16783,3 +16783,62 @@ def test_escalation_decision_triggers_on_low_confidence_even_for_infra_category(
     # Categoria de razonamiento (wrong_body) sin dato de confianza -> SI escala igual
     # (el fallback a la categoria sigue vivo, no se rompe por falta del dato nuevo).
     assert _should_escalate("wrong_body", None) is True
+
+
+def test_genericverify_http_confirm_surfaces_raw_sql_error_as_lead(monkeypatch, tmp_path):
+    # Bug real encontrado en vivo (CVE-2025-64459, Django SQLi, durante la comparacion de
+    # modelos 7b/14b): la respuesta real fue '{"error": "near \"1\": syntax error"}' --
+    # evidencia genuina de que el input llego sin sanitizar a la capa SQL -- pero esta
+    # funcion solo buscaba el confirm_string exacto que se le dio, asi que ese error se
+    # reportaba como un "NO encontrado" plano, sin ningun indicio de que habia algo real
+    # ahi. No se marca verified=True (una sola peticion sin control/diferencial no es
+    # prueba suficiente), pero ahora se expone explicitamente en el detail/evidence en vez
+    # de descartarse en silencio.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    class _Resp:
+        def __init__(self, status_code, text, headers=None):
+            self.status_code = status_code
+            self.text = text
+            self.headers = headers or {}
+
+    def fake_http_request(method, url, **kwargs):
+        return _Resp(400, '{"error": "near \\"1\\": syntax error"}')
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    res = gv.verify_generic_http_confirm(
+        str(tmp_path), "/search", "GET",
+        confirm_string="binoracle_seed",
+        query_params={"q": "alpha' OR 1=1"},
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is False, "una sola peticion sin diferencial no debe auto-confirmarse"
+    assert "posible_sqli_sin_confirmar" in res.evidence
+    assert res.evidence["posible_sqli_sin_confirmar"] == 'near "'
+    assert "base de datos crudo" in res.detail.lower()
+
+    # Control: una respuesta benigna normal (sin confirm_string NI error SQL) sigue
+    # reportando el "NO encontrado" plano de siempre -- la deteccion nueva no genera
+    # falsos positivos para respuestas que de verdad no tienen nada.
+    def fake_http_request_benign(method, url, **kwargs):
+        return _Resp(200, '{"results": []}')
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request_benign)
+    res2 = gv.verify_generic_http_confirm(
+        str(tmp_path), "/search", "GET",
+        confirm_string="binoracle_seed",
+        query_params={"q": "alpha"},
+        on_step=lambda m: None,
+    )
+    assert res2.verified is False
+    assert "posible_sqli_sin_confirmar" not in res2.evidence
