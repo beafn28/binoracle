@@ -1720,6 +1720,13 @@ def cmd_cve(args, config):
                 "evidence": chain_result.evidence,
                 "steps": [_dc.asdict(s) for s in chain_result.steps],
                 "report_path": chain_result.report_path,
+                # chain_result.inv (the raw Investigation, populated by investigate_cve() inside
+                # run_full_chain) already carries blocker_taxonomy -- see
+                # cve_agent.save_investigation_to_cache(). Without this, the structured enum field
+                # added today is silently dropped from every chain-mode JSON (the DEFAULT mode for
+                # `binoracle cve`/`investigate`), making it unreadable from the report files it was
+                # built for.
+                "blocker_taxonomy": getattr(_inv_obj, "blocker_taxonomy", "") if _inv_obj else "",
             }
             _Path(args.json_out).write_text(_json.dumps(_jdata, indent=2,
                                                         ensure_ascii=False, default=str))
@@ -2134,6 +2141,13 @@ def cmd_investigate(args, config):
             hints=hints or None,
         )
         _print_chain_verdict(_cr, _inv_cve, _cr.elapsed_s, _use_col, _b2, _r2, _d2, colorlog)
+        # Bug real: -o/--html esta documentado sin condicion ("also export the full report...")
+        # y cmd_cve (la otra shortcut que tambien usa run_full_chain por defecto) SI lo respeta en
+        # su propia rama de modo chain -- pero esta rama de cmd_investigate nunca llamaba a
+        # _export_chain_html, asi que pasar -o aqui no hacia nada en silencio (sin error, sin
+        # aviso) para el modo DEFAULT (chain) de `investigate`. Generalizado igual que cmd_cve.
+        if getattr(args, "html", None):
+            _export_chain_html(_cr, args.html, _inv_cve, _inv_lang)
         if getattr(args, "json", None):
             import json as _json2
             from pathlib import Path as _P2
@@ -2143,6 +2157,10 @@ def cmd_investigate(args, config):
                 "engine_confidence": _cr.engine_confidence,
                 "evidence": _cr.evidence, "report_path": _cr.report_path,
                 "steps": [_dc2.asdict(s) for s in _cr.steps],
+                # same gap as cmd_cve above: _cr.inv already has blocker_taxonomy populated by
+                # investigate_cve() inside run_full_chain, but this hand-picked dict (chain mode,
+                # the DEFAULT for `investigate`) never surfaced it.
+                "blocker_taxonomy": getattr(_cr.inv, "blocker_taxonomy", "") if _cr.inv else "",
             }, indent=2, ensure_ascii=False, default=str))
             colorlog.ok(f"JSON → {args.json}")
         return
@@ -2261,6 +2279,9 @@ def _run_investigate_batch_and_report(cve_ids, config, parallel: int, budget_s: 
                 "engine_confidence": cr.engine_confidence,
                 "cve_class": cr.cve_class, "cvss_score": cr.cvss_score,
                 "evidence": cr.evidence, "report_path": cr.report_path,
+                # same gap as cmd_cve/cmd_investigate: cr.inv already has blocker_taxonomy
+                # populated by investigate_cve() inside run_full_chain.
+                "blocker_taxonomy": getattr(cr.inv, "blocker_taxonomy", "") if cr.inv else "",
             }, indent=2, ensure_ascii=False, default=str))
             if html_dir:
                 _export_chain_html(cr, str(html_dir / f"{cve_id}.html"), cve_id, config.lang)

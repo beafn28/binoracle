@@ -7176,6 +7176,164 @@ def test_cli_investigate_json_flag_dumps_full_investigation(monkeypatch, tmp_pat
     assert dumped["verified_evidence"]["error_based_intentos"][0]["respuesta_cuerpo_recorte"] == "y" * 500
 
 
+def test_report_generator_poc_target_host_is_netloc_not_full_url_path():
+    # Bug real encontrado investigando CVE-2026-116289 (Gitea): source_url llegaba como un link
+    # completo a un GitHub Security Advisory (con RUTA, no solo el host) -- el PoC generado usaba
+    # esa ruta entera como cabecera 'Host:' (invalida) y en el curl equivalente, en vez de solo
+    # el hostname real ('github.com').
+    from binoracle.workflows.report_generator import _s_proof_of_concept
+    from binoracle.workflows.cve_agent import Investigation
+
+    inv = Investigation(cve_id="CVE-2026-116289", vuln_class="missing-authorization", cms="")
+    inv.llm_notes = {
+        "http_method": "POST",
+        "endpoint": "/api/v1/orgs/1/actions/runners/registration-token",
+        "source_url": "https://github.com/go-gitea/gitea/security/advisories/GHSA-qcgm-ggp8-22qc",
+    }
+    inv.verified = False
+    inv.verified_evidence = {}
+
+    poc_md = _s_proof_of_concept(inv, "es")
+    assert "Host: github.com\n" in poc_md
+    assert "/security/advisories/" not in poc_md.split("Host:")[1].split("\n")[0]
+
+
+def test_report_generator_hueco_poc_endpoint_default_is_not_wordpress_for_other_cms():
+    # Bug real encontrado investigando CVE-2026-44741 (Pimcore, HUECO sin PoC publico): el
+    # fallback de endpoint en _s_proof_of_concept estaba hardcodeado a '/wp-admin/admin-ajax.php'
+    # SIN condicionarlo al CMS real -- el informe final de un CVE de Pimcore/Symfony mostraba un
+    # PoC apuntando a un endpoint AJAX de WordPress que no tiene nada que ver con el objetivo real.
+    from binoracle.workflows.report_generator import _s_proof_of_concept
+    from binoracle.workflows.cve_agent import Investigation
+
+    inv = Investigation(cve_id="CVE-2026-44741", vuln_class="sqli", cms="")
+    inv.llm_notes = {"http_method": "POST"}  # sin 'endpoint' -- fuerza el fallback
+    inv.verified = False
+    inv.verified_evidence = {}
+
+    poc_md = _s_proof_of_concept(inv, "es")
+    assert "/wp-admin/admin-ajax.php" not in poc_md
+    assert "POST / HTTP/1.1" in poc_md
+
+
+def test_report_generator_hueco_poc_endpoint_default_stays_wordpress_when_cms_is_wordpress():
+    # Caso positivo: cuando el CMS detectado SI es WordPress, el default de admin-ajax.php sigue
+    # siendo razonable y no debe desaparecer.
+    from binoracle.workflows.report_generator import _s_proof_of_concept
+    from binoracle.workflows.cve_agent import Investigation
+
+    inv = Investigation(cve_id="CVE-2099-0001", vuln_class="sqli", cms="wordpress")
+    inv.llm_notes = {"http_method": "POST"}
+    inv.verified = False
+    inv.verified_evidence = {}
+
+    poc_md = _s_proof_of_concept(inv, "es")
+    assert "/wp-admin/admin-ajax.php" in poc_md
+
+
+def _fake_chain_result_with_blocker_taxonomy(cve_id, taxonomy="endpoint_param_mismatch"):
+    """Build a minimal real ChainResult (not a SimpleNamespace -- dataclasses.asdict() is used on
+    its .steps) whose .inv carries a blocker_taxonomy value, the way run_full_chain() really
+    returns it (investigate_cve() inside run_full_chain already populates inv.blocker_taxonomy
+    via save_investigation_to_cache(), see cve_agent.py)."""
+    from binoracle.workflows.auto_chain import ChainResult
+    from binoracle.workflows.cve_agent import Investigation
+
+    inv = Investigation(cve_id=cve_id, vuln_class="sqli")
+    inv.blocker_taxonomy = taxonomy
+    return ChainResult(cve_id=cve_id, cve_class="web", verified=False,
+                       engine_confidence=0.38, inv=inv)
+
+
+def test_cmd_cve_chain_mode_json_out_includes_blocker_taxonomy(monkeypatch, tmp_path):
+    # Bug real encontrado investigando CVE-2026-44741/CVE-2026-107845 (campana 2026-12-06): el
+    # campo blocker_taxonomy (anadido hoy a Investigation, commit 0d2bc02a) solo se poblaba
+    # dentro de investigate_cve(), pero el modo chain (run_full_chain(), el DEFAULT de `binoracle
+    # cve`) nunca lo volcaba al JSON -- el dict a mano en cmd_cve omitia el campo aunque
+    # chain_result.inv.blocker_taxonomy SI estaba poblado. Resultado: en TODOS los informes de
+    # binoracle_batch_reports/*.json generados en modo chain (la inmensa mayoria), el campo
+    # recien anadido estaba ausente/vacio sin que nada lo senalara.
+    import json as _json
+    import binoracle.cli as cli
+    import binoracle.workflows.auto_chain as auto_chain
+
+    fake_cr = _fake_chain_result_with_blocker_taxonomy("CVE-2026-99001", "infra_auth_required")
+    monkeypatch.setattr(auto_chain, "run_full_chain", lambda *a, **kw: fake_cr)
+
+    parser = cli.build_parser()
+    out_path = tmp_path / "out.json"
+    args = parser.parse_args(["cve", "CVE-2026-99001", "--json", str(out_path), "--quiet"])
+    config = cli.load_config()
+    cli.cmd_cve(args, config)
+
+    dumped = _json.loads(out_path.read_text())
+    assert dumped["blocker_taxonomy"] == "infra_auth_required"
+
+
+def test_cmd_investigate_chain_mode_html_flag_is_honored(monkeypatch, tmp_path):
+    # Bug real: -o/--html esta documentado sin condicion en cmd_investigate, y cmd_cve (la otra
+    # shortcut, misma logica de run_full_chain por defecto) SI lo exporta en su rama chain -- pero
+    # cmd_investigate nunca llamaba a _export_chain_html en esa misma rama, asi que -o no hacia
+    # NADA en silencio en el modo DEFAULT (chain) de `investigate`.
+    import binoracle.cli as cli
+    import binoracle.workflows.auto_chain as auto_chain
+
+    fake_cr = _fake_chain_result_with_blocker_taxonomy("CVE-2026-99004", "unclassified")
+    fake_cr.report_md = "# CVE-2026-99004\n\ninforme de prueba\n"
+    monkeypatch.setattr(auto_chain, "run_full_chain", lambda *a, **kw: fake_cr)
+
+    parser = cli.build_parser()
+    out_path = tmp_path / "out.html"
+    args = parser.parse_args(["investigate", "CVE-2026-99004", "-o", str(out_path)])
+    config = cli.load_config()
+    cli.cmd_investigate(args, config)
+
+    assert out_path.exists()
+    assert "informe de prueba" in out_path.read_text()
+
+
+def test_cmd_investigate_chain_mode_json_includes_blocker_taxonomy(monkeypatch, tmp_path):
+    # Mismo bug que arriba, sitio distinto: cmd_investigate (modo chain, DEFAULT de
+    # `binoracle investigate` -- a diferencia de --no-chain, ya cubierto por
+    # test_cli_investigate_json_flag_dumps_full_investigation).
+    import json as _json
+    import binoracle.cli as cli
+    import binoracle.workflows.auto_chain as auto_chain
+
+    fake_cr = _fake_chain_result_with_blocker_taxonomy("CVE-2026-99002", "llm_hallucinated_source")
+    monkeypatch.setattr(auto_chain, "run_full_chain", lambda *a, **kw: fake_cr)
+
+    parser = cli.build_parser()
+    out_path = tmp_path / "out.json"
+    args = parser.parse_args(["investigate", "CVE-2026-99002", "--json", str(out_path)])
+    config = cli.load_config()
+    cli.cmd_investigate(args, config)
+
+    dumped = _json.loads(out_path.read_text())
+    assert dumped["blocker_taxonomy"] == "llm_hallucinated_source"
+
+
+def test_investigate_batch_chain_mode_json_includes_blocker_taxonomy(monkeypatch, tmp_path):
+    # Mismo bug, tercer sitio: _run_investigate_batch_and_report con use_chain=True (--chain en
+    # investigate-batch/investigate-watch).
+    import json as _json
+    import binoracle.cli as cli
+    import binoracle.workflows.auto_chain as auto_chain
+
+    fake_cr = _fake_chain_result_with_blocker_taxonomy("CVE-2026-99003", "budget_exhausted")
+    monkeypatch.setattr(auto_chain, "run_full_chain", lambda *a, **kw: fake_cr)
+
+    parser = cli.build_parser()
+    out_dir = tmp_path / "reports"
+    args = parser.parse_args(["investigate-batch", "CVE-2026-99003", "--out-dir", str(out_dir),
+                              "--chain"])
+    config = cli.load_config()
+    args.func(args, config)
+
+    dumped = _json.loads((out_dir / "CVE-2026-99003.json").read_text())
+    assert dumped["blocker_taxonomy"] == "budget_exhausted"
+
+
 def test_lab_host_never_changes_for_burp_and_lab_logins_never_use_burp(monkeypatch):
     # el laboratorio efimero (WordPress/Drupal/Joomla) tuvo dos bugs reales confirmados en vivo
     # intentando hacerlo compatible con Burp: primero Burp lanzaba

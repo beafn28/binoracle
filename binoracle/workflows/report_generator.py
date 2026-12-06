@@ -336,14 +336,38 @@ def _s_proof_of_concept(inv: Any, lang: str) -> str:
                            "\n> ✅ **Lab-confirmed PoC** — payload verified empirically in isolated Docker sandbox.")
     else:
         method = notes.get("http_method", "POST")
-        endpoint = notes.get("endpoint", "/wp-admin/admin-ajax.php")
+        # Bug real encontrado en vivo investigando CVE-2026-44741 (Pimcore, un CVE "HUECO" sin PoC
+        # publico, el LLM no llego a fijar un endpoint real): este default estaba hardcodeado a
+        # '/wp-admin/admin-ajax.php' desde el commit original (118781c8, 24-nov) SIN condicionarlo
+        # a que el CVE fuera realmente de WordPress -- a diferencia de la rama 'verified' justo
+        # arriba, que ya usa '/' como fallback generico correcto. Resultado: CUALQUIER CVE sin
+        # endpoint conocido (HUECO) en una tecnologia no-WordPress (Pimcore/Symfony aqui, pero
+        # igual de equivocado para Contao/Nextcloud/TYPO3/etc.) terminaba con un PoC que sugiere
+        # falsamente que el endpoint vulnerable es un AJAX handler de WordPress. Generalizado:
+        # solo se usa el default de WordPress cuando el CMS detectado realmente lo es.
+        _cms_for_default = (notes.get("cms") or getattr(inv, "cms", "") or "").lower()
+        _default_endpoint = "/wp-admin/admin-ajax.php" if _cms_for_default == "wordpress" else "/"
+        endpoint = notes.get("endpoint") or _default_endpoint
         params = notes.get("parameters", [])
         payload = (notes.get("payload_example") or notes.get("hueco_payload_hint") or
                    notes.get("sqli_payload") or notes.get("xss_payload") or "PAYLOAD")
         custom_headers = notes.get("custom_headers", {}) or {}
         _confirmed_note = ""
 
-    target = (notes.get("source_url") or "target.example.com").replace("https://", "").replace("http://", "").rstrip("/")
+    # Bug real encontrado investigando CVE-2026-116289 (Gitea): cuando source_url es una URL con
+    # RUTA (p.ej. un enlace a un GitHub Security Advisory, no la raiz del host), el viejo
+    # .replace("https://","").replace("http://","") solo quitaba el esquema y dejaba la ruta
+    # entera pegada -- el PoC resultante usaba
+    # "Host: github.com/go-gitea/gitea/security/advisories/GHSA-..." (una cabecera Host invalida,
+    # nunca un hostname real) y el mismo valor roto se repetia en la URL del curl equivalente.
+    # Generalizado con urlparse: si source_url tiene esquema, se usa solo su netloc (el host
+    # real); si no tiene esquema (p.ej. un slug/identificador plano), se mantiene como antes.
+    _raw_target = notes.get("source_url") or "target.example.com"
+    if "://" in _raw_target:
+        from urllib.parse import urlparse as _urlparse_target
+        target = _urlparse_target(_raw_target).netloc or "target.example.com"
+    else:
+        target = _raw_target.rstrip("/")
 
     headers_str = ""
     if custom_headers:
