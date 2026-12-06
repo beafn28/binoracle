@@ -17382,6 +17382,91 @@ def test_run_web_investigation_tries_cms_name_itself_when_hallucinated_url_fails
     assert inv.source_fetch.get("source") == "drupal"
 
 
+def test_detect_cms_hint_from_text_covers_all_github_cms_repos_not_just_drupal_joomla():
+    # Continuacion directa del gap arreglado arriba para Drupal/Joomla: ese fix solo cubria
+    # dos entradas de websource._GITHUB_CMS_REPOS -- el resto (magento, jenkins, gitlab,
+    # spring boot, laravel, symfony, rails, mediawiki, tomcat, struts, log4j, shiro,
+    # activemq, pimcore, traefik, harbor, grafana, discourse, mattermost, gitea, nextcloud,
+    # typo3, contao, nuxt, sveltekit, sinatra...) seguian sin ninguna via de deteccion por
+    # TEXTO de la descripcion, perdiendo su dispatch dedicado en fetch_source() con el MISMO
+    # patron de bug cada vez que el source_url es vacio/placeholder/alucinado. El fix
+    # generaliza la deteccion a un solo mapa de datos (_CMS_TEXT_HINTS) en vez de arreglar
+    # una tecnologia a la vez.
+    from binoracle.workflows.cve_agent import _detect_cms_hint_from_text, _CMS_TEXT_HINTS
+    from binoracle.workflows.websource import fetch_source
+
+    cases = {
+        "a stored XSS in Magento 2 adminhtml module": "magento",
+        "Jenkins plugin allows CSRF bypass": "jenkins",
+        "GitLab CE/EE improper access control": "gitlab",
+        "Spring Boot actuator endpoint exposure": "springboot",
+        "Laravel framework allows mass assignment": "laravel",
+        "Symfony security component bypass": "symfony",
+        "Apache Tomcat request smuggling": "tomcat",
+        "Apache Struts remote code execution": "struts",
+        "Log4j JNDI lookup RCE (log4shell)": "log4j",
+        "Apache Shiro authentication bypass": "shiro",
+        "Apache ActiveMQ OpenWire RCE": "activemq",
+        "Pimcore admin panel SSRF": "pimcore",
+        "Traefik reverse proxy header injection": "traefik",
+        "Project Harbor registry privilege escalation": "harbor",
+        "Grafana path traversal in plugin loader": "grafana",
+        "Discourse forum CSRF on admin API": "discourse",
+        "Mattermost desktop RCE via deep link": "mattermost",
+        "Gitea API token leak": "gitea",
+        "Nextcloud files_sharing public link bypass": "nextcloud",
+        "TYPO3 extbase SQL injection": "typo3",
+        "Contao CMS backend file upload RCE": "contao",
+        "SvelteKit load function SSRF": "sveltekit",
+        "Sinatra ruby framework path traversal": "sinatra",
+    }
+    for desc, expected in cases.items():
+        got = _detect_cms_hint_from_text(desc.lower(), "")
+        assert got == expected, f"'{desc}' -> {got!r}, esperado {expected!r}"
+
+    # Cada hint que _CMS_TEXT_HINTS puede producir debe ser un cms_hint real que fetch_source()
+    # sabe enrutar (nunca una entrada muerta que no dispatcha a ningun lado) -- su codigo fuente
+    # literalmente contiene cada nombre, ya sea en _GITHUB_CMS_REPOS o en un branch dedicado
+    # (pypi/npm/gem/drupal/wordpress).
+    import inspect
+    fetch_source_src = inspect.getsource(fetch_source)
+    for hint, _phrases in _CMS_TEXT_HINTS:
+        assert f'"{hint}"' in fetch_source_src or f"'{hint}'" in fetch_source_src, (
+            f"cms_hint {hint!r} de _CMS_TEXT_HINTS no aparece en fetch_source() -- "
+            f"no tiene ningun dispatch real")
+
+
+def test_run_web_investigation_detects_magento_from_description_when_source_url_is_placeholder(monkeypatch):
+    # Prueba de extremo a extremo (mismo patron que el test de Drupal arriba) para una de las
+    # tecnologias nuevas: un CVE de Magento sin source_url usable debe llegar a fetch_source()
+    # con cms_hint="magento", no con cms_hint="" (que antes del fix caia sin enrutar a ningun
+    # lado especifico).
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    from binoracle.workflows import websource
+
+    attempts = []
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        attempts.append((target, cms_hint))
+        return websource.SourceFetchResult(ok=False, kind="", source=target, note="no real repo in test")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    inv = Investigation(cve_id="CVE-2026-TEST1")
+    inv.vuln_class = "xss"
+    inv.description = "A stored cross-site scripting vulnerability in Magento 2 admin panel."
+    inv.llm_notes = {
+        "vuln_class": "xss",
+        # URL real-shaped (ni vacia ni placeholder) para que el flujo llegue al bloque de
+        # deteccion de _tech_as_hint en vez de desviarse por la rama de lookup de advisory.
+        "source_url": "https://github.com/acmecorp/some-fake-magento-extension-xyz123",
+    }
+    _run_web_investigation(inv, lang="es", step=lambda m: None)
+
+    assert any(hint == "magento" for _target, hint in attempts), (
+        f"nunca se paso cms_hint='magento' a fetch_source() pese a que la descripcion dice "
+        f"'Magento 2': {attempts}")
+
+
 def test_detect_wrapper_stack_recognizes_php():
     # Bug real (CVE-2025-66294, Grav CMS -- Twig sandbox bypass RCE): _detect_wrapper_stack
     # tiene ramas para node/go/java/ruby pero ninguna para PHP, asi que cualquier CVE de PHP

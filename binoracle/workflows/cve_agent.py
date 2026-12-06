@@ -14675,6 +14675,81 @@ def _lab_feedback_for_class(llm, fail_reason: str, lab_config: dict,
     }
 
 
+# Mapa generico tech/CMS -> frases distintivas para detectarlo desde el TEXTO de la
+# descripcion del CVE (o del source_url fallido) cuando no hay source_url util. Antes de esto
+# solo Ghost/Strapi/Payload/Craft/Wagtail/Directus/Drupal/Joomla se detectaban asi (una cadena
+# de elif anadida una tecnologia a la vez, cada vez que un CVE concreto exponia el hueco --
+# ver el fix de Drupal/Joomla mas arriba en el historial). El resto de entradas de
+# websource._GITHUB_CMS_REPOS (magento, jenkins, gitlab, spring boot, laravel, symfony,
+# django, flask, fastapi, rails, mediawiki, tomcat, struts, log4j, shiro, activemq, pimcore,
+# traefik, harbor, grafana, discourse, mattermost, gitea, nextcloud, typo3, contao, nuxt,
+# sveltekit, sinatra, hono, elysia, astro, remix...) nunca tenian ninguna via de deteccion por
+# texto, asi que cualquier CVE de esas tecnologias con source_url vacio/placeholder/alucinado
+# perdia su dispatch dedicado en fetch_source() exactamente con el mismo patron de bug. Un solo
+# mapa de datos centraliza esto: anadir una tecnologia nueva es anadir UNA entrada aqui, no una
+# rama elif nueva cada vez. Las frases son deliberadamente especificas (p.ej. "spring boot" y
+# "spring framework", nunca el bare "spring"; "project harbor"/"goharbor", nunca el bare
+# "harbor") para no disparar con palabras genericas en ingles que aparecen en descripciones de
+# CVE sin relacion con esa tecnologia.
+_CMS_TEXT_HINTS: tuple = (
+    ("ghost", ("ghost cms", "ghost blog", "tryghost", "ghost/ghost")),
+    ("strapi", ("strapi", "@strapi/")),
+    ("payload", ("payload cms", "payloadcms", "payloadcms/payload")),
+    ("craft", ("craft cms", "craftcms", "craftcms/cms")),
+    ("wagtail", ("wagtail",)),
+    ("directus", ("directus",)),
+    ("drupal", ("drupal core", "drupal cms", "drupal/drupal")),
+    ("joomla", ("joomla! core", "joomla core", "joomla cms", "joomla/joomla-cms")),
+    ("typo3", ("typo3",)),
+    ("contao", ("contao",)),
+    ("mattermost", ("mattermost",)),
+    ("gitea", ("gitea",)),
+    ("nextcloud", ("nextcloud",)),
+    ("tomcat", ("apache tomcat",)),
+    ("jenkins", ("jenkins",)),
+    ("springboot", ("spring boot", "springboot")),
+    ("springsecurity", ("spring security", "springsecurity")),
+    ("spring", ("spring framework", "springframework")),
+    ("struts", ("apache struts", "struts2", "struts 2")),
+    ("log4j", ("log4j", "log4shell")),
+    ("shiro", ("apache shiro",)),
+    ("activemq", ("activemq", "apache activemq")),
+    ("rails", ("ruby on rails",)),
+    ("flask", ("flask",)),
+    ("django", ("django",)),
+    ("fastapi", ("fastapi",)),
+    ("symfony", ("symfony",)),
+    ("laravel", ("laravel",)),
+    ("pimcore", ("pimcore",)),
+    ("magento", ("magento",)),
+    ("mediawiki", ("mediawiki",)),
+    ("traefik", ("traefik",)),
+    ("harbor", ("goharbor", "project harbor", "harbor registry")),
+    ("grafana", ("grafana",)),
+    ("gitlab", ("gitlab",)),
+    ("discourse", ("discourse forum", "discourse cms", "discourse/discourse")),
+    ("nuxt", ("nuxt.js", "nuxtjs", "nuxt framework")),
+    ("sveltekit", ("sveltekit",)),
+    ("sinatra", ("sinatra",)),
+    ("hono", ("honojs", "hono.js")),
+    ("elysia", ("elysiajs", "elysia.js")),
+    ("astro", ("astro framework", "withastro", "astro.build")),
+    ("remix", ("remix-run", "remix framework", "remix.run")),
+    ("keystone", ("keystonejs", "keystone-6", "keystone cms")),
+)
+
+
+def _detect_cms_hint_from_text(desc_lower: str, src_lower: str) -> str:
+    """Primer cms_hint cuya frase distintiva aparece en descripcion+source, o "" si ninguna
+    coincide. Punto unico de mantenimiento para toda deteccion basada en TEXTO (sin depender
+    de que source_url sea util) -- ver _CMS_TEXT_HINTS arriba."""
+    haystack = f"{desc_lower} {src_lower}"
+    for _hint, _phrases in _CMS_TEXT_HINTS:
+        if any(p in haystack for p in _phrases):
+            return _hint
+    return ""
+
+
 def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                            budget_s: float = 300.0,
                            skip_source_download: bool = False,
@@ -15049,35 +15124,22 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
         _desc_lower = (inv.description or "").lower()
         _src_lower = (source or "").lower()
         if not _tech_as_hint:
-            # CMSs específicos primero (antes de los genéricos node/python/ruby)
-            if any(w in _desc_lower + _src_lower for w in ("ghost cms", "ghost blog", "tryghost", "ghost/ghost")):
-                _tech_as_hint = "ghost"
-            elif any(w in _desc_lower + _src_lower for w in ("strapi", "@strapi/")):
-                _tech_as_hint = "strapi"
-            elif any(w in _desc_lower + _src_lower for w in ("payload cms", "payloadcms", "payloadcms/payload")):
-                _tech_as_hint = "payload"
-            elif any(w in _desc_lower + _src_lower for w in ("craft cms", "craftcms", "craftcms/cms")):
-                _tech_as_hint = "craft"
-            elif any(w in _desc_lower + _src_lower for w in ("wagtail",)):
-                _tech_as_hint = "wagtail"
-            elif any(w in _desc_lower + _src_lower for w in ("directus",)):
-                _tech_as_hint = "directus"
-            # Drupal/Joomla: ya estaban en _CMS_NAMES mas abajo (se les respeta inv.cms una vez
-            # fijado) y en el fallback de bare-slug-que-coincide-con-un-CMS-conocido, pero nunca
-            # se detectaban por el TEXTO de la descripcion como Ghost/Strapi/Payload/etc -- asi
-            # que un CVE de "Drupal core"/Joomla sin source_url util (vacio, o un source_url
-            # alucinado que SI tiene forma de URL real, como un .zip de wordpress.org con
-            # puntos/numeros de version, que no dispara el fallback de bare-slug) nunca obtenia
-            # cms_hint="drupal"/"joomla", perdiendo la via de descarga dedicada
-            # (fetch_drupal_module(), confirmada funcional en vivo contra la API real de
-            # Drupal.org) aunque la descripcion del aviso diga "Drupal core" o "Joomla"
-            # literalmente. Encontrado en vivo en CVE-2026-9082 (Drupal core JSON:API SQLi).
-            elif any(w in _desc_lower for w in ("drupal core", "drupal cms", "drupal/drupal")):
-                _tech_as_hint = "drupal"
-            elif any(w in _desc_lower for w in ("joomla! core", "joomla core", "joomla cms",
-                                                 "joomla/joomla-cms")):
-                _tech_as_hint = "joomla"
-            elif any(w in _desc_lower + _src_lower for w in ("nestjs", "nest.js", "@nestjs")):
+            # CMSs/frameworks especificos primero (antes de los genericos node/python/ruby/go):
+            # un solo mapa de datos (_CMS_TEXT_HINTS, definido junto a esta funcion) cubre TODAS
+            # las entradas de websource._GITHUB_CMS_REPOS que tienen una frase de texto
+            # distintiva -- no solo Ghost/Strapi/Payload/Craft/Wagtail/Directus/Drupal/Joomla
+            # (las unicas detectadas antes, una a la vez, cada vez que un CVE concreto exponia
+            # el hueco; ver CVE-2026-9082 para el caso de Drupal/Joomla). Esto evita que
+            # Magento/Jenkins/GitLab/Spring Boot/Laravel/Symfony/Rails/MediaWiki/Tomcat/
+            # Struts/Log4j/Shiro/ActiveMQ/Pimcore/Traefik/Harbor/Grafana/Discourse/Mattermost/
+            # Gitea/Nextcloud/TYPO3/Contao/Nuxt/SvelteKit/Sinatra/etc. pierdan su propio
+            # dispatch dedicado en fetch_source() cuando el source_url es vacio, placeholder o
+            # alucinado -- el mismo patron de bug, aplicado de una vez a todas las rutas en vez
+            # de ir arreglandolas una por una.
+            _tech_as_hint = _detect_cms_hint_from_text(_desc_lower, _src_lower)
+        if not _tech_as_hint:
+            # Fallback generico por lenguaje cuando ningun framework/CMS especifico coincidio.
+            if any(w in _desc_lower + _src_lower for w in ("nestjs", "nest.js", "@nestjs")):
                 _tech_as_hint = "nodejs"
             elif any(w in _desc_lower + _src_lower for w in ("node.js", "nodejs", " npm ", "javascript", "fastify", "express", "next.js", "nuxt")):
                 _tech_as_hint = "nodejs"
