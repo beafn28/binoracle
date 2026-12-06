@@ -786,7 +786,7 @@ The flagship direction: prove impact end to end.
 
 ## CVE verification engine (ongoing)
 
-Separate track from the binary-exploitation roadmap above: 52/79 CVEs (mostly WordPress plugins) verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it.
+Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it. Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose.
 
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
