@@ -13261,6 +13261,124 @@ def test_fetch_git_source_disables_interactive_credential_prompt(monkeypatch):
     assert captured["env"].get("GIT_TERMINAL_PROMPT") == "0"
 
 
+def test_tag_version_tuple_extracts_version_numbers_from_various_tag_conventions():
+    # Muchos proyectos activos (sobre todo Apache: Struts, ActiveMQ) NO taggean releases como
+    # 'v{semver}' -- STRUTS_2_3_31, activemq-5.18.3. _tag_version_tuple es la base de
+    # _best_matching_git_tag: si esto no extrae los numeros reales, ningun match es posible.
+    from binoracle.workflows.websource import _tag_version_tuple
+
+    assert _tag_version_tuple("STRUTS_2_3_31") == (2, 3, 31)
+    assert _tag_version_tuple("v8.3.1") == (8, 3, 1)
+    assert _tag_version_tuple("8.x") == (8,)
+    assert _tag_version_tuple("activemq-5.18.3") == (5, 18, 3)
+    assert _tag_version_tuple("2.3.31.1") == (2, 3, 31, 1)
+    assert _tag_version_tuple("no-numbers-here") == ()
+
+
+def test_best_matching_git_tag_finds_non_semver_tag_via_ls_remote(monkeypatch):
+    # Bug real confirmado en vivo 2026-12-06 (CVE-2017-5638, Apache Struts2): la version pedida
+    # era '2.3.31.1' pero el repo real taggea como 'STRUTS_2_3_31' -- ni 'git clone --branch
+    # 2.3.31.1' ni '--branch v2.3.31.1' encuentran nada, y antes de este fix fetch_git_source se
+    # rendia directo a un clone SIN --branch (HEAD del repo, codigo actual sin relacion con el
+    # CVE). _best_matching_git_tag consulta `git ls-remote --tags` (sin clonar) y debe encontrar
+    # 'STRUTS_2_3_31' como el tag correcto.
+    import binoracle.workflows.websource as websource
+
+    _tags_output = "\n".join([
+        "abc0\trefs/tags/STRUTS_2_3_3",
+        "abc1\trefs/tags/STRUTS_2_3_30",
+        "abc2\trefs/tags/STRUTS_2_3_31",
+        "abc2b\trefs/tags/STRUTS_2_3_31^{}",
+        "abc3\trefs/tags/STRUTS_2_3_32",
+    ])
+
+    class _FakeCompletedProcess:
+        returncode = 0
+        stdout = _tags_output
+        stderr = ""
+
+    captured = {}
+    def fake_run(cmd, capture_output=True, text=True, timeout=15.0, env=None):
+        captured["cmd"] = cmd
+        return _FakeCompletedProcess()
+    monkeypatch.setattr(websource.subprocess, "run", fake_run)
+    monkeypatch.setattr(websource.shutil, "which", lambda name: "/usr/bin/git")
+
+    tag = websource._best_matching_git_tag("https://github.com/apache/struts", "2.3.31.1")
+    assert tag == "STRUTS_2_3_31"
+    assert captured["cmd"][:3] == ["/usr/bin/git", "ls-remote", "--tags"]
+
+
+def test_best_matching_git_tag_returns_none_without_any_version_overlap(monkeypatch):
+    # Un tag que no comparte NINGUN segmento de version con el ref pedido nunca debe "ganar" por
+    # casualidad -- evita clonar una version completamente distinta pensando que es un match.
+    import binoracle.workflows.websource as websource
+
+    class _FakeCompletedProcess:
+        returncode = 0
+        stdout = "abc0\trefs/tags/STRUTS_2_5_10\nabc1\trefs/tags/STRUTS_2_5_20"
+        stderr = ""
+    monkeypatch.setattr(websource.subprocess, "run", lambda *a, **k: _FakeCompletedProcess())
+    monkeypatch.setattr(websource.shutil, "which", lambda name: "/usr/bin/git")
+
+    tag = websource._best_matching_git_tag("https://github.com/apache/struts", "2.3.31.1")
+    assert tag is None
+
+
+def test_fetch_git_source_falls_back_to_ls_remote_tag_match_before_head(monkeypatch):
+    # Bug real confirmado en vivo 2026-12-06 (CVE-2021-43798 Grafana, CVE-2017-5638 Struts2): sin
+    # el fallback de ls-remote, fetch_git_source perdia la version pedida en silencio y clonaba
+    # HEAD (rama por defecto) -- para un proyecto activo eso es tipicamente codigo muy posterior
+    # al CVE, ya parcheado. Este test fuerza el mismo camino (--branch {ref} falla, --branch
+    # v{ref} falla) y comprueba que ahora SI prueba el tag real encontrado via ls-remote ANTES de
+    # rendirse a un clone sin --branch.
+    import binoracle.workflows.websource as websource
+
+    calls = []
+    class _FailClone:
+        returncode = 128
+        stdout = ""
+        stderr = "fatal: Remote branch 2.3.31.1 not found in upstream origin"
+    class _FailCloneV:
+        returncode = 128
+        stdout = ""
+        stderr = "fatal: Remote branch v2.3.31.1 not found in upstream origin"
+    class _OkCloneTag:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+    class _LsRemote:
+        returncode = 0
+        stdout = "abc2\trefs/tags/STRUTS_2_3_31"
+        stderr = ""
+
+    def fake_run(cmd, capture_output=True, text=True, timeout=90.0, env=None):
+        calls.append(cmd)
+        if "ls-remote" in cmd:
+            return _LsRemote()
+        if "--branch" in cmd:
+            branch = cmd[cmd.index("--branch") + 1]
+            if branch == "STRUTS_2_3_31":
+                return _OkCloneTag()
+            if branch.startswith("v"):
+                return _FailCloneV()
+            return _FailClone()
+        # bare clone (no --branch) -- should never be reached in this scenario
+        raise AssertionError("fell back to HEAD clone without trying the ls-remote tag match")
+
+    monkeypatch.setattr(websource.subprocess, "run", fake_run)
+    monkeypatch.setattr(websource.shutil, "which", lambda name: "/usr/bin/git")
+    monkeypatch.setattr(websource.tempfile, "mkdtemp",
+                        lambda prefix="": f"/tmp/{prefix}fake")
+    import urllib.request as _ureq_mod
+    monkeypatch.setattr(_ureq_mod, "urlopen", lambda *a, **kw: None)
+
+    res = websource.fetch_git_source("https://github.com/apache/struts", ref="2.3.31.1")
+    assert res.ok is True
+    assert res.resolved_version == "STRUTS_2_3_31"
+    assert any("ls-remote" in c for c in calls)
+
+
 def test_run_web_investigation_falls_back_to_guessed_slug_when_llm_source_url_fails(monkeypatch):
     # bug real confirmado en vivo (CVE-2025-9501, CVE-2024-3552): el LLM dio un source_url que NO
     # es un repo/slug real (una URL de GitHub inventada) y fetch_source() fallo descargandolo --

@@ -1045,6 +1045,85 @@ def fetch_drupal_module(slug: str, version: str = "", dest_dir: str = "",
     return res
 
 
+def _tag_version_tuple(s: str) -> tuple:
+    """Extrae la primera secuencia de numeros separados por '.', '_' o '-' en `s` como tupla de
+    enteros -- p.ej. 'STRUTS_2_3_31' -> (2, 3, 31), 'v8.3.1' -> (8, 3, 1), '8.x' -> (8,),
+    'activemq-5.18.3' -> (5, 18, 3). Usado para comparar un `ref`/version pedido contra los
+    nombres REALES de tag de un repo remoto cuando ninguna convencion 'v{ref}'/'{ref}' literal
+    coincide (ver _best_matching_git_tag). Tupla vacia si no se encuentra ningun digito."""
+    m = re.search(r'\d+(?:[._-]\d+)*', s or "")
+    if not m:
+        return ()
+    parts = re.split(r'[._-]', m.group(0))
+    try:
+        return tuple(int(p) for p in parts if p != "")
+    except ValueError:
+        return ()
+
+
+def _best_matching_git_tag(url: str, ref: str, timeout: float = 15.0) -> Optional[str]:
+    """Busca, en la lista REAL de tags del repo remoto (`git ls-remote --tags`, sin clonar nada
+    todavia), un tag cuyo numero de version coincida con `ref` -- cubre convenciones de tag que
+    NO son 'v{semver}' literal (p.ej. Apache usa 'STRUTS_2_3_31'/'activemq-5.18.3', no 'v2.3.31.1'
+    ni 'v5.18.3') y que por eso los dos intentos ingenuos anteriores ('--branch {ref}' y
+    '--branch v{ref}') nunca podrian encontrar.
+
+    Sin esto, fetch_git_source caia directo a un `git clone` SIN --branch (HEAD del repo), que
+    para un proyecto activamente mantenido normalmente es codigo MUY posterior al CVE (ya
+    parcheado, a veces de una rama/mayor version totalmente distinta) -- confirmado en vivo
+    2026-12-06 contra CVE-2021-43798 (Grafana, version pedida '8.x') y CVE-2017-5638 (Struts2,
+    version pedida '2.3.31.1', tag real 'STRUTS_2_3_31'): ambos perdian la version por completo y
+    el resto de la cadena (generacion de Dockerfile, PoC) terminaba razonando sobre codigo que no
+    tiene nada que ver con el bug.
+
+    Compara tuplas de enteros por PREFIJO (el mas largo de los dos tiene que empezar exactamente
+    con el mas corto) para tolerar que `ref` tenga mas precision que el tag (o al reves) --
+    'STRUTS_2_3_31' (2,3,31) hace prefijo-match con ref '2.3.31.1' (2,3,31,1) porque los primeros
+    3 segmentos coinciden exactamente. Entre varios candidatos empatados en longitud de match, se
+    queda con la tupla de version MAYOR (el ultimo release de esa familia, la apuesta mas
+    razonable sin mas contexto). Devuelve el nombre de tag exacto a usar como --branch, o None si
+    ningun tag tiene ni un solo segmento de version en comun con `ref`."""
+    git = shutil.which("git")
+    ref_tuple = _tag_version_tuple(ref)
+    if not git or not ref_tuple:
+        return None
+    try:
+        out = subprocess.run(
+            [git, "ls-remote", "--tags", url], capture_output=True, text=True,
+            timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except Exception:
+        return None
+    if out.returncode != 0 or not out.stdout:
+        return None
+    best_tag: Optional[str] = None
+    best_score: tuple = (-1, ())
+    seen: set = set()
+    for line in out.stdout.splitlines():
+        if "refs/tags/" not in line:
+            continue
+        tag = line.split("refs/tags/", 1)[1].strip()
+        if tag.endswith("^{}"):
+            tag = tag[:-3]
+        if not tag or tag in seen:
+            continue
+        seen.add(tag)
+        t_tuple = _tag_version_tuple(tag)
+        if not t_tuple:
+            continue
+        shorter_len = min(len(ref_tuple), len(t_tuple))
+        common = 0
+        for a, b in zip(ref_tuple[:shorter_len], t_tuple[:shorter_len]):
+            if a != b:
+                break
+            common += 1
+        if common == 0 or common != shorter_len:
+            continue  # not a true prefix match on either side
+        score = (common, t_tuple)
+        if score > best_score:
+            best_score, best_tag = score, tag
+    return best_tag
+
+
 def fetch_git_source(url: str, ref: str = "", dest_dir: str = "",
                      on_step: Optional[Callable[[str], None]] = None,
                      timeout: float = 90.0) -> SourceFetchResult:
@@ -1116,7 +1195,31 @@ def fetch_git_source(url: str, ref: str = "", dest_dir: str = "",
                         _sh.rmtree(dest_dir_v, ignore_errors=True)
                 except Exception:
                     _sh.rmtree(dest_dir_v, ignore_errors=True)
-            # 2) fallback: clone default branch (HEAD)
+            # 2) neither '{ref}' nor 'v{ref}' exist as a literal tag/branch -- before giving up
+            # on the version entirely, check the repo's REAL tag list for a non-semver
+            # convention (STRUTS_2_3_31, activemq-5.18.3...) that matches the same version
+            # numbers. See _best_matching_git_tag for why this matters: falling straight to
+            # HEAD silently discards the version and usually builds unrelated (often already
+            # patched) code.
+            _matched_tag = _best_matching_git_tag(url, ref, timeout=min(timeout, 15.0))
+            if _matched_tag and _matched_tag not in (ref, f"v{ref}"):
+                dest_dir_t = tempfile.mkdtemp(prefix="binoracle_git_")
+                cmd_t = [git, "clone", "--depth", "1", "--branch", _matched_tag, url, dest_dir_t]
+                try:
+                    out_t = subprocess.run(cmd_t, capture_output=True,
+                                           text=True, timeout=timeout, env=env)
+                    if out_t.returncode == 0:
+                        res.ok = True
+                        res.local_path = dest_dir_t
+                        res.resolved_version = _matched_tag
+                        step(f"tag real encontrado via ls-remote: '{_matched_tag}' "
+                             f"(pedido: '{ref}')")
+                        return res
+                    else:
+                        _sh.rmtree(dest_dir_t, ignore_errors=True)
+                except Exception:
+                    _sh.rmtree(dest_dir_t, ignore_errors=True)
+            # 3) fallback: clone default branch (HEAD)
             step(f"rama '{ref}' no existe, reintentando sin --branch ...")
             try:
                 _sh.rmtree(dest_dir, ignore_errors=True)
