@@ -919,6 +919,7 @@ document.addEventListener('click',function(e){
 <tr><td><code>BINORACLE_BASE_URL</code></td><td>Base URL for the OpenAI-compatible endpoint (e.g. Ollama's <code>http://127.0.0.1:11434/v1</code>)</td></tr>
 <tr><td><code>BINORACLE_MODEL</code></td><td>Model name/tag to use for the main LLM</td></tr>
 <tr><td><code>BINORACLE_FAST_MODEL</code></td><td>Optional smaller model for tiered inference (e.g. <code>qwen2.5-coder:1.5b</code>)</td></tr>
+<tr><td><code>BINORACLE_ESCALATION_MODEL</code></td><td>Optional bigger/slower model used only for the Stage 5b LLM re-hypothesis retry, and only when that failure looks like a reasoning miss rather than infrastructure &mdash; see <a href="architecture.html#llm-escalation">Model Escalation</a></td></tr>
 <tr><td><code>BINORACLE_API_KEY</code></td><td>API key, only relevant when pointed at a real OpenAI-compatible service</td></tr>
 <tr><td><code>BINORACLE_TEMPERATURE</code></td><td>Sampling temperature (default: <code>0.1</code>)</td></tr>
 <tr><td><code>BINORACLE_JSON_MODE</code></td><td>Set to <code>0</code> to disable JSON mode for a server that doesn't support it (default: on)</td></tr>

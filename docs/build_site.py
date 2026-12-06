@@ -1340,8 +1340,10 @@ def wiki_sidebar(current, lang="en"):
                 ("#data-flow",    "Data Flow"),
                 ("#cli-layer",    "CLI Layer"),
                 ("#agent-layer",  "Agent Layer"),
+                ("#llm-escalation", "Model Escalation (Stage 5b)"),
                 ("#oracle-layer", "Oracle Layer"),
                 ("#web-verify",   "Generic Web Vulnerability Verification"),
+                ("#dsl-sqli",     "↳ CMS Query-DSL-Aware SQLi"),
                 ("#rag-layer",    "Knowledge Base (RAG)"),
                 ("#report-layer", "Report Layer"),
                 ("#store",        "Session Store"),
@@ -1353,8 +1355,10 @@ def wiki_sidebar(current, lang="en"):
                 ("#data-flow",    "Flujo de datos"),
                 ("#cli-layer",    "Capa CLI"),
                 ("#agent-layer",  "Capa de agente"),
+                ("#llm-escalation", "Escalada de modelo (Stage 5b)"),
                 ("#oracle-layer", "Capa de oráculos"),
                 ("#web-verify",   "Verificación Genérica de Vulnerabilidades Web"),
+                ("#dsl-sqli",     "↳ SQLi consciente del DSL de consulta de CMS"),
                 ("#rag-layer",    "Base de conocimiento (RAG)"),
                 ("#report-layer", "Capa de informes"),
                 ("#store",        "Almacén de sesión"),
@@ -3492,6 +3496,15 @@ binoracle mcp</code></pre>
   </ul>
   <p>The agent never calls the CLI or the MCP server. It only knows about the <code>Investigation</code> dataclass and the step functions. This keeps it testable in isolation.</p>
 
+  <h2 id="llm-escalation">Model Escalation (Stage 5b)</h2>
+  <p>Stage 5's automatic LLM re-hypothesis (Stage 5b, the retry that fires when Stage 5's first attempt did not verify &mdash; see <a href="#data-flow">Data Flow</a>) can escalate that one retry call to a bigger/slower model when <code>BINORACLE_ESCALATION_MODEL</code> is configured. <code>make_escalation_backend()</code> (<strong>llm/__init__.py</strong>) mirrors the existing <code>make_fast_backend()</code> in the opposite direction: instead of trading reasoning quality for speed on cheap, frequently-called tasks, it trades speed for reasoning quality on one expensive call that only runs after Stage 5 has already failed &mdash; where the extra wait is already being paid for by the retry regardless of which model does it. Unset by default, so nothing changes unless explicitly configured.</p>
+  <p>The decision to escalate is automatic and signal-driven, not a blanket model swap, based on two things computed in <strong>workflows/auto_chain.py</strong>:</p>
+  <ul>
+    <li><code>_extract_failure_context()</code>'s <code>failure_reason</code> category. Escalation only fires for <code>wrong_body</code>/<code>unknown</code> &mdash; the request reached real code and answered normally, but nothing in the response confirmed the hypothesis, which points at the hypothesis itself (endpoint/param/payload) rather than infrastructure. It never fires for <code>403</code>/<code>404</code>/<code>timeout</code>/<code>container_crash</code>/<code>server_error</code>: a smarter model facing the same unreachable target fails the same way, so escalating there would just add latency for nothing.</li>
+    <li>The real pre-attempt-validation confidence, now actually threaded through instead of discarded. <code>cve_agent.py</code>'s own fast-model sanity check of the original hypothesis (<code>_pre_attempt_validate()</code>) used to compute this score and throw it away before Stage 5 ever ran; it is now stored in <code>result.evidence["pre_validate_confidence"]</code> and read back by Stage 5b. A confidence below <code>0.4</code> escalates regardless of the failure category above &mdash; direct first-party evidence the hypothesis was already shaky, independent of which HTTP symptom it eventually produced.</li>
+  </ul>
+  <p>This was validated live by comparing <code>qwen2.5-coder:7b</code> against <code>qwen2.5-coder:14b</code> on identical CVEs: on <em>CVE-2024-1561</em> the 7b model misread the vulnerability class as SQLi where the 14b model correctly identified a file-read; on <em>CVE-2025-55182</em> the 7b hypothesis was unusably vague while the 14b model correctly read RCE and spotted the real <code>Next-Action</code> header from the PoC. Both are exactly the <code>wrong_body</code>/low-confidence case this logic escalates &mdash; and exactly why the bigger model is reserved for it instead of running on every call, where most failures are budget/infrastructure and a bigger model only makes the timeout worse.</p>
+
   <h2 id="oracle-layer">Oracle Layer</h2>
   <p>Oracles are thin wrappers around external tools that return structured data:</p>
   <ul>
@@ -3528,6 +3541,10 @@ binoracle mcp</code></pre>
     </tbody>
   </table></div>
   <p>Once an HTTP-level confirmation lands, <code>_try_weaponize_generic()</code> makes one further attempt to turn it into impact evidence instead of stopping at "the server behaved differently": for SSTI it swaps the arithmetic payload for an <code>id</code>-exec payload, for SQLi it attempts an error-based <code>version()</code> extraction, and for path-traversal/LFI it attempts to read <code>/proc/version</code>. It never raises and leaves <code>technique: "none"</code> if nothing lands, so a report is never left claiming an escalation that didn't actually happen. Separately, for the <code>missing-authorization</code>/<code>auth-bypass</code>/<code>broken-access-control</code>/<code>idor</code> classes specifically, a confirmed bypass triggers <code>_escalate_missing_auth_impact()</code> to probe what the now-unprotected endpoint can actually do.</p>
+
+  <h3 id="dsl-sqli">CMS Query-DSL-Aware SQLi</h3>
+  <p>Several headless/API-first CMSs expose filtering through their <strong>own query DSL</strong> rather than a plain <code>field=value</code> parameter &mdash; Ghost's NQL (<code>filter=slug:[value]</code>), Strapi's <code>filters[field][$eq]=</code>, Directus' <code>filter[field][_eq]=</code>, Payload's <code>where[field][equals]=</code>. A generic SQLi payload stuffed into that parameter is rejected by the DSL's own parser before it ever reaches a vulnerable SQL layer &mdash; confirmed live investigating <em>CVE-2026-26980</em> (Ghost), where the LLM's hypothesis-driven generic payload could never work regardless of wording, because NQL itself rejects a bare quote.</p>
+  <p><code>_check_dsl_filter_sqli()</code> (<strong>genericverify.py</strong>) is a shared helper wired into <code>ghostverify.py</code>, <code>strapiverify.py</code>, <code>directusverify.py</code>, and <code>payloadverify.py</code>. It sends two requests built through the caller's own DSL-specific query-string builder: once with a bare random probe value (control, expected clean <code>200</code>) and once with that same probe wrapped in the DSL's own string-literal syntax (e.g. <code>['x']</code> for Ghost) &mdash; the literal's surrounding quote/escape character satisfies the DSL's grammar but can still break a raw-interpolated SQL clause underneath. <code>verified</code> is set only when the control succeeds cleanly <strong>and</strong> the literal-wrapped value alone produces a raw DB-error signature; it is never set when both requests fail identically, which usually just means the field/DSL guess was wrong, not that the CVE is false. When the error-based signal lands, a supplementary boolean TRUE/FALSE differential (closing the same literal with <code>' OR '1'='1</code> vs. <code>' OR '1'='2</code>) adds evidence of real attacker control over the query's outcome, though it does not gate <code>verified</code> on its own.</p>
 
   <h2 id="rag-layer">Knowledge Base (RAG)</h2>
   <p><code>rag.py</code> indexes <code>binoracle/kb/**/*.md</code> (curated cheat sheets plus imported CTF pwn/reverse-engineering skills) and retrieves the most relevant fragments for a query or for a binary's verified facts. The LLM (in <code>audit</code>, <code>enrich</code>, <code>primitives</code>) consults this index to reason from real documented technique instead of generating from memory. Retrieval is not truth: snippets are reference material, verification still comes from the oracles.</p>
@@ -3699,6 +3716,15 @@ binoracle mcp</code></pre>
   </ul>
   <p>El agente nunca llama a la CLI ni al servidor MCP. Solo conoce el dataclass <code>Investigation</code> y las funciones de paso. Esto lo mantiene testeable de forma aislada.</p>
 
+  <h2 id="llm-escalation">Escalada de modelo (Stage 5b)</h2>
+  <p>La re-hipótesis automática del LLM en la Etapa 5 (Stage 5b, el reintento que se dispara cuando el primer intento de la Etapa 5 no verifica &mdash; ver <a href="#data-flow">Flujo de datos</a>) puede escalar ese reintento a un modelo más grande y lento cuando se configura <code>BINORACLE_ESCALATION_MODEL</code>. <code>make_escalation_backend()</code> (<strong>llm/__init__.py</strong>) refleja a <code>make_fast_backend()</code> en la dirección opuesta: en vez de cambiar calidad de razonamiento por velocidad en tareas baratas y frecuentes, cambia velocidad por calidad de razonamiento en una única llamada costosa que solo se ejecuta después de que la Etapa 5 ya haya fallado &mdash; donde la espera extra ya se está pagando por el reintento, sin importar qué modelo la haga. Sin configurar por defecto, así que nada cambia salvo que se active explícitamente.</p>
+  <p>La decisión de escalar es automática y guiada por señales, no un cambio de modelo general, y se basa en dos cosas calculadas en <strong>workflows/auto_chain.py</strong>:</p>
+  <ul>
+    <li>La categoría <code>failure_reason</code> de <code>_extract_failure_context()</code>. La escalada solo se dispara para <code>wrong_body</code>/<code>unknown</code> &mdash; la petición llegó a código real y respondió con normalidad, pero nada en la respuesta confirmó la hipótesis, lo que apunta a la hipótesis misma (endpoint/parámetro/payload) y no a la infraestructura. Nunca se dispara para <code>403</code>/<code>404</code>/<code>timeout</code>/<code>container_crash</code>/<code>server_error</code>: un modelo más listo frente al mismo objetivo inalcanzable falla igual, así que escalar ahí solo añadiría latencia sin beneficio.</li>
+    <li>La confianza real de pre-validación, ahora efectivamente propagada en vez de descartada. El propio chequeo de sanidad con el modelo rápido de la hipótesis original en <code>cve_agent.py</code> (<code>_pre_attempt_validate()</code>) calculaba este puntaje y lo tiraba antes de que la Etapa 5 llegara a ejecutarse; ahora se guarda en <code>result.evidence["pre_validate_confidence"]</code> y Stage 5b lo lee de vuelta. Una confianza por debajo de <code>0.4</code> escala sin importar la categoría de fallo anterior &mdash; evidencia directa de primera mano de que la hipótesis ya era dudosa, independientemente de qué síntoma HTTP terminó produciendo.</li>
+  </ul>
+  <p>Esto se validó en vivo comparando <code>qwen2.5-coder:7b</code> contra <code>qwen2.5-coder:14b</code> sobre los mismos CVEs: en <em>CVE-2024-1561</em> el modelo 7b leyó mal la clase de vulnerabilidad como SQLi donde el 14b identificó correctamente una lectura de fichero; en <em>CVE-2025-55182</em> la hipótesis del 7b era inutilizablemente vaga mientras que el 14b identificó correctamente RCE y detectó la cabecera real <code>Next-Action</code> del PoC. Ambos son exactamente el caso <code>wrong_body</code>/baja-confianza que escala esta lógica &mdash; y exactamente por qué el modelo más grande se reserva para ese caso en vez de ejecutarse en cada llamada, donde la mayoría de los fallos son de presupuesto/infraestructura y un modelo más grande solo empeora el timeout.</p>
+
   <h2 id="oracle-layer">Capa de oráculos</h2>
   <p>Los oráculos son envoltorios finos sobre herramientas externas que devuelven datos estructurados:</p>
   <ul>
@@ -3735,6 +3761,10 @@ binoracle mcp</code></pre>
     </tbody>
   </table></div>
   <p>En cuanto se logra una confirmación a nivel HTTP, <code>_try_weaponize_generic()</code> hace un intento más por convertirla en evidencia de impacto, en vez de quedarse en "el servidor se comportó de forma distinta": para SSTI sustituye el payload aritmético por uno de ejecución de <code>id</code>, para SQLi intenta una extracción error-based de <code>version()</code>, y para path-traversal/LFI intenta leer <code>/proc/version</code>. Nunca lanza una excepción y deja <code>technique: "none"</code> si nada funciona, de modo que un informe nunca termina afirmando una escalada que en realidad no ocurrió. Por separado, para las clases <code>missing-authorization</code>/<code>auth-bypass</code>/<code>broken-access-control</code>/<code>idor</code> específicamente, un bypass confirmado dispara <code>_escalate_missing_auth_impact()</code> para sondear qué puede hacer de verdad el endpoint ahora desprotegido.</p>
+
+  <h3 id="dsl-sqli">SQLi consciente del DSL de consulta de CMS</h3>
+  <p>Varios CMS headless/API-first exponen el filtrado a través de su <strong>propio DSL de consulta</strong> en vez de un parámetro plano <code>campo=valor</code> &mdash; el NQL de Ghost (<code>filter=slug:[valor]</code>), los <code>filters[campo][$eq]=</code> de Strapi, el <code>filter[campo][_eq]=</code> de Directus, el <code>where[campo][equals]=</code> de Payload. Un payload de SQLi genérico metido en ese parámetro es rechazado por el propio parser del DSL antes de llegar siquiera a una capa SQL vulnerable &mdash; confirmado en vivo investigando <em>CVE-2026-26980</em> (Ghost), donde el payload genérico guiado por la hipótesis del LLM nunca podía funcionar sin importar cómo se formulara, porque el propio NQL rechaza una comilla suelta.</p>
+  <p><code>_check_dsl_filter_sqli()</code> (<strong>genericverify.py</strong>) es un helper compartido conectado a <code>ghostverify.py</code>, <code>strapiverify.py</code>, <code>directusverify.py</code> y <code>payloadverify.py</code>. Envía dos peticiones construidas con el propio constructor de query-string específico del DSL del llamador: una con un valor de prueba aleatorio desnudo (control, se espera un <code>200</code> limpio) y otra con ese mismo valor envuelto en la sintaxis de literal de cadena propia del DSL (p. ej. <code>['x']</code> para Ghost) &mdash; la comilla/carácter de escape que envuelve al literal satisface la gramática del DSL pero puede seguir rompiendo una cláusula SQL interpolada sin saneamiento por debajo. <code>verified</code> solo se fija cuando el control tiene éxito limpiamente <strong>y</strong> el valor envuelto en el literal por sí solo produce una firma de error de BD real; nunca se fija cuando ambas peticiones fallan de forma idéntica, lo que normalmente solo significa que la suposición de campo/DSL era incorrecta, no que el CVE sea falso. Cuando la señal error-based se confirma, un diferencial booleano TRUE/FALSE complementario (cerrando el mismo literal con <code>' OR '1'='1</code> frente a <code>' OR '1'='2</code>) añade evidencia de control real del atacante sobre el resultado de la consulta, aunque no condiciona por sí solo <code>verified</code>.</p>
 
   <h2 id="rag-layer">Base de conocimiento (RAG)</h2>
   <p><code>rag.py</code> indexa <code>binoracle/kb/**/*.md</code> (cheat sheets curados más skills de pwn/ingeniería inversa de CTF importadas) y recupera los fragmentos más relevantes para una consulta o para los hechos verificados de un binario. El LLM (en <code>audit</code>, <code>enrich</code>, <code>primitives</code>) consulta este índice para razonar a partir de técnica real documentada en lugar de generar de memoria. La recuperación no es verdad: los fragmentos son material de referencia, la verificación sigue viniendo de los oráculos.</p>
@@ -3887,6 +3917,7 @@ def reference_page():
         row("BINORACLE_BASE_URL", "Base URL for the OpenAI-compatible endpoint (e.g. Ollama's <code>http://127.0.0.1:11434/v1</code>)"),
         row("BINORACLE_MODEL", "Model name/tag to use for the main LLM"),
         row("BINORACLE_FAST_MODEL", "Optional smaller model for tiered inference (e.g. <code>qwen2.5-coder:1.5b</code>)"),
+        row("BINORACLE_ESCALATION_MODEL", "Optional bigger/slower model used only for the Stage 5b LLM re-hypothesis retry, and only when that failure looks like a reasoning miss rather than infrastructure &mdash; see <a href=\"architecture.html#llm-escalation\">Model Escalation</a>"),
         row("BINORACLE_API_KEY", "API key, only relevant when pointed at a real OpenAI-compatible service"),
         row("BINORACLE_TEMPERATURE", "Sampling temperature (default: <code>0.1</code>)"),
         row("BINORACLE_JSON_MODE", "Set to <code>0</code> to disable JSON mode for a server that doesn't support it (default: on)"),
@@ -4038,6 +4069,7 @@ def reference_es_page():
         row("BINORACLE_BASE_URL", "URL base para el endpoint compatible con OpenAI (p. ej. <code>http://127.0.0.1:11434/v1</code> de Ollama)"),
         row("BINORACLE_MODEL", "Nombre/tag del modelo a usar como LLM principal"),
         row("BINORACLE_FAST_MODEL", "Modelo más pequeño opcional para inferencia por niveles (p. ej. <code>qwen2.5-coder:1.5b</code>)"),
+        row("BINORACLE_ESCALATION_MODEL", "Modelo más grande y lento, opcional, usado solo en el reintento de re-hipótesis del LLM de la Stage 5b, y solo cuando ese fallo parece de razonamiento y no de infraestructura &mdash; ver <a href=\"architecture-es.html#llm-escalation\">Escalada de modelo</a>"),
         row("BINORACLE_API_KEY", "Clave de API, solo relevante al apuntar a un servicio real compatible con OpenAI"),
         row("BINORACLE_TEMPERATURE", "Temperatura de muestreo (por defecto: <code>0.1</code>)"),
         row("BINORACLE_JSON_MODE", "Pon <code>0</code> para desactivar el modo JSON en un servidor que no lo soporte (por defecto: activo)"),
@@ -4536,6 +4568,15 @@ def changelog_page():
     def entry(text):
         return f'<li>{text}</li>'
 
+    d1205 = "\n".join([
+        entry("<strong>feat(llm):</strong> autonomous model escalation on reasoning failures (Stage 5b). <code>config.py</code> gained an <code>escalation_model</code> field (<code>BINORACLE_ESCALATION_MODEL</code>); <code>llm/__init__.py</code>'s new <code>make_escalation_backend()</code> mirrors <code>make_fast_backend()</code> in the opposite direction (bigger/slower model instead of smaller/faster). <code>auto_chain.py</code>'s Stage 5b re-hypothesis retry now decides on its own whether to escalate, based on <code>_extract_failure_context()</code>'s failure category (only <code>wrong_body</code>/<code>unknown</code> &mdash; never <code>403</code>/<code>404</code>/<code>timeout</code>/<code>container_crash</code>/<code>server_error</code>, which a bigger model can't fix) and the real pre-attempt-validation confidence from <code>cve_agent.py</code>, now threaded through via <code>result.evidence[\"pre_validate_confidence\"]</code> instead of being discarded (escalates below <code>0.4</code> regardless of category). Validated live comparing <code>qwen2.5-coder:7b</code> vs. <code>:14b</code> on identical CVEs (<em>CVE-2024-1561</em>, <em>CVE-2025-55182</em>): the bigger model reasoned better specifically on hypothesis/classification misses, with no benefit on infrastructure failures &mdash; see <a href=\"architecture.html#llm-escalation\">Architecture: Model Escalation</a>."),
+        entry("<strong>feat(verifiers):</strong> generic CMS query-DSL-aware SQLi check. New <code>_check_dsl_filter_sqli()</code> helper in <code>genericverify.py</code> tests each headless CMS's own query-DSL literal-wrapping syntax directly (Ghost's NQL, Strapi's <code>filters[field][$eq]</code>, Directus' <code>filter[field][_eq]</code>, Payload's <code>where[field][equals]</code>) with an error-based signal plus a supplementary boolean TRUE/FALSE differential, instead of a plain SQLi payload the DSL's own parser would reject before it ever reaches SQL. Wired into <code>ghostverify.py</code>, <code>strapiverify.py</code>, <code>directusverify.py</code>, <code>payloadverify.py</code> &mdash; see <a href=\"architecture.html#dsl-sqli\">Architecture: CMS Query-DSL-Aware SQLi</a>."),
+        entry("<strong>fix(wpverify):</strong> the PHP7→8 compatibility patcher was wrongly converting abstract/interface methods to static (PHP forbids overriding a non-static abstract method with a static one regardless of <code>$this</code> usage), breaking plugin activation outright; fixed in two passes &mdash; abstract method declarations inside the plugin's own files, and a missing <code>WP_List_Table</code> entry in the hardcoded protected-base-class list for methods inherited from WP core itself."),
+        entry("<strong>fix(genericverify):</strong> three time-budgeted loops (<code>sqli_blind</code>'s main time-based probes, its WAF-bypass fallback, and the EL-injection main payload loop) declared <code>budget_s</code> but never checked it, so a probe with a large cross-product of payload variants could burn 10+ minutes past the caller's budget with no report produced; all three now share the same deadline-check pattern used elsewhere in the module."),
+        entry("<strong>fix(websource):</strong> GitHub-fallback source resolution picked the highest-starred search result whenever there was no exact name match, which could clone a completely unrelated repo that merely shared a substring with the target package/plugin slug; replaced with a string-similarity floor against the candidate's own repo name, rejecting the fallback outright when even the best match is too dissimilar."),
+        entry("<strong>fix(auto_chain):</strong> the wrapper-app stack detector had no Ruby/Rails branch at all, so any Ruby CVE silently fell through to a Python/Flask wrapper instead of a real Ruby process &mdash; confirmed as a genuine missing-branch bug (reproduced identically with two different models on a Rails CVE), not an LLM reasoning gap; added the matching Sinatra prompt, Dockerfile, and Gemfile dispatch entries."),
+    ])
+
     d1204 = "\n".join([
         entry("<strong>fix(cve_chain):</strong> <code>binoracle cve-chain</code> was 100% broken — called a function that never existed anywhere in <code>cve_agent.py</code>'s history. Rewrote against the real <code>investigate_cve()</code> API and reimplemented per-stage HTML report generation; verified end-to-end live with two real CVEs (full NVD lookup, correlation, public-PoC download, per-stage Docker labs, HTML reports)."),
         entry("<strong>fix(web):</strong> Binary Lab's backend ran <code>Popen([\"python\", ...])</code> — a bare interpreter name resolved by PATH order. On a machine with an older Python 2.7 ahead in PATH, every single Binary Lab tool crashed instantly with a <code>SyntaxError</code>. Found via a dedicated real-browser QA pass (Chrome automation driving the actual running app); fixed to <code>sys.executable</code>."),
@@ -4573,6 +4614,11 @@ def changelog_page():
   <h1 id="overview">Changelog</h1>
   <p class="page-lead">binoracle is at <code>0.1.0</code> (per <code>pyproject.toml</code>) with no tagged releases yet, so this is recent changes by date rather than a versioned release log. Generated from the project's own commit history.</p>
 
+  <h2 id="d2026-12-05">2026-12-05</h2>
+  <ul>
+{d1205}
+  </ul>
+
   <h2 id="d2026-12-04">2026-12-04</h2>
   <ul>
 {d1204}
@@ -4598,6 +4644,15 @@ def changelog_page():
 def changelog_es_page():
     def entry(text):
         return f'<li>{text}</li>'
+
+    d1205 = "\n".join([
+        entry("<strong>feat(llm):</strong> escalada autónoma de modelo ante fallos de razonamiento (Stage 5b). <code>config.py</code> ganó un campo <code>escalation_model</code> (<code>BINORACLE_ESCALATION_MODEL</code>); el nuevo <code>make_escalation_backend()</code> de <code>llm/__init__.py</code> refleja a <code>make_fast_backend()</code> en la dirección opuesta (modelo más grande y lento en vez de más pequeño y rápido). El reintento de re-hipótesis de la Stage 5b en <code>auto_chain.py</code> ahora decide por sí mismo si escalar, según la categoría de fallo de <code>_extract_failure_context()</code> (solo <code>wrong_body</code>/<code>unknown</code> &mdash; nunca <code>403</code>/<code>404</code>/<code>timeout</code>/<code>container_crash</code>/<code>server_error</code>, que un modelo más grande no puede arreglar) y la confianza real de pre-validación de <code>cve_agent.py</code>, ahora propagada vía <code>result.evidence[\"pre_validate_confidence\"]</code> en vez de descartarse (escala por debajo de <code>0.4</code> sin importar la categoría). Validado en vivo comparando <code>qwen2.5-coder:7b</code> contra <code>:14b</code> sobre los mismos CVEs (<em>CVE-2024-1561</em>, <em>CVE-2025-55182</em>): el modelo más grande razonó mejor específicamente en fallos de hipótesis/clasificación, sin beneficio en fallos de infraestructura &mdash; ver <a href=\"architecture-es.html#llm-escalation\">Arquitectura: Escalada de modelo</a>."),
+        entry("<strong>feat(verifiers):</strong> chequeo genérico de SQLi consciente del DSL de consulta de CMS. El nuevo helper <code>_check_dsl_filter_sqli()</code> en <code>genericverify.py</code> prueba directamente la sintaxis de literal entre comillas de cada DSL de consulta de CMS headless (el NQL de Ghost, el <code>filters[field][$eq]</code> de Strapi, el <code>filter[field][_eq]</code> de Directus, el <code>where[field][equals]</code> de Payload) con una señal error-based más un diferencial booleano TRUE/FALSE complementario, en vez de un payload de SQLi plano que el propio parser del DSL rechazaría antes de llegar a SQL. Conectado a <code>ghostverify.py</code>, <code>strapiverify.py</code>, <code>directusverify.py</code>, <code>payloadverify.py</code> &mdash; ver <a href=\"architecture-es.html#dsl-sqli\">Arquitectura: SQLi consciente del DSL de CMS</a>."),
+        entry("<strong>fix(wpverify):</strong> el parcheador de compatibilidad PHP7→8 convertía erróneamente a estáticos métodos abstractos/de interfaz (PHP prohíbe sobrescribir un método abstracto no estático con uno estático, sin importar el uso de <code>$this</code>), rompiendo directamente la activación de plugins; arreglado en dos pasadas &mdash; declaraciones de métodos abstractos dentro de los propios ficheros del plugin, y una entrada <code>WP_List_Table</code> que faltaba en la lista fija de clases base protegidas, para métodos heredados del propio núcleo de WP."),
+        entry("<strong>fix(genericverify):</strong> tres bucles con presupuesto de tiempo (los sondeos principales por tiempo de <code>sqli_blind</code>, su fallback de bypass de WAF, y el bucle principal de payloads de EL-injection) declaraban <code>budget_s</code> pero nunca lo comprobaban, así que un sondeo con un producto cartesiano grande de variantes de payload podía quemar más de 10 minutos por encima del presupuesto del llamador sin producir informe; los tres comparten ahora el mismo patrón de chequeo de deadline usado en el resto del módulo."),
+        entry("<strong>fix(websource):</strong> la resolución de fuente por fallback de GitHub elegía el resultado de búsqueda con más estrellas siempre que no había coincidencia exacta de nombre, lo que podía clonar un repositorio completamente no relacionado que solo compartía una subcadena con el slug del paquete/plugin objetivo; reemplazado por un umbral de similitud de cadenas contra el propio nombre del repositorio candidato, descartando el fallback directamente cuando ni la mejor coincidencia se parece lo suficiente."),
+        entry("<strong>fix(auto_chain):</strong> el detector de stack de la app wrapper no tenía ninguna rama para Ruby/Rails, así que cualquier CVE de Ruby caía silenciosamente en un wrapper Python/Flask en vez de un proceso Ruby real &mdash; confirmado como un bug genuino de rama faltante (reproducido de forma idéntica con dos modelos distintos sobre un CVE de Rails), no una carencia de razonamiento del LLM; añadidas las entradas de despacho correspondientes para el prompt de Sinatra, el Dockerfile y el Gemfile."),
+    ])
 
     d1204 = "\n".join([
         entry("<strong>fix(cve_chain):</strong> <code>binoracle cve-chain</code> estaba 100% roto — llamaba a una función que nunca existió en toda la historia de <code>cve_agent.py</code>. Reescrito contra la API real de <code>investigate_cve()</code> y reimplementada la generación de informes HTML por etapa; verificado en vivo de extremo a extremo con dos CVEs reales (consulta NVD completa, correlación, descarga de PoC público, laboratorios Docker por etapa, informes HTML)."),
@@ -4635,6 +4690,11 @@ def changelog_es_page():
 <main class="doc-content" style="max-width:860px">
   <h1 id="overview">Changelog</h1>
   <p class="page-lead">binoracle está en la versión <code>0.1.0</code> (según <code>pyproject.toml</code>) sin releases etiquetados todavía, así que esto son cambios recientes por fecha en vez de un log de versiones. Generado a partir del propio historial de commits del proyecto.</p>
+
+  <h2 id="d2026-12-05">05-12-2026</h2>
+  <ul>
+{d1205}
+  </ul>
 
   <h2 id="d2026-12-04">04-12-2026</h2>
   <ul>

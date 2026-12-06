@@ -904,8 +904,10 @@ document.addEventListener('click',function(e){
 <a href="#data-flow">Data Flow</a>
 <a href="#cli-layer">CLI Layer</a>
 <a href="#agent-layer">Agent Layer</a>
+<a href="#llm-escalation">Model Escalation (Stage 5b)</a>
 <a href="#oracle-layer">Oracle Layer</a>
 <a href="#web-verify">Generic Web Vulnerability Verification</a>
+<a href="#dsl-sqli" class="toc-sub">CMS Query-DSL-Aware SQLi</a>
 <a href="#rag-layer">Knowledge Base (RAG)</a>
 <a href="#report-layer">Report Layer</a>
 <a href="#store">Session Store</a>
@@ -1042,6 +1044,15 @@ binoracle mcp</code></pre>
   </ul>
   <p>The agent never calls the CLI or the MCP server. It only knows about the <code>Investigation</code> dataclass and the step functions. This keeps it testable in isolation.</p>
 
+  <h2 id="llm-escalation">Model Escalation (Stage 5b)</h2>
+  <p>Stage 5's automatic LLM re-hypothesis (Stage 5b, the retry that fires when Stage 5's first attempt did not verify &mdash; see <a href="#data-flow">Data Flow</a>) can escalate that one retry call to a bigger/slower model when <code>BINORACLE_ESCALATION_MODEL</code> is configured. <code>make_escalation_backend()</code> (<strong>llm/__init__.py</strong>) mirrors the existing <code>make_fast_backend()</code> in the opposite direction: instead of trading reasoning quality for speed on cheap, frequently-called tasks, it trades speed for reasoning quality on one expensive call that only runs after Stage 5 has already failed &mdash; where the extra wait is already being paid for by the retry regardless of which model does it. Unset by default, so nothing changes unless explicitly configured.</p>
+  <p>The decision to escalate is automatic and signal-driven, not a blanket model swap, based on two things computed in <strong>workflows/auto_chain.py</strong>:</p>
+  <ul>
+    <li><code>_extract_failure_context()</code>'s <code>failure_reason</code> category. Escalation only fires for <code>wrong_body</code>/<code>unknown</code> &mdash; the request reached real code and answered normally, but nothing in the response confirmed the hypothesis, which points at the hypothesis itself (endpoint/param/payload) rather than infrastructure. It never fires for <code>403</code>/<code>404</code>/<code>timeout</code>/<code>container_crash</code>/<code>server_error</code>: a smarter model facing the same unreachable target fails the same way, so escalating there would just add latency for nothing.</li>
+    <li>The real pre-attempt-validation confidence, now actually threaded through instead of discarded. <code>cve_agent.py</code>'s own fast-model sanity check of the original hypothesis (<code>_pre_attempt_validate()</code>) used to compute this score and throw it away before Stage 5 ever ran; it is now stored in <code>result.evidence["pre_validate_confidence"]</code> and read back by Stage 5b. A confidence below <code>0.4</code> escalates regardless of the failure category above &mdash; direct first-party evidence the hypothesis was already shaky, independent of which HTTP symptom it eventually produced.</li>
+  </ul>
+  <p>This was validated live by comparing <code>qwen2.5-coder:7b</code> against <code>qwen2.5-coder:14b</code> on identical CVEs: on <em>CVE-2024-1561</em> the 7b model misread the vulnerability class as SQLi where the 14b model correctly identified a file-read; on <em>CVE-2025-55182</em> the 7b hypothesis was unusably vague while the 14b model correctly read RCE and spotted the real <code>Next-Action</code> header from the PoC. Both are exactly the <code>wrong_body</code>/low-confidence case this logic escalates &mdash; and exactly why the bigger model is reserved for it instead of running on every call, where most failures are budget/infrastructure and a bigger model only makes the timeout worse.</p>
+
   <h2 id="oracle-layer">Oracle Layer</h2>
   <p>Oracles are thin wrappers around external tools that return structured data:</p>
   <ul>
@@ -1078,6 +1089,10 @@ binoracle mcp</code></pre>
     </tbody>
   </table></div>
   <p>Once an HTTP-level confirmation lands, <code>_try_weaponize_generic()</code> makes one further attempt to turn it into impact evidence instead of stopping at "the server behaved differently": for SSTI it swaps the arithmetic payload for an <code>id</code>-exec payload, for SQLi it attempts an error-based <code>version()</code> extraction, and for path-traversal/LFI it attempts to read <code>/proc/version</code>. It never raises and leaves <code>technique: "none"</code> if nothing lands, so a report is never left claiming an escalation that didn't actually happen. Separately, for the <code>missing-authorization</code>/<code>auth-bypass</code>/<code>broken-access-control</code>/<code>idor</code> classes specifically, a confirmed bypass triggers <code>_escalate_missing_auth_impact()</code> to probe what the now-unprotected endpoint can actually do.</p>
+
+  <h3 id="dsl-sqli">CMS Query-DSL-Aware SQLi</h3>
+  <p>Several headless/API-first CMSs expose filtering through their <strong>own query DSL</strong> rather than a plain <code>field=value</code> parameter &mdash; Ghost's NQL (<code>filter=slug:[value]</code>), Strapi's <code>filters[field][$eq]=</code>, Directus' <code>filter[field][_eq]=</code>, Payload's <code>where[field][equals]=</code>. A generic SQLi payload stuffed into that parameter is rejected by the DSL's own parser before it ever reaches a vulnerable SQL layer &mdash; confirmed live investigating <em>CVE-2026-26980</em> (Ghost), where the LLM's hypothesis-driven generic payload could never work regardless of wording, because NQL itself rejects a bare quote.</p>
+  <p><code>_check_dsl_filter_sqli()</code> (<strong>genericverify.py</strong>) is a shared helper wired into <code>ghostverify.py</code>, <code>strapiverify.py</code>, <code>directusverify.py</code>, and <code>payloadverify.py</code>. It sends two requests built through the caller's own DSL-specific query-string builder: once with a bare random probe value (control, expected clean <code>200</code>) and once with that same probe wrapped in the DSL's own string-literal syntax (e.g. <code>['x']</code> for Ghost) &mdash; the literal's surrounding quote/escape character satisfies the DSL's grammar but can still break a raw-interpolated SQL clause underneath. <code>verified</code> is set only when the control succeeds cleanly <strong>and</strong> the literal-wrapped value alone produces a raw DB-error signature; it is never set when both requests fail identically, which usually just means the field/DSL guess was wrong, not that the CVE is false. When the error-based signal lands, a supplementary boolean TRUE/FALSE differential (closing the same literal with <code>' OR '1'='1</code> vs. <code>' OR '1'='2</code>) adds evidence of real attacker control over the query's outcome, though it does not gate <code>verified</code> on its own.</p>
 
   <h2 id="rag-layer">Knowledge Base (RAG)</h2>
   <p><code>rag.py</code> indexes <code>binoracle/kb/**/*.md</code> (curated cheat sheets plus imported CTF pwn/reverse-engineering skills) and retrieves the most relevant fragments for a query or for a binary's verified facts. The LLM (in <code>audit</code>, <code>enrich</code>, <code>primitives</code>) consults this index to reason from real documented technique instead of generating from memory. Retrieval is not truth: snippets are reference material, verification still comes from the oracles.</p>
