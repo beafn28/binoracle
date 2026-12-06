@@ -5221,11 +5221,22 @@ _LAB_FEEDBACK_GENERIC_SYS = (
     "'require github.com/gin-gonic/gin v1.9.1' y ejecutar 'go mod download' en Dockerfile. "
     "Alternativa sin dependencias: usar net/http nativo (http.HandleFunc + http.ListenAndServe(':8080', nil))\n"
     "- 'timeout / no responde' en Go -> http.ListenAndServe must use ':8080' (all interfaces), "
-    "not '127.0.0.1:8080'. Also check the Dockerfile CMD runs the binary correctly.\n"
+    "not '127.0.0.1:8080'. Same for the lower-level net.Listen('tcp', ':8080') form -- NEVER "
+    "net.Listen('tcp', '127.0.0.1:8080') or 'localhost:8080'. Also check the Dockerfile CMD "
+    "runs the binary correctly.\n"
     "- 'build failed' en Go -> usar imagen golang:1.21-alpine, copiar source, run 'go build -o /app main.go'\n\n"
-    "=== JAVA (Spring Boot) ===\n"
+    "=== JAVA (Spring Boot / Jetty / HttpServer) ===\n"
     "- 'timeout / no responde' en Spring -> el puerto por defecto es 8080 pero debe ser EXPOSE 8080 "
-    "en Dockerfile y el JAR necesita 'server.port=8080' en application.properties\n"
+    "en Dockerfile y el JAR necesita 'server.port=8080' en application.properties. CRITICO -- esto "
+    "arregla SOLO el puerto, NO el bind address: si application.properties/application.yml tiene "
+    "'server.address=127.0.0.1' (o la clave 'address' esta bajo 'server:' en el YAML con ese "
+    "valor), el servicio NUNCA sera alcanzable desde fuera del contenedor aunque el puerto este "
+    "bien -- usar 'server.address=0.0.0.0' o eliminar la linea por completo (el default de Spring "
+    "ya es 0.0.0.0).\n"
+    "- 'timeout / no responde' en Jetty/HttpServer/sockets Java puros -> el bind address se pasa "
+    "EXPLICITO como string, no como kwarg: 'new InetSocketAddress(\"127.0.0.1\", 8080)' o "
+    "'InetAddress.getByName(\"localhost\")' o '.setHost(\"127.0.0.1\")' en un ServerConnector -- "
+    "en TODOS estos casos cambiar el string a '0.0.0.0' explicito.\n"
     "- 'build demasiado lento' -> usar imagen openjdk:17-slim con un JAR precompilado "
     "(mvn package en multi-stage build) o simplificar a un Spring Initializr minimal\n"
     "- Para labs rapidos, preferir Go net/http o Python Flask antes que Spring Boot (Spring tarda >60s en arrancar)\n\n"
@@ -13701,7 +13712,7 @@ def _scaffold_llm_lab(llm, source_dir: str, notes: dict, cve_id: str,
     gen_port    = int(data.get("server_port") or 3000)
     gen_params  = data.get("parameters") or {gen_param: "public"}
     srv_file    = {"nodejs": "server.js", "python": "app.py", "go": "main.go",
-                   "ruby": "app.rb"}.get(tech, "server.js")
+                   "ruby": "app.rb", "java": "Main.java"}.get(tech, "server.js")
 
     reasoning = (data.get("reasoning") or "")[:200]
     if reasoning:
@@ -14057,10 +14068,33 @@ _BIND_HOST_FIX_PATTERNS = [
     (re.compile(r"(demo\.launch\()(?![^)]*server_name\s*=)"), r"\g<1>server_name='0.0.0.0', "),
     # Go: ListenAndServe("localhost:PORT") / .Run("localhost:PORT") / .bind("localhost:PORT")
     (re.compile(r"((?:ListenAndServe|\.Run|\.bind|\.Start)\(\s*)(['\"])(?:localhost|127\.0\.0\.1):"), r"\g<1>\g<2>0.0.0.0:"),
+    # Go: net.Listen("tcp", "localhost:PORT") / net.Listen("tcp", "127.0.0.1:PORT") -- bare
+    # Listen() (as opposed to ListenAndServe/.Run/.bind/.Start above) wasn't covered at all;
+    # confirmed missing in the Harbor (CVE-2019-16097) scaffold, written directly against the
+    # raw net package instead of net/http convenience wrappers.
+    (re.compile(r"(net\.Listen\(\s*['\"](?:tcp4?|tcp6?)['\"]\s*,\s*)(['\"])(?:localhost|127\.0\.0\.1):"),
+     r"\g<1>\g<2>0.0.0.0:"),
     # Rust axum/actix: bind("127.0.0.1:PORT") / bind("localhost:PORT")
     (re.compile(r"(bind\(\s*)(['\"])(?:localhost|127\.0\.0\.1):"), r"\g<1>\g<2>0.0.0.0:"),
     # uvicorn.run(..., host="localhost" / "127.0.0.1")
     (re.compile(r"(uvicorn\.run\([^)]*host\s*=\s*)(['\"])(?:localhost|127\.0\.0\.1)\2"), r"\g<1>\g<2>0.0.0.0\g<2>"),
+    # Java: NO pattern existed for this stack at all before this fix -- confirmed missing in the
+    # Jenkins (CVE-2024-23897) scaffold, where Qwen correctly diagnosed "no escucha en 0.0.0.0"
+    # twice but the regenerated Java code kept binding to localhost/127.0.0.1 because nothing
+    # mechanically enforced the fix the way Node/Go/Rust already were. Covers the common JDK/
+    # Jetty/Spring bind idioms:
+    # - new InetSocketAddress("127.0.0.1"/"localhost", PORT)  (HttpServer, Jetty Server(...))
+    (re.compile(r"(InetSocketAddress\(\s*)(['\"])(?:localhost|127\.0\.0\.1)\2(\s*,)"),
+     r"\g<1>\g<2>0.0.0.0\g<2>\g<3>"),
+    # - InetAddress.getByName("127.0.0.1"/"localhost")  (plain java.net.ServerSocket)
+    (re.compile(r"(InetAddress\.getByName\(\s*)(['\"])(?:localhost|127\.0\.0\.1)\2(\s*\))"),
+     r"\g<1>\g<2>0.0.0.0\g<2>\g<3>"),
+    # - Jetty ServerConnector/SocketConnector: .setHost("127.0.0.1"/"localhost")
+    (re.compile(r"(\.setHost\(\s*)(['\"])(?:localhost|127\.0\.0\.1)\2(\s*\))"),
+     r"\g<1>\g<2>0.0.0.0\g<2>\g<3>"),
+    # - Spring Boot application.properties/application.yml: server.address=127.0.0.1 /
+    #   server.address: localhost (no quotes in either format)
+    (re.compile(r"(server\.address\s*[:=]\s*)(?:localhost|127\.0\.0\.1)\b"), r"\g<1>0.0.0.0"),
 ]
 
 
@@ -14503,7 +14537,7 @@ def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
         return None
 
     srv_file = {"nodejs": "server.js", "python": "app.py", "go": "main.go",
-                "ruby": "app.rb", "php": "index.php",
+                "ruby": "app.rb", "php": "index.php", "java": "Main.java",
                 "wordpress": "index.php"}.get(tech, "server.js")
 
     reasoning = (data.get("reasoning") or "")[:200]

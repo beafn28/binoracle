@@ -17826,3 +17826,273 @@ def test_detect_wrapper_stack_recognizes_php():
     class _NodeCveInfo:
         description = "A vulnerability in an Express.js npm package allows RCE via eval()."
     assert _detect_wrapper_stack(_NodeCveInfo(), {}) == "node"
+
+
+def test_force_bind_all_interfaces_covers_java_and_bare_go_listen():
+    # Gap real de esta tanda (ver binoracle_batch_reports/CAMPAIGN_2026-12-05.md, "Patron
+    # transversal"): Harbor (CVE-2019-16097, Go) y Jenkins (CVE-2024-23897, Java) se quedaron
+    # ambos atascados porque el lab Docker escuchaba en localhost/127.0.0.1 en vez de 0.0.0.0
+    # -- Qwen diagnostico la causa correctamente DOS VECES en su propio paso de feedback
+    # (_lab_feedback_for_class), pero la regeneracion siguiente seguia bindeando mal, agotando
+    # el presupuesto en bucle sin enviar ni una peticion real.
+    #
+    # Causa raiz confirmada (no "el diagnostico se descarta": SI se reenvia fail_reason + logs
+    # + remediation_hint al prompt de regeneracion, ver _lab_feedback_for_class) -- el problema
+    # es que _force_bind_all_interfaces(), la correccion DETERMINISTA que existe precisamente
+    # porque un modelo de 7B no aplica la instruccion de forma fiable (ver su propio docstring,
+    # confirmado ya en vivo para CVE-2021-41773), no tenia NINGUN patron para Java (el stack de
+    # Jenkins) y solo cubria Go parcialmente (ListenAndServe/.Run/.bind/.Start, pero no el
+    # net.Listen("tcp", ...) crudo que es el idiom mas comun para un servidor TCP minimo
+    # generado desde cero, como el que _lab_feedback_for_class pide reescribir).
+    #
+    # Fail-before / pass-after: `git stash` (o `git checkout <rev_pre_fix> -- binoracle/workflows/cve_agent.py`)
+    # hace que las 5 variantes Java + la variante Go de abajo NO se corrijan (siguen conteniendo
+    # 'localhost'/'127.0.0.1' tras pasar por la funcion); con el fix aplicado, las 5 se corrigen
+    # a 0.0.0.0 sin necesidad de ningun round-trip al LLM.
+    from binoracle.workflows.cve_agent import _force_bind_all_interfaces
+
+    cases = {
+        # Go: net.Listen("tcp", "127.0.0.1:PORT") -- idiom crudo, no cubierto por el patron
+        # existente (ListenAndServe/.Run/.bind/.Start), confirmado en el scaffold de Harbor.
+        "go_net_listen_ipv4": 'ln, err := net.Listen("tcp", "127.0.0.1:8080")',
+        "go_net_listen_localhost": 'ln, err := net.Listen("tcp", "localhost:8080")',
+        # Java: HttpServer/Jetty via InetSocketAddress(host, port) -- ningun patron Java
+        # existia antes de este fix.
+        "java_inetsocketaddress": (
+            'HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 8080), 0);'),
+        # Java: ServerSocket(port, backlog, InetAddress.getByName(host))
+        "java_inetaddress_getbyname": (
+            'ServerSocket ss = new ServerSocket(8080, 50, InetAddress.getByName("localhost"));'),
+        # Java: Jetty ServerConnector/SocketConnector .setHost(host)
+        "java_jetty_sethost": 'connector.setHost("127.0.0.1");',
+        # Java/Spring Boot: application.properties dotted key (flat form)
+        "java_spring_properties": "server.address=127.0.0.1\nserver.port=8080\n",
+    }
+    for name, bad_code in cases.items():
+        fixed = _force_bind_all_interfaces(bad_code)
+        assert "0.0.0.0" in fixed, f"{name}: no se inyecto 0.0.0.0 -- {fixed!r}"
+        assert "127.0.0.1" not in fixed and "localhost" not in fixed, (
+            f"{name}: el bind incorrecto sigue presente tras la correccion -- {fixed!r}")
+
+    # Control: formas ya cubiertas antes de este fix (Node/Flask/Rust/uvicorn) siguen
+    # funcionando -- este fix no debe regresionar ninguna de ellas.
+    control_cases = {
+        "node_listen": "server.listen(3000, 'localhost');",
+        "flask_host_kwarg": "app.run(host='127.0.0.1', port=5000)",
+        "rust_axum_bind": 'axum::Server::bind("127.0.0.1:8080".parse().unwrap())',
+        "go_listenandserve": 'http.ListenAndServe("localhost:8080", nil)',
+    }
+    for name, bad_code in control_cases.items():
+        fixed = _force_bind_all_interfaces(bad_code)
+        assert "0.0.0.0" in fixed and "127.0.0.1" not in fixed and "localhost" not in fixed, (
+            f"regresion en {name}: {fixed!r}")
+
+
+def test_lab_feedback_generic_sys_names_java_and_go_bind_fix_explicitly():
+    # Complemento del test anterior: ademas de la correccion mecanica, el prompt de
+    # regeneracion que SI se envia al LLM (_LAB_FEEDBACK_GENERIC_SYS, usado por
+    # _lab_feedback_for_class para CUALQUIER stack, incluido el camino de fuente real
+    # Go/Java de Harbor/Jenkins) ya tenia secciones "=== GO ===" / "=== JAVA (Spring Boot) ==="
+    # dedicadas, pero la seccion JAVA no mencionaba el bind address EN ABSOLUTO (solo hablaba
+    # del puerto/EXPOSE) y la seccion GO solo cubria http.ListenAndServe, no el net.Listen()
+    # crudo -- es decir, el catalogo SI tenia ejemplos por stack, pero para estos dos casos
+    # concretos faltaba la instruccion EXPLICITA de corregir el bind, que es precisamente lo
+    # que Qwen diagnostico bien pero no aplico. Verifica que ambas secciones ahora la incluyen.
+    from binoracle.workflows.cve_agent import _LAB_FEEDBACK_GENERIC_SYS
+
+    sys_lower = _LAB_FEEDBACK_GENERIC_SYS.lower()
+    assert "0.0.0.0" in _LAB_FEEDBACK_GENERIC_SYS
+    for marker in ("inetsocketaddress", "net.listen('tcp'", "server.address"):
+        assert marker in sys_lower, (
+            f"_LAB_FEEDBACK_GENERIC_SYS no menciona '{marker}' -- el catalogo de correccion de "
+            f"bind sigue siendo Node-centrico, el stack real del CVE no recibe instruccion "
+            f"explicita de como aplicar el fix en su propia sintaxis")
+
+
+# ─── Gap 2: verificador generico de protocolo binario (NO-HTTP) sobre socket crudo ──────────
+# Contexto (ver binoracle_batch_reports/CAMPAIGN_2026-12-05.md): CVE-2023-46604 (ActiveMQ/
+# OpenWire) y CVE-2024-23897 (Jenkins CLI) se quedaron "no confirmado" con intel/fuente
+# perfectos porque el motor es HTTP-first y no tenia NINGUN verificador para un protocolo
+# binario propio. Estos tests cubren el helper nuevo (genericverify._probe_raw_tcp_once /
+# _GenericLab.discover_raw_tcp / verify_generic_raw_socket) y el primer caso de uso real
+# construido encima (openwire_probe.py) -- todo unitario, sin Docker ni un ActiveMQ real.
+
+def _start_local_tcp_echo_server(response: bytes, *, expect_payload=None):
+    """Servidor TCP local minimo para testear _probe_raw_tcp_once/discover_raw_tcp sin Docker:
+    acepta UNA conexion, lee lo que el cliente envia y responde con `response` fijo. Si
+    `expect_payload` se da, solo responde cuando el payload recibido coincide (simula un
+    servicio que solo reconoce un protocolo concreto). Devuelve (host, port, thread) -- el
+    caller debe hacer thread.join(timeout=...) o dejarlo como daemon."""
+    import socket
+    import threading
+
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    host, port = srv.getsockname()
+
+    def _serve_one():
+        try:
+            srv.settimeout(10.0)
+            conn, _ = srv.accept()
+            with conn:
+                conn.settimeout(5.0)
+                try:
+                    received = conn.recv(4096)
+                except OSError:
+                    received = b""
+                if expect_payload is None or received == expect_payload:
+                    conn.sendall(response)
+        except OSError:
+            pass
+        finally:
+            srv.close()
+
+    t = threading.Thread(target=_serve_one, daemon=True)
+    t.start()
+    return host, port, t
+
+
+def test_probe_raw_tcp_once_sends_payload_and_matches_response():
+    # Primitiva basica: conecta, envia el payload, y solo devuelve los bytes si coinciden con
+    # expect/expect_regex -- sin esto, discover_raw_tcp/verify_generic_raw_socket no tendrian
+    # forma de hablar NADA que no sea HTTP (discover_http usa urllib.request.urlopen).
+    import re as _re
+    from binoracle.workflows.genericverify import _probe_raw_tcp_once
+
+    host, port, t = _start_local_tcp_echo_server(b"HELLO-FROM-SERVER")
+    try:
+        data = _probe_raw_tcp_once(host, port, b"probe-payload", expect=b"HELLO")
+        assert data == b"HELLO-FROM-SERVER"
+    finally:
+        t.join(timeout=2.0)
+
+    # expect_regex tambien funciona
+    host2, port2, t2 = _start_local_tcp_echo_server(b"\x00\x00\x00\x09\x01ActiveMQ")
+    try:
+        data2 = _probe_raw_tcp_once(
+            host2, port2, b"probe", expect_regex=_re.compile(rb"ActiveMQ"))
+        assert data2 is not None and b"ActiveMQ" in data2
+    finally:
+        t2.join(timeout=2.0)
+
+    # Criterio que NO coincide -> None (nunca "casi vale")
+    host3, port3, t3 = _start_local_tcp_echo_server(b"not what we wanted")
+    try:
+        data3 = _probe_raw_tcp_once(host3, port3, b"probe", expect=b"HELLO")
+        assert data3 is None
+    finally:
+        t3.join(timeout=2.0)
+
+    # Puerto cerrado/nadie escuchando -> None, nunca una excepcion sin capturar
+    import socket as _socket_mod
+    _closed_sock = _socket_mod.socket(_socket_mod.AF_INET, _socket_mod.SOCK_STREAM)
+    _closed_sock.bind(("127.0.0.1", 0))
+    _closed_port = _closed_sock.getsockname()[1]
+    _closed_sock.close()  # nadie escucha ya en este puerto
+    assert _probe_raw_tcp_once("127.0.0.1", _closed_port, b"probe", connect_timeout=1.0) is None
+
+
+def test_generic_lab_discover_raw_tcp_finds_matching_port_without_docker():
+    # discover_raw_tcp() debe probar TODOS los puertos publicados de TODOS los contenedores
+    # (igual que discover_http) pero hablando el protocolo binario, no HTTP. Aqui se
+    # monkeypatchean running_containers/published_ports para apuntar a un servidor TCP local
+    # real en vez de a Docker -- prueba la logica de descubrimiento sin necesitar un daemon.
+    from binoracle.workflows.genericverify import _GenericLab
+
+    host, port, t = _start_local_tcp_echo_server(b"\x00\x00\x00\x09\x01ActiveMQ")
+    try:
+        lab = _GenericLab.__new__(_GenericLab)  # evita __init__ (crearia red Docker real)
+        lab.running_containers = lambda timeout=15.0: ["fake_container"]
+        lab.published_ports = lambda container, timeout=15.0: [str(port)]
+
+        found = lab.discover_raw_tcp(
+            b"wireformat-hello", expect=b"ActiveMQ", tries=1, delay=0.1)
+        assert found is not None
+        container, found_port, found_host, data = found
+        assert container == "fake_container"
+        assert found_port == port
+        assert found_host == host
+        assert b"ActiveMQ" in data
+    finally:
+        t.join(timeout=2.0)
+
+
+def test_verify_generic_raw_socket_requires_confirm_payload_for_verified(monkeypatch):
+    # Sin confirm_payload: el puerto hablando el protocolo esperado NO es, por si solo, una
+    # prueba de ninguna vulnerabilidad especifica -- debe quedar confidence='inconclusive',
+    # NUNCA verified=True (misma disciplina de prueba dura que el resto del motor: nunca
+    # 'verified' por un simple "el puerto respondio algo").
+    from binoracle.workflows import genericverify as gv
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+
+    _fake_lab = type("FakeLab", (), {"teardown": lambda self: None})()
+    monkeypatch.setattr(
+        gv, "_bootstrap_raw_tcp_lab",
+        lambda *a, **k: (_fake_lab, "127.0.0.1", 61616, "fake_container", b"\x00\x00\x00\x09\x01ActiveMQ"))
+
+    res = gv.verify_generic_raw_socket("/tmp/does-not-matter", b"hello", expect=b"ActiveMQ")
+    assert res.verified is False
+    assert res.confidence == "inconclusive"
+    assert "descubrimiento" in res.detail.lower() or "confirmacion" in res.detail.lower()
+
+
+def test_verify_generic_raw_socket_verifies_on_matching_confirm_payload(monkeypatch):
+    # Con confirm_payload: se abre una SEGUNDA conexion real (socket de verdad, via
+    # _probe_raw_tcp_once) al host:puerto ya descubierto y envia el payload de explotacion --
+    # solo si la respuesta coincide con confirm_expect/confirm_expect_regex se marca
+    # verified=True. Usa un servidor TCP local real (no mockeado) para la fase de confirmacion,
+    # para probar que el camino completo de la segunda conexion funciona de verdad.
+    from binoracle.workflows import genericverify as gv
+
+    host, port, t = _start_local_tcp_echo_server(b"RCE-TRIGGERED-oracle-secret")
+    try:
+        monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+        _fake_lab = type("FakeLab", (), {"teardown": lambda self: None})()
+        monkeypatch.setattr(
+            gv, "_bootstrap_raw_tcp_lab",
+            lambda *a, **k: (_fake_lab, host, port, "fake_container", b"discovery-response"))
+
+        res = gv.verify_generic_raw_socket(
+            "/tmp/does-not-matter", b"hello",
+            confirm_payload=b"exploit-payload-bytes",
+            confirm_expect=b"oracle-secret")
+        assert res.verified is True
+        assert res.confidence == "confirmed"
+        assert res.evidence.get("puerto") == port
+    finally:
+        t.join(timeout=2.0)
+
+
+def test_openwire_probe_frame_and_response_matcher_are_consistent():
+    # Caso de uso concreto construido sobre el helper generico (ActiveMQ/OpenWire,
+    # CVE-2023-46604): el frame que construimos para el handshake debe ser reconocido por
+    # nuestro propio matcher (round-trip), un banner HTTP de texto plano en el mismo puerto
+    # NUNCA debe pasar por un OpenWire real (falso positivo de protocolo), y una respuesta
+    # realista de broker (con campos extra tras el magic) SI debe reconocerse.
+    from binoracle.workflows.openwire_probe import (
+        build_wireformat_info_frame, is_wireformat_info_response,
+        WIREFORMAT_INFO_RESPONSE_PATTERN, OPENWIRE_MAGIC, WIREFORMAT_INFO_TYPE)
+    import struct
+
+    frame = build_wireformat_info_frame()
+    # Framing real: 4 bytes de longitud big-endian + 1 byte tipo + magic
+    declared_len = struct.unpack(">I", frame[:4])[0]
+    assert declared_len == len(frame) - 4
+    assert frame[4] == WIREFORMAT_INFO_TYPE
+    assert frame[5:5 + len(OPENWIRE_MAGIC)] == OPENWIRE_MAGIC
+    assert is_wireformat_info_response(frame)
+    assert WIREFORMAT_INFO_RESPONSE_PATTERN.search(frame)
+
+    # Respuesta realista de un broker (magic + campos de version/propiedades marshalled detras)
+    realistic_broker_resp = (struct.pack(">I", 64) + bytes([WIREFORMAT_INFO_TYPE])
+                             + OPENWIRE_MAGIC + b"\x00\x00\x00\x0c" + b"\x00" * 40)
+    assert is_wireformat_info_response(realistic_broker_resp)
+
+    # Falsos positivos que NO deben reconocerse como OpenWire
+    assert not is_wireformat_info_response(b"HTTP/1.1 200 OK\r\nServer: nginx\r\n\r\n")
+    assert not is_wireformat_info_response(b"SSH-2.0-OpenSSH_8.9\r\n")
+    assert not is_wireformat_info_response(b"")
+    assert not is_wireformat_info_response(b"\x01")  # demasiado corto para tener longitud+tipo

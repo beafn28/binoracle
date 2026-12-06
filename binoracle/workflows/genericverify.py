@@ -1950,6 +1950,51 @@ def _exposed_ports_from_dockerfile(path: str) -> List[int]:
 _COMMON_PORTS = [80, 8080, 3000, 5000, 8000, 4000, 8888, 9000, 4200, 1337]
 
 
+def _probe_raw_tcp_once(host: str, port: int, payload: bytes, *,
+                         expect: Optional[bytes] = None,
+                         expect_regex: Optional["re.Pattern"] = None,
+                         connect_timeout: float = 5.0,
+                         read_timeout: float = 5.0,
+                         read_bytes: int = 4096) -> Optional[bytes]:
+    """Primitiva protocolo-agnostica para un servicio TCP crudo (NO HTTP): conecta a host:port,
+    envia `payload` tal cual (sin envolverlo en una peticion HTTP) y lee hasta `read_bytes` de
+    respuesta. Devuelve los bytes recibidos SOLO si no estan vacios y, cuando se da un criterio
+    (`expect`/`expect_regex`), si lo cumplen -- None en cualquier otro caso (conexion rechazada,
+    timeout, respuesta vacia, o respuesta que no coincide con el criterio).
+
+    GAP DE COBERTURA (ver binoracle_batch_reports/CAMPAIGN_2026-12-05.md): todo lo demas en este
+    fichero -- discover_http() de _GenericLab incluido -- asume HTTP (urllib.request.urlopen).
+    Un CVE cuyo protocolo vulnerable es un framing binario propio (OpenWire de ActiveMQ, el
+    framing del CLI remoto de Jenkins, etc.) no tenia NINGUNA forma de que el motor siquiera
+    comprobara si el lab esta arriba, mucho menos de enviarle el payload real. Esta funcion es
+    deliberadamente la pieza MINIMA y generica (host, puerto, payload de bytes, patron de
+    respuesta esperado) -- no implementa ningun protocolo concreto; ver discover_raw_tcp() (mas
+    abajo, en _GenericLab) y verify_generic_raw_socket() para como se usa dentro de un lab
+    Docker real, y openwire_probe.py para el primer caso de uso concreto (ActiveMQ/OpenWire)
+    construido encima de ella.
+
+    Separada como funcion de modulo (no un metodo) a proposito: se puede testear unitariamente
+    contra un socket TCP de prueba cualquiera (p.ej. socketserver.TCPServer local), sin Docker."""
+    import socket
+    try:
+        with socket.create_connection((host, port), timeout=connect_timeout) as sock:
+            sock.sendall(payload)
+            sock.settimeout(read_timeout)
+            try:
+                data = sock.recv(read_bytes)
+            except (socket.timeout, OSError):
+                data = b""
+    except OSError:
+        return None
+    if not data:
+        return None
+    if expect is not None and expect not in data:
+        return None
+    if expect_regex is not None and not expect_regex.search(data):
+        return None
+    return data
+
+
 class _GenericLab:
     """Analogo generico de _Lab (wpverify.py), pero el contenido del contenedor es el que trae
     el propio repo -- no hay imagen base fija ni sabemos de antemano el stack."""
@@ -2257,6 +2302,42 @@ class _GenericLab:
                                     return (c, port, _probe_host)
                             except Exception:
                                 continue
+            time.sleep(delay)
+        return None
+
+    def discover_raw_tcp(self, payload: bytes, *, expect: Optional[bytes] = None,
+                         expect_regex: Optional["re.Pattern"] = None,
+                         tries: int = 40, delay: float = 3.0,
+                         connect_timeout: float = 5.0,
+                         read_timeout: float = 5.0) -> Optional[tuple]:
+        """Analogo de discover_http() para protocolos binarios NO-HTTP: prueba todos los
+        puertos publicados de todos los contenedores arrancados enviando `payload` crudo por
+        TCP (via _probe_raw_tcp_once) en vez de una peticion HTTP, hasta que uno responda algo
+        que coincide con expect/expect_regex (o cualquier respuesta no vacia si no se da
+        ninguno de los dos -- equivalente a discover_http aceptando cualquier status<500).
+
+        Devuelve (container, port, host, response_bytes) o None. Ver _probe_raw_tcp_once para
+        el porque de esta pieza (gap real: CVE-2023-46604 ActiveMQ/OpenWire, CVE-2024-23897
+        Jenkins CLI -- ver CAMPAIGN_2026-12-05.md)."""
+        host = _lab_host()
+        for _try in range(tries):
+            for c in self.running_containers():
+                ports = self.published_ports(c)
+                if not ports:
+                    _ip = self._container_ip(c)
+                    if not _ip:
+                        continue
+                    _probe_host = _ip
+                    ports = [str(p) for p in _COMMON_PORTS]
+                else:
+                    _probe_host = host
+                for port in ports:
+                    data = _probe_raw_tcp_once(
+                        _probe_host, int(port), payload,
+                        expect=expect, expect_regex=expect_regex,
+                        connect_timeout=connect_timeout, read_timeout=read_timeout)
+                    if data is not None:
+                        return (c, int(port), _probe_host, data)
             time.sleep(delay)
         return None
 
@@ -3195,6 +3276,204 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
                     lab.teardown()
             except Exception:
                 pass
+
+
+def _bootstrap_raw_tcp_lab(source_dir: str, step, res: WpVerifyResult, budget_s: float,
+                           payload: bytes, *,
+                           expect: Optional[bytes] = None,
+                           expect_regex: Optional["re.Pattern"] = None,
+                           dockerfile_body: str = "", extra_files: Optional[dict] = None,
+                           pkg_version: str = "",
+                           setup_commands: Optional[List[str]] = None) -> Optional[tuple]:
+    """Analogo de _bootstrap_generic_lab() para protocolos binarios NO-HTTP: mismo ciclo de
+    build/run del contenedor, pero la fase de 'esperar a que el objetivo este listo' usa
+    discover_raw_tcp() en vez de discover_http() -- un CVE de protocolo binario (OpenWire,
+    framing CLI de Jenkins, ...) nunca va a recibir una respuesta HTTP que discover_http()
+    pudiera reconocer, por bien que arranque el contenedor.
+
+    Deliberadamente MAS simple que _bootstrap_generic_lab(): sin recuperacion automatica de
+    versiones npm, sin descubrimiento de rutas OpenAPI/GraphQL (ninguno de los dos aplica a un
+    protocolo binario), y sin el emparejado de perfiles docker_image de docker_profiles.py --
+    LIMITACION HONESTA (pendiente, ver CAMPAIGN_2026-12-05.md): requiere un `dockerfile_body`
+    explicito, o que el repo en `source_dir` ya traiga su propio Dockerfile/docker-compose.yml
+    construible (via _find_build_target) -- a diferencia del camino HTTP, no intenta adivinar
+    un Dockerfile minimo propio a partir del stack detectado para un `docker_image` suelto."""
+    _stale = cleanup_stale_lab_containers(prefix="binoracle-genverify-", max_age_minutes=60)
+    if _stale:
+        step(f"  cleanup: {len(_stale)} contenedor(es) huerfano(s) eliminados: {', '.join(_stale[:3])}")
+
+    if dockerfile_body:
+        import tempfile
+        dockerfile_body = _inject_missing_pip_packages(dockerfile_body, extra_files)
+        dockerfile_body = _inject_missing_npm_packages(dockerfile_body, extra_files)
+        if "EXPOSE" not in dockerfile_body.upper():
+            dockerfile_body = dockerfile_body.rstrip() + "\nEXPOSE " + \
+                " ".join(str(p) for p in _COMMON_PORTS[:4]) + "\n"
+        ctx_dir = tempfile.mkdtemp(prefix="binoracle_rawtcp_ctx_")
+        df_path = os.path.join(ctx_dir, "Dockerfile")
+        with open(df_path, "w") as f:
+            f.write(dockerfile_body)
+        for fname, content in (extra_files or {}).items():
+            fp = os.path.join(ctx_dir, fname)
+            os.makedirs(os.path.dirname(fp), exist_ok=True)
+            with open(fp, "w") as f:
+                f.write(content)
+        target = {"kind": "dockerfile", "path": df_path, "context": ctx_dir, "_analyst_ctx": ctx_dir}
+        step("usando Dockerfile del analista para el objetivo de protocolo binario")
+    else:
+        target = _find_build_target(source_dir, pkg_version=pkg_version)
+    if target is None:
+        res.detail = ("no se encontro Dockerfile/docker-compose.yml construible, y "
+                      "verify_generic_raw_socket no auto-genera uno a partir del stack "
+                      "detectado (a diferencia del camino HTTP) -- pasa dockerfile_body explicito")
+        res.limitations.append(
+            "la verificacion de protocolo binario crudo necesita un Dockerfile/compose explicito "
+            "(propio del repo o del analista); no intenta adivinar el stack")
+        return None
+
+    lab = _GenericLab(_token())
+    step("construyendo y arrancando el objetivo (protocolo binario, no HTTP)...")
+    _build_timeout = max(300.0, min(budget_s * 0.75, 1200.0))
+    r = lab.build_and_run(target, timeout_build=_build_timeout)
+    if r.returncode != 0:
+        res.detail = f"fallo al construir/arrancar el objetivo: {(r.stderr or r.stdout or '')[:2000]}"
+        lab.teardown()
+        return None
+
+    _lab_ok = False
+    try:
+        step("esperando a que el objetivo responda al payload binario crudo enviado...")
+        found = lab.discover_raw_tcp(payload, expect=expect, expect_regex=expect_regex)
+        if found is None:
+            res.detail = ("el objetivo arranco pero ningun puerto publicado respondio al "
+                          "payload binario enviado a tiempo (protocolo distinto al esperado, "
+                          "puerto equivocado, o el servicio no es alcanzable)")
+            for c in lab.running_containers():
+                res.logs.append(f"docker logs ({c}):\n" + lab.logs_tail(c))
+            return None
+        container, port, found_host, first_response = found
+        step(f"objetivo arriba: {found_host}:{port} (contenedor '{container}') -- respuesta "
+             f"cruda recibida ({len(first_response)} bytes)")
+        for cmd in (setup_commands or []):
+            step(f"ejecutando paso de configuracion real dentro del contenedor: {cmd!r}...")
+            r2 = lab.sh("exec", container, "sh", "-c", cmd, timeout=480)
+            if r2.returncode != 0:
+                res.detail = (f"el paso de configuracion {cmd!r} fallo (codigo {r2.returncode}): "
+                              f"{((r2.stdout or '') + (r2.stderr or ''))[-500:]}")
+                return None
+        _lab_ok = True
+        if pkg_version:
+            res.evidence["tested_pkg_version"] = pkg_version
+        return (lab, found_host, port, container, first_response)
+    except Exception as _e_boot:
+        step(f"[error inesperado] fallo en bootstrap post-build (raw TCP): {str(_e_boot)[:150]}")
+        res.detail = f"fallo inesperado en bootstrap (raw TCP): {str(_e_boot)[:300]}"
+        return None
+    finally:
+        if not _lab_ok:
+            try:
+                if lab is not None:
+                    lab.teardown()
+            except Exception:
+                pass
+
+
+def verify_generic_raw_socket(
+    source_dir: str, payload: bytes, *,
+    expect: Optional[bytes] = None,
+    expect_regex: Optional["re.Pattern"] = None,
+    confirm_payload: Optional[bytes] = None,
+    confirm_expect: Optional[bytes] = None,
+    confirm_expect_regex: Optional["re.Pattern"] = None,
+    dockerfile_body: str = "", extra_files: Optional[dict] = None,
+    pkg_version: str = "", setup_commands: Optional[List[str]] = None,
+    on_step: Optional[Callable[[str], None]] = None, budget_s: float = 600.0,
+) -> WpVerifyResult:
+    """Verificador GENERICO para protocolos binarios NO-HTTP sobre TCP crudo (OpenWire de
+    ActiveMQ, el framing del CLI remoto de Jenkins, o cualquier protocolo propietario de
+    socket) -- generaliza el eje de verify_generic_http_confirm ('host+endpoint+payload HTTP')
+    a 'host+puerto+payload de bytes+patron de respuesta esperado', sin asumir HTTP en ningun
+    punto del camino.
+
+    GAP DE COBERTURA real (ver binoracle_batch_reports/CAMPAIGN_2026-12-05.md): hasta este fix,
+    el motor NO TENIA ningun verificador para esta clase de CVE -- CVE-2023-46604 (ActiveMQ/
+    OpenWire, CRITICAL, CISA KEV, EPSS 100%) y CVE-2024-23897 (Jenkins CLI, CRITICAL, CISA KEV,
+    EPSS 100%) se quedaron en 'no confirmado, fuera de alcance' con intel y fuente perfectos,
+    porque CUALQUIER verificador existente asume que el servicio habla HTTP. Esta funcion NO es
+    un cliente completo de ningun protocolo concreto -- es la primitiva reutilizable sobre la
+    que un verificador dedicado por protocolo SI puede construirse (ver openwire_probe.py para
+    el primer caso de uso real, ActiveMQ/OpenWire).
+
+    Prueba de DOS fases, con la misma disciplina de prueba dura que el resto del motor (nunca
+    verified=True solo porque el puerto respondio ALGO):
+    1. `payload`/`expect`/`expect_regex`: usado para DESCUBRIR que puerto publicado habla el
+       protocolo esperado (equivalente a discover_http probando status<500).
+    2. `confirm_payload`/`confirm_expect`/`confirm_expect_regex` (opcional): si se da, se envia
+       un SEGUNDO payload -- el payload de explotacion real -- en una nueva conexion al mismo
+       host:puerto ya descubierto, y SOLO entonces se marca verified=True. Sin confirm_payload,
+       el resultado queda en confidence='inconclusive': el puerto habla el protocolo esperado,
+       pero eso por si solo no prueba ninguna vulnerabilidad especifica.
+
+    Limitacion honesta pendiente (ver CAMPAIGN_2026-12-05.md): no auto-detecta el stack de
+    `source_dir` como el camino HTTP para generar un Dockerfile minimo propio -- necesita
+    dockerfile_body explicito o un Dockerfile/compose que el repo ya traiga. No implementa
+    OpenWire/JMX/el CLI de Jenkins en si -- eso es trabajo de un wrapper como openwire_probe.py,
+    construido ENCIMA de este helper, por protocolo.
+    """
+    step = on_step or (lambda _m: None)
+    res = WpVerifyResult()
+    if not _docker_daemon_ok():
+        res.available = False
+        res.detail = "sin daemon Docker alcanzable"
+        res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
+        return res
+    if not payload:
+        res.detail = "no se proporciono payload de descubrimiento (bytes vacios)"
+        return res
+
+    boot = _bootstrap_raw_tcp_lab(
+        source_dir, step, res, budget_s, payload,
+        expect=expect, expect_regex=expect_regex,
+        dockerfile_body=dockerfile_body, extra_files=extra_files,
+        pkg_version=pkg_version, setup_commands=setup_commands)
+    if boot is None:
+        return res
+    lab, host, port, container, first_response = boot
+    try:
+        res.evidence.update({
+            "host": host, "puerto": port, "contenedor": container,
+            "respuesta_descubrimiento_hex": first_response[:200].hex(),
+        })
+        if confirm_payload is None:
+            res.detail = ("el puerto respondio al protocolo esperado pero no se proporciono un "
+                          "payload de confirmacion (confirm_payload) para probar la "
+                          "vulnerabilidad especifica -- esto es descubrimiento, NO una "
+                          "verificacion positiva")
+            res.confidence = "inconclusive"
+            return res
+        confirm_data = _probe_raw_tcp_once(
+            host, port, confirm_payload,
+            expect=confirm_expect, expect_regex=confirm_expect_regex,
+            connect_timeout=8.0, read_timeout=8.0)
+        res.evidence["confirm_payload_enviado_hex"] = confirm_payload[:200].hex()
+        if confirm_data is not None:
+            res.verified = True
+            res.ok = True
+            res.confidence = "confirmed"
+            res.evidence["respuesta_confirmacion_hex"] = confirm_data[:200].hex()
+            res.detail = (f"CONFIRMADO: el payload de confirmacion sobre {host}:{port} produjo "
+                          f"la respuesta esperada ({len(confirm_data)} bytes)")
+            step(f"VERIFICADO: respuesta de confirmacion recibida de {host}:{port}")
+        else:
+            res.detail = ("el payload de confirmacion no produjo la respuesta esperada -- el "
+                          "puerto habla el protocolo pero la tecnica de explotacion especifica "
+                          "no se confirmo")
+        return res
+    finally:
+        try:
+            lab.teardown()
+        except Exception:
+            pass
 
 
 def verify_generic_command_injection(
