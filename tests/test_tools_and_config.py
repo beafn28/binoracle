@@ -19024,3 +19024,74 @@ def test_verify_jenkins_cli_duplex_handshake_never_reports_cve_confirmed(monkeyp
         assert any("2024-23897" in lim for lim in res.limitations)
     finally:
         srv.shutdown()
+
+
+def test_fetch_source_cockpit_hint_dispatches_to_real_repo_not_wordpress(monkeypatch):
+    # Bug real confirmado en vivo (CVE-2020-35846, Cockpit CMS, ver CAMPAIGN_2026-12-05.md):
+    # "cockpit" faltaba en websource._GITHUB_CMS_REPOS (a diferencia de Ghost/Strapi/Directus/
+    # etc., que SI tienen entrada ahi) aunque cve_agent.py ya tiene un verificador dedicado
+    # (cockpitverify.py, dispatch en _run_web_investigation ~L20090) y aunque cms_hint="cockpit"
+    # SI llegaba a fetch_source() (via notes['cms'] explicito o el match de nombre exacto de
+    # _known_cms en cve_agent.py). Sin la entrada en _GITHUB_CMS_REPOS, cms_hint="cockpit" no
+    # coincidia con NINGUN despacho especial y caia a la rama ambigua is_wp_shaped/
+    # is_drupal_shaped (por FORMA de slug, no por CMS real) -- que probo "cockpit" contra
+    # WordPress.org, fallo con 404, y la correccion difusa de slug (_search_wp_plugin_slug)
+    # encontro y devolvio el plugin NO RELACIONADO "g-ffl-cockpit" (requiere WooCommerce) en vez
+    # de rendirse o seguir intentando resolver el CMS real.
+    #
+    # Esta prueba fija el comportamiento correcto sin red: con cms_hint="cockpit",
+    # fetch_source() debe intentar el repo real (agentejo/cockpit via _GITHUB_CMS_REPOS) y NUNCA
+    # llamar a fetch_wordpress_plugin ni fetch_drupal_module -- fail-before (antes del fix,
+    # wp_called habria sido True)/pass-after.
+    from binoracle.workflows import websource
+
+    wp_called = []
+    drupal_called = []
+    git_called = []
+
+    def fake_fetch_wordpress_plugin(slug, **kwargs):
+        wp_called.append(slug)
+        return websource.SourceFetchResult(ok=False, source=slug, note="no deberia llamarse")
+
+    def fake_fetch_drupal_module(slug, **kwargs):
+        drupal_called.append(slug)
+        return websource.SourceFetchResult(ok=False, source=slug, note="no deberia llamarse")
+
+    def fake_fetch_git_source(url, ref="", **kwargs):
+        git_called.append(url)
+        return websource.SourceFetchResult(ok=True, kind="git", source=url,
+                                           local_path="/tmp/cockpit-core")
+
+    def fake_fetch_zip_url(url, **kwargs):
+        # tarball-por-tag: sin version no se intenta, pero por si acaso devuelve fallo limpio.
+        return websource.SourceFetchResult(ok=False, source=url, note="sin tag concreto")
+
+    monkeypatch.setattr(websource, "fetch_wordpress_plugin", fake_fetch_wordpress_plugin)
+    monkeypatch.setattr(websource, "fetch_drupal_module", fake_fetch_drupal_module)
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+    monkeypatch.setattr(websource, "fetch_zip_url", fake_fetch_zip_url)
+
+    res = websource.fetch_source("cockpit", cms_hint="cockpit", on_step=lambda m: None)
+
+    assert not wp_called, (
+        f"fetch_source con cms_hint='cockpit' SI llamo a fetch_wordpress_plugin({wp_called}) -- "
+        f"regresion exacta del bug de CVE-2020-35846 (confusion de slug de WordPress)")
+    assert not drupal_called
+    assert git_called == ["https://github.com/agentejo/cockpit"], (
+        f"se esperaba que despachara al repo real agentejo/cockpit, se llamo con: {git_called}")
+    assert res.ok is True
+
+
+def test_detect_cms_hint_from_text_recognizes_cockpit_cms_specifically():
+    # Companero directo del test anterior: "cockpit" a secas NUNCA debe ser una frase de
+    # deteccion (hay un proyecto totalmente distinto y sin relacion con el mismo nombre,
+    # cockpit-project/cockpit -- la consola web de administracion de sistemas Linux de Red
+    # Hat) -- solo frases especificas de la CMS headless (agentejo/cockpit-hq) deben disparar.
+    from binoracle.workflows.cve_agent import _detect_cms_hint_from_text
+
+    assert _detect_cms_hint_from_text("a sql injection in cockpit cms collections api", "") == "cockpit"
+    assert _detect_cms_hint_from_text("agentejo/cockpit allows path traversal", "") == "cockpit"
+    # Red Hat's unrelated sysadmin console must NOT match on the bare word "cockpit".
+    assert _detect_cms_hint_from_text(
+        "cockpit, the linux system administration web console, has a privilege escalation", ""
+    ) == ""

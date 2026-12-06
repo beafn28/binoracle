@@ -1691,6 +1691,18 @@ _GITHUB_CMS_REPOS: dict = {
     "wagtail":     "wagtail/wagtail",
     "keystone":    "keystonejs/keystone",
     "payload":     "payloadcms/payload",
+    # agentejo/cockpit: headless PHP CMS con su propio verificador dedicado (cockpitverify.py,
+    # cve_agent.py ~L20090) -- SIN esta entrada, cms_hint="cockpit" (puesto por notes['cms'] o
+    # por el match de nombre exacto de _known_cms en cve_agent.py) no coincidia con ningun
+    # despacho especial de fetch_source() y caia directo a la rama ambigua WP/Drupal de mas
+    # abajo (is_wp_shaped/is_drupal_shaped), que resuelve por FORMA de slug, no por CMS real.
+    # Bug real confirmado en vivo (CVE-2020-35846): el slug "cockpit" no existe tal cual en
+    # WordPress.org, pero la correccion difusa de slug (_search_wp_plugin_slug) encontro y
+    # descargo el plugin NO RELACIONADO "g-ffl-cockpit" (requiere WooCommerce) en vez del
+    # codigo real de Cockpit CMS -- documentado en project_cve_queue.md como "confusion de slug
+    # de WordPress con texto generico de NVD". Mismo patron ya cubierto para Ghost/Strapi/
+    # Directus/etc. justo arriba; esto simplemente añade la entrada que faltaba.
+    "cockpit":       "agentejo/cockpit",
     "drupal":        "drupal/drupal",
     "joomla":        "joomla/joomla-cms",
     "typo3":         "TYPO3/typo3",

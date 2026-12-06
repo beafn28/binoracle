@@ -15070,6 +15070,12 @@ def _lab_feedback_for_class(llm, fail_reason: str, lab_config: dict,
 _CMS_TEXT_HINTS: tuple = (
     ("ghost", ("ghost cms", "ghost blog", "tryghost", "ghost/ghost")),
     ("strapi", ("strapi", "@strapi/")),
+    # Frases deliberadamente especificas (NUNCA "cockpit" a secas): "Cockpit" tambien nombra un
+    # proyecto totalmente distinto y sin relacion (cockpit-project/cockpit, la consola web de
+    # administracion de sistemas Linux de Red Hat) -- una frase generica aqui enrutaria CVEs de
+    # ESE proyecto al repo equivocado (agentejo/cockpit). Ver _GITHUB_CMS_REPOS en websource.py
+    # para el bug real que esto cierra (CVE-2020-35846, confusion de slug con WordPress.org).
+    ("cockpit", ("cockpit cms", "cockpit-hq", "agentejo/cockpit", "headless cockpit")),
     ("payload", ("payload cms", "payloadcms", "payloadcms/payload")),
     ("craft", ("craft cms", "craftcms", "craftcms/cms")),
     ("wagtail", ("wagtail",)),
