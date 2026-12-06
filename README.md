@@ -4,7 +4,7 @@
 
 # binoracle
 
-**Local CVE exploit research and binary reverse engineering — fully autonomous, no data leaves your host**
+**Local CVE exploit research and binary reverse engineering — autonomous hypothesis generation, no data leaves your host**
 
 [![Python](https://img.shields.io/badge/python-%3E%3D3.10-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=for-the-badge)](LICENSE)
@@ -49,12 +49,12 @@ export BINORACLE_MODEL=qwen2.5-coder:7b
 <tr>
 <td valign="top">
 
-Give binoracle a CVE identifier. It fetches the descriptor from NVD, feeds it to a **local Qwen 2.5 Coder 7B** (via Ollama), which produces an exploit hypothesis autonomously &mdash; no analyst hints. It then provisions an ephemeral Docker Compose lab, fires the PoC against it, captures Playwright screenshots at every step, and writes a structured HTML report to disk.
+Give binoracle a CVE identifier. It fetches the descriptor from NVD, feeds it to a **local Qwen 2.5 Coder 7B** (via Ollama), which produces an exploit hypothesis autonomously &mdash; by default, from the NVD description alone, no analyst hints required. It then provisions an ephemeral Docker Compose lab, fires the PoC against it, captures Playwright screenshots at every step, and writes a structured HTML report to disk.
 
 ```bash
 binoracle cve CVE-2025-27516
-binoracle cve CVE-2025-27516 --lang en --open-report
-binoracle cve-batch CVE-2025-27516 CVE-2024-23334
+binoracle cve CVE-2025-27516 --lang en --html ./report.html
+binoracle investigate-batch CVE-2025-27516 CVE-2024-23334
 ```
 
 </td>
@@ -63,11 +63,11 @@ binoracle cve-batch CVE-2025-27516 CVE-2024-23334
 Give binoracle a binary. It runs static and dynamic analysis (ELF, PE, Mach-O, APK, WASM, Go, Rust, .NET, JS, EVM, SQLite), selects the appropriate exploit technique, generates a working pwntools script, and reports mitigations and bypass strategies.
 
 ```bash
-binoracle triage    ./binary
-binoracle pwn       ./binary
-binoracle decompile ./binary
-binoracle rop       ./binary
-binoracle hardening ./binary
+binoracle triage           ./binary
+binoracle autopwn          ./binary
+binoracle rop              ./binary
+binoracle exploit-skeleton ./binary
+binoracle view             ./binary
 ```
 
 </td>
@@ -85,7 +85,7 @@ NVD  -->  local LLM  -->  hypothesis  -->  Docker lab  -->  PoC  -->  HTML repor
            Qwen 2.5       zero hints     ephemeral env   Playwright    disk only
 ```
 
-The LLM receives the raw NVD description and nothing else. All exploit hypotheses are generated from that description alone, with no external hints or guidance.
+By default, the LLM receives only the raw NVD description and generates the exploit hypothesis from that alone. Optional flags (`--source`, `--endpoint`, `--vuln-class`, `--params`, `--sqli-param`, ...) let you supply known details when the autonomous guess needs a nudge, and HUECO mode (below) goes further still, reading the real vulnerable source when no public exploit exists.
 
 ### HUECO mode (0-day GAP CVEs)
 
@@ -164,7 +164,7 @@ Every CVE investigation and binary analysis writes a self-contained HTML report:
 | Executive summary | CVSS score, severity, affected component |
 | Hypothesis | Full LLM reasoning chain |
 | Lab | Docker Compose spec, service versions |
-| 05 — Capturas de evidencia | Terminal + HTTP PNG screenshots at each step (auto-generated via Pillow when no live captures exist) |
+| 05 — Evidence captures | Terminal + HTTP PNG screenshots at each step (auto-generated via Pillow when no live captures exist) |
 | 06 — HTTP captures | Burp-style request/response blocks for every exploitation step |
 | 07 — Technical analysis | Class-specific analysis: SSTI (Jinja2 sandbox escape chain), SSRF (loopback + cloud metadata pivot), DoS (crash/ECONNRESET), command injection (newline bypass + `id`), SQLi (error/boolean/union/time-based) |
 | Logs | Full timeline of Docker lab events, payloads, and verification steps |
@@ -177,10 +177,10 @@ Reports land in `binoracle_batch_reports/` as a `.json` + `.md` pair per CVE, wr
 
 ## MCP Integration
 
-binoracle runs as an MCP server, exposing the full toolkit (~100 tools) to any MCP-compatible client.
+binoracle runs as an MCP server, exposing the full toolkit (120+ tools) to any MCP-compatible client.
 
 ```bash
-binoracle mcp-server
+binoracle mcp
 ```
 
 ```json
@@ -188,7 +188,7 @@ binoracle mcp-server
   "mcpServers": {
     "binoracle": {
       "command": "binoracle",
-      "args": ["mcp-server"]
+      "args": ["mcp"]
     }
   }
 }
@@ -197,7 +197,7 @@ binoracle mcp-server
 <details>
 <summary>All MCP tools</summary>
 
-`triage` `pwn` `rop_chain` `heap_exploit` `fmt_exploit` `decompile` `cve_investigate` `vuln_hunt` `iocscan` `hardening` `audit` `reachability` `diff_patch` `elf_layout` `pe_inspect` `apk_audit` `dotnet_inspect` `wasm_inspect` `sqlite_audit` `evm_inspect` `fuzz` `dynamic_trace` `coredump` `shellcode` `srop_chain` `got_hijack` `io_file` `dlresolve` `canary_leak` `pie_leak` `format_string` `heap_triage` `heap_tcache` `heap_fastbin` `heap_uaf` `heap_house` `stack_pivot` `ret2csu` `ret2plt` `ret2libc` `ret2win` `rop_search` `symbol_recovery` `import_scan` `export_scan` `section_dump` `string_extract` `entropy_scan` `yara_scan` `cve_batch` `vuln_classify` `patch_diff` `n_day_analysis` `cwe_map` `cvss_score` `exploit_db_search` `lab_provision` `lab_teardown` `lab_exec` `playwright_capture` `report_generate` `report_open` `web` and more
+`triage` `hunt` `investigate_cve` `cve_chain` `primitives` `rop_arsenal` `one_gadget` `autopoc` `autopwn` `autofastbindup` `autoheap` `autohof` `autohos` `autohoe` `autohomind` `autobotcake` `autoiofile` `autounsafeunlink` `autolargebin` `autocanary` `autocsu` `autodlresolve` `autosrop` `autopivot` `kernel_exploit_chain` `firmware_analyze` `libfuzzer_corpus` `finetune_dataset` `regression_diff` `inspect_elf_layout` `inspect_pe` `inspect_macho` `inspect_apk` `inspect_dotnet_assembly` `inspect_wasm_artifact` `inspect_sqlite_database` `inspect_evm_bytecode` `inspect_java` `inspect_javascript` `inspect_go_binary` `inspect_rust_binary` `scan_iocs` `scan` `dynamic_adb` `dynamic_frida` `dynamic_browser` `jeb_connect` `ida_connect` `hopper_connect` `kb_search` `verify_reconstruction` and more
 
 </details>
 
@@ -205,34 +205,42 @@ binoracle mcp-server
 
 ## CLI Reference
 
+Every row below is a real `binoracle <command>` subcommand, verified against `binoracle/cli.py`. Run `binoracle help` for the full, organized overview of every command.
+
 | Command | Description |
 |---------|-------------|
-| `triage` | Mitigations, symbols, imports, sections |
-| `decompile` | Ghidra / radare2 / angr / pwndbg + LLM annotation |
-| `pwn` | Full exploit chain, technique auto-selected |
-| `rop` | ROP gadget search and chain synthesis |
-| `chain` | Gadget enumeration + pwntools script output |
-| `heap` | Heap exploit primitives (tcache / fastbin / UAF / House-of-X) |
-| `fmt` | Format string exploitation |
-| `srop` | SROP chain generator |
-| `shellcode` | Shellcode with bad-char filtering |
-| `fuzz` | Dumb and smart fuzzer (AFL integration) |
-| `dynamic` | strace / ltrace / gdb automation |
-| `hardening` | Mitigation audit with bypass notes |
-| `cve` | Full CVE pipeline: fetch -> lab -> PoC -> report |
-| `cve-batch` | Parallelised batch CVE pipeline |
-| `vuln-hunt` | Static taint analysis (sinks, sources) |
-| `ioc-scan` | IOC and malware indicator scan |
-| `audit` | All oracles + LLM synthesis |
-| `reachability` | Source-to-sink reachability |
-| `diff` | Patch diff and N-day analysis |
-| `apk` | Android APK audit |
-| `dotnet` | .NET assembly inspection |
-| `wasm` | WASM module inspection |
-| `sqlite` | SQLite schema + data audit |
-| `evm` | EVM bytecode inspection |
-| `mcp-server` | Start MCP server |
-| `web` | Start local web UI |
+| `doctor` | Show oracle + LLM availability |
+| `triage` | Grounded facts + mitigations, symbols, imports, sections (no model needed) |
+| `analyze` | One-shot: give a `.c` source or a binary, get the full report |
+| `audit` | Let the local LLM autonomously audit AND exploit the binary |
+| `hunt` | Find + verify vulnerabilities |
+| `primitives` | Reason about the likely exploitation primitive |
+| `gadgets` | Search ROP gadgets |
+| `arsenal` | ROP arsenal: best gadget per arg register, syscall, pivot, write, ret2csu, one_gadget |
+| `rop` | Build a ROP chain (ret2libc / execve) with pwntools |
+| `exploit-skeleton` | Generate a pwntools skeleton for an authorized target |
+| `autopoc` | Auto-generate + verify a ret2win exploit in a sandbox |
+| `autopwn` | Autonomously try exploitation combinations and verify |
+| `fmtstring` | Format-string leak/write helper (infoleak) |
+| `shellcode` | Generate shellcode (execve /bin/sh, cat) with pwntools |
+| `fuzz` | Generate a fuzzing harness (libFuzzer), or drive AFL with `--run` |
+| `dynamic` | Runtime analysis: adb device / frida / live browser (authorized targets only) |
+| `diff` | Patch-diff two binaries (N-day analysis) |
+| `verify` | Deterministically verify reachability with angr |
+| `view` | Build an interactive HTML report and open it in the browser |
+| `cve` | Shortcut: full autonomous CVE investigation, one CVE at a time |
+| `investigate` | LLM-driven exploitation research agent: reason + develop + verify |
+| `investigate-batch` | Run several `investigate`s in parallel (bounded concurrency) |
+| `scan` | Static security scan + dependency audit + CVE test strategies |
+| `kernel-exploit` | Generate a kernel exploit skeleton (ret2usr, UAF, dirty-pipe, ...) |
+| `firmware` | Analyze firmware images (UEFI, SquashFS, JFFS2, uImage, raw flash) |
+| `cve-chain` | Run a multi-CVE exploit chain (web RCE -> local privesc) |
+| `finetune` | Export a LoRA fine-tuning dataset (JSONL) + training script |
+| `secrets` | Scan any artifact for embedded IOCs/secrets |
+| `apk` / `dotnet` / `wasm` / `sqlite` / `evm` / `elf` / `pe` / `macho` / `js` / `go` / `rust` | Per-format static inspection |
+| `mcp` | Start the MCP server (stdio) |
+| `web` | Start the CVE verification web UI |
+| `serve` | Start the local analysis dashboard |
 
 ---
 
@@ -248,10 +256,10 @@ binoracle mcp-server
 
 ```bash
 samples/build.sh                              # compile with Docker or gcc
-binoracle pwn samples/bin/ret2libc
-binoracle pwn samples/bin/tcache_dup
-binoracle pwn samples/bin/house_of_orange
-binoracle pwn samples/bin/format_string
+binoracle autopwn samples/bin/ret2libc
+binoracle autopwn samples/bin/tcache_dup
+binoracle autopwn samples/bin/house_of_orange
+binoracle autopwn samples/bin/format_string
 ```
 
 Coverage: ret2win, ret2libc, SROP, tcache dup, fastbin dup, UAF, format string GOT overwrite, canary leak, PIE leak, CSU chain, DL-resolve, heap botcake, house-of-orange, unsafe-unlink, stack pivot, IO_FILE, callhijack, dlresolve32.
@@ -291,6 +299,16 @@ pip install -r requirements.txt    # installs all required packages
 # lxml                — HTML/XML parsing
 ```
 
+The Binary RE pipeline's analysis oracles (pwntools, angr, capstone, Playwright, pyelftools...) are installed from a local clone, as optional extras declared in `pyproject.toml`:
+
+```bash
+pip install -e ".[elf]"         # pyelftools
+pip install -e ".[pwn]"         # pwntools + capstone (ROP / shellcode / SROP)
+pip install -e ".[symbolic]"    # angr
+pip install -e ".[screenshots]" # Playwright
+pip install -e ".[all]"         # everything
+```
+
 **System requirements**
 
 | | Minimum | Recommended |
@@ -303,35 +321,32 @@ pip install -r requirements.txt    # installs all required packages
 
 ---
 
-## What sets binoracle apart
+## Capabilities at a glance
 
-| Capability | binoracle | REA |
-|-----------|:---------:|:---:|
-| Autonomous CVE pipeline (NVD -> lab -> PoC) | yes | no |
-| Local LLM via Ollama | yes | no |
-| Ephemeral Docker labs per CVE | yes | no |
-| PNG screenshot evidence in reports (terminal + HTTP) | yes | no |
-| WordPress / Joomla / Drupal lab scaffolding | yes | no |
-| MCP server (~100 tools) | yes | no |
-| APK / .NET / WASM / EVM analysis | yes | partial |
-| Fully offline operation | yes | partial |
-| Stack / heap / format string / SROP exploit chains | yes | yes |
-| ROP chain synthesis | yes | yes |
-| Multi-backend decompilation | yes | yes |
-| Practice corpus | yes | yes |
+- Autonomous CVE pipeline: NVD description -> local LLM hypothesis -> ephemeral Docker lab -> PoC -> HTML report
+- Runs on a local LLM via Ollama (Qwen 2.5 Coder 7B by default); an OpenAI-compatible cloud backend is supported as an opt-in alternative
+- Ephemeral Docker Compose labs provisioned per CVE and torn down afterwards
+- Terminal + HTTP PNG screenshot evidence in every report (auto-generated via Pillow when no live capture exists)
+- WordPress / Joomla / Drupal / Apache httpd lab scaffolding covering 100+ known plugins/modules
+- MCP server exposing 120+ tools to any MCP-compatible client
+- Static analysis across ELF, PE, Mach-O, APK, .NET, WASM, EVM, SQLite, Go, Rust, and JS/Electron
+- Fully offline operation when configured against a local Ollama backend (no cloud backend set)
+- Stack / heap / format-string / SROP exploit chain generation and ROP synthesis
+- Multi-backend decompilation (radare2, angr, pwndbg) with LLM-grounded function explanations
+- 40+ intentionally vulnerable binaries bundled as a local practice corpus
 
 ---
 
 ## Roadmap
 
-- [x] Kernel exploit chains (ret2usr, UAF in drivers)
-- [x] Firmware analysis (UEFI, embedded Linux)
-- [x] LibFuzzer corpus seeded from CVE PoCs
-- [x] Multi-CVE chains (web RCE → local privilege escalation)
-- [x] CVSS v4 scoring
-- [x] Burp Suite MCP bridge
-- [x] JEB decompiler (Android native)
-- [x] Fine-tuned model checkpoint distribution
+- [x] Kernel exploit skeleton generator (ret2usr, UAF in drivers, dirty-pipe, modprobe_path, msg_msg, seq_operations, io_uring) — `binoracle kernel-exploit <CVE-ID>` produces a template exploit from the detected primitive, not a pre-verified end-to-end chain
+- [x] Firmware static analysis (UEFI, SquashFS, JFFS2, uImage, raw flash) — `binoracle firmware <image>`
+- [x] LibFuzzer corpus seeded from a CVE's PoC + NVD description — `binoracle cve-corpus <CVE-ID>`
+- [x] Multi-CVE chains (web RCE → local privilege escalation) — `binoracle cve-chain <CVE-A> <CVE-B>`; each stage is an independently run and verified CVE investigation, sequenced by role heuristics
+- [x] CVSS v4.0 vector scoring, integrated into every HTML report
+- [x] Burp Suite MCP bridge — `--burp-mcp-url` on `investigate` / `investigate-batch` / `investigate-watch`
+- [x] JEB decompiler bridge (Android native) — `binoracle jeb` connects to a caller-started external JEB MCP server via `BINORACLE_JEB_MCP_URL`; it does not bundle JEB itself
+- [ ] Fine-tuned model checkpoint distribution — `binoracle finetune` currently exports a LoRA fine-tuning dataset (JSONL) and a training script; it does not yet produce or distribute a trained checkpoint
 
 ---
 

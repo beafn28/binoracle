@@ -1,3 +1,6 @@
+# OS cruft
+.DS_Store
+
 # byte-compiled / packaging
 __pycache__/
 *.pyc
