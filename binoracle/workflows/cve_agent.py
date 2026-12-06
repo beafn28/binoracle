@@ -14683,7 +14683,7 @@ def _lab_feedback_for_class(llm, fail_reason: str, lab_config: dict,
 # websource._GITHUB_CMS_REPOS (magento, jenkins, gitlab, spring boot, laravel, symfony,
 # django, flask, fastapi, rails, mediawiki, tomcat, struts, log4j, shiro, activemq, pimcore,
 # traefik, harbor, grafana, discourse, mattermost, gitea, nextcloud, typo3, contao, nuxt,
-# sveltekit, sinatra, hono, elysia, astro, remix...) nunca tenian ninguna via de deteccion por
+# sveltekit, sinatra, rack, h3, nitro, hono, elysia, astro, remix...) nunca tenian ninguna via de deteccion por
 # texto, asi que cualquier CVE de esas tecnologias con source_url vacio/placeholder/alucinado
 # perdia su dispatch dedicado en fetch_source() exactamente con el mismo patron de bug. Un solo
 # mapa de datos centraliza esto: anadir una tecnologia nueva es anadir UNA entrada aqui, no una
@@ -14731,11 +14731,14 @@ _CMS_TEXT_HINTS: tuple = (
     ("nuxt", ("nuxt.js", "nuxtjs", "nuxt framework")),
     ("sveltekit", ("sveltekit",)),
     ("sinatra", ("sinatra",)),
+    ("rack", ("rack gem", "rack middleware", "ruby rack")),
     ("hono", ("honojs", "hono.js")),
     ("elysia", ("elysiajs", "elysia.js")),
     ("astro", ("astro framework", "withastro", "astro.build")),
     ("remix", ("remix-run", "remix framework", "remix.run")),
     ("keystone", ("keystonejs", "keystone-6", "keystone cms")),
+    ("h3", ("unjs/h3", "h3 (unjs)")),
+    ("nitro", ("nitropack", "unjs/nitro")),
 )
 
 

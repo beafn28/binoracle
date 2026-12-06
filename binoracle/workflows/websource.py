@@ -1577,6 +1577,66 @@ def _github_repo_fallback(name: str, version: str = "",
         return None
 
 
+# Tecnologias con release tarball oficial en GitHub, indexadas por cms_hint. Nivel de modulo
+# (no local a fetch_source) para no reconstruir el dict en cada llamada y para que
+# tests/cve_agent puedan comprobar que _CMS_TEXT_HINTS (deteccion por texto) cubre cada entrada.
+_GITHUB_CMS_REPOS: dict = {
+    "ghost":       "TryGhost/Ghost",
+    "strapi":      "strapi/strapi",
+    "craft":       "craftcms/cms",
+    "directus":    "directus/directus",
+    "wagtail":     "wagtail/wagtail",
+    "keystone":    "keystonejs/keystone",
+    "payload":     "payloadcms/payload",
+    "drupal":        "drupal/drupal",
+    "joomla":        "joomla/joomla-cms",
+    "typo3":         "TYPO3/typo3",
+    "contao":        "contao/contao",
+    "mattermost":    "mattermost/mattermost",
+    "gitea":         "go-gitea/gitea",
+    "nextcloud":     "nextcloud/server",
+    # Java/server-level projects
+    "tomcat":        "apache/tomcat",
+    "jenkins":       "jenkinsci/jenkins",
+    "spring":        "spring-projects/spring-framework",
+    "struts":        "apache/struts",
+    "log4j":         "apache/logging-log4j2",
+    "shiro":         "apache/shiro",
+    "activemq":      "apache/activemq",
+    "springboot":    "spring-projects/spring-boot",
+    "springsecurity":"spring-projects/spring-security",
+    # Ruby/Python
+    "rails":         "rails/rails",
+    "flask":         "pallets/flask",
+    "django":        "django/django",
+    "fastapi":       "fastapi/fastapi",
+    # PHP
+    "symfony":       "symfony/symfony",
+    "laravel":       "laravel/framework",
+    "pimcore":       "pimcore/pimcore",
+    "magento":       "magento/magento2",
+    "mediawiki":     "wikimedia/mediawiki",
+    # Go / Node
+    "traefik":       "traefik/traefik",
+    "harbor":        "goharbor/harbor",
+    "grafana":       "grafana/grafana",
+    "gitlab":        "gitlab-org/gitlab",
+    "discourse":     "discourse/discourse",
+    # Modern Node.js frameworks (UnJS / meta-frameworks)
+    "h3":            "unjs/h3",
+    "nitro":         "unjs/nitro",
+    "nuxt":          "nuxt/nuxt",
+    "hono":          "honojs/hono",
+    "elysia":        "elysiajs/elysia",
+    "astro":         "withastro/astro",
+    "remix":         "remix-run/remix",
+    "sveltekit":     "sveltejs/kit",
+    # Ruby web frameworks
+    "sinatra":       "sinatra/sinatra",
+    "rack":          "rack/rack",
+}
+
+
 def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str], None]] = None,
                  timeout: float = 90.0, cms_hint: str = "",
                  exclusive_upper_bound: bool = False) -> SourceFetchResult:
@@ -1708,61 +1768,8 @@ def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str
     # When the LLM gives only the app name (not a full URL) and we know the CMS, try to pull
     # the exact vulnerable version from the official GitHub releases before falling back to
     # a generic git clone (which would pull latest/patched code).
-    _GITHUB_CMS_REPOS: dict = {
-        "ghost":       "TryGhost/Ghost",
-        "strapi":      "strapi/strapi",
-        "craft":       "craftcms/cms",
-        "directus":    "directus/directus",
-        "wagtail":     "wagtail/wagtail",
-        "keystone":    "keystonejs/keystone",
-        "payload":     "payloadcms/payload",
-        "drupal":        "drupal/drupal",
-        "joomla":        "joomla/joomla-cms",
-        "typo3":         "TYPO3/typo3",
-        "contao":        "contao/contao",
-        "mattermost":    "mattermost/mattermost",
-        "gitea":         "go-gitea/gitea",
-        "nextcloud":     "nextcloud/server",
-        # Java/server-level projects
-        "tomcat":        "apache/tomcat",
-        "jenkins":       "jenkinsci/jenkins",
-        "spring":        "spring-projects/spring-framework",
-        "struts":        "apache/struts",
-        "log4j":         "apache/logging-log4j2",
-        "shiro":         "apache/shiro",
-        "activemq":      "apache/activemq",
-        "springboot":    "spring-projects/spring-boot",
-        "springsecurity":"spring-projects/spring-security",
-        # Ruby/Python
-        "rails":         "rails/rails",
-        "flask":         "pallets/flask",
-        "django":        "django/django",
-        "fastapi":       "fastapi/fastapi",
-        # PHP
-        "symfony":       "symfony/symfony",
-        "laravel":       "laravel/framework",
-        "pimcore":       "pimcore/pimcore",
-        "magento":       "magento/magento2",
-        "mediawiki":     "wikimedia/mediawiki",
-        # Go / Node
-        "traefik":       "traefik/traefik",
-        "harbor":        "goharbor/harbor",
-        "grafana":       "grafana/grafana",
-        "gitlab":        "gitlab-org/gitlab",
-        "discourse":     "discourse/discourse",
-        # Modern Node.js frameworks (UnJS / meta-frameworks)
-        "h3":            "unjs/h3",
-        "nitro":         "unjs/nitro",
-        "nuxt":          "nuxt/nuxt",
-        "hono":          "honojs/hono",
-        "elysia":        "elysiajs/elysia",
-        "astro":         "withastro/astro",
-        "remix":         "remix-run/remix",
-        "sveltekit":     "sveltejs/kit",
-        # Ruby web frameworks
-        "sinatra":       "sinatra/sinatra",
-        "rack":          "rack/rack",
-    }
+    # (_GITHUB_CMS_REPOS vive a nivel de modulo -- ver arriba de fetch_source -- para que los
+    # tests puedan importarla y comprobar que cve_agent._CMS_TEXT_HINTS cubre cada entrada.)
     if cms_hint in _GITHUB_CMS_REPOS and not target.startswith(("http://", "https://", "git://")):
         step = on_step or (lambda _m: None)
         _gh_repo = _GITHUB_CMS_REPOS[cms_hint]

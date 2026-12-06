@@ -17393,6 +17393,7 @@ def test_detect_cms_hint_from_text_covers_all_github_cms_repos_not_just_drupal_j
     # generaliza la deteccion a un solo mapa de datos (_CMS_TEXT_HINTS) en vez de arreglar
     # una tecnologia a la vez.
     from binoracle.workflows.cve_agent import _detect_cms_hint_from_text, _CMS_TEXT_HINTS
+    from binoracle.workflows import websource
     from binoracle.workflows.websource import fetch_source
 
     cases = {
@@ -17419,21 +17420,37 @@ def test_detect_cms_hint_from_text_covers_all_github_cms_repos_not_just_drupal_j
         "Contao CMS backend file upload RCE": "contao",
         "SvelteKit load function SSRF": "sveltekit",
         "Sinatra ruby framework path traversal": "sinatra",
+        "Rack gem request smuggling via header parsing": "rack",
+        "H3 (unjs/h3) request handler SSRF": "h3",
+        "Nitropack server-side cache poisoning": "nitro",
     }
     for desc, expected in cases.items():
         got = _detect_cms_hint_from_text(desc.lower(), "")
         assert got == expected, f"'{desc}' -> {got!r}, esperado {expected!r}"
 
     # Cada hint que _CMS_TEXT_HINTS puede producir debe ser un cms_hint real que fetch_source()
-    # sabe enrutar (nunca una entrada muerta que no dispatcha a ningun lado) -- su codigo fuente
-    # literalmente contiene cada nombre, ya sea en _GITHUB_CMS_REPOS o en un branch dedicado
-    # (pypi/npm/gem/drupal/wordpress).
+    # (o el modulo websource en general: _GITHUB_CMS_REPOS vive a nivel de modulo, no dentro de
+    # la funcion) sabe enrutar -- nunca una entrada muerta que no dispatcha a ningun lado.
     import inspect
-    fetch_source_src = inspect.getsource(fetch_source)
+    websource_src = inspect.getsource(websource)
     for hint, _phrases in _CMS_TEXT_HINTS:
-        assert f'"{hint}"' in fetch_source_src or f"'{hint}'" in fetch_source_src, (
-            f"cms_hint {hint!r} de _CMS_TEXT_HINTS no aparece en fetch_source() -- "
+        assert f'"{hint}"' in websource_src or f"'{hint}'" in websource_src, (
+            f"cms_hint {hint!r} de _CMS_TEXT_HINTS no aparece en websource.py -- "
             f"no tiene ningun dispatch real")
+
+    # Cobertura inversa: CADA entrada de websource._GITHUB_CMS_REPOS debe tener al menos un
+    # hint de texto en _CMS_TEXT_HINTS -- este es exactamente el bug que este test arreglo
+    # originalmente (Drupal/Joomla, luego el resto), y que reaparecio una vez mas cuando se
+    # anadieron h3/nitro/rack a _GITHUB_CMS_REPOS sin su hint de texto correspondiente. Esta
+    # asercion hace que cualquier entrada futura anadida a _GITHUB_CMS_REPOS sin su hint
+    # correspondiente rompa CI en vez de perder su dispatch en silencio.
+    from binoracle.workflows.websource import _GITHUB_CMS_REPOS
+    hint_keys = {hint for hint, _phrases in _CMS_TEXT_HINTS}
+    missing = sorted(set(_GITHUB_CMS_REPOS) - hint_keys)
+    assert not missing, (
+        f"_GITHUB_CMS_REPOS tiene entradas sin ningun hint de texto en _CMS_TEXT_HINTS: "
+        f"{missing} -- un CVE de esa tecnologia con source_url vacio/placeholder/alucinado "
+        f"perderia su dispatch dedicado en fetch_source()")
 
 
 def test_run_web_investigation_detects_magento_from_description_when_source_url_is_placeholder(monkeypatch):
