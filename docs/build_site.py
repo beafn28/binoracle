@@ -3498,7 +3498,7 @@ def architecture_page():
   <p>When you run <code>binoracle cve CVE-2024-1234 -o report.html</code>, the following happens:</p>
   <ol>
     <li><strong>cli.py</strong> parses the command and calls <code>cmd_cve(args, config)</code>.</li>
-    <li>By default, <code>cmd_cve</code> calls <code>run_full_chain()</code> in <strong>workflows/auto_chain.py</strong> &mdash; the same autonomous pipeline documented on the <a href="cve-chains.html">CVE Chains</a> page. It runs as a numbered 8-stage sequence (with several conditional sub-stages): <strong>1. Intelligence</strong> (NVD lookup: CVSS, severity, vector, description), <strong>2. LLM Hypothesis</strong> (target, trigger input, vulnerability class, attack plan &mdash; refined by correlating with adjacent/similar previously-verified CVEs and by extracting endpoints straight out of the NVD description), <strong>3. Classify</strong> (assigns an ecosystem/vuln class used to route the next stage), <strong>4. Patch diff</strong> (when a patch commit is known, diffs vulnerable vs. patched source to seed real PoC data), <strong>5. Core investigation</strong> (scaffolds the Docker lab for the target ecosystem and runs the PoC, with automatic LLM re-hypothesis, a differential vuln-vs-patched test, and parameter fuzzing as fallbacks on failure, plus a post-verify impact-escalation pass once confirmed), <strong>6. Enrich</strong> (OSV/Nuclei/PoC-in-GitHub intel), <strong>7. Report</strong>, and <strong>8. Done</strong> (records the outcome, scores engine confidence, fires any configured notifications).</li>
+    <li>By default, <code>cmd_cve</code> calls <code>run_full_chain()</code> in <strong>workflows/auto_chain.py</strong> &mdash; the same autonomous pipeline documented on the <a href="cve-chains.html">CVE Chains</a> page. It runs as a numbered 8-stage sequence (with several conditional sub-stages): <strong>1. Intelligence</strong> (NVD lookup: CVSS, severity, vector, description), <strong>2. LLM Hypothesis</strong> (target, trigger input, vulnerability class, attack plan &mdash; refined by correlating with adjacent/similar previously-verified CVEs and by extracting endpoints straight out of the NVD description), <strong>3. Classify</strong> (assigns an ecosystem/vuln class used to route the next stage), <strong>4. Patch diff</strong> (when a patch commit is known, diffs vulnerable vs. patched source to seed real PoC data; when no public PoC exists, the no-PoC hypothesis builder is grounded directly in that diff's real text instead of NVD prose alone, so the endpoint/parameter it guesses comes from the actual changed code rather than a paraphrase of it), <strong>5. Core investigation</strong> (scaffolds the Docker lab for the target ecosystem and runs the PoC, with automatic LLM re-hypothesis, a differential vuln-vs-patched test, and parameter fuzzing as fallbacks on failure, plus a post-verify impact-escalation pass once confirmed), <strong>6. Enrich</strong> (OSV/Nuclei/PoC-in-GitHub intel), <strong>7. Report</strong>, and <strong>8. Done</strong> (records the outcome, scores engine confidence, fires any configured notifications).</li>
     <li>Pass <code>--no-chain</code> to skip all of that and fall back to the older single-pass pipeline: <code>investigate_cve()</code> in <strong>cve_agent.py</strong> fetches the CVE from NVD, queries the LLM for a hypothesis, fetches a public PoC if one exists, statically grounds it in the real downloaded source, and scaffolds+runs one Docker lab &mdash; without the chain's correlation, differential-test, fuzzing or enrichment stages. This is also the default pipeline for <code>investigate-batch</code> and <code>investigate-watch</code> (they take an explicit <code>--chain</code> flag to opt into <code>run_full_chain()</code> instead).</li>
     <li>Either way, the result's evidence lives in an <code>Investigation</code> (single-pass) or <code>ChainResult</code> (chain) object, cached to disk under <code>~/.cache/binoracle/investigations/</code>.</li>
     <li><code>render_investigation()</code> (in cve_agent.py) renders the markdown report. <code>render_investigation_page()</code> (in <strong>report/html.py</strong>) wraps it in the professional HTML template.</li>
@@ -3573,6 +3573,7 @@ binoracle mcp</code></pre>
       <tr><td><code>verify_generic_graphql_bypass</code></td><td>Sends a GraphQL introspection query to confirm the endpoint, then <code>forbidden_query</code> unauthenticated (expects rejection, default 403/401), then the same query with the bypass vector (a header, or a structural trick like <code>prev</code>/<code>next</code> field or <code>__typename</code> abuse) &mdash; confirmed only if that response is 2xx <strong>and</strong> contains <code>confirm_field</code>. Named case: <em>CVE-2026-124427</em> (Craft CMS).</td></tr>
       <tr><td><code>verify_generic_boolean_oracle</code></td><td>Sends the same request with a parameter forced TRUE and forced FALSE; confirms if the byte-length difference between the two responses exceeds a threshold, with direct exfiltration proof if a given <code>confirm_field</code> appears only in the TRUE response. Named case: <em>CVE-2026-27886</em> (Strapi).</td></tr>
       <tr><td><code>verify_generic_cors_misconfig</code></td><td>Compares a request with and without an attacker <code>Origin</code>; confirms only if <code>Access-Control-Allow-Origin</code> reflects that exact origin (not a bare <code>*</code>) <strong>and</strong> <code>Access-Control-Allow-Credentials: true</code> is present together &mdash; reflection alone without the credentials flag is reported as the weaker <code>cors-weak</code> finding instead. Named case: <em>CVE-2025-53092</em> (Strapi).</td></tr>
+      <tr><td><code>verify_generic_raw_socket</code></td><td>The one verifier in this table that doesn't assume HTTP at all &mdash; generalizes the "host + endpoint + HTTP payload" axis every other row relies on to "host + port + raw bytes + expected byte response", for binary TCP protocols (ActiveMQ's OpenWire, Jenkins' remote CLI framing, or any other proprietary socket protocol). Two-phase proof like the rest of the table: a discovery payload/response confirms the port speaks the expected protocol, and <code>verified=True</code> only follows a second, separate <code>confirm_payload</code> connection matching <code>confirm_expect</code> &mdash; a port merely answering something is reported as <code>inconclusive</code>, never as confirmed. It is a reusable primitive, not a protocol client itself; <code>workflows/openwire_probe.py</code> is the first protocol-specific wrapper built on it, for ActiveMQ/OpenWire (<em>CVE-2023-46604</em>, CISA KEV). Added because the engine previously had no verifier at all for non-HTTP binary protocols.</td></tr>
     </tbody>
   </table></div>
   <p>Once an HTTP-level confirmation lands, <code>_try_weaponize_generic()</code> makes one further attempt to turn it into impact evidence instead of stopping at "the server behaved differently": for SSTI it swaps the arithmetic payload for an <code>id</code>-exec payload, for SQLi it attempts an error-based <code>version()</code> extraction, and for path-traversal/LFI it attempts to read <code>/proc/version</code>. It never raises and leaves <code>technique: "none"</code> if nothing lands, so a report is never left claiming an escalation that didn't actually happen. Separately, for the <code>missing-authorization</code>/<code>auth-bypass</code>/<code>broken-access-control</code>/<code>idor</code> classes specifically, a confirmed bypass triggers <code>_escalate_missing_auth_impact()</code> to probe what the now-unprotected endpoint can actually do.</p>
@@ -3718,7 +3719,7 @@ def architecture_es_page():
   <p>Cuando ejecutas <code>binoracle cve CVE-2024-1234 -o report.html</code>, sucede lo siguiente:</p>
   <ol>
     <li><strong>cli.py</strong> parsea el comando y llama a <code>cmd_cve(args, config)</code>.</li>
-    <li>Por defecto, <code>cmd_cve</code> llama a <code>run_full_chain()</code> en <strong>workflows/auto_chain.py</strong> &mdash; el mismo pipeline autónomo documentado en la página de <a href="cve-chains-es.html">Cadenas de CVEs</a>. Se ejecuta como una secuencia numerada de 8 etapas (con varias sub-etapas condicionales): <strong>1. Intelligence</strong> (consulta a NVD: CVSS, severidad, vector, descripción), <strong>2. LLM Hypothesis</strong> (objetivo, entrada disparadora, clase de vulnerabilidad, plan de ataque &mdash; refinado correlacionando con CVEs adyacentes/similares ya verificados y extrayendo endpoints directamente de la descripción de NVD), <strong>3. Classify</strong> (asigna un ecosistema/clase de vulnerabilidad que enruta la siguiente etapa), <strong>4. Patch diff</strong> (cuando se conoce el commit del parche, compara el código vulnerable contra el parcheado para sembrar datos reales de PoC), <strong>5. Core investigation</strong> (construye el laboratorio Docker para el ecosistema del objetivo y ejecuta el PoC, con re-hipótesis automática del LLM, una prueba diferencial vulnerable-vs-parcheado y fuzzing de parámetros como fallback ante fallos, más una pasada de escalada de impacto post-verificación una vez confirmado), <strong>6. Enrich</strong> (inteligencia de OSV/Nuclei/PoC-in-GitHub), <strong>7. Report</strong>, y <strong>8. Done</strong> (registra el resultado, puntúa la confianza del motor, dispara las notificaciones configuradas).</li>
+    <li>Por defecto, <code>cmd_cve</code> llama a <code>run_full_chain()</code> en <strong>workflows/auto_chain.py</strong> &mdash; el mismo pipeline autónomo documentado en la página de <a href="cve-chains-es.html">Cadenas de CVEs</a>. Se ejecuta como una secuencia numerada de 8 etapas (con varias sub-etapas condicionales): <strong>1. Intelligence</strong> (consulta a NVD: CVSS, severidad, vector, descripción), <strong>2. LLM Hypothesis</strong> (objetivo, entrada disparadora, clase de vulnerabilidad, plan de ataque &mdash; refinado correlacionando con CVEs adyacentes/similares ya verificados y extrayendo endpoints directamente de la descripción de NVD), <strong>3. Classify</strong> (asigna un ecosistema/clase de vulnerabilidad que enruta la siguiente etapa), <strong>4. Patch diff</strong> (cuando se conoce el commit del parche, compara el código vulnerable contra el parcheado para sembrar datos reales de PoC; cuando no existe PoC público, el constructor de hipótesis sin PoC se fundamenta directamente en el texto real de ese diff en vez de solo en la prosa de NVD, de forma que el endpoint/parámetro que adivina sale del código realmente modificado y no de una paráfrasis), <strong>5. Core investigation</strong> (construye el laboratorio Docker para el ecosistema del objetivo y ejecuta el PoC, con re-hipótesis automática del LLM, una prueba diferencial vulnerable-vs-parcheado y fuzzing de parámetros como fallback ante fallos, más una pasada de escalada de impacto post-verificación una vez confirmado), <strong>6. Enrich</strong> (inteligencia de OSV/Nuclei/PoC-in-GitHub), <strong>7. Report</strong>, y <strong>8. Done</strong> (registra el resultado, puntúa la confianza del motor, dispara las notificaciones configuradas).</li>
     <li>Pasa <code>--no-chain</code> para saltarte todo eso y usar el pipeline antiguo de una sola pasada: <code>investigate_cve()</code> en <strong>cve_agent.py</strong> obtiene el CVE de NVD, consulta al LLM por una hipótesis, descarga un PoC público si existe, la fundamenta estáticamente en el código fuente real descargado, y construye+ejecuta un único laboratorio Docker &mdash; sin las etapas de correlación, prueba diferencial, fuzzing o enriquecimiento de la cadena. Este es también el pipeline por defecto de <code>investigate-batch</code> e <code>investigate-watch</code> (requieren el flag explícito <code>--chain</code> para activar <code>run_full_chain()</code> en su lugar).</li>
     <li>En ambos casos, la evidencia del resultado vive en un objeto <code>Investigation</code> (pasada única) o <code>ChainResult</code> (cadena), cacheado en disco bajo <code>~/.cache/binoracle/investigations/</code>.</li>
     <li><code>render_investigation()</code> (en cve_agent.py) genera el informe en markdown. <code>render_investigation_page()</code> (en <strong>report/html.py</strong>) lo envuelve en la plantilla HTML profesional.</li>
@@ -3793,6 +3794,7 @@ binoracle mcp</code></pre>
       <tr><td><code>verify_generic_graphql_bypass</code></td><td>Envía una query de introspección GraphQL para confirmar el endpoint, luego <code>forbidden_query</code> sin autenticar (espera rechazo, 403/401 por defecto), y luego la misma query con el vector de bypass (una cabecera, o un truco estructural como abuso del campo <code>prev</code>/<code>next</code> o de <code>__typename</code>) &mdash; confirmado solo si esa respuesta es 2xx <strong>y</strong> contiene <code>confirm_field</code>. Caso documentado: <em>CVE-2026-124427</em> (Craft CMS).</td></tr>
       <tr><td><code>verify_generic_boolean_oracle</code></td><td>Envía la misma petición con un parámetro forzado a TRUE y a FALSE; confirma si la diferencia de bytes entre ambas respuestas supera un umbral, con prueba directa de exfiltración si un <code>confirm_field</code> dado aparece solo en la respuesta TRUE. Caso documentado: <em>CVE-2026-27886</em> (Strapi).</td></tr>
       <tr><td><code>verify_generic_cors_misconfig</code></td><td>Compara una petición con y sin <code>Origin</code> atacante; confirma solo si <code>Access-Control-Allow-Origin</code> refleja ese origen exacto (no un <code>*</code> genérico) <strong>y</strong> <code>Access-Control-Allow-Credentials: true</code> está presente a la vez &mdash; la reflexión sola sin el flag de credenciales se reporta como el hallazgo más débil <code>cors-weak</code>. Caso documentado: <em>CVE-2025-53092</em> (Strapi).</td></tr>
+      <tr><td><code>verify_generic_raw_socket</code></td><td>El único verificador de esta tabla que no asume HTTP en ningún punto &mdash; generaliza el eje "host + endpoint + payload HTTP" del resto de filas a "host + puerto + bytes crudos + patrón de respuesta esperado", para protocolos binarios sobre TCP (el OpenWire de ActiveMQ, el framing del CLI remoto de Jenkins, o cualquier otro protocolo propietario de socket). Prueba de dos fases igual que el resto de la tabla: un payload/respuesta de descubrimiento confirma que el puerto habla el protocolo esperado, y <code>verified=True</code> solo se marca tras una segunda conexión separada con <code>confirm_payload</code> que coincide con <code>confirm_expect</code> &mdash; un puerto que simplemente responde algo se reporta como <code>inconclusive</code>, nunca como confirmado. Es una primitiva reutilizable, no un cliente de protocolo en sí mismo; <code>workflows/openwire_probe.py</code> es el primer wrapper específico de protocolo construido encima, para ActiveMQ/OpenWire (<em>CVE-2023-46604</em>, CISA KEV). Se añadió porque el motor antes no tenía ningún verificador para protocolos binarios no-HTTP.</td></tr>
     </tbody>
   </table></div>
   <p>En cuanto se logra una confirmación a nivel HTTP, <code>_try_weaponize_generic()</code> hace un intento más por convertirla en evidencia de impacto, en vez de quedarse en "el servidor se comportó de forma distinta": para SSTI sustituye el payload aritmético por uno de ejecución de <code>id</code>, para SQLi intenta una extracción error-based de <code>version()</code>, y para path-traversal/LFI intenta leer <code>/proc/version</code>. Nunca lanza una excepción y deja <code>technique: "none"</code> si nada funciona, de modo que un informe nunca termina afirmando una escalada que en realidad no ocurrió. Por separado, para las clases <code>missing-authorization</code>/<code>auth-bypass</code>/<code>broken-access-control</code>/<code>idor</code> específicamente, un bypass confirmado dispara <code>_escalate_missing_auth_impact()</code> para sondear qué puede hacer de verdad el endpoint ahora desprotegido.</p>
@@ -5067,7 +5069,8 @@ def _load_cve_results():
                     b0 = b0[:160].rsplit(" ", 1)[0] + "…"
                 reason = b0
         rows.append({"id": cve_id, "tech": tech, "vclass": vclass,
-                    "verified": verified, "reason": reason})
+                    "verified": verified, "reason": reason,
+                    "taxonomy": (d.get("blocker_taxonomy") or "").strip()})
     return rows
 
 
@@ -5081,6 +5084,40 @@ def _cve_results_by_class(rows):
             c["verified"] += 1
     # Most-attempted class first -- purely a reading-order choice, not a ranking claim.
     return sorted(by_class.items(), key=lambda kv: kv[1]["total"], reverse=True)
+
+
+# Human-readable labels for the fixed BLOCKER_TAXONOMY_VALUES enum (see
+# classify_blocker_taxonomy() in workflows/cve_agent.py) -- kept in sync with that enum by hand
+# since it is deliberately closed/small; any category added there needs a matching label here.
+_BLOCKER_TAXONOMY_LABELS_EN = {
+    "infra_db_backend": "Lab's DB engine doesn't match what the real PoC needs",
+    "infra_auth_required": "Blocked by authentication/authorization never cleared",
+    "infra_lab_failed_to_boot": "Docker lab never reached a running state",
+    "endpoint_param_mismatch": "Lab booted and took real requests, but the guessed endpoint/param wasn't the real one",
+    "llm_hallucinated_source": "Hypothesis pointed at code/URL that doesn't exist or isn't the real one",
+    "budget_exhausted": "Time/retry budget ran out before confirmation",
+    "unclassified": "No clear signal applied, or report predates this field (added 2026-12-06)",
+}
+_BLOCKER_TAXONOMY_LABELS_ES = {
+    "infra_db_backend": "El motor de BD del laboratorio no coincide con el que necesita el PoC real",
+    "infra_auth_required": "Bloqueado por autenticación/autorización nunca superada",
+    "infra_lab_failed_to_boot": "El laboratorio Docker nunca llegó a un estado arrancado",
+    "endpoint_param_mismatch": "El laboratorio arrancó y recibió peticiones reales, pero el endpoint/parámetro adivinado no era el real",
+    "llm_hallucinated_source": "La hipótesis apuntaba a código/URL que no existe o no es el real",
+    "budget_exhausted": "Se agotó el presupuesto de tiempo/reintentos antes de confirmar",
+    "unclassified": "Ninguna señal clara aplica, o el informe es anterior a este campo (añadido el 2026-12-06)",
+}
+
+
+def _cve_results_by_taxonomy(rows):
+    from collections import OrderedDict
+    by_tax = OrderedDict()
+    for r in rows:
+        if r["verified"]:
+            continue
+        tax = r["taxonomy"] or "unclassified"
+        by_tax[tax] = by_tax.get(tax, 0) + 1
+    return sorted(by_tax.items(), key=lambda kv: kv[1], reverse=True)
 
 
 def cve_results_page():
@@ -5102,6 +5139,16 @@ def cve_results_page():
         + (f'<td class="cmp-yes">verified</td><td>&mdash;</td></tr>' if r["verified"]
            else f'<td class="cmp-no">not verified</td><td>{r["reason"] or "&mdash;"}</td></tr>')
         for r in rows
+    )
+
+    tax_rows = _cve_results_by_taxonomy(rows)
+    not_verified_total = sum(n for _, n in tax_rows)
+    tax_trs = "\n".join(
+        f'<tr><td><code>{tax}</code></td>'
+        f'<td>{_BLOCKER_TAXONOMY_LABELS_EN.get(tax, tax)}</td>'
+        f'<td>{n}</td>'
+        f'<td>{round(100*n/not_verified_total) if not_verified_total else 0}%</td></tr>'
+        for tax, n in tax_rows
     )
 
     body = f"""
@@ -5126,6 +5173,13 @@ def cve_results_page():
     <table>
       <thead><tr><th>Class</th><th>Attempted</th><th>Verified</th><th>Rate</th></tr></thead>
       <tbody>{class_trs}</tbody>
+    </table>
+
+    <h2 id="by-blocker">By Blocker Category</h2>
+    <p>A structured, fixed-enum classification of <em>why</em> each not-verified CVE didn't confirm -- <code>blocker_taxonomy</code>, derived from signals the engine already computes elsewhere in its pipeline (lab boot state, auth-gate detection, source-fetch success, retry-loop exhaustion), never a hand-typed per-CVE reason. See <code>classify_blocker_taxonomy()</code> in <code>workflows/cve_agent.py</code> for the exact logic. This field was added on 2026-12-06, so reports investigated before that date fall into <code>unclassified</code> by construction, not because the engine couldn't tell -- the breakdown below will become more informative as the corpus grows forward from here.</p>
+    <table>
+      <thead><tr><th>Category</th><th>Meaning</th><th>Count</th><th>Share of not-verified</th></tr></thead>
+      <tbody>{tax_trs}</tbody>
     </table>
 
     <h2 id="full-table">Full CVE List</h2>
@@ -5161,6 +5215,16 @@ def cve_results_es_page():
         for r in rows
     )
 
+    tax_rows = _cve_results_by_taxonomy(rows)
+    not_verified_total = sum(n for _, n in tax_rows)
+    tax_trs = "\n".join(
+        f'<tr><td><code>{tax}</code></td>'
+        f'<td>{_BLOCKER_TAXONOMY_LABELS_ES.get(tax, tax)}</td>'
+        f'<td>{n}</td>'
+        f'<td>{round(100*n/not_verified_total) if not_verified_total else 0}%</td></tr>'
+        for tax, n in tax_rows
+    )
+
     body = f"""
 <div class="doc-layout">
   {wiki_sidebar("cve-results", "es")}
@@ -5183,6 +5247,13 @@ def cve_results_es_page():
     <table>
       <thead><tr><th>Clase</th><th>Intentados</th><th>Verificados</th><th>Tasa</th></tr></thead>
       <tbody>{class_trs}</tbody>
+    </table>
+
+    <h2 id="by-blocker">Por Categoría de Bloqueo</h2>
+    <p>Una clasificación estructurada, de enum fijo, del <em>por qué</em> no se confirmó cada CVE no verificado -- <code>blocker_taxonomy</code>, derivada de señales que el motor ya calcula en otros puntos de su pipeline (estado de arranque del laboratorio, detección de auth-gate, éxito al descargar la fuente, agotamiento del bucle de reintento), nunca un motivo escrito a mano por CVE. Ver <code>classify_blocker_taxonomy()</code> en <code>workflows/cve_agent.py</code> para la lógica exacta. Este campo se añadió el 2026-12-06, así que los informes investigados antes de esa fecha caen en <code>unclassified</code> por construcción, no porque el motor no supiera clasificarlos -- el desglose siguiente será más informativo a medida que crezca el corpus a partir de ahora.</p>
+    <table>
+      <thead><tr><th>Categoría</th><th>Significado</th><th>Cantidad</th><th>% de no verificados</th></tr></thead>
+      <tbody>{tax_trs}</tbody>
     </table>
 
     <h2 id="full-table">Listado Completo de CVEs</h2>
