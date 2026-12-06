@@ -152,6 +152,84 @@ def _urlopen(url: str, timeout: float = 30.0):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
+_GO_VANITY_IMPORT_RE = re.compile(
+    r'<meta\s+name=["\']go-import["\']\s+content=["\']([^"\']+)["\']', re.IGNORECASE)
+
+
+def looks_like_go_vanity_path(text: str) -> bool:
+    """True si `text` tiene FORMA de ruta de import "vanity" de Go (dominio + ruta, SIN
+    esquema http(s)://, p.ej. 'gogs.io/gogs', 'gonum.org/v1/gonum', 'k8s.io/client-go') --
+    False para una URL ya completa (esas van por looks_like_git_url), un host VCS conocido
+    (github.com/gitlab.com/bitbucket.org -- esos YA son la URL del repo real, no necesitan
+    resolucion), o cualquier cosa sin forma de dominio real (sin punto, o con mayusculas/
+    caracteres que un slug de WordPress/Drupal no tendria).
+
+    Confirmado en vivo (CVE-2024-55947, Gogs): el modulo Go real de Gogs se declara como
+    'module gogs.io/gogs' en su propio go.mod, pero fetch_source() no reconocia esa forma en
+    absoluto (no es git URL con esquema, no es .zip, no es slug de WP/Drupal) y caia directo
+    al fallback de busqueda en GitHub con el texto 'gogs.io/gogs' entero como query, que no
+    encuentra nada util."""
+    t = (text or "").strip()
+    if not t or t.startswith(("http://", "https://", "git://", "git@")) or t.endswith(".git"):
+        return False
+    m = re.match(r"^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)"
+                r"(/[A-Za-z0-9._/-]+)?$", t)
+    if not m:
+        return False
+    domain = m.group(1).lower()
+    if "." not in domain or domain in ("github.com", "gitlab.com", "bitbucket.org"):
+        return False
+    return True
+
+
+def _resolve_go_vanity_import(target: str, timeout: float = 15.0) -> Optional[str]:
+    """Resuelve una ruta de import "vanity" de Go (ver looks_like_go_vanity_path) a la URL del
+    repositorio VCS real, siguiendo el protocolo estandar de Go (go.dev/ref/mod#vcs-pseudo-import):
+    un GET a 'https://{ruta}?go-get=1' debe devolver HTML con
+    '<meta name="go-import" content="{import-prefix} {vcs} {repo-root}">'. Devuelve `repo_root`
+    (listo para fetch_git_source/fetch_source recursivo) o None si el host no responde ese meta
+    tag (no es un vanity import real, o el proyecto dejo de servirlo) o el VCS no es git.
+
+    General, no hardcodea ningun dominio concreto -- verificado en vivo contra 'gonum.org/v1/gonum'
+    y 'k8s.io/client-go' (ambos responden el meta tag real); 'gogs.io/gogs' en cambio ya NO lo
+    sirve (gogs.io migro a un sitio de documentacion que no implementa este protocolo) -- el
+    mecanismo es correcto, pero no puede resolver magicamente un host que dejo de cooperar."""
+    t = (target or "").strip().rstrip("/")
+    if not t:
+        return None
+    import urllib.error
+    try:
+        with _urlopen(f"https://{t}?go-get=1", timeout=timeout) as r:
+            html = r.read(131072).decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as e:
+        # El protocolo Go tolera un 404 aqui a proposito (go.dev/ref/mod#vcs-pseudo-import):
+        # el servidor puede no tener una pagina real para ESE sub-path exacto y aun asi servir
+        # el meta tag go-import en el cuerpo de su pagina de error (suele ser parte de una
+        # plantilla de sitio compartida) -- confirmado en vivo contra gonum.org/v1/gonum, que
+        # responde 404 pero SI trae el meta tag real en el cuerpo. Descartar el cuerpo en
+        # cualquier error HTTP (como hacia la primera version de esta funcion) perdia esa senal
+        # por completo.
+        try:
+            html = e.read().decode("utf-8", errors="replace")
+        except Exception:
+            return None
+    except Exception:
+        return None
+    for m in _GO_VANITY_IMPORT_RE.finditer(html):
+        parts = m.group(1).split()
+        if len(parts) < 3:
+            continue
+        import_prefix, vcs, repo_root = parts[0], parts[1].lower(), parts[2]
+        # El import-prefix puede ser mas CORTO que `t` (p.ej. gonum.org/v1 cubre cualquier
+        # paquete gonum.org/v1/<lo-que-sea>) -- aceptar el meta tag cuyo prefijo es un prefijo
+        # real de `t` (coincidencia de segmento de ruta, no solo substring).
+        if t == import_prefix or t.startswith(import_prefix.rstrip("/") + "/"):
+            if vcs != "git":
+                return None
+            return repo_root
+    return None
+
+
 def looks_like_git_url(text: str) -> bool:
     t = (text or "").strip()
     return bool(re.match(r"^(https?://(github|gitlab|bitbucket)\.[^/]+/|git@)", t)) or t.endswith(".git")
@@ -1544,6 +1622,22 @@ def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str
         step(f"fetch_source: ruta local '{target}' no existe — lab scaffolded ya eliminado")
         return SourceFetchResult(note=f"ruta local '{target}' no existe (lab ya eliminado)")
 
+    # Una URL de GitHub Security Advisory (.../security/advisories/GHSA-xxxx-xxxx-xxxx) es una
+    # PAGINA HTML (el aviso), no un repositorio -- pero coincide con looks_like_git_url (empieza
+    # por 'https://github.com/') y se intentaba clonar literalmente, fallando con un error
+    # generico poco util. El owner/repo real YA esta en la propia URL del advisory: no hace
+    # falta adivinarlo, solo extraerlo y reescribir a la URL del repo real antes de seguir el
+    # despacho normal (incluida la optimizacion de tarball-por-tag justo debajo).
+    _ghsa_m = re.match(
+        r"^https?://github\.com/([^/]+)/([^/]+)/security/advisories/GHSA-",
+        target.strip(), re.IGNORECASE)
+    if _ghsa_m:
+        _step = on_step or (lambda _m: None)
+        _owner, _repo = _ghsa_m.group(1), _ghsa_m.group(2)
+        _step(f"'{target}' es la pagina de un GitHub Security Advisory, no un repo clonable -- "
+             f"usando el repo real que ya cita la propia URL: {_owner}/{_repo}")
+        target = f"https://github.com/{_owner}/{_repo}"
+
     # Optimización: para cualquier repo GitHub con versión conocida, intentar el tarball
     # del tag exacto (/archive/refs/tags/v<ver>.tar.gz) antes de git clone — mucho más
     # rápido (sólo el snapshot, sin historial git). No requiere tabla hardcodeada: funciona
@@ -1570,6 +1664,20 @@ def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str
         return fetch_zip_url(target, on_step=on_step, timeout=timeout)
     if looks_like_git_url(target):
         return fetch_git_source(target, ref=version, on_step=on_step, timeout=timeout)
+    # Ruta de import "vanity" de Go (dominio + ruta, p.ej. 'gogs.io/gogs', 'gonum.org/v1/gonum')
+    # -- se resuelve ANTES del despacho WP/Drupal porque tiene forma de slug tambien seria
+    # (contiene '/', asi que looks_like_wp_slug/looks_like_drupal_slug ya la rechazan de todas
+    # formas, pero resolverla aqui evita caer directo al fallback de busqueda en GitHub con la
+    # ruta entera como query, que no encuentra nada util).
+    if looks_like_go_vanity_path(target):
+        _step = on_step or (lambda _m: None)
+        _resolved = _resolve_go_vanity_import(target, timeout=min(timeout, 15.0))
+        if _resolved:
+            _step(f"'{target}' es un import path de Go -- resuelto via go-import a {_resolved}")
+            return fetch_source(_resolved, version=version, on_step=on_step, timeout=timeout,
+                                cms_hint=cms_hint, exclusive_upper_bound=exclusive_upper_bound)
+        _step(f"'{target}' tiene forma de import path de Go pero el host no respondio un "
+             f"meta tag go-import real -- continuando con el resto del despacho")
     # ---- Package registries (PyPI / npm / RubyGems) --------------------------
     # cms_hint="pypi" or "python" → fetch from PyPI directly
     if cms_hint in ("pypi", "python"):
@@ -1724,12 +1832,31 @@ def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str
                     if drupal_page_slug:
                         target, cms_hint = drupal_page_slug, "drupal"
 
+    # Nota de asimetria real (CVE-2026-9082, Drupal core): cuando cms_hint se INFIRIO aqui arriba
+    # de la FORMA de una URL (p.ej. una downloads.wordpress.org/plugin/X.zip), es una apuesta
+    # sobre la FAMILIA de CMS, no una certeza sobre el SLUG extraido -- si el LLM alucino la URL
+    # entera (como 'drupal-sa-core-2026-004-lab', un slug inventado a partir del ID del aviso,
+    # para un CVE que en realidad es de Drupal CORE, no de un plugin de WordPress), el fetch
+    # falla y, a diferencia de la rama ambigua mas abajo (que SI prueba el otro CMS y GitHub como
+    # ultimo recurso), estas dos ramas se rendian inmediatamente sin ningun intento mas. No se
+    # reintenta el OTRO CMS con el mismo slug (normalmente seria igual de invalido para ambos),
+    # pero SI se prueba GitHub como ultimo recurso antes de rendirse, igual que ya hace la rama
+    # ambigua -- gratis y puede rescatar el caso en que el slug alucinado por casualidad coincide
+    # con el nombre real del proyecto en GitHub.
     if cms_hint == "drupal":
-        return fetch_drupal_module(target, version=version, on_step=on_step, timeout=timeout,
-                                   exclusive_upper_bound=exclusive_upper_bound)
+        r = fetch_drupal_module(target, version=version, on_step=on_step, timeout=timeout,
+                                exclusive_upper_bound=exclusive_upper_bound)
+        if r.ok:
+            return r
+        _gh = _github_repo_fallback(target, version=version, on_step=on_step, timeout=timeout)
+        return _gh if _gh is not None else r
     if cms_hint == "wordpress":
-        return fetch_wordpress_plugin(target, version=version, on_step=on_step, timeout=timeout,
-                                      exclusive_upper_bound=exclusive_upper_bound)
+        r = fetch_wordpress_plugin(target, version=version, on_step=on_step, timeout=timeout,
+                                   exclusive_upper_bound=exclusive_upper_bound)
+        if r.ok:
+            return r
+        _gh = _github_repo_fallback(target, version=version, on_step=on_step, timeout=timeout)
+        return _gh if _gh is not None else r
 
     is_wp_shaped = looks_like_wp_slug(target)
     is_drupal_shaped = looks_like_drupal_slug(target)

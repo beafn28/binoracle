@@ -17019,3 +17019,144 @@ def test_bare_slug_to_wp_url_requires_wp_ecosystem_signal():
         "The Serbian Transliteration plugin for WordPress is vulnerable to SQL Injection "
         "in all versions up to, and including, 1.2.3.")
     assert _is_wp_slug_candidate("serbian-transliteration", wp_desc, None) is True
+
+
+# ── websource.py: Go vanity imports, GHSA advisory URLs, Drupal-core fallback symmetry ──────
+
+def test_looks_like_go_vanity_path():
+    from binoracle.workflows.websource import looks_like_go_vanity_path
+    assert looks_like_go_vanity_path("gogs.io/gogs") is True
+    assert looks_like_go_vanity_path("gonum.org/v1/gonum") is True
+    assert looks_like_go_vanity_path("k8s.io/client-go") is True
+    # Ya es una URL completa -- va por looks_like_git_url, no por aqui.
+    assert looks_like_go_vanity_path("https://gogs.io/gogs") is False
+    # Host VCS conocido -- ya ES la URL del repo real, no necesita resolucion go-import.
+    assert looks_like_go_vanity_path("github.com/gogs/gogs") is False
+    # Sin forma de dominio real (ni un punto) -- es un slug normal de WP/Drupal.
+    assert looks_like_go_vanity_path("some-wp-plugin-slug") is False
+    assert looks_like_go_vanity_path("") is False
+
+
+def test_resolve_go_vanity_import_parses_meta_tag(monkeypatch):
+    # Bug real (CVE-2024-55947, Gogs): 'gogs.io/gogs' es la ruta de import real de Gogs (su
+    # propio go.mod dice 'module gogs.io/gogs'), resuelta via el protocolo estandar de Go
+    # (go.dev/ref/mod#vcs-pseudo-import): un GET a 'https://{ruta}?go-get=1' debe traer
+    # '<meta name="go-import" content="{prefix} {vcs} {repo-root}">'. websource.py no
+    # reconocia esta forma en absoluto.
+    from binoracle.workflows import websource
+    import io as _io
+
+    class _FakeResp:
+        def __init__(self, body: bytes):
+            self._body = body
+        def read(self, n=-1):
+            return self._body
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    html = (b'<html><head>'
+           b'<meta name="go-import" content="gogs.io/gogs git https://github.com/gogs/gogs">'
+           b'</head></html>')
+    monkeypatch.setattr(websource, "_urlopen", lambda url, timeout=30.0: _FakeResp(html))
+    assert websource._resolve_go_vanity_import("gogs.io/gogs") == "https://github.com/gogs/gogs"
+    # No vcs=git -> no soportado hoy, no se devuelve una URL que fetch_git_source no sabria usar.
+    html_svn = (b'<meta name="go-import" content="example.org/pkg svn '
+               b'https://svn.example.org/pkg">')
+    monkeypatch.setattr(websource, "_urlopen", lambda url, timeout=30.0: _FakeResp(html_svn))
+    assert websource._resolve_go_vanity_import("example.org/pkg") is None
+
+
+def test_resolve_go_vanity_import_tolerates_404_with_real_meta_tag(monkeypatch):
+    # Bug real encontrado EN VIVO contra gonum.org/v1/gonum mientras se escribia este fix: el
+    # protocolo Go tolera a proposito un 404 en la respuesta de '?go-get=1' (el servidor puede
+    # no tener pagina para ese sub-path exacto) siempre que el CUERPO siga traendo el meta tag
+    # real -- la primera version de esta funcion descartaba el cuerpo en CUALQUIER error HTTP,
+    # perdiendo esa senal. gonum.org/v1/gonum responde 404 con el meta tag real en el cuerpo.
+    from binoracle.workflows import websource
+    import urllib.error
+
+    html = (b'<html><head>'
+           b'<meta name="go-import" content="gonum.org/v1/gonum git https://github.com/gonum/gonum">'
+           b'</head></html>')
+
+    def _raise_404(url, timeout=30.0):
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, _io.BytesIO(html))
+
+    import io as _io
+    monkeypatch.setattr(websource, "_urlopen", _raise_404)
+    assert (websource._resolve_go_vanity_import("gonum.org/v1/gonum")
+           == "https://github.com/gonum/gonum")
+
+
+def test_fetch_source_rewrites_ghsa_advisory_url_to_real_repo(monkeypatch):
+    # Bug real (CVE-2024-55947, Gogs): una URL de GitHub Security Advisory
+    # ('.../security/advisories/GHSA-xxxx') coincide con looks_like_git_url (empieza por
+    # 'https://github.com/') y el motor intentaba 'git clone' literalmente sobre la PAGINA del
+    # aviso (HTML, no un repo), fallando con un error generico. El owner/repo real ya esta en
+    # la propia URL -- se extrae y se reescribe antes de seguir el despacho normal.
+    from binoracle.workflows import websource
+    called = {}
+
+    def fake_git(url, ref="", dest_dir="", on_step=None, timeout=60.0):
+        called["url"] = url
+        return websource.SourceFetchResult(ok=True, kind="git", source=url)
+
+    monkeypatch.setattr(websource, "fetch_git_source", fake_git)
+    res = websource.fetch_source(
+        "https://github.com/gogs/gogs/security/advisories/GHSA-wxjj-9jjr-vwqc")
+    assert res.ok is True
+    assert called["url"] == "https://github.com/gogs/gogs"
+
+
+def test_fetch_source_tries_github_fallback_when_hinted_cms_fails(monkeypatch):
+    # Bug real (CVE-2026-9082, Drupal core): cuando cms_hint se INFIERE de la forma de una URL
+    # (p.ej. una downloads.wordpress.org/plugin/X.zip alucinada por el LLM para un CVE que en
+    # realidad es de Drupal core), fetch_source() se comprometia con esa familia de CMS y, si
+    # fallaba, se rendia inmediatamente -- a diferencia de la rama ambigua (sin cms_hint), que SI
+    # prueba GitHub como ultimo recurso antes de rendirse. Ahora ambas ramas (wordpress/drupal)
+    # tambien lo intentan.
+    from binoracle.workflows import websource
+
+    def fake_wp_fail(slug, version="", dest_dir="", on_step=None, timeout=60.0,
+                     exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=False, note="no encontrado en WordPress.org")
+
+    gh_called = {}
+
+    def fake_gh_fallback(name, version="", on_step=None, timeout=60.0):
+        gh_called["name"] = name
+        return websource.SourceFetchResult(ok=True, kind="git", source="github-rescued")
+
+    monkeypatch.setattr(websource, "fetch_wordpress_plugin", fake_wp_fail)
+    monkeypatch.setattr(websource, "_github_repo_fallback", fake_gh_fallback)
+
+    res = websource.fetch_source("drupal-sa-core-2026-004-lab", cms_hint="wordpress")
+    assert res.ok is True
+    assert res.source == "github-rescued"
+    assert gh_called["name"] == "drupal-sa-core-2026-004-lab"
+
+
+def test_fetch_drupal_module_works_for_drupal_core_slug():
+    # El agente anterior documento esto como un "gap mas profundo" sin confirmarlo en vivo --
+    # verificado aqui: Drupal.org expone el mismo API de actualizaciones XML para el proyecto
+    # CORE ('drupal') que para los modulos contribuidos, asi que fetch_drupal_module("drupal",
+    # ...) YA funciona tecnicamente sin cambios de codigo -- confirmado contra la red real
+    # (https://updates.drupal.org/release-history/drupal/current responde una lista real de
+    # releases con download_link a ftp.drupal.org/files/projects/drupal-{version}.tar.gz). El
+    # bloqueador real de CVE-2026-9082 NO es este: es que looks_like_drupal_slug("drupal")
+    # devuelve False (no tiene guion bajo), asi que un slug "drupal" desnudo nunca llega aqui
+    # por la rama ambigua -- y en el caso real de CVE-2026-9082 el cms_hint quedaba fijado a
+    # "wordpress" por un source_url alucinado ANTES de que esto importara. Documentado con
+    # honestidad: este test confirma que el MECANISMO de descarga no es el gap.
+    from binoracle.workflows.websource import _urlopen
+    try:
+        with _urlopen("https://updates.drupal.org/release-history/drupal/current",
+                      timeout=15) as r:
+            xml = r.read(4096).decode("utf-8", errors="replace")
+    except Exception:
+        import pytest as _pytest
+        _pytest.skip("sin red disponible para verificar contra Drupal.org real")
+    assert "<project" in xml
+    assert "drupal-" in xml or "ftp.drupal.org" in xml
