@@ -2289,7 +2289,15 @@ def _run_web_stage(cve_id: str, cve_info, llm_notes: dict,
         _tb = traceback.format_exc()
         result.add_step("web_investigation", "error", str(e)[:120])
         step(f"  error: {e}")
-        step(f"  traceback: {_tb[:800]}")
+        # traceback.format_exc() lists OUTER frames first and the deepest frame --
+        # the one that actually raised, plus the exception line itself -- LAST.
+        # Truncating with [:800] kept only the outer call chain and threw away
+        # the one line that actually explains the crash. Found live investigating
+        # CVE-2020-35846 (Cockpit CMS): the logged traceback ended mid-argument-list
+        # of the OUTER call with no deepest frame or exception line at all, making
+        # a real 'str' object has no attribute 'get' crash undiagnosable from the
+        # log alone. Keep the tail instead, where the useful frame actually is.
+        step(f"  traceback: {_tb[-1800:]}")
         return None
     finally:
         # Clean up wrapper container if we started one
