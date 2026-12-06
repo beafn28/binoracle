@@ -374,8 +374,12 @@ def _s_proof_of_concept(inv: Any, lang: str) -> str:
     if getattr(inv, "is_gap", False):
         hueco_src = notes.get("hueco_source", "")
         conf = notes.get("hueco_confidence", 0.0)
-        src_lbl = ("descripción NVD únicamente" if hueco_src == "description_only" else "análisis de código fuente") if es else \
-                  ("NVD description only" if hueco_src == "description_only" else "source code analysis")
+        if hueco_src == "description_only":
+            src_lbl = "descripción NVD únicamente" if es else "NVD description only"
+        elif hueco_src == "patch_diff_grounded":
+            src_lbl = "diff real del parche (OSV/GitHub)" if es else "real patch diff (OSV/GitHub)"
+        else:
+            src_lbl = "análisis de código fuente" if es else "source code analysis"
         gap_note = (f"\n> ⚠️ **Sin PoC público.** Este PoC fue derivado por el LLM desde {src_lbl} "
                     f"(confidence={conf:.0%}). Validar en laboratorio antes de usar." if es else
                     f"\n> ⚠️ **No public PoC.** This PoC was derived by the LLM from {src_lbl} "

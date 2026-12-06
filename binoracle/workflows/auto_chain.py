@@ -3266,6 +3266,7 @@ def _llm_rehypothesis(
     llm,
     step: "Callable",
     remaining_budget_s: Optional[float] = None,
+    patch_diff: Optional[dict] = None,
 ) -> Optional[dict]:
     """Ask the LLM for a revised hypothesis given what failed in Stage 5.
 
@@ -3280,6 +3281,16 @@ def _llm_rehypothesis(
     every later stage (confirmed across 3 separate investigations in one session:
     Rack, LearnPress, Joomla AcyMailing all lost their whole remaining budget to
     this single call with zero report ever produced).
+
+    `patch_diff`: optional dict (llm_notes["patch_diff_analysis"], same shape
+    fetch_wp_plugin_patch_diff/fetch_github_patch_diff/fetch_github_commit_diff
+    produce) carrying the REAL unified diff of the fix commit, when one was
+    downloaded earlier in the chain. The first hypothesis may have already used
+    this (see cve_agent.py's _reason_poc_from_description) and still guessed
+    wrong -- feeding the SAME diff again here (rather than only the failed HTTP
+    attempt's prose) gives the re-hypothesis call, which may be running on the
+    bigger escalation model, another concrete shot at reading the real
+    endpoint/route/param instead of re-guessing from the CVE description alone.
     """
     if llm is None or not getattr(llm, "available", lambda: False)():
         return None
@@ -3312,11 +3323,33 @@ def _llm_rehypothesis(
     except Exception:
         pass
 
+    # Real patch-diff grounding, when available (same field cve_agent.py's
+    # _reason_poc_from_description reads -- see its docstring for provenance).
+    # If the first hypothesis was ALREADY diff-grounded and still failed, tell the
+    # re-hypothesis model that explicitly so it re-reads the diff for what the first
+    # pass missed instead of treating this as a from-scratch guess.
+    _diff_snippet = ""
+    _diff_block = ""
+    if isinstance(patch_diff, dict):
+        _diff_snippet = (patch_diff.get("raw_diff_snippet") or "").strip()
+    if _diff_snippet:
+        _diff_block = (
+            f"\n\nDIFF REAL del commit/parche que arregla esta CVE "
+            f"(fuente: {patch_diff.get('diff_url', 'desconocida')}):\n"
+            f"```diff\n{_diff_snippet[:3000]}\n```\n"
+            "El primer intento ya pudo haber usado este diff y aun asi fallo -- "
+            "relee el archivo/ruta/parametro que el diff modifica antes de proponer "
+            "un endpoint nuevo; no ignores el diff solo porque el primer intento fallo."
+        )
+
     sys_prompt = (
         "Eres un investigador de explotacion para objetivos AUTORIZADOS (pentest/CTF/research). "
         "Se te da el contexto de un intento fallido de verificacion dinamica de una CVE. "
         "Tu tarea: proponer una hipotesis ALTERNATIVA con un endpoint, metodo y payload diferentes. "
-        "Responde SOLO con JSON valido con las mismas claves que la hipotesis original: "
+        + ("Tienes el DIFF REAL del parche como evidencia -- el endpoint/parametro "
+           "correctos deben venir de leer ESE diff, no de adivinar desde la descripcion. "
+           if _diff_block else "")
+        + "Responde SOLO con JSON valido con las mismas claves que la hipotesis original: "
         "endpoint, http_method, parameters, payload, vuln_class, auth_required, "
         "bypass_header, bypass_value, confirm_string, custom_headers. "
         "IMPORTANTE: el endpoint DEBE ser distinto de '" + tried_ep + "'. "
@@ -3333,7 +3366,8 @@ def _llm_rehypothesis(
         f"- Metodo + endpoint: {tried_m} {_orig_ep}"
         f"{payload_line}\n"
         f"- Respuesta: HTTP {http_st} — {snippet!r}\n"
-        f"- Razon del fallo: {reason}\n\n"
+        f"- Razon del fallo: {reason}\n"
+        + _diff_block + "\n\n"
         "Proporciona una hipotesis REVISADA en JSON con la misma estructura. "
         f"Usa un endpoint DIFERENTE a: {tried_ep}"
     )
@@ -4012,9 +4046,44 @@ def run_full_chain(
         # Uses raw_patch_text (the actual git diff) not the rendered markdown summary
         _raw_pt = result.evidence.get("raw_patch_text", "")
         if _raw_pt and len(_raw_pt) > 100:
+            # Make the raw diff available under the SAME shared key cve_agent.py's
+            # HUECO hypothesis builder (_reason_poc_from_description) and Stage 5b's
+            # _llm_rehypothesis already read (llm_notes["patch_diff_analysis"]
+            # ["raw_diff_snippet"]) -- UNCONDITIONALLY, regardless of whether the
+            # mechanical regex-based parser below (analyze_patch_diff) reaches its own
+            # >=0.60 confidence bar. That parser only recognizes a handful of fix shapes
+            # (prepare()/sanitize()/intval() calls being ADDED) and gives up on others
+            # that are just as readable by an LLM -- confirmed live on CVE-2026-25495
+            # (Craft CMS): the real fix REMOVES dangerous array keys with unset(), which
+            # matches none of the parser's "sanitizer added" patterns, so confidence
+            # stayed low and the diff -- which plainly names the vulnerable controller
+            # (ElementIndexesController::elementQuery) and the exact mass-assigned
+            # criteria keys (where/orderBy/select/...) -- never reached ANY downstream
+            # LLM prompt, even though it was already sitting in result.evidence. This
+            # is the gap: a mechanical parser's low confidence should not throw away a
+            # real diff that a local LLM can still read for itself.
+            if not llm_notes.get("patch_diff_analysis"):
+                llm_notes["patch_diff_analysis"] = {
+                    "ok": True,
+                    "diff_url": result.evidence.get("patch_diff_url", ""),
+                    "raw_diff_snippet": _raw_pt[:3500],
+                    "changed_files": [],
+                    "vuln_functions": [],
+                    "fix_type": "unknown",
+                }
             try:
                 from .patchdiff import analyze_patch_diff
                 _pdiff = analyze_patch_diff(_raw_pt)
+                # Enrich (never overwrite the raw diff text) the shared key with the
+                # mechanical parser's own structured read, when it was confident enough.
+                if _pdiff.confidence >= 0.40 and isinstance(llm_notes.get("patch_diff_analysis"), dict):
+                    _pd_shared = llm_notes["patch_diff_analysis"]
+                    if _pdiff.vuln_file and _pdiff.vuln_file not in _pd_shared["changed_files"]:
+                        _pd_shared["changed_files"].append(_pdiff.vuln_file)
+                    if _pdiff.vuln_function and _pdiff.vuln_function not in _pd_shared["vuln_functions"]:
+                        _pd_shared["vuln_functions"].append(_pdiff.vuln_function)
+                    if _pdiff.fix_class and _pd_shared["fix_type"] == "unknown":
+                        _pd_shared["fix_type"] = _pdiff.fix_class
                 if _pdiff.confidence >= 0.60:
                     # Generate PoC HTTP request from diff analysis
                     _poc_http = ""
@@ -4321,16 +4390,43 @@ def run_full_chain(
                 # would miss or misclassify.
                 _pav_conf = _fail_ctx.get("pre_validate_confidence")
                 _low_confidence = isinstance(_pav_conf, (int, float)) and _pav_conf < 0.4
+                # Third signal: a REAL patch diff (fetched earlier in the chain, see
+                # cve_agent.py's "Fix 2: patch-diff grounding" block and
+                # _reason_poc_from_description) was available and the base model's own
+                # hypothesis confidence still came back only moderate. A diff is ground
+                # truth for the modified endpoint/route/param -- if the fast model had
+                # it and still wasn't confident, that is itself diff-specific evidence
+                # the small model under-extracted the diff's facts (a known small-model
+                # weakness: reading unified diffs for named routes/params), not that the
+                # CVE is simply hard. Escalating here gives a bigger model another pass
+                # at the SAME concrete diff text, not a fresh blind guess -- cheap
+                # because the diff is already downloaded and in llm_notes.
+                _patch_diff_ctx = llm_notes.get("patch_diff_analysis") or {}
+                _has_real_diff = bool(
+                    isinstance(_patch_diff_ctx, dict)
+                    and (_patch_diff_ctx.get("raw_diff_snippet") or "").strip()
+                )
+                _diff_moderate_confidence = (
+                    _has_real_diff
+                    and isinstance(_pav_conf, (int, float))
+                    and _pav_conf < 0.55
+                )
                 _should_escalate = (_fail_reason in _REASONING_FAILURE_REASONS
-                                     or _low_confidence)
+                                     or _low_confidence
+                                     or _diff_moderate_confidence)
                 _rehyp_llm = llm
                 if (config is not None and getattr(config, "escalation_model", "")
                         and _should_escalate):
                     try:
                         from ..llm import make_escalation_backend
                         _rehyp_llm = make_escalation_backend(config)
-                        _why = (f"confianza pre-validate={_pav_conf:.2f}" if _low_confidence
-                                else f"fallo='{_fail_reason}'")
+                        if _low_confidence:
+                            _why = f"confianza pre-validate={_pav_conf:.2f}"
+                        elif _diff_moderate_confidence:
+                            _why = (f"hay patch diff real disponible y confianza="
+                                    f"{_pav_conf:.2f} (moderada) -- re-leer el mismo diff")
+                        else:
+                            _why = f"fallo='{_fail_reason}'"
                         step(f"  [5b] {_why} parece de razonamiento, no de "
                              f"infraestructura -- escalando a modelo mas potente: "
                              f"{config.escalation_model}")
@@ -4347,6 +4443,7 @@ def run_full_chain(
                     llm=_rehyp_llm,
                     step=step,
                     remaining_budget_s=max(0.0, budget_s - (time.time() - t0)),
+                    patch_diff=_patch_diff_ctx or None,
                 )
                 # analyst_endpoint_lock → LLM cannot override endpoint/http_method
                 _ep_locked = bool(llm_notes.get("analyst_endpoint_lock")

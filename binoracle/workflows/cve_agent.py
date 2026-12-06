@@ -8795,44 +8795,120 @@ def _reason_poc_from_description(inv: "Investigation", llm: Any, step: Any, es: 
     vc = inv.vuln_class or inv.llm_notes.get("vuln_class", "unknown")
     advisory = inv.llm_notes.get("advisory_notes", "")
 
-    sys_prompt = (
-        "Eres un investigador de explotacion para objetivos AUTORIZADOS. "
-        "No hay exploit publico ni codigo fuente disponible. "
-        "Tu tarea: derivar un PoC hipotetico RAZONADO desde la descripcion oficial de la CVE.\n"
-        "Razona paso a paso:\n"
-        "  1. SINK: ¿donde termina la entrada del atacante? ¿que funcion/codigo peligroso la procesa?\n"
-        "  2. RUTA DE ENTRADA: ¿que parametro/cabecera/cookie lleva el valor del atacante?\n"
-        "  3. SANITIZACION: ¿que filtros/escapes mencionan la descripcion o el advisory? "
-        "¿son bypass posibles?\n"
-        "  4. AUTENTICACION: ¿requiere rol? ¿o es unauthenticated?\n"
-        "  5. PAYLOAD MINIMO: construye el payload mas sencillo que alcanzaria el sink.\n"
-        "Responde SOLO con JSON valido. Nunca inventes datos no derivables de la descripcion: "
-        "si no se puede inferir un campo, dejalo vacio."
-    )
-    user_prompt = (
-        f"CVE: {inv.cve_id}\n"
-        f"Clase: {vc}\n"
-        f"CVSS: {inv.cvss_score} ({inv.cvss_severity})\n\n"
-        f"Descripcion oficial NVD:\n{desc[:1200]}\n\n"
-        + (f"Advisory adicional:\n{advisory[:600]}\n\n" if advisory else "")
-        + "Devuelve JSON con claves:\n"
-        "  sink_description (que hace el codigo peligroso — 1 frase),\n"
-        "  input_path (parametro/cabecera que lleva el payload),\n"
-        "  sanitization_bypass (como eludir el filtro si lo hay, o 'ninguno visible'),\n"
-        "  auth_required (none/low/medium/high),\n"
-        "  payload_hint (payload minimo de prueba — especifico, no generico),\n"
-        "  endpoint (ruta HTTP si se puede inferir, o vacia),\n"
-        "  http_method (GET/POST si inferible),\n"
-        "  confidence (0.0-1.0 — baja si es pura hipotesis),\n"
-        "  reasoning_steps (lista de 5 strings — los 5 pasos de derivacion anteriores),\n"
-        "  limitations (lista de lo que NO se puede confirmar sin el codigo/lab)"
-    )
+    # Real patch-diff grounding, when available: cve_intel.py / websource.py's
+    # fetch_wp_plugin_patch_diff / fetch_github_patch_diff / fetch_github_commit_diff
+    # already download the UNIFIED DIFF of the fixing commit for a lot of HUECO CVEs
+    # (OSV patch_commits, GHSA-linked PR, plugins.trac changeset) and store it in
+    # inv.llm_notes["patch_diff_analysis"]["raw_diff_snippet"] (see Fix 2 block above,
+    # around 15340-15630). Until now this function never looked at it: it always
+    # reasoned from NVD prose alone, even when the actual code change that fixed the
+    # bug was sitting right there in llm_notes. A real diff names the modified
+    # controller/route file and the exact parameter/validation that changed -- strictly
+    # better ground truth than prose paraphrase, and the model can misread an endpoint
+    # from a vague NVD description while a diff leaves little room for that (observed
+    # repeatedly 2026-12-05/06: Drupal, Node-RED, web.py, Craft CMS). This is a
+    # prompt/context change only -- no hand-written per-language diff parser -- the
+    # same local LLM is handed the raw diff text and told to read it itself.
+    _pd = inv.llm_notes.get("patch_diff_analysis") or {}
+    _diff_snippet = (_pd.get("raw_diff_snippet") or "").strip() if isinstance(_pd, dict) else ""
+    _has_real_diff = bool(_diff_snippet)
+
+    if _has_real_diff:
+        sys_prompt = (
+            "Eres un investigador de explotacion para objetivos AUTORIZADOS. "
+            "No hay exploit publico ni codigo fuente completo descargable, pero SI tienes "
+            "el DIFF REAL del commit/parche que arregla esta CVE (de OSV/GitHub/changeset "
+            "oficial). Tu tarea: derivar un PoC RAZONADO usando ese diff como evidencia "
+            "PRIMARIA -- no adivines el endpoint/parametro desde la prosa de NVD si el "
+            "diff ya te dice que archivo, ruta o validacion cambio.\n"
+            "Razona paso a paso:\n"
+            "  1. LEE EL DIFF: ¿que archivo(s) cambiaron? ¿es un controlador, archivo de "
+            "rutas/router, o validacion de un parametro? Identifica el endpoint/ruta HTTP "
+            "y el nombre EXACTO del parametro que el diff modifica o sanea.\n"
+            "  2. SINK: ¿donde terminaba la entrada del atacante ANTES del parche (la rama "
+            "'-' del diff)? ¿que funcion/codigo peligroso la procesaba?\n"
+            "  3. SANITIZACION AÑADIDA: ¿que valida/escapa/autentica la rama '+' del diff "
+            "que antes faltaba? Eso define el bypass que ya NO funciona tras el parche.\n"
+            "  4. AUTENTICACION: ¿el diff añade una comprobacion de rol/nonce/capability? "
+            "¿o era unauthenticated?\n"
+            "  5. PAYLOAD MINIMO: construye el payload mas sencillo que alcanzaria el sink "
+            "ANTES del fix, usando el endpoint/parametro REAL leido del diff (no uno "
+            "generico inventado desde la descripcion).\n"
+            "Responde SOLO con JSON valido. El endpoint/parametro deben venir del diff "
+            "cuando el diff los deja ver; usa la descripcion NVD solo para completar lo "
+            "que el diff no explicita. Nunca inventes datos no derivables de ninguna de "
+            "las dos fuentes: si no se puede inferir un campo, dejalo vacio."
+        )
+        user_prompt = (
+            f"CVE: {inv.cve_id}\n"
+            f"Clase: {vc}\n"
+            f"CVSS: {inv.cvss_score} ({inv.cvss_severity})\n\n"
+            f"DIFF REAL del commit/parche que arregla esta CVE "
+            f"(fuente: {_pd.get('diff_url', 'desconocida')}):\n"
+            f"```diff\n{_diff_snippet[:3500]}\n```\n\n"
+            + (f"Pistas ya extraidas del diff: fix_type={_pd.get('fix_type', '?')}, "
+               f"archivos modificados={_pd.get('changed_files', [])[:5]}, "
+               f"funciones afectadas={_pd.get('vuln_functions', [])[:5]}\n\n"
+               if (_pd.get('fix_type') or _pd.get('changed_files') or _pd.get('vuln_functions'))
+               else "")
+            + f"Descripcion oficial NVD (contexto, NO la fuente primaria -- el diff lo es):\n"
+            f"{desc[:1200]}\n\n"
+            + (f"Advisory adicional:\n{advisory[:600]}\n\n" if advisory else "")
+            + "Devuelve JSON con claves:\n"
+            "  sink_description (que hacia el codigo peligroso ANTES del parche — 1 frase),\n"
+            "  input_path (parametro/cabecera EXACTO leido del diff, o de la descripcion si "
+            "el diff no lo deja ver),\n"
+            "  sanitization_bypass (como eludir el filtro ANTERIOR al parche, o 'ninguno "
+            "visible'),\n"
+            "  auth_required (none/low/medium/high),\n"
+            "  payload_hint (payload minimo de prueba — especifico, no generico),\n"
+            "  endpoint (ruta HTTP EXACTA leida del diff -- archivo de rutas/controlador -- "
+            "o inferida de la descripcion si el diff no la revela),\n"
+            "  http_method (GET/POST si inferible),\n"
+            "  confidence (0.0-1.0 — mas alta si el endpoint/parametro vienen literalmente "
+            "del diff, mas baja si es pura hipotesis desde prosa),\n"
+            "  reasoning_steps (lista de 5 strings — los 5 pasos de derivacion anteriores),\n"
+            "  limitations (lista de lo que NO se puede confirmar sin el codigo completo/lab)"
+        )
+    else:
+        sys_prompt = (
+            "Eres un investigador de explotacion para objetivos AUTORIZADOS. "
+            "No hay exploit publico ni codigo fuente disponible. "
+            "Tu tarea: derivar un PoC hipotetico RAZONADO desde la descripcion oficial de la CVE.\n"
+            "Razona paso a paso:\n"
+            "  1. SINK: ¿donde termina la entrada del atacante? ¿que funcion/codigo peligroso la procesa?\n"
+            "  2. RUTA DE ENTRADA: ¿que parametro/cabecera/cookie lleva el valor del atacante?\n"
+            "  3. SANITIZACION: ¿que filtros/escapes mencionan la descripcion o el advisory? "
+            "¿son bypass posibles?\n"
+            "  4. AUTENTICACION: ¿requiere rol? ¿o es unauthenticated?\n"
+            "  5. PAYLOAD MINIMO: construye el payload mas sencillo que alcanzaria el sink.\n"
+            "Responde SOLO con JSON valido. Nunca inventes datos no derivables de la descripcion: "
+            "si no se puede inferir un campo, dejalo vacio."
+        )
+        user_prompt = (
+            f"CVE: {inv.cve_id}\n"
+            f"Clase: {vc}\n"
+            f"CVSS: {inv.cvss_score} ({inv.cvss_severity})\n\n"
+            f"Descripcion oficial NVD:\n{desc[:1200]}\n\n"
+            + (f"Advisory adicional:\n{advisory[:600]}\n\n" if advisory else "")
+            + "Devuelve JSON con claves:\n"
+            "  sink_description (que hace el codigo peligroso — 1 frase),\n"
+            "  input_path (parametro/cabecera que lleva el payload),\n"
+            "  sanitization_bypass (como eludir el filtro si lo hay, o 'ninguno visible'),\n"
+            "  auth_required (none/low/medium/high),\n"
+            "  payload_hint (payload minimo de prueba — especifico, no generico),\n"
+            "  endpoint (ruta HTTP si se puede inferir, o vacia),\n"
+            "  http_method (GET/POST si inferible),\n"
+            "  confidence (0.0-1.0 — baja si es pura hipotesis),\n"
+            "  reasoning_steps (lista de 5 strings — los 5 pasos de derivacion anteriores),\n"
+            "  limitations (lista de lo que NO se puede confirmar sin el codigo/lab)"
+        )
     try:
         import json as _j, re as _re
         raw = llm.chat(
             [Message("system", sys_prompt), Message("user", user_prompt)],
             temperature=0.1,
-            max_tokens=1200,
+            max_tokens=1400 if _has_real_diff else 1200,
         )
         raw_str = raw.content if hasattr(raw, "content") else str(raw)
         m = _re.search(r"\{[\s\S]*\}", raw_str)
@@ -8843,7 +8919,13 @@ def _reason_poc_from_description(inv: "Investigation", llm: Any, step: Any, es: 
             inv.llm_notes["hueco_payload_hint"] = parsed.get("payload_hint", "")
             inv.llm_notes["hueco_confidence"] = parsed.get("confidence", 0.0)
             inv.llm_notes["hueco_limitations"] = parsed.get("limitations", [])
-            inv.llm_notes["hueco_source"] = "description_only"
+            # "patch_diff_grounded" when a real diff was in the prompt (endpoint/param
+            # read from actual fix code), vs "description_only" when it's pure NVD-prose
+            # guesswork -- the verifier/report can tell these apart instead of treating
+            # every HUECO hypothesis as equally ungrounded.
+            inv.llm_notes["hueco_source"] = (
+                "patch_diff_grounded" if _has_real_diff else "description_only"
+            )
             # Also seed endpoint/parameters if LLM produced them and we don't have them yet
             if parsed.get("endpoint") and not inv.llm_notes.get("endpoint"):
                 inv.llm_notes["endpoint"] = parsed["endpoint"]
@@ -25385,19 +25467,31 @@ def render_investigation(inv: Investigation, lang: str = "es", embed_images: boo
         sev, txt = (sev_es, txt_es) if es else (sev_en, txt_en)
         out.append("\n### " + ("Impacto" if es else "Impact"))
         out.append(f"\n> **[{sev}]** {txt}")
-    # HUECO description-only: show derived PoC hypothesis when no source/PoC available
+    # HUECO description-only / patch-diff-grounded: show derived PoC hypothesis when
+    # no downloadable source is available. "patch_diff_grounded" means the LLM had the
+    # real fixing commit's diff in front of it (endpoint/param read from actual code
+    # change, not just NVD prose) -- still a hypothesis without a full lab, but on
+    # materially stronger footing than "description_only", so the report says so.
     _hueco_src = inv.llm_notes.get("hueco_source") if inv.llm_notes else None
-    if _hueco_src == "description_only" and inv.llm_notes:
+    if _hueco_src in ("description_only", "patch_diff_grounded") and inv.llm_notes:
         _h_payload = inv.llm_notes.get("hueco_payload_hint", "")
         _h_conf = inv.llm_notes.get("hueco_confidence", 0.0)
         _h_steps = inv.llm_notes.get("hueco_reasoning", [])
         _h_limits = inv.llm_notes.get("hueco_limitations", [])
         out.append("\n### " + ("PoC razonado (sin fuente — hipotesis)" if es else
                                "Reasoned PoC (no source — hypothesis)"))
-        out.append("> " + ("SIN PoC PUBLICO NI CODIGO FUENTE. El LLM derivo este PoC razonando "
-                           "SOLO desde la descripcion NVD. Confianza: " if es else
-                           "NO PUBLIC PoC OR SOURCE CODE. The LLM derived this PoC by reasoning "
-                           "from the NVD description ONLY. Confidence: ") + f"**{_h_conf:.0%}**")
+        if _hueco_src == "patch_diff_grounded":
+            out.append("> " + ("SIN PoC PUBLICO NI CODIGO FUENTE COMPLETO. El LLM derivo este PoC "
+                               "leyendo el DIFF REAL del commit/parche (no solo la descripcion NVD). "
+                               "Confianza: " if es else
+                               "NO PUBLIC PoC OR FULL SOURCE CODE. The LLM derived this PoC by "
+                               "reading the REAL fix commit diff (not just the NVD description). "
+                               "Confidence: ") + f"**{_h_conf:.0%}**")
+        else:
+            out.append("> " + ("SIN PoC PUBLICO NI CODIGO FUENTE. El LLM derivo este PoC razonando "
+                               "SOLO desde la descripcion NVD. Confianza: " if es else
+                               "NO PUBLIC PoC OR SOURCE CODE. The LLM derived this PoC by reasoning "
+                               "from the NVD description ONLY. Confidence: ") + f"**{_h_conf:.0%}**")
         if _h_payload:
             out.append("\n**" + ("Payload hipotetico:" if es else "Hypothesis payload:") +
                        f"** `{_h_payload}`")
