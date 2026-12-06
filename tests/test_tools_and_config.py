@@ -3325,10 +3325,14 @@ def test_chainanalyzer_attempts_verify_on_pie_despite_pie_breakpoint():
     # NEVER invoked for ANY PIE binary, regardless of budget, even though the working verifier was
     # one function call away. Fixed with _should_attempt_verify(): gate on unmet requirements only
     # (canary still blocks the attempt -- no driver bypasses it by brute force).
+    # Mismo guard incompleto que en ropme_pie/fmtstring_pie arriba: comprobar solo el binario
+    # docker, no la imagen 'binoracle-pwn' que el sandbox realmente necesita.
     import os
-    import shutil
+    from binoracle.workflows._sandbox import native_available, _docker_image_ok
     b = "samples/bin/ret2win_pie"
-    if not os.path.exists(b) or not shutil.which("docker"):
+    if not os.path.exists(b):
+        return
+    if not _docker_image_ok() and not native_available(b)[0]:
         return
     from binoracle.workflows.chainanalyzer import analyze_chains
     an = analyze_chains(b, None, verify=True, lang="es")
@@ -3377,13 +3381,19 @@ def test_ret2win_stripped_verifies_end_to_end():
     # que SI degrada sola a la sandbox nativa (run_driver en _sandbox.py), pero el test nunca le
     # daba esa oportunidad de forma honesta: si la nativa tampoco aplica (sin pwntools, host no
     # x86-64, falta setarch) el test debe saltarse igual, no asumir que docker=disponible.
+    #
+    # Segundo gap real (encontrado al correr la suite completa esta sesion, tras una limpieza
+    # de disco que borro la imagen 'binoracle-pwn' con 'docker system prune -a'): el chequeo
+    # "docker disponible" seguia siendo solo shutil.which("docker") -- el BINARIO docker puede
+    # estar presente y el daemon alcanzable, pero la IMAGEN especifica que usa el sandbox puede
+    # no existir. _docker_image_ok() es el chequeo real (el mismo que usa run_driver()
+    # internamente), no solo si el ejecutable docker esta en el PATH.
     import os
-    import shutil
-    from binoracle.workflows._sandbox import native_available
+    from binoracle.workflows._sandbox import native_available, _docker_image_ok
     b = "samples/bin/ret2win.stripped"
     if not os.path.exists(b):
         return
-    if not shutil.which("docker"):
+    if not _docker_image_ok():
         ok, why = native_available(b)
         if not ok:
             return
@@ -3494,10 +3504,14 @@ def test_chainanalyzer_wires_up_write_what_where_driver():
     # el array global y una entrada GOT (puts) es ESTATICO, asi que 'idx' se calcula sin ninguna
     # fuga y sobrescribe esa entrada con win(); el propio binario llama a esa funcion justo
     # despues (puts("ok")), disparando el exploit.
+    # Mismo guard incompleto que en los tests de arriba: comprobar solo el binario docker, no
+    # la imagen 'binoracle-pwn' que el sandbox realmente necesita.
     import os
-    import shutil
+    from binoracle.workflows._sandbox import native_available, _docker_image_ok
     b = "samples/bin/oobwrite"
-    if not os.path.exists(b) or not shutil.which("docker"):
+    if not os.path.exists(b):
+        return
+    if not _docker_image_ok() and not native_available(b)[0]:
         return
     from binoracle.workflows.chainanalyzer import analyze_chains
     an = analyze_chains(b, None, verify=True, lang="es")
@@ -3533,11 +3547,15 @@ def test_ropme_and_srop_verify_end_to_end_after_canary_fix():
     # Consecuencia directa del fix de arriba: antes de esto, ropme y srop NUNCA intentaban
     # verificarse (canary=True los bloqueaba en la puerta), pese a no tener canary real y tener
     # todos los gadgets necesarios para una cadena execve('/bin/sh') por syscall.
+    # Mismo guard incompleto que en los tests de arriba: comprobar solo el binario docker, no
+    # la imagen 'binoracle-pwn' que el sandbox realmente necesita.
     import os
-    import shutil
+    from binoracle.workflows._sandbox import native_available, _docker_image_ok
     from binoracle.workflows.chainanalyzer import analyze_chains
     for b in ("samples/bin/ropme", "samples/bin/srop"):
-        if not os.path.exists(b) or not shutil.which("docker"):
+        if not os.path.exists(b):
+            continue
+        if not _docker_image_ok() and not native_available(b)[0]:
             continue
         an = analyze_chains(b, None, verify=True, lang="es")
         execve = next((c for c in an.chains if c.name == "execve syscall"), None)
@@ -3557,11 +3575,20 @@ def test_ropme_pie_verifies_with_retries_under_flaky_base_resolution():
     # sino que cada offset solo se intentaba con UNA resolucion de base. El fix (RETRIES por
     # offset en _DRIVER_ROP/_DRIVER en autopie.py) sube las probabilidades de atrapar la ventana
     # buena sin cambiar la logica de resolucion en si.
+    # Bug real encontrado en esta sesion (limpieza de espacio en disco de madrugada borro la
+    # imagen 'binoracle-pwn' con un 'docker system prune -a'): el guard solo comprobaba que el
+    # BINARIO docker existiera, no que la imagen que realmente usa el sandbox existiera -- con
+    # docker CLI presente pero sin esa imagen (y host no-Linux, asi que tampoco aplica la
+    # sandbox nativa), el test caia igual en analyze_chains(verify=True) y fallaba en vez de
+    # saltarse con honestidad. _docker_image_ok() es el mismo chequeo que ya usa run_driver()
+    # internamente para decidir si el camino Docker esta disponible.
     import os
-    import shutil
+    from binoracle.workflows._sandbox import native_available, _docker_image_ok
     from binoracle.workflows.chainanalyzer import analyze_chains
     b = "samples/bin/ropme_pie"
-    if not os.path.exists(b) or not shutil.which("docker"):
+    if not os.path.exists(b):
+        return
+    if not _docker_image_ok() and not native_available(b)[0]:
         return
     an = analyze_chains(b, None, verify=True, lang="es")
     execve = next((c for c in an.chains if c.name == "execve syscall"), None)
@@ -3676,10 +3703,14 @@ def test_chainanalyzer_format_string_driver_handles_pie():
     # el margen de tiempo del driver (autofmt.py: sleep 0.3s->0.8s, recv 2s->5s) por si acaso,
     # pero confirmado en vivo que NO es la causa de este flake en particular (sigue fallando
     # igual con el margen ampliado) -- se queda como mejora de robustez honesta, no como fix.
+    # Mismo guard incompleto que en el test de arriba (ropme_pie): shutil.which("docker") solo
+    # comprueba el binario, no la imagen 'binoracle-pwn' que el sandbox realmente necesita.
     import os
-    import shutil
+    from binoracle.workflows._sandbox import native_available, _docker_image_ok
     b = "samples/bin/fmtstring_pie"
-    if not os.path.exists(b) or not shutil.which("docker"):
+    if not os.path.exists(b):
+        return
+    if not _docker_image_ok() and not native_available(b)[0]:
         return
     from binoracle.workflows.chainanalyzer import analyze_chains
     an = analyze_chains(b, None, verify=True, lang="es")
