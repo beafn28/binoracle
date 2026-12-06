@@ -4985,6 +4985,7 @@ def verify_generic_ssrf(
     """
     step = on_step or (lambda _m: None)
     res = WpVerifyResult()
+    _ssrf_fn_t0 = time.time()
     if not _docker_daemon_ok():
         res.available = False
         res.detail = "sin daemon Docker alcanzable"
@@ -5189,12 +5190,24 @@ def verify_generic_ssrf(
         # Extended async wait: if any attempt returned 202/201 (job queue / webhook / webmention)
         # but the token hasn't arrived yet, wait up to 90 more seconds polling every 5s.
         # Ghost webmentions and similar job queues can take 30-90s to process.
+        #
+        # budget_s se acepta como parametro pero este bucle de espera fija (18 x 5s = 90s)
+        # no lo consultaba -- mismo patron ya corregido en los bucles de ataque/callback de
+        # wpverify/drupalverify/joomlaverify/genericverify/directusverify/pythonverify. Con
+        # un budget_s pequeno (p.ej. auto_chain pasando max(60.0, budget_s*0.4) bajo presion
+        # de tiempo), estos 90s fijos podian agotar por si solos todo el presupuesto restante
+        # del caller sin que este bucle lo supiera.
+        _ssrf_async_deadline = _ssrf_fn_t0 + budget_s
         if not found:
             _had_202 = any(e.get("status") in (201, 202) for e in tried)
             if _had_202:
                 step("[ssrf-async] endpoint acepto con 202 — esperando hasta 90s mas para "
                      "callback asincrono (webmention/webhook/job-queue)...")
-                for _async_tick in range(18):  # 18 × 5s = 90s
+                for _async_tick in range(18):  # 18 × 5s = 90s (acotado por budget_s)
+                    if time.time() >= _ssrf_async_deadline:
+                        step("[ssrf-async] presupuesto de tiempo agotado esperando callback "
+                             "asincrono -- se deja de esperar.")
+                        break
                     time.sleep(5)
                     log = lab.listener_log()
                     # Check all tokens tried so far, not just the last one
