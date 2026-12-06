@@ -2337,6 +2337,18 @@ def _run_web_stage(cve_id: str, cve_info, llm_notes: dict,
         # a real 'str' object has no attribute 'get' crash undiagnosable from the
         # log alone. Keep the tail instead, where the useful frame actually is.
         step(f"  traceback: {_tb[-1800:]}")
+        # Bug real confirmado reinvestigando CVE-2026-25495 (campana 2026-12-06): esta
+        # traceback solo llegaba al callback `step()` en vivo (stdout/log de la corrida), y
+        # nunca se guardaba en ningun campo estructurado de `result` -- el JSON/MD del informe
+        # final solo conservaba `str(e)[:120]` en el step "web_investigation". Para CUALQUIER
+        # crash futuro en esta etapa (no solo este CVE), eso deja el informe guardado sin forma
+        # de diagnosticar la causa real una vez terminada la corrida en vivo (exactamente lo que
+        # paso aqui: la nota de campana tuvo que clasificar el bloqueador como "sin diagnosticar"
+        # por falta de esa traza). Se persiste la cola de la traceback en `result.evidence` --
+        # serializado igual que el resto de evidence en _save_chain_to_history/_save_checkpoint y
+        # en el JSON de salida de la CLI -- sin tocar el renderizado de steps en Markdown
+        # (linea 2849 sigue usando solo `s.detail`, que se mantiene corto a proposito).
+        result.evidence["web_investigation_traceback"] = _tb[-4000:]
         return None
     finally:
         # Clean up wrapper container if we started one
