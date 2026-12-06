@@ -5414,6 +5414,33 @@ def test_websource_fetch_source_dispatch_by_shape():
     assert looks_like_wp_slug("not a slug with spaces") is False
 
 
+def test_looks_like_git_url_recognizes_self_hosted_git_dot_subdomain():
+    """Bug real encontrado en vivo investigando CVE-2025-13081/CVE-2026-55803/CVE-2026-6365
+    (Drupal core): el OSV advisory de CUALQUIER CVE de Drupal core resuelve su source_url a
+    'https://git.drupalcode.org/project/drupal' (el host git oficial de Drupal.org, un GitLab
+    autoalojado) -- pero looks_like_git_url() solo reconocia 'github.*'/'gitlab.*'/'bitbucket.*'
+    como primer label del host, nunca 'git.*'. Como consecuencia, fetch_source() nunca llamaba a
+    fetch_git_source() para esta URL: caia a la cascada de slug WP/Drupal, que pasaba la URL
+    COMPLETA (no un machine name) a fetch_drupal_module() -> 404 en la API de Drupal.org -> el
+    pipeline se rendia a un lab 'docker-only' generico sin el codigo real de Drupal core.
+    Confirmado en vivo en las 3 investigaciones reales: fr.kind terminaba en 'docker-only', nunca
+    'git', lo que ademas significa que el gate de despacho de Drupal core de cve_agent.py (que
+    exige fr.kind=='git') nunca podia dispararse para ningun CVE de Drupal core real.
+
+    General, no especifico de Drupal: 'git.' como primer label del host es una convencion de
+    auto-alojamiento de git/GitLab muy comun (git.drupalcode.org, git.kernel.org, git.sr.ht,
+    git.savannah.gnu.org, git.php.net...) -- el mismo patron que ya cubre explicitamente
+    'gitlab.*' para GitLab SaaS, generalizado al prefijo de host mas comun para instancias
+    autoalojadas."""
+    from binoracle.workflows.websource import looks_like_git_url
+    assert looks_like_git_url("https://git.drupalcode.org/project/drupal") is True
+    assert looks_like_git_url("https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git") is True
+    # no debe romper los casos ya cubiertos ni volverse demasiado laxo
+    assert looks_like_git_url("https://github.com/org/repo.git") is True
+    assert looks_like_git_url("divi-form-builder") is False
+    assert looks_like_git_url("https://wordpress.org/plugins/divi-form-builder/") is False
+
+
 def test_render_investigation_page_poc_kind_sets_filename_and_mime():
     # Regresion: el boton de descarga del informe de investigacion SIEMPRE decia "pwntools" y
     # forzaba extension .py / mimetype text/x-python, incluso para un PoC CSRF que es una pagina

@@ -231,8 +231,26 @@ def _resolve_go_vanity_import(target: str, timeout: float = 15.0) -> Optional[st
 
 
 def looks_like_git_url(text: str) -> bool:
+    """True si `text` tiene forma de URL de repo git clonable.
+
+    Bug real (CVE-2025-13081/CVE-2026-55803/CVE-2026-6365, Drupal core): el OSV advisory de
+    CUALQUIER CVE de Drupal core resuelve source_url a 'https://git.drupalcode.org/project/
+    drupal' -- el host git OFICIAL de Drupal.org, un GitLab autoalojado -- pero el regex
+    original solo reconocia 'github.*'/'gitlab.*'/'bitbucket.*' como primer label del host,
+    nunca 'git.*'. Sin esto, fetch_source() nunca llama a fetch_git_source() para esa URL: cae
+    a la cascada de slug WP/Drupal, que pasa la URL COMPLETA (no un machine name) a
+    fetch_drupal_module() -> 404 en la API de Drupal.org -> el pipeline se rinde a un lab
+    'docker-only' generico SIN el codigo real de Drupal core (fr.kind nunca llega a 'git'),
+    lo que de paso significa que ningun gate de despacho que exija fr.kind=='git' (como el de
+    Drupal core en cve_agent.py) puede dispararse jamas para un CVE de Drupal core real.
+
+    General, no especifico de Drupal: 'git.' como primer label del host es una convencion de
+    auto-alojamiento de git/GitLab muy comun (git.drupalcode.org, git.kernel.org, git.sr.ht,
+    git.savannah.gnu.org, git.php.net...) -- mismo patron que ya cubre 'gitlab.*' para GitLab
+    SaaS, generalizado al prefijo de host mas comun para instancias autoalojadas."""
     t = (text or "").strip()
-    return bool(re.match(r"^(https?://(github|gitlab|bitbucket)\.[^/]+/|git@)", t)) or t.endswith(".git")
+    return (bool(re.match(r"^(https?://(github|gitlab|bitbucket|git)\.[^/]+/|git@)", t))
+            or t.endswith(".git"))
 
 
 def looks_like_wp_slug(text: str) -> bool:
