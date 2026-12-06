@@ -10585,6 +10585,99 @@ def _drop_unreliable_poc_version(poc_hints: dict, existing_version: str) -> tupl
     return poc_hints, None
 
 
+def _is_placeholder_source_url(source_url: str) -> bool:
+    """Detecta si un source_url propuesto por el LLM es un placeholder/plantilla alucinado
+    (p.ej. 'https://github.com/your-cms-repo') en vez de una URL real.
+
+    Confirmado en vivo (CVE-2026-121536, WP Data Access): el LLM devolvio
+    'https://github.com/your-cms-repo' COMO HIPOTESIS PRINCIPAL (no leyendo un PoC) -- la
+    deteccion de placeholders ya existia, pero SOLO dentro de
+    _drop_poc_self_referencing_source_url, cableada unicamente al flujo de lectura de PoC
+    (linea ~24403). Cuando no hay PoC descargable (el caso mas comun para CVEs recientes sin
+    exploit publico), la hipotesis principal del LLM nunca pasaba por esa validacion: el
+    source_url placeholder se trataba como una URL real, fetch_source() lo intentaba clonar
+    sin exito, y -- peor aun -- al estar `source` no-vacio, el buen fallback determinista
+    (_guess_wp_slug_from_description, que SI funciona) nunca se activaba porque solo se
+    dispara cuando `source` esta vacio. Extraido aqui como funcion independiente para que
+    CUALQUIER punto que lea source_url del LLM (PoC o hipotesis principal) pueda tratar un
+    placeholder exactamente igual que un source_url vacio."""
+    if not source_url:
+        return False
+    src_lower = source_url.strip().lower()
+    if re.search(
+        r'github\.com/(username|yourname|user|yourusername|placeholder|example|your[-_]?repo|'
+        r'your[-_]?plugin|your[-_]?name|your[-_]?cms[-_]?repo|test|demo|'
+        r'owner|org|organization|company|vendor|provider|maintainer)/', src_lower
+    ):
+        return True
+    if re.search(
+        r'(?:your[-_]cms[-_]repo|your[-_]repo|your[-_]plugin|example\.com|'
+        r'placeholder\.com|cms[-_]repo|your[-_]project)', src_lower
+    ):
+        return True
+    return False
+
+
+def _looks_like_real_source_identifier(source_url: str) -> bool:
+    """True si source_url tiene FORMA de algo descargable (URL real, o un slug/nombre de
+    paquete plausible) -- False si es prosa libre que el LLM puso ahi en vez de seguir la
+    instruccion de dejarlo vacio cuando no sabe la URL con certeza.
+
+    Confirmado en vivo (CVE-2026-2413, Ally Web Accessibility): el LLM devolvio el NOMBRE
+    COMERCIAL del plugin, 'Ally - Web Accessibility & Usability', como source_url -- no una
+    URL, no un slug. _is_placeholder_source_url no lo detecta (no es un placeholder tipo
+    'your-repo', es prosa real con el nombre del plugin), y el chequeo de slug de WordPress
+    mas abajo (_is_wp_slug_candidate) tampoco lo acepta como slug (tiene mayusculas, espacios
+    y '&') -- asi que ese source_url inutil se queda tal cual, fetch_source() lo intenta usar
+    literalmente, y el buen fallback (_guess_wp_slug_from_description, que SI sabe extraer
+    'ally' del propio texto del aviso) nunca se activa porque `source` no esta vacio.
+
+    Una URL real empieza por http(s)://git(hub)?:// -- siempre valida. Un slug/paquete real
+    (WordPress, npm, pip, packagist, etc.) es una sola palabra tipo identificador: letras,
+    numeros, guiones, puntos o guion bajo, SIN espacios ni "&"/"–" -- los nombres comerciales
+    de producto casi siempre tienen uno de esos (espacio, "&", guion largo tipografico)."""
+    s = (source_url or "").strip()
+    if not s:
+        return False
+    if s.startswith(("http://", "https://", "git://")):
+        return True
+    return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", s))
+
+
+def _is_wp_slug_candidate(src_raw: str, description: str = "",
+                           references: Optional[list] = None) -> bool:
+    """True si src_raw tiene FORMA de slug de plugin de WordPress.org (para construir
+    'https://downloads.wordpress.org/plugin/<src_raw>.zip') Y hay evidencia independiente de
+    que el CVE es realmente de WordPress.
+
+    Extraida de un bloque inline en investigate_cve() para poder testearla directamente.
+    Rechaza especificadores de paquete Python (Flask==2.0.0, requests>=2.28), paquetes con
+    mayusculas, y cualquier cosa con caracteres de version (=, >, <) o extension de fichero
+    (.zip, .tar.gz).
+
+    Confirmado en vivo (CVE-2026-9082, Drupal core): antes de exigir `_has_wp_ecosystem_signal`
+    aqui, este chequeo no exigia NINGUNA senal de que el CVE fuera realmente de WordPress -- el
+    LLM devolvio 'drupal-sa-core-2026-004-lab' (el propio esquema de numeracion de avisos de
+    seguridad de DRUPAL, no un slug de plugin de WP) como source_url, que pasaba igual todos los
+    filtros de forma (minusculas, sin barras, sin version-chars) y se convertia en
+    'https://downloads.wordpress.org/plugin/drupal-sa-core-2026-004-lab....zip' (404
+    garantizado -- Drupal core jamas esta en wordpress.org). Reusa la misma senal independiente
+    ya validada para _guess_wp_slug_from_description (enlaces a wordpress.org/wpscan.com/
+    patchstack.com en las referencias NVD, NO la palabra literal "wordpress" en la descripcion --
+    ver su docstring para por que eso se revirtio) en vez de inventar una nueva heuristica."""
+    return bool(
+        src_raw
+        and not src_raw.startswith("http")
+        and "/" not in src_raw
+        and len(src_raw) > 2
+        and not any(c in src_raw for c in ("=", ">", "<", "@"))
+        and not src_raw.endswith((".zip", ".tar.gz", ".tgz", ".whl"))
+        and src_raw == src_raw.lower()   # WP slugs are always lowercase
+        and " " not in src_raw           # WP slugs have no spaces
+        and _has_wp_ecosystem_signal(description, references)
+    )
+
+
 def _drop_poc_self_referencing_source_url(poc_hints: dict, poc_repo_url: str) -> tuple:
     """Confirmado en vivo (CVE-2024-1071): el LLM, leyendo el PoC, devolvio como source_url el
     propio repositorio de GitHub del PoC que se le acababa de dar a leer (en vez del slug del
@@ -10620,19 +10713,10 @@ def _drop_poc_self_referencing_source_url(poc_hints: dict, poc_repo_url: str) ->
         if _bad.lower() in _src_lower:
             cleaned = {k: v for k, v in poc_hints.items() if k != "source_url"}
             return cleaned, poc_source
-    # Descarta URLs placeholder (github.com/username/repo, github.com/yourname/..., etc.)
-    _PLACEHOLDER_SOURCE_RE = re.compile(
-        r'github\.com/(username|yourname|user|yourusername|placeholder|example|your[-_]?repo|'
-        r'your[-_]?plugin|your[-_]?name|your[-_]?cms[-_]?repo|test|demo|'
-        r'owner|org|organization|company|vendor|provider|maintainer)/', re.IGNORECASE)
-    if _PLACEHOLDER_SOURCE_RE.search(_src_lower):
-        cleaned = {k: v for k, v in poc_hints.items() if k != "source_url"}
-        return cleaned, poc_source
-    # Descarta cualquier source_url que sea literalmente una URL con segmentos placeholder
-    _GENERIC_PLACEHOLDER_RE = re.compile(
-        r'(?:your[-_]cms[-_]repo|your[-_]repo|your[-_]plugin|example\.com|'
-        r'placeholder\.com|cms[-_]repo|your[-_]project)', re.IGNORECASE)
-    if _GENERIC_PLACEHOLDER_RE.search(poc_source):
+    # Descarta URLs placeholder (github.com/username/repo, github.com/yourname/..., etc.) --
+    # extraido a _is_placeholder_source_url para que la hipotesis principal del LLM (no solo
+    # la leida de un PoC) tambien pueda descartar esto; ver su docstring (CVE-2026-121536).
+    if _is_placeholder_source_url(poc_source):
         cleaned = {k: v for k, v in poc_hints.items() if k != "source_url"}
         return cleaned, poc_source
     # Descarta nombres de fichero de PoC/exploit como source_url
@@ -14795,6 +14879,24 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
         _apply_wpverify_result(inv, wr, es, llm, fast_llm)
         return
     source = (notes.get("source_url") or "").strip()
+    if source and (_is_placeholder_source_url(source)
+                   or not _looks_like_real_source_identifier(source)):
+        # CVE-2026-121536 / CVE-2026-2413: el LLM devolvio, respectivamente, un placeholder
+        # ('https://github.com/your-cms-repo') y el NOMBRE COMERCIAL del plugin ('Ally - Web
+        # Accessibility & Usability') como HIPOTESIS PRINCIPAL (no leyendo un PoC -- esta ruta
+        # es anterior/independiente del flujo de PoC que ya validaba placeholders). Tratarlo
+        # como vacio en vez de como una URL/slug real deja que el fallback determinista de mas
+        # abajo (_guess_wp_slug_from_description, que SI extrae un slug real del propio texto
+        # del aviso: "ally" en este caso) se active con normalidad.
+        step((f"source_url '{source}' no tiene forma de URL ni de slug real (parece "
+             f"placeholder o nombre comercial del LLM) -- se trata como vacio para activar "
+             f"el fallback determinista...") if es else
+             (f"source_url '{source}' doesn't look like a real URL or slug (looks like an "
+             f"LLM placeholder or product name) -- treating it as empty so the deterministic "
+             f"fallback can take over..."))
+        source = ""
+        notes["source_url"] = ""
+        inv.llm_notes["source_url"] = ""
     version_raw = (notes.get("affected_version") or "").strip()
     version = _clean_affected_version(version_raw)
     version_exclusive = _affected_version_is_exclusive(version_raw)
@@ -17143,19 +17245,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # Fix source_url when LLM set a bare WordPress plugin slug instead of a full URL.
             # e.g. "serbian-transliteration" → "https://downloads.wordpress.org/plugin/serbian-transliteration.zip"
             _src_raw = (notes.get("source_url") or "").strip()
-            # Reject Python package specifiers (Flask==2.0.0, requests>=2.28), uppercase packages,
-            # and anything with version-specifier chars (=, >, <) or file extensions (.zip, .tar.gz).
-            _is_wp_slug_candidate = (
-                _src_raw
-                and not _src_raw.startswith("http")
-                and "/" not in _src_raw
-                and len(_src_raw) > 2
-                and not any(c in _src_raw for c in ("=", ">", "<", "@"))
-                and not _src_raw.endswith((".zip", ".tar.gz", ".tgz", ".whl"))
-                and _src_raw == _src_raw.lower()   # WP slugs are always lowercase
-                and " " not in _src_raw            # WP slugs have no spaces
-            )
-            if _is_wp_slug_candidate:
+            if _is_wp_slug_candidate(_src_raw, inv.description, getattr(inv, "_cve_info_refs", None)):
                 # Include affected_version in the URL so the lab downloads the VULNERABLE
                 # version, not the latest (patched) one.
                 _slug_av = (notes.get("affected_version") or notes.get("vuln_version") or "").strip()

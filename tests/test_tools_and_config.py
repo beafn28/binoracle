@@ -11862,6 +11862,58 @@ def test_drop_poc_self_referencing_source_url_keeps_a_real_plugin_slug():
     assert dropped is None
 
 
+def test_is_placeholder_source_url_catches_llm_hallucinated_template():
+    # Bug real (CVE-2026-121536, WP Data Access): el LLM devolvio
+    # 'https://github.com/your-cms-repo' como source_url de su HIPOTESIS PRINCIPAL (no leyendo
+    # un PoC). La deteccion de placeholders ya existia pero solo dentro de
+    # _drop_poc_self_referencing_source_url, cableada unicamente al flujo de PoC -- extraida
+    # aqui a una funcion independiente para que la hipotesis principal tambien pueda usarla.
+    from binoracle.workflows.cve_agent import _is_placeholder_source_url
+    assert _is_placeholder_source_url("https://github.com/your-cms-repo") is True
+    assert _is_placeholder_source_url("https://github.com/username/repo") is True
+    assert _is_placeholder_source_url("https://github.com/gbrsh/learnpress") is False
+    assert _is_placeholder_source_url("") is False
+
+
+def test_looks_like_real_source_identifier_rejects_product_names():
+    # Bug real (CVE-2026-2413, Ally Web Accessibility): el LLM devolvio el NOMBRE COMERCIAL
+    # del plugin ('Ally - Web Accessibility & Usability') como source_url en vez de dejarlo
+    # vacio como se le pidio explicitamente -- no es un placeholder tipo 'your-repo', es prosa
+    # real, asi que _is_placeholder_source_url no lo detecta. Esta funcion cubre ese caso mas
+    # general: ¿tiene FORMA de URL o de slug/paquete real, o es texto libre?
+    from binoracle.workflows.cve_agent import _looks_like_real_source_identifier
+    assert _looks_like_real_source_identifier("Ally - Web Accessibility & Usability") is False
+    assert _looks_like_real_source_identifier("") is False
+    assert _looks_like_real_source_identifier("https://downloads.wordpress.org/plugin/foo.zip") is True
+    assert _looks_like_real_source_identifier("serbian-transliteration") is True
+    assert _looks_like_real_source_identifier("drupal-sa-core-2026-004-lab") is True  # forma
+    # valida pero no es de WordPress -- eso lo cubre _has_wp_ecosystem_signal, no esta funcion.
+
+
+def test_main_hypothesis_source_url_placeholder_falls_back_to_description_slug(monkeypatch):
+    # Integracion de los dos bugs de arriba: antes de este fix, un source_url inutil (placeholder
+    # o nombre comercial) en la hipotesis PRINCIPAL del LLM (no la leida de un PoC) se usaba tal
+    # cual -- al estar `source` no-vacio, el buen fallback determinista
+    # (_guess_wp_slug_from_description, que SI extrae 'ally' del propio texto del aviso) nunca se
+    # activaba. Reproduce la logica real del punto de consumo (cve_agent.py ~14821) con los datos
+    # reales de CVE-2026-2413 para confirmar que ahora SI cae al fallback.
+    from binoracle.workflows.cve_agent import (
+        _is_placeholder_source_url, _looks_like_real_source_identifier,
+        _guess_wp_slug_from_description)
+
+    description = (
+        "The Ally – Web Accessibility & Usability plugin for WordPress is vulnerable to SQL "
+        "Injection via the URL path in all versions up to, and including, 4.0.3.")
+    notes = {"source_url": "Ally - Web Accessibility & Usability"}
+    source = (notes.get("source_url") or "").strip()
+    if source and (_is_placeholder_source_url(source)
+                   or not _looks_like_real_source_identifier(source)):
+        source = ""
+    assert source == "", "el nombre comercial del plugin debe tratarse como source_url vacio"
+    guess = _guess_wp_slug_from_description(description, None)
+    assert guess == "ally"
+
+
 def test_bootstrap_lab_applies_setup_wp_options_before_login(monkeypatch, tmp_path):
     # confirma que _bootstrap_lab de verdad invoca `wp option update` para cada opcion antes de
     # seguir, en vez de solo guardar el dato sin usarlo.
@@ -16917,3 +16969,26 @@ def test_install_plugin_protects_multilevel_wp_widget_subclass(monkeypatch, tmp_
     assert "public static function format_price" in unrelated_php, (
         "an unrelated class with no WP-interface ancestry should still get statified "
         "normally -- this fix must not disable the mechanism globally")
+
+
+def test_bare_slug_to_wp_url_requires_wp_ecosystem_signal():
+    # Bug real (CVE-2026-9082, Drupal core): el chequeo "[src-fix] bare slug -> WP URL"
+    # (cve_agent.py, dentro de investigate_cve) no exigia NINGUNA senal de que el CVE fuera
+    # realmente de WordPress -- el LLM devolvio 'drupal-sa-core-2026-004-lab' (el propio
+    # esquema de numeracion de avisos de seguridad de DRUPAL, no un slug de plugin de WP) como
+    # source_url, que pasaba todos los filtros de forma (minusculas, sin barras, sin
+    # version-chars) y se convertia en una URL de wordpress.org garantizada a dar 404 --
+    # Drupal core nunca esta ahi. Llama a la funcion REAL extraida del bloque inline (ahora
+    # exige _has_wp_ecosystem_signal, la misma senal independiente ya usada por
+    # _guess_wp_slug_from_description) con los datos reales de ambos CVEs.
+    from binoracle.workflows.cve_agent import _is_wp_slug_candidate
+
+    drupal_desc = (
+        "Improper Neutralization of Special Elements used in an SQL Command "
+        "('SQL Injection') vulnerability in Drupal Drupal core allows SQL Injection.")
+    assert _is_wp_slug_candidate("drupal-sa-core-2026-004-lab", drupal_desc, None) is False
+
+    wp_desc = (
+        "The Serbian Transliteration plugin for WordPress is vulnerable to SQL Injection "
+        "in all versions up to, and including, 1.2.3.")
+    assert _is_wp_slug_candidate("serbian-transliteration", wp_desc, None) is True
