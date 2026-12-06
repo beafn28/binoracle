@@ -20869,7 +20869,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             confirm_string=_cs_fb,
                             nonce_endpoint=_sqli_nonce_ep)
 
-                    wr, _lab_cfg = _feedback_loop(
+                    wr, _lab_cfg, _prog = _feedback_loop(
                         llm, _sqli_fb_verifier, wr, _lab_cfg, step, es,
                         vuln_class=inv.vuln_class, cve_description=inv.description)
                     if wr.verified:

@@ -845,11 +845,106 @@ def _auto_learn_web_signal(cve_info, llm_notes: dict, llm, step) -> bool:
 
 # ── Patch diff stage ──────────────────────────────────────────────────────────
 
+_DRUPAL_SA_RE = re.compile(r"https://www\.drupal\.org/(sa-core-[\w-]+|sa-contrib-[\w-]+)", re.I)
+_DRUPAL_SHORTLINK_RE = re.compile(
+    r'rel="shortlink"\s+href="https://www\.drupal\.org/node/(\d+)"')
+_DRUPAL_RELEASE_LINK_RE = re.compile(r'/project/([\w-]+)/releases/([\w.\-]+)')
+
+
+def _resolve_drupal_sa_commit_urls(sa_url: str, max_commits: int = 3) -> List[str]:
+    """Resolve a Drupal security-advisory URL (``drupal.org/sa-core-YYYY-NNN`` /
+    ``sa-contrib-...``) to real, downloadable ``.diff`` commit URLs.
+
+    Root cause this works around: Drupal SAs deliberately never link a patch/diff —
+    NVD's reference list for a Drupal CVE and the advisory HTML itself only ever give a
+    *fixed version number* (e.g. "upgrade to Drupal 9.5.11"), on purpose, to slow down
+    attackers racing to diff the fix before sites update (confirmed live: fetched a real
+    SA page and its node JSON, neither contains a commit/diff link). But Drupal core's
+    real development moved years ago to a self-hosted GitLab instance
+    (git.drupalcode.org), which exposes a normal public GitLab API (confirmed live, no
+    auth required). That lets us walk a chain that's fully generic (no per-CVE
+    hardcoding, works for any Drupal core/contrib SA that resolves a node + a release):
+
+      SA URL -> node id (``<link rel="shortlink">``) -> node JSON (``field_sa_solution``
+      release links) -> the fixed release's tag/commit (GitLab tags API) -> the previous
+      tag in the same minor branch -> the commits between them (GitLab compare API) ->
+      each commit's raw unified diff via GitLab's own ``.diff`` suffix (confirmed live to
+      return ``text/plain``, same convention GitHub already uses elsewhere in this file).
+
+    Pure version-bump commits (message is just "Drupal X.Y.Z") are filtered out so only
+    the real fix commit(s) are returned. Best-effort: any failure at any step returns [].
+    """
+    if not _DRUPAL_SA_RE.search(sa_url or ""):
+        return []
+    import json as _jj
+    import urllib.parse as _up
+    try:
+        html = _download(sa_url, timeout=15)
+        if not html:
+            return []
+        nid_m = _DRUPAL_SHORTLINK_RE.search(html)
+        if not nid_m:
+            return []
+        node_txt = _download(f"https://www.drupal.org/api-d7/node/{nid_m.group(1)}.json",
+                             timeout=15)
+        if not node_txt:
+            return []
+        node = _jj.loads(node_txt)
+        sol_html = ((node.get("field_sa_solution") or {}).get("value")) or ""
+        releases = _DRUPAL_RELEASE_LINK_RE.findall(sol_html)
+        if not releases:
+            return []
+        urls: List[str] = []
+        _seen_proj: set = set()
+        for project, version in releases[:2]:  # usually 1-2 branches get a fix (e.g. 8.5.x/8.6.x)
+            if project in _seen_proj:
+                continue
+            _seen_proj.add(project)
+            proj_path = _up.quote(f"project/{project}", safe="")
+            tags_txt = _download(
+                f"https://git.drupalcode.org/api/v4/projects/{proj_path}/repository/tags"
+                f"?search={_up.quote(version)}&per_page=5", timeout=15)
+            if not tags_txt:
+                continue
+            fixed_tag = next((t for t in _jj.loads(tags_txt) if t.get("name") == version), None)
+            if not fixed_tag:
+                continue
+            fixed_sha = fixed_tag["commit"]["id"]
+            fixed_date = fixed_tag["commit"]["created_at"]
+            branch_prefix = ".".join(version.split(".")[:2]) + "."
+            all_tags_txt = _download(
+                f"https://git.drupalcode.org/api/v4/projects/{proj_path}/repository/tags"
+                f"?search={_up.quote(branch_prefix)}&per_page=100", timeout=15)
+            if not all_tags_txt:
+                continue
+            candidates = [t for t in _jj.loads(all_tags_txt)
+                          if t.get("name", "").startswith(branch_prefix)
+                          and t["commit"]["created_at"] < fixed_date]
+            if not candidates:
+                continue
+            prev_sha = max(candidates, key=lambda t: t["commit"]["created_at"])["commit"]["id"]
+            cmp_txt = _download(
+                f"https://git.drupalcode.org/api/v4/projects/{proj_path}/repository/compare"
+                f"?from={prev_sha}&to={fixed_sha}", timeout=20)
+            if not cmp_txt:
+                continue
+            for c in (_jj.loads(cmp_txt).get("commits") or []):
+                if re.fullmatch(r"Drupal [\d.]+", (c.get("message") or "").strip()):
+                    continue  # pure version-bump commit, not the real fix
+                sha = c.get("id")
+                if sha:
+                    urls.append(f"https://git.drupalcode.org/project/{project}/-/commit/{sha}.diff")
+        return list(dict.fromkeys(urls))[:max_commits]
+    except Exception:
+        return []
+
+
 def _find_patch_urls(cve_info) -> List[str]:
     """Find ALL patch/diff URLs from CVE references, ordered by quality."""
     refs = getattr(cve_info, "references", []) or []
     urls = []
     _ghsa_ids: list[str] = []  # GitHub Security Advisory IDs to fetch later
+    _drupal_sa_urls: list[str] = []  # Drupal advisory URLs to resolve after the main loop
     for ref in refs:
         url = ref.get("url", "") if isinstance(ref, dict) else str(ref)
         if not url:
@@ -873,6 +968,11 @@ def _find_patch_urls(cve_info) -> List[str]:
         m_ghsa = re.search(r"(GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4})", url, re.I)
         if m_ghsa:
             _ghsa_ids.append(m_ghsa.group(1).upper())
+            continue
+        # Drupal security advisory (drupal.org/sa-core-.../sa-contrib-...): never links a
+        # patch directly, resolved separately below via git.drupalcode.org's GitLab API.
+        if _DRUPAL_SA_RE.search(url):
+            _drupal_sa_urls.append(url)
     # Also check patch_intel block
     for ref in refs:
         if not isinstance(ref, dict):
@@ -899,6 +999,10 @@ def _find_patch_urls(cve_info) -> List[str]:
                         urls.append(_mc.group(1) + ".diff")
         except Exception:
             pass
+    # Drupal SA(s): resolve to real git.drupalcode.org commit .diff URLs (see
+    # _resolve_drupal_sa_commit_urls for why drupal.org never gives one directly)
+    for _sa_url in _drupal_sa_urls[:2]:
+        urls.extend(_resolve_drupal_sa_commit_urls(_sa_url))
     return list(dict.fromkeys(urls))  # deduplicate, preserve order
 
 
