@@ -13379,6 +13379,61 @@ def test_fetch_git_source_falls_back_to_ls_remote_tag_match_before_head(monkeypa
     assert any("ls-remote" in c for c in calls)
 
 
+def test_fetch_source_cms_repo_tag_fallback_reuses_git_tag_resolution(monkeypatch):
+    # Bug real (mismo patron de fondo que test_fetch_git_source_falls_back_to_ls_remote_tag_match_
+    # before_head, pero en un sitio distinto): para cms_hint en _GITHUB_CMS_REPOS (ghost/strapi/
+    # craft/directus/payload/wagtail/keystone/joomla/typo3/contao/...), fetch_source() intentaba
+    # DOS tarballs literales (v{ver}.tar.gz y {ver}.tar.gz) y, si ambos fallaban (version real con
+    # otra convencion de tag, o que no coincide byte a byte), reasignaba `target` a la URL desnuda
+    # del repo y "caia" al resto del despacho esperando que eso clonara 'latest'. Pero el chequeo
+    # `looks_like_git_url(target) -> fetch_git_source(...)` de mas arriba en la misma funcion ya se
+    # habia evaluado con el `target` ANTERIOR (el nombre del producto, p.ej. "strapi"), asi que
+    # nunca se repetia con la URL nueva -- la URL caia en la rama de busqueda GitHub por NOMBRE
+    # (_github_repo_fallback), que la trataba como texto de busqueda literal
+    # (q=https://github.com/strapi/strapi...) y nunca machea nada. Confirmado en vivo (offline, con
+    # fetch_zip_url forzado a fallar): el resultado final era ok=False, NO un clone de HEAD como
+    # decia el comentario ("clonando latest como fallback"). Fix: llamar directamente a
+    # fetch_git_source con el repo real y el `version` sin tocar, reutilizando
+    # _best_matching_git_tag (git ls-remote --tags) para resolver el tag real sea cual sea su
+    # convencion -- este test comprueba que, cuando los dos tarballs literales fallan,
+    # fetch_git_source recibe la URL del repo real y el ref correcto (nunca una URL de "name" en
+    # _github_repo_fallback).
+    import binoracle.workflows.websource as websource
+
+    zip_calls = []
+    git_calls = []
+
+    def fake_fetch_zip_url(url, on_step=None, timeout=90.0):
+        zip_calls.append(url)
+        return websource.SourceFetchResult(ok=False, note="simulated 404 (non-semver tag)")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0,
+                              exclusive_upper_bound=False):
+        git_calls.append((url, ref))
+        return websource.SourceFetchResult(ok=True, source=url, resolved_version=ref)
+
+    def fail_github_repo_fallback(name, version="", on_step=None, timeout=90.0):
+        raise AssertionError(
+            f"no deberia enrutar una URL de repo real ({name!r}) a _github_repo_fallback "
+            f"(busqueda por NOMBRE de producto, no por URL)")
+
+    monkeypatch.setattr(websource, "fetch_zip_url", fake_fetch_zip_url)
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+    monkeypatch.setattr(websource, "_github_repo_fallback", fail_github_repo_fallback)
+
+    res = websource.fetch_source("strapi", version="4.1.9", cms_hint="strapi")
+
+    assert res.ok is True
+    # ambos tarballs literales se intentaron (v-prefijado y sin prefijo) antes de rendirse
+    assert zip_calls == [
+        "https://github.com/strapi/strapi/archive/refs/tags/v4.1.9.tar.gz",
+        "https://github.com/strapi/strapi/archive/refs/tags/4.1.9.tar.gz",
+    ]
+    # y el fallback final fue un fetch_git_source con el repo REAL y el version SIN modificar
+    # (no una URL enrutada como texto de busqueda)
+    assert git_calls == [("https://github.com/strapi/strapi", "4.1.9")]
+
+
 def test_run_web_investigation_falls_back_to_guessed_slug_when_llm_source_url_fails(monkeypatch):
     # bug real confirmado en vivo (CVE-2025-9501, CVE-2024-3552): el LLM dio un source_url que NO
     # es un repo/slug real (una URL de GitHub inventada) y fetch_source() fallo descargandolo --

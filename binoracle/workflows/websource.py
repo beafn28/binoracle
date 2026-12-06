@@ -1873,7 +1873,20 @@ def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str
     # a generic git clone (which would pull latest/patched code).
     # (_GITHUB_CMS_REPOS vive a nivel de modulo -- ver arriba de fetch_source -- para que los
     # tests puedan importarla y comprobar que cve_agent._CMS_TEXT_HINTS cubre cada entrada.)
-    if cms_hint in _GITHUB_CMS_REPOS and not target.startswith(("http://", "https://", "git://")):
+    # cms_hint == "drupal" se excluye aqui a proposito: mas abajo existe un despacho especifico
+    # (`if cms_hint == "drupal": fetch_drupal_module(...)`) que resuelve el MODULO contrib real
+    # contra la API XML de actualizaciones de Drupal.org -- autoritativa (lista las releases REALES
+    # del proyecto, sin adivinar nada de tags git) y ya cubre tanto CVEs de core como de modulos
+    # contrib. Que "drupal" tambien sea una clave de _GITHUB_CMS_REPOS (para el caso en que SI se
+    # pide el repo de drupal/drupal en GitHub en vez del modulo) hacia que este bloque secuestrara
+    # CUALQUIER target con cms_hint="drupal" (incluido un machine name de modulo contrib como
+    # "webform") ANTES de que fetch_drupal_module tuviera oportunidad de verlo -- confirmado en
+    # vivo con test_websource_fetch_source_respects_explicit_cms_hint: al arreglar el fallback de
+    # tag de este bloque (ver docstring del `return fetch_git_source(...)` de abajo) para que
+    # SI resuelva de verdad en vez de caer en un dispatch roto, ese `return` temprano rompia el
+    # contrato ya existente de que cms_hint="drupal" siempre llama a fetch_drupal_module.
+    if (cms_hint in _GITHUB_CMS_REPOS and cms_hint != "drupal"
+            and not target.startswith(("http://", "https://", "git://"))):
         step = on_step or (lambda _m: None)
         _gh_repo = _GITHUB_CMS_REPOS[cms_hint]
         _gh_ver  = version.lstrip("v") if version else ""
@@ -1888,9 +1901,28 @@ def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str
             r2 = fetch_zip_url(_tarball2, on_step=on_step, timeout=timeout)
             if r2.ok:
                 return r2
-            step(f"[cms:{cms_hint}] tarball v{_gh_ver} no disponible — clonando latest como fallback")
-        # Fall through: clone full repo (latest) if no version or tarball failed
-        target = f"https://github.com/{_gh_repo}"
+            step(f"[cms:{cms_hint}] tarball v{_gh_ver} no disponible con la convencion literal "
+                 f"v{{ver}}/{{ver}} -- buscando el tag real en el repo (igual que "
+                 f"fetch_git_source) antes de rendirse a 'latest'...")
+        # Bug real (mismo patron que el ya arreglado en fetch_git_source/_best_matching_git_tag):
+        # reasignar `target` a la URL desnuda del repo aqui y "caer" al resto del despacho NO
+        # clonaba "latest" como decia el comentario anterior -- el chequeo `looks_like_git_url(target)
+        # -> fetch_git_source(...)` de mas arriba en esta misma funcion YA se habia evaluado con el
+        # `target` ANTERIOR (el nombre del producto, p.ej. "strapi"), asi que nunca se repetia con
+        # la URL nueva. El resto del despacho (slug WP/Drupal, busqueda GitHub por NOMBRE) no sabe
+        # tratar una URL completa como "name" -- `_github_repo_fallback` la pasaba tal cual a la
+        # API de busqueda de GitHub (q=https://github.com/owner/repo...), que nunca machea nada, y
+        # la funcion acababa devolviendo fallo total (ni siquiera clonaba HEAD pese a lo que decia
+        # el comentario). Confirmado en vivo (offline, con fetch_zip_url forzado a fallar):
+        # fetch_source("strapi", version="4.1.9", cms_hint="strapi") devolvia
+        # ok=False, "no parece una URL de git...GitHub search tambien fallo".
+        # Fix: llamar aqui mismo, directamente, a fetch_git_source con el repo real y el `version`
+        # tal cual (sin la version string tocada) -- reutiliza _best_matching_git_tag (git
+        # ls-remote --tags) para encontrar el tag real sea cual sea su convencion, en vez de
+        # duplicar logica de adivinar formatos de tag o enrutar una URL como si fuera un nombre de
+        # busqueda. Si no hay version, el comportamiento es el mismo que antes (clona HEAD).
+        return fetch_git_source(f"https://github.com/{_gh_repo}", ref=version, on_step=on_step,
+                                timeout=timeout)
     # Gap confirmado con CVE-2024-23334: un directorio LOCAL (ya clonado/preparado por el analista)
     # caia en el camino de "ni URL git ni zip" y se rechazaba como "slug no reconocido". Se trata
     # directamente como fuente lista para usar: local_path apunta al directorio tal cual.
