@@ -16381,6 +16381,21 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     inv.vuln_class = "ssrf"
                     step(("auto-corrección vuln_class (descripción): information-disclosure→ssrf" if es else
                           "auto-correct vuln_class (description): information-disclosure→ssrf"))
+                # deserialization/rce → openwire-rce when description names the OpenWire
+                # protocol explicitly: el LLM suele clasificar esto como "deserialization"/"rce"
+                # generico (es tecnicamente correcto a alto nivel) pero esos dos no tienen ninguna
+                # ruta de verificacion dinamica para un servicio que no habla HTTP -- corregir a
+                # la clase especifica de protocolo activa el verificador de socket crudo real en
+                # vez de dejar que el LLM juzgue sin ningun lab.
+                elif (_vc_desc_now in ("deserialization", "rce", "insecure-deserialization",
+                                       "php-object-injection")
+                        and any(kw in _d_low_desc for kw in ("openwire", "activemq openwire"))):
+                    inv.vuln_class = "openwire-rce"
+                    step(("auto-corrección vuln_class (descripción): "
+                          f"{_vc_desc_now}→openwire-rce (protocolo OpenWire nombrado explicitamente)"
+                          if es else
+                          "auto-correct vuln_class (description): "
+                          f"{_vc_desc_now}→openwire-rce (OpenWire protocol named explicitly)"))
 
             # Infer vuln_class from description when the LLM left it empty.
             # Prevents the routing chain from silently skipping the CVE.
@@ -16406,6 +16421,17 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         "cross-site scripting", " xss ", "xss)", "script injection",
                         "reflected xss", "stored xss", "dom xss")):
                     inv.vuln_class = "xss"
+                elif any(kw in _d_low_vc for kw in (
+                        "openwire", "activemq openwire")):
+                    # Protocolo binario sobre TCP crudo (no HTTP) -- antes de este cambio
+                    # cualquier CVE que mencionara OpenWire explicitamente caia en la rama
+                    # generica "deserialization" de abajo, que SOLO sabe construir labs HTTP
+                    # (ver _bootstrap_generic_lab) y por tanto nunca podia verificar nada en
+                    # un servicio que no habla HTTP -- quedaba sin verificacion dinamica real,
+                    # con el LLM fijando el veredicto. Deteccion por el NOMBRE DEL PROTOCOLO
+                    # (no por un CVE ID concreto), asi que cubre cualquier CVE presente o
+                    # futuro de OpenWire, no solo uno.
+                    inv.vuln_class = "openwire-rce"
                 elif any(kw in _d_low_vc for kw in (
                         "deserialization", "object injection", "unserialize", "unsafe deserialization")):
                     inv.vuln_class = "deserialization"
@@ -24244,6 +24270,36 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_wz_df, extra_files=_wz_ext,
                     setup_commands=notes.get("setup_cmds") or None)
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            # --- OpenWire (ActiveMQ) binary-protocol RCE — raw TCP discovery ---
+            # GAP DE COBERTURA (ver binoracle_batch_reports/CAMPAIGN_2026-12-05.md y
+            # openwire_probe.py/genericverify.verify_generic_raw_socket): hasta este fix,
+            # "openwire-rce" (ver arriba, deteccion/correccion de vuln_class por nombre de
+            # protocolo) nunca llegaba a ninguna rama de verificacion dinamica -- el helper
+            # generico de socket crudo (verify_generic_raw_socket) y su wrapper OpenWire
+            # (verify_openwire_wireformat_handshake) existian pero NINGUN vuln_class los
+            # disparaba desde aqui, asi que CVE-2023-46604-style (ActiveMQ/OpenWire RCE) se
+            # quedaba "no confirmado" con el LLM fijando el veredicto sin ningun lab real.
+            # Esta rama solo confirma la FASE DE DESCUBRIMIENTO (el puerto habla OpenWire de
+            # verdad, via el handshake WireFormatInfo real) -- nunca marca verified=True por
+            # si sola (ver docstring de verify_openwire_wireformat_handshake): confirmar la
+            # deserializacion RCE especifica necesitaria ademas un confirm_payload real, que
+            # no se fabrica aqui. Aun asi, es una verificacion dinamica honesta en vez de cero.
+            elif (not plugin_dir and
+                  (fr.local_path or notes.get("dockerfile_body")) and
+                  inv.vuln_class in ("openwire-rce", "openwire", "activemq-openwire")):
+                from .openwire_probe import verify_openwire_wireformat_handshake
+                step(("intentando verificacion DINAMICA -- OPENWIRE (handshake WireFormatInfo "
+                      "real contra el broker ActiveMQ del lab)..." if es else
+                      "attempting DYNAMIC verification -- OPENWIRE (real WireFormatInfo "
+                      "handshake against the lab's ActiveMQ broker)..."))
+                _ow_df    = _notes_dockerfile(notes)
+                _ow_ext   = notes.get("extra_files") or None
+                _ow_pkgv  = notes.get("pkg_version") or ""
+                wr = verify_openwire_wireformat_handshake(
+                    fr.local_path, dockerfile_body=_ow_df, extra_files=_ow_ext,
+                    pkg_version=_ow_pkgv, setup_commands=notes.get("setup_cmds") or None,
+                    on_step=step, budget_s=budget_s)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # --- Broken access control / BOLA (HTTP bypass headers, missing auth) ---
             elif (not plugin_dir and
