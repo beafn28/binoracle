@@ -17380,3 +17380,24 @@ def test_run_web_investigation_tries_cms_name_itself_when_hallucinated_url_fails
         f"{attempts}")
     assert inv.source_fetch.get("ok") is True
     assert inv.source_fetch.get("source") == "drupal"
+
+
+def test_detect_wrapper_stack_recognizes_php():
+    # Bug real (CVE-2025-66294, Grav CMS -- Twig sandbox bypass RCE): _detect_wrapper_stack
+    # tiene ramas para node/go/java/ruby pero ninguna para PHP, asi que cualquier CVE de PHP
+    # (no enrutado al camino dedicado de WordPress en wpverify.py) caia por defecto en
+    # "python" -- el mismo patron de bug ya arreglado para Ruby (branch faltante, no un fallo
+    # de razonamiento del LLM). Confirmado en vivo: el motor reconstruyo repetidamente
+    # Dockerfiles Node.js y Python contra codigo Twig/PHP que nunca podria correr en ellos.
+    from binoracle.workflows.auto_chain import _detect_wrapper_stack
+
+    class _FakeCveInfo:
+        description = (
+            "Grav is vulnerable to Remote Code Execution via SSTI through Twig Sandbox "
+            "Bypass. This issue affects Grav CMS, a PHP flat-file content management system.")
+
+    assert _detect_wrapper_stack(_FakeCveInfo(), {}) == "php"
+    # Control: una descripcion claramente Node.js sigue dando "node", no regresiono a "php".
+    class _NodeCveInfo:
+        description = "A vulnerability in an Express.js npm package allows RCE via eval()."
+    assert _detect_wrapper_stack(_NodeCveInfo(), {}) == "node"

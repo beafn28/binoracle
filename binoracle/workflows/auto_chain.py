@@ -1465,6 +1465,16 @@ _WRAPPER_PROMPTS = {
         "to the vulnerable method without sanitization, (4) listen on port 5000 (set :bind, "
         "'0.0.0.0'; set :port, 5000). Return ONLY Ruby code, no markdown fences."
     ),
+    "php": (
+        "You are a security researcher building minimal vulnerable demo apps for CVE lab testing. "
+        "Generate a self-contained PHP script (single file, index.php, plain PHP -- no framework "
+        "bootstrap) that exposes the vulnerable library/function over HTTP. The script MUST: "
+        "(1) require/use the vulnerable package via Composer autoload if one is needed "
+        "(require __DIR__.'/vendor/autoload.php'), (2) accept attacker-controlled input via "
+        "$_GET/$_POST, (3) pass that input to the vulnerable function without sanitization, "
+        "(4) just be a plain script served by PHP's built-in server (no app.listen/routing "
+        "needed). Return ONLY PHP code (starting with <?php), no markdown fences."
+    ),
 }
 
 _WRAPPER_DOCKERFILES = {
@@ -1521,6 +1531,16 @@ COPY app.rb .
 EXPOSE 5000
 CMD ["ruby", "app.rb"]
 """,
+    "php": """\
+FROM php:8.2-cli
+WORKDIR /app
+COPY composer.json .
+RUN (which composer || curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer) \\
+    && composer install --no-interaction --no-dev 2>/dev/null || true
+COPY index.php .
+EXPOSE 5000
+CMD ["php", "-S", "0.0.0.0:5000", "index.php"]
+""",
 }
 
 _SPRING_POM_XML = """\
@@ -1566,6 +1586,16 @@ def _detect_wrapper_stack(cve_info, llm_notes: dict) -> str:
     if any(k in text for k in ("ruby", "rails", "gem ", "bundler", "sinatra", "rack ",
                                 "activerecord", "actionpack", "activestorage")):
         return "ruby"
+    # Same missing-branch bug class as Ruby above, found live this session (CVE-2025-66294,
+    # Grav CMS -- a PHP/Twig CVE): with no "php" branch here either, any PHP library CVE
+    # (not already routed to wpverify.py's dedicated WordPress path, which handles its own
+    # PHP stack separately) fell through to this function's "python" default, so the LLM
+    # wrapper-generation step built a Flask app for a vulnerability that needs a real PHP
+    # interpreter to exist -- confirmed live: the generic lab kept rebuilding Node.js- and
+    # then Python-flavored Dockerfiles against Twig/PHP code that could never run in them.
+    if any(k in text for k in ("php", "composer", "packagist", "laravel", "symfony",
+                                "twig", "cakephp", "codeigniter", "yii ")):
+        return "php"
     return "python"
 
 
@@ -1996,7 +2026,7 @@ def _generate_wrapper_app(cve_id: str, cve_info, llm_notes: dict,
     stack = _detect_wrapper_stack(cve_info, llm_notes)
     sys_prompt = _WRAPPER_PROMPTS.get(stack, _WRAPPER_PROMPTS["python"])
     main_file = {"python": "app.py", "node": "app.js", "go": "main.go", "java": "App.java",
-                 "ruby": "app.rb"}.get(stack, "app.py")
+                 "ruby": "app.rb", "php": "index.php"}.get(stack, "app.py")
     step(f"  wrapper: stack={stack}, archivo={main_file}")
 
     from ..llm.base import Message
@@ -2048,6 +2078,15 @@ def _generate_wrapper_app(cve_id: str, cve_info, llm_notes: dict,
         # whatever `require` the vulnerable gem needs -- bundler will fail loudly if
         # that gem isn't declared, same failure mode Go/Java already accept here.
         extra_files["Gemfile"] = "source 'https://rubygems.org'\ngem 'sinatra'\n"
+    elif stack == "php":
+        # Minimal composer.json so `composer install` has something to work with when the
+        # LLM's generated code requires a package via vendor/autoload.php -- same
+        # last-resort-fallback level as the go.mod/Gemfile branches above: an empty
+        # "require" is valid composer.json, composer install just does nothing if the
+        # LLM's code didn't actually need any package (many PHP CVEs are core-language
+        # bugs, not a specific Composer dependency).
+        import json as _json
+        extra_files["composer.json"] = _json.dumps({"require": {}})
 
     dockerfile = _WRAPPER_DOCKERFILES.get(stack, _WRAPPER_DOCKERFILES["python"])
     # Inject into llm_notes so verifiers build from these files via _bootstrap_generic_lab
