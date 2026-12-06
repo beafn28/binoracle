@@ -16842,3 +16842,78 @@ def test_genericverify_http_confirm_surfaces_raw_sql_error_as_lead(monkeypatch, 
     )
     assert res2.verified is False
     assert "posible_sqli_sin_confirmar" not in res2.evidence
+
+
+def test_install_plugin_protects_multilevel_wp_widget_subclass(monkeypatch, tmp_path):
+    # Bug real (CVE-2022-45808, LearnPress): _WP_INTERFACE_CLASSES only protects a class
+    # that DIRECTLY extends e.g. WP_Widget. LearnPress's own LP_Widget extends WP_Widget
+    # (protected, correctly stays non-static), but LP_Widget_Course_Extra extends LP_Widget
+    # -- one level removed, in a DIFFERENT file -- which was NOT protected. Neither
+    # declaration of lp_rest_api_content() uses $this, so the $this-based cross-file guard
+    # (_unsafe_static_names) can't catch it either: this is purely an inheritance-depth gap.
+    # Live symptom: "Cannot make non static method LP_Widget::lp_rest_api_content() static
+    # in class LP_Widget_Course_Extra" -- PHP 8 fatal, plugin activation fails outright.
+    import binoracle.workflows.wpverify as wv
+    import subprocess as _subprocess
+    import tarfile as _tarfile
+    import io as _io
+
+    slug = "learnpress"
+    plugin_dir = tmp_path / slug
+    (plugin_dir / "inc" / "widgets").mkdir(parents=True)
+
+    (plugin_dir / "inc" / "class-lp-widget.php").write_text(
+        "<?php\n"
+        "class LP_Widget extends WP_Widget {\n"
+        "    public function lp_rest_api_content( $instance, $params ) {\n"
+        "        return 'No content for Rest API';\n"
+        "    }\n"
+        "}\n"
+    )
+    (plugin_dir / "inc" / "widgets" / "course-extra.php").write_text(
+        "<?php\n"
+        "class LP_Widget_Course_Extra extends LP_Widget {\n"
+        "    public function lp_rest_api_content( $instance, $params ) {\n"
+        "        return 'extra content';\n"
+        "    }\n"
+        "}\n"
+    )
+    # Control: an UNRELATED class with no WP-interface ancestry anywhere in its chain --
+    # its own no-$this method should still get statified normally. Confirms this fix
+    # narrows protection to the real inheritance chain instead of just disabling the
+    # static-conversion mechanism altogether.
+    (plugin_dir / "inc" / "unrelated.php").write_text(
+        "<?php\n"
+        "class LP_Totally_Unrelated_Helper {\n"
+        "    public function format_price( $amount ) {\n"
+        "        return number_format( $amount, 2 );\n"
+        "    }\n"
+        "}\n"
+    )
+
+    captured = {}
+
+    def fake_run(cmd, input=None, capture_output=None, timeout=None, **kwargs):
+        captured["input"] = input
+        return _subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(wv.subprocess, "run", fake_run)
+
+    lab = wv._Lab("testtag")
+    ok = lab.install_plugin(str(tmp_path), slug)
+    assert ok is True
+
+    tar_bytes = captured["input"]
+    with _tarfile.open(fileobj=_io.BytesIO(tar_bytes), mode="r") as tf:
+        base_php = tf.extractfile(f"{slug}/inc/class-lp-widget.php").read().decode()
+        sub_php = tf.extractfile(f"{slug}/inc/widgets/course-extra.php").read().decode()
+        unrelated_php = tf.extractfile(f"{slug}/inc/unrelated.php").read().decode()
+
+    assert "public static function lp_rest_api_content" not in base_php
+    assert "public static function lp_rest_api_content" not in sub_php, (
+        "LP_Widget_Course_Extra's override was made static while its grandparent chain "
+        "(via LP_Widget extends WP_Widget) stays non-static -- the exact PHP 8 fatal "
+        "this fix targets")
+    assert "public static function format_price" in unrelated_php, (
+        "an unrelated class with no WP-interface ancestry should still get statified "
+        "normally -- this fix must not disable the mechanism globally")

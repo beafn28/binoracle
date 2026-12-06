@@ -1852,8 +1852,11 @@ class _Lab:
             # this hardcoded-base-class list is the only mechanism that can).
             "WP_List_Table",
         })
+        # Captures BOTH the child class name (group 1) and what it extends (group 2).
+        # Needed to build a cross-file inheritance map -- see _protected_class_names
+        # below for why a single-level check against _WP_INTERFACE_CLASSES isn't enough.
         _CLASS_EXTENDS_RE = re.compile(
-            r'\bclass\s+\w+\s+extends\s+\\?(\w+)', re.MULTILINE
+            r'\bclass\s+(\w+)\s+extends\s+\\?(\w+)', re.MULTILINE
         )
 
         # PHP 8.0 hard-removed create_function().  Replace with an anonymous function.
@@ -1896,6 +1899,21 @@ class _Lab:
         # class ...". Populated by a pre-pass over every .php file before the real patch
         # pass below.
         _unsafe_static_names: set = set()
+        # Cross-file guard for 2a below, second kind: _WP_INTERFACE_CLASSES only
+        # protects a class that DIRECTLY extends e.g. WP_Widget. A plugin's own base
+        # class commonly sits in between -- found live on CVE-2022-45808 (LearnPress):
+        # LP_Widget extends WP_Widget (protected, stays non-static), but
+        # LP_Widget_Course_Extra extends LP_Widget (one level removed, in a DIFFERENT
+        # file) was NOT protected, so its own override of lp_rest_api_content() got
+        # made static while the grandparent's stayed non-static -- PHP 8 fatal:
+        # "Cannot make non static method LP_Widget::lp_rest_api_content() static in
+        # class LP_Widget_Course_Extra". Neither declaration uses $this, so
+        # _unsafe_static_names (the $this-based guard above) can't catch this either --
+        # this is purely an inheritance-depth gap. Fixed generally, not by hardcoding
+        # "LP_Widget": populated below as the transitive closure of _WP_INTERFACE_CLASSES
+        # over every "class X extends Y" declaration found anywhere in the plugin, so any
+        # depth of plugin-defined subclassing under a WP interface class is covered.
+        _extends_map: dict = {}
 
         def _collect_this_usage(text: str, names: set) -> None:
             for m in _PUB_FUNC_RE.finditer(text):
@@ -1943,10 +1961,11 @@ class _Lab:
             #     Magic methods are excluded — making __construct static crashes new Foo().
             def _make_method_static(text: str) -> str:
                 # Build a mapping of character offset → bool (is inside a class that
-                # extends a WP interface class and must NOT have its methods made static).
+                # extends a WP interface class, directly OR transitively through a
+                # plugin-defined base class, and must NOT have its methods made static).
                 _protected_spans: list = []
                 for _cm in _CLASS_EXTENDS_RE.finditer(text):
-                    if _cm.group(1) in _WP_INTERFACE_CLASSES:
+                    if _cm.group(2) in _protected_class_names:
                         # Find the opening brace of this class and walk to its closing brace
                         _cb_start = text.find('{', _cm.end())
                         if _cb_start < 0:
@@ -2135,8 +2154,23 @@ class _Lab:
                     with open(os.path.join(_root0, _fname0), "rb") as _fh0:
                         _text0 = _fh0.read().decode("utf-8", errors="replace")
                     _collect_this_usage(_text0, _unsafe_static_names)
+                    for _em in _CLASS_EXTENDS_RE.finditer(_text0):
+                        _extends_map[_em.group(1)] = _em.group(2)
                 except Exception:
                     pass
+        # Transitive closure of _WP_INTERFACE_CLASSES over the plugin's own inheritance
+        # tree: a class is protected if it extends a WP interface class directly, OR
+        # extends something that is itself (transitively) protected. Bounded by
+        # len(_extends_map)+1 passes -- a chain can be at most that many links long.
+        _protected_class_names: set = set(_WP_INTERFACE_CLASSES)
+        for _ in range(len(_extends_map) + 1):
+            _added_any = False
+            for _child, _parent in _extends_map.items():
+                if _parent in _protected_class_names and _child not in _protected_class_names:
+                    _protected_class_names.add(_child)
+                    _added_any = True
+            if not _added_any:
+                break
         with tarfile.open(fileobj=buf, mode="w") as tf:
             for root, dirs, files in os.walk(_effective_path):
                 dirs.sort()
