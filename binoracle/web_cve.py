@@ -1700,6 +1700,13 @@ class _Handler(BaseHTTPRequestHandler):
         q_failed_had_blockers = q_failed_no_blockers = 0
         q_poc_github = q_poc_nuclei = q_poc_llm_only = 0
         q_ep_llm = q_ep_analyst = q_ep_raw_http = q_ep_unknown = 0
+        # Desglose de Investigation.blocker_taxonomy (ver classify_blocker_taxonomy en
+        # cve_agent.py) entre los informes con verified=False -- cuenta cuantos B son por cada
+        # categoria FIJA (infra_db_backend, infra_auth_required, infra_lab_failed_to_boot,
+        # endpoint_param_mismatch, llm_hallucinated_source, budget_exhausted, unclassified) sin
+        # tener que leer cada informe a mano. Los informes anteriores a este campo (o cuyo motor
+        # nunca llego a clasificar) caen en "" y se agrupan como "unclassified" para el desglose.
+        q_taxonomy_breakdown: dict = {}
         for f in _glob.glob(os.path.join(reports_dir, "*.json")):
             try:
                 d2 = json.load(open(f))
@@ -1713,6 +1720,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif is_v is False:
                 if has_b: q_failed_had_blockers += 1
                 else: q_failed_no_blockers += 1
+                _tax = d2.get("blocker_taxonomy") or "unclassified"
+                q_taxonomy_breakdown[_tax] = q_taxonomy_breakdown.get(_tax, 0) + 1
             ln2 = d2.get("llm_notes") or {}
             has_gh = bool(ln2.get("_intel_poc_repos"))
             has_nu = bool(ln2.get("_intel_nuclei_nuclei_name"))
@@ -1763,6 +1772,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "ep_analyst": q_ep_analyst,
                 "ep_raw_http": q_ep_raw_http,
                 "ep_unknown": q_ep_unknown,
+                "blocker_taxonomy": q_taxonomy_breakdown,
             }
         })
 

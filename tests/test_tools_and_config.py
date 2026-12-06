@@ -17826,3 +17826,214 @@ def test_detect_wrapper_stack_recognizes_php():
     class _NodeCveInfo:
         description = "A vulnerability in an Express.js npm package allows RCE via eval()."
     assert _detect_wrapper_stack(_NodeCveInfo(), {}) == "node"
+
+
+# ── classify_blocker_taxonomy / Investigation.blocker_taxonomy ────────────────────────────────
+#
+# Infra de reporting (no investigacion de CVEs reales): Investigation.blocker_taxonomy clasifica
+# POR QUE un informe termino en verified=False, en una categoria FIJA (ver BLOCKER_TAXONOMY_VALUES
+# en cve_agent.py), para poder hacer estadisticas tipo "cuantos B son por bloqueador de infra vs.
+# por el LLM adivinando mal el endpoint" sin leer cada informe a mano. Cada caso sintetico de abajo
+# fija EXACTAMENTE la(s) señal(es) ya existentes en el motor (confidence/dynamic_verify de
+# WpVerifyResult, rediagnosis de adversarial_agent, maxiter_summary del bucle de reintento,
+# source_fetch) que deben producir cada categoria -- nada aqui depende del CVE-ID.
+
+def test_classify_blocker_taxonomy_returns_empty_when_verified_true():
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1000", verified=True)
+    inv.confidence = "confirmed"
+    assert classify_blocker_taxonomy(inv) == ""
+
+
+def test_classify_blocker_taxonomy_infra_lab_failed_to_boot_from_confidence():
+    # WpVerifyResult._auto_set_confidence (wpverify.py) fija 'not_reproducible' cuando
+    # available=False -- el lab no arranco de verdad, ningun otro diagnostico tiene sentido.
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1001", vuln_class="sqli")
+    inv.confidence = "not_reproducible"
+    assert classify_blocker_taxonomy(inv) == "infra_lab_failed_to_boot"
+
+
+def test_classify_blocker_taxonomy_infra_lab_failed_to_boot_from_dynamic_verify_available():
+    # _apply_wpverify_result() vuelca wr.available=False en inv.dynamic_verify["available"]
+    # cuando la verificacion dinamica ni se pudo intentar (sin Docker daemon, build roto...).
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1002", vuln_class="rce")
+    inv.dynamic_verify = {"attempted": True, "available": False, "ok": False,
+                          "verified": False, "detail": "Docker daemon no disponible"}
+    assert classify_blocker_taxonomy(inv) == "infra_lab_failed_to_boot"
+
+
+def test_classify_blocker_taxonomy_llm_hallucinated_source():
+    # source_fetch["ok"] explicitamente False y sin local_path: la hipotesis apuntaba a un
+    # source_url que nunca se pudo descargar/resolver como codigo real -- no hay nada contra lo
+    # que verificar un endpoint/parametro.
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1003", vuln_class="rce")
+    inv.source_fetch = {"ok": False, "kind": "", "note": "no real repo"}
+    assert classify_blocker_taxonomy(inv) == "llm_hallucinated_source"
+
+
+def test_classify_blocker_taxonomy_infra_db_backend_postgres_mismatch():
+    # Confirmado en vivo (CVE-2026-9082, Drupal core JSON:API SQLi): el advisory dice
+    # explicitamente que el bug solo existe "on sites using PostgreSQL" -- si el CMS detectado
+    # NO es drupal (el unico stack cuyo verificador sabe seleccionar backend, ver
+    # drupalverify.py), el lab MySQL por defecto nunca puede alcanzar esa ruta de codigo.
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1004", vuln_class="sqli")
+    inv.description = ("A SQL injection vulnerability exists in the search module. A specially "
+                       "crafted request can trigger arbitrary SQL injection on sites using "
+                       "PostgreSQL.")
+    inv.cms = ""  # no es Drupal -- el verificador generico no sabe elegir backend
+    inv.dynamic_verify = {"attempted": True, "available": True, "ok": True, "verified": False,
+                          "confidence": "inconclusive"}
+    assert classify_blocker_taxonomy(inv) == "infra_db_backend"
+
+
+def test_classify_blocker_taxonomy_infra_db_backend_skips_drupal_already_handled():
+    # Control: el mismo texto de advisory, pero inv.cms == "drupal" -- drupalverify.py YA sabe
+    # arrancar Postgres cuando el advisory lo pide (ver _drupal_db_backend en cve_agent.py), asi
+    # que esto NO debe clasificarse como infra_db_backend (cae a otra categoria/unclassified
+    # segun el resto de senales, nunca a esta).
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1005", vuln_class="sqli")
+    inv.description = ("A specially crafted request can trigger arbitrary SQL injection on "
+                       "sites using PostgreSQL.")
+    inv.cms = "drupal"
+    assert classify_blocker_taxonomy(inv) != "infra_db_backend"
+
+
+def test_classify_blocker_taxonomy_infra_auth_required_from_rediagnosis():
+    # failure_class_rediagnosis() (adversarial_agent.py) ya le pide a un segundo LLM que
+    # diagnostique auth_fix_needed=True cuando la evidencia real sugiere que hace falta
+    # autenticacion -- senal estructurada ya calculada, no texto libre nuevo.
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1006", vuln_class="missing-authorization")
+    inv.attempt_evidence = {"rediagnosis": {"auth_fix_needed": True, "endpoint_fix_needed": False}}
+    assert classify_blocker_taxonomy(inv) == "infra_auth_required"
+
+
+def test_classify_blocker_taxonomy_infra_auth_required_from_http_401():
+    # Sin rediagnosis explicita: un 401/403 real guardado en la evidencia (bajo cualquiera de
+    # los muchos nombres de clave que usan los distintos verify_*.py) tambien cuenta.
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1007", vuln_class="idor")
+    inv.attempt_evidence = {"status_code_respuesta": 401,
+                            "respuesta_control_recorte": "{\"error\":\"unauthorized\"}"}
+    assert classify_blocker_taxonomy(inv) == "infra_auth_required"
+
+
+def test_classify_blocker_taxonomy_endpoint_param_mismatch_from_rediagnosis():
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1008", vuln_class="sqli")
+    inv.attempt_evidence = {"rediagnosis": {"auth_fix_needed": False, "endpoint_fix_needed": True}}
+    assert classify_blocker_taxonomy(inv) == "endpoint_param_mismatch"
+
+
+def test_classify_blocker_taxonomy_endpoint_param_mismatch_from_inconclusive_lab():
+    # El lab arranco (available=True), corrio sin errores de infraestructura (ok=True) y SI
+    # recibio peticiones reales -- pero wpverify.py clasifico el resultado como 'inconclusive'
+    # (ninguna tecnica produjo diferencial). El endpoint/parametro deducido por el LLM es el
+    # sospechoso mas probable, no un fallo de infraestructura.
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1009", vuln_class="sqli")
+    inv.dynamic_verify = {"attempted": True, "available": True, "ok": True, "verified": False,
+                          "confidence": "inconclusive",
+                          "detail": "boolean-blind sin diferencial"}
+    assert classify_blocker_taxonomy(inv) == "endpoint_param_mismatch"
+
+
+def test_classify_blocker_taxonomy_budget_exhausted_from_maxiter_summary():
+    # _summarize_maxiter()/Gap #3 (ver _run_evidence_retry_loop en cve_agent.py) solo rellena
+    # 'maxiter_summary' cuando el bucle de reintento agoto TODOS sus intentos sin confirmar nada.
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1010", vuln_class="rce")
+    inv.llm_notes = {"maxiter_summary": {"causa_raiz": "endpoint incierto tras 5 intentos",
+                                         "confianza_verdadera": 0.1}}
+    assert classify_blocker_taxonomy(inv) == "budget_exhausted"
+
+
+def test_classify_blocker_taxonomy_budget_exhausted_from_attempt_evidence():
+    # El mismo maxiter_summary tambien se copia a wr.evidence (-> inv.attempt_evidence) en el
+    # mismo Gap #3 -- cualquiera de los dos sitios debe disparar la clasificacion.
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1011", vuln_class="rce")
+    inv.attempt_evidence = {"maxiter_summary": {"causa_raiz": "sin diferencial"}}
+    assert classify_blocker_taxonomy(inv) == "budget_exhausted"
+
+
+def test_classify_blocker_taxonomy_unclassified_fallback():
+    # Sin ninguna senal clara (ni confidence, ni dynamic_verify, ni source_fetch, ni
+    # rediagnosis, ni maxiter_summary) -- fallback honesto, nunca una clasificacion inventada.
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1012", vuln_class="xss")
+    assert classify_blocker_taxonomy(inv) == "unclassified"
+
+
+def test_classify_blocker_taxonomy_priority_boot_failure_before_auth():
+    # Si el lab ni arranco, un 401/403 que haya quedado en evidencia de un intento previo
+    # (p.ej. de un health-check anterior al fallo de boot) no debe desviar la clasificacion --
+    # infra_lab_failed_to_boot manda siempre primero.
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1013", vuln_class="sqli")
+    inv.confidence = "not_reproducible"
+    inv.attempt_evidence = {"status_code_respuesta": 403}
+    assert classify_blocker_taxonomy(inv) == "infra_lab_failed_to_boot"
+
+
+def test_classify_blocker_taxonomy_values_is_fixed_closed_set():
+    # El enum debe quedarse FIJO -- cualquier valor que classify_blocker_taxonomy pueda devolver
+    # tiene que estar en BLOCKER_TAXONOMY_VALUES, nunca texto libre nuevo inventado ad-hoc.
+    from binoracle.workflows.cve_agent import BLOCKER_TAXONOMY_VALUES
+    assert set(BLOCKER_TAXONOMY_VALUES) == {
+        "infra_db_backend", "infra_auth_required", "infra_lab_failed_to_boot",
+        "endpoint_param_mismatch", "llm_hallucinated_source", "budget_exhausted",
+        "unclassified",
+    }
+
+
+def test_save_investigation_to_cache_populates_blocker_taxonomy(monkeypatch):
+    # Punto de cableado real: save_investigation_to_cache() es la funcion que se llama justo
+    # antes de CADA `return inv` de investigate_cve(), asi que es donde blocker_taxonomy debe
+    # quedar poblado en el objeto que termina serializado (via asdict()) en el JSON del informe
+    # -- independientemente de si esta ejecucion concreta se cachea en disco o no.
+    from binoracle.workflows import cve_agent
+    from binoracle.workflows.cve_agent import Investigation
+
+    # Evita tocar el disco real de la cache de investigaciones durante el test.
+    monkeypatch.setattr(cve_agent, "_INVESTIGATION_CACHE_DISABLED", True)
+
+    inv = Investigation(cve_id="CVE-2099-1014", vuln_class="rce")
+    inv.llm_notes = {"maxiter_summary": {"causa_raiz": "sin diferencial tras maxiter"}}
+    assert inv.blocker_taxonomy == ""  # default antes de terminar la investigacion
+
+    cve_agent.save_investigation_to_cache(inv)
+
+    assert inv.blocker_taxonomy == "budget_exhausted"
+
+
+def test_save_investigation_to_cache_clears_taxonomy_when_verified(monkeypatch):
+    from binoracle.workflows import cve_agent
+    from binoracle.workflows.cve_agent import Investigation
+
+    monkeypatch.setattr(cve_agent, "_INVESTIGATION_CACHE_DISABLED", True)
+
+    inv = Investigation(cve_id="CVE-2099-1015", vuln_class="rce", verified=True)
+    inv.confidence = "confirmed"
+    cve_agent.save_investigation_to_cache(inv)
+
+    assert inv.blocker_taxonomy == ""

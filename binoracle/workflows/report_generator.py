@@ -828,6 +828,7 @@ def generate_report(inv: Any, lang: str = "es") -> SecurityReport:
         "in_cisa_kev":    getattr(inv, "in_cisa_kev", False),
         "vuln_class":     getattr(inv, "vuln_class", ""),
         "verified":       getattr(inv, "verified", False),
+        "blocker_taxonomy": getattr(inv, "blocker_taxonomy", ""),
         "is_gap":         getattr(inv, "is_gap", False),
         "published":      getattr(inv, "published", ""),
         "cwes":           cwes,

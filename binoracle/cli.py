@@ -1791,6 +1791,12 @@ def cmd_cve(args, config):
                 print(f"    {vc}▸{_r} {lines[0]}")
                 for ln in lines[1:]:
                     print(f"      {ln}")
+        # Clasificacion estructurada de la causa (ver classify_blocker_taxonomy en cve_agent.py)
+        # -- enum fijo, util para filtrar/agregar informes sin tener que leer el texto libre de
+        # arriba a mano.
+        _taxonomy = getattr(inv, "blocker_taxonomy", "") or ""
+        if _taxonomy:
+            print(f"  {_b}Causa clasificada{_r}: {_taxonomy}")
 
     print(f"\n  {_b}Tiempo total{_r}: {_tm_c}{elapsed_total:.1f}s{_r}")
     _notes = getattr(inv, "llm_notes", {}) or {}

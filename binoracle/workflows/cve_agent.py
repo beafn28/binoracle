@@ -268,6 +268,163 @@ class Investigation:
     reproduce_sh: str = ""  # script reproduce.sh generado tras verified=True, listo para correr
     confidence: str = "none"  # confirmed | probable | inconclusive | not_reproducible | none
     static_analysis: dict = field(default_factory=dict)  # deterministic pre-LLM static analysis results
+    # Clasificacion ESTRUCTURADA (enum fijo, ver _BLOCKER_TAXONOMY_VALUES) de la causa de un
+    # verified=False, derivada de senales que el motor YA calcula en otros puntos del pipeline
+    # (confidence/dynamic_verify de WpVerifyResult, rediagnosis de adversarial_agent, maxiter_summary
+    # del bucle de reintento, source_fetch...) -- nunca de una tabla hardcodeada por CVE-ID. "" cuando
+    # verified=True (no aplica) o cuando la clasificacion todavia no se ha calculado.
+    blocker_taxonomy: str = ""
+
+
+# Enum FIJO para Investigation.blocker_taxonomy -- ver classify_blocker_taxonomy() mas abajo.
+# Deliberadamente simple y cerrado (nunca texto libre): permite estadisticas tipo "cuantos B son
+# por X" sin tener que leer cada informe a mano. Cualquier categoria nueva debe anadirse aqui y a
+# classify_blocker_taxonomy() a la vez -- nunca inventar un string nuevo ad-hoc en otro sitio.
+BLOCKER_TAXONOMY_VALUES = (
+    "infra_db_backend",          # el lab no soporta el motor de BD/backend que el PoC real necesita
+    "infra_auth_required",       # bloqueado por autenticacion/autorizacion no superada (401/403)
+    "infra_lab_failed_to_boot",  # el lab Docker nunca llego a arrancar correctamente
+    "endpoint_param_mismatch",   # lab arranco y recibio peticiones reales, pero el endpoint/param
+                                  # que dedujo el LLM no es el real
+    "llm_hallucinated_source",   # la hipotesis apuntaba a codigo/URL que no existe o no es el real
+    "budget_exhausted",          # se agoto el presupuesto de tiempo/reintentos antes de confirmar
+    "unclassified",              # fallback -- ninguna senal clara aplica
+)
+
+# Nombres de motores de BD distintos del default (MySQL/MariaDB) que los verificadores de
+# cve_agent.py/wpverify.py asumen por defecto para la gran mayoria de stacks (WordPress, Joomla,
+# la mayor parte de genericverify.py). Solo drupalverify.py sabe de verdad arrancar un backend
+# alternativo (ver db_backend en verify_drupal_sqli) -- para cualquier otro stack, si el propio
+# advisory/descripcion de la CVE dice que el bug solo existe en uno de estos motores, el lab
+# (MySQL por defecto) NUNCA puede alcanzar la ruta de codigo real, sea cual sea el payload probado.
+_NON_DEFAULT_DB_ENGINE_HINTS = (
+    "postgresql", "postgres", "pgsql", "mssql", "sql server", "oracle database", "sqlite")
+
+# Frases que indican un "auth gate" (la peticion de control nunca llega autenticada/autorizada
+# como haria falta) -- el mismo vocabulario que ya usa _diagnose_failure() mas abajo en este
+# fichero para la rama 'auth_gate', reutilizado aqui para no duplicar logica de deteccion con
+# otro criterio.
+_AUTH_GATE_PHRASES = (
+    "you must log in", "please log in", "login required", "acceso denegado", "forbidden",
+    "unauthorized", "no autorizado", "access denied", "debes iniciar sesion",
+)
+
+
+def _evidence_has_auth_signal(evidence: Any) -> bool:
+    """True si `evidence` (o cualquier dict anidado tipico -- chain_steps/cheerleader) contiene una
+    senal clara de bloqueo por autenticacion/autorizacion: un status HTTP 401/403 guardado bajo
+    cualquiera de los MUCHOS nombres de clave que usan los distintos verificadores (status,
+    status_code_respuesta, status_control, status_anonimo, status_subscriber... -- ver el grep real
+    en wpverify.py/drupalverify.py/genericverify.py: no hay un nombre unico), o una de las frases de
+    auth-gate ya reconocidas por _diagnose_failure() en el cuerpo de la respuesta de control."""
+    if not isinstance(evidence, dict):
+        return False
+    for key, val in evidence.items():
+        if isinstance(val, bool):
+            continue
+        if isinstance(val, int) and val in (401, 403) and "status" in key.lower():
+            return True
+    body_fields = " ".join(
+        str(evidence.get(k, "")) for k in
+        ("respuesta_control_recorte", "respuesta_cuerpo_recorte", "anon_body_snippet", "detail")
+    ).lower()
+    if any(p in body_fields for p in _AUTH_GATE_PHRASES):
+        return True
+    for nested_key in ("chain_steps",):
+        for step_ev in (evidence.get(nested_key) or []):
+            if isinstance(step_ev, dict) and _evidence_has_auth_signal(step_ev):
+                return True
+    cheer = evidence.get("cheerleader")
+    if isinstance(cheer, dict) and _evidence_has_auth_signal(cheer):
+        return True
+    return False
+
+
+def classify_blocker_taxonomy(inv: "Investigation") -> str:
+    """Clasifica la causa de un verified=False en una categoria FIJA de BLOCKER_TAXONOMY_VALUES,
+    usando UNICAMENTE senales que el motor ya calcula en otros puntos del pipeline para CUALQUIER
+    CVE -- nunca una tabla por CVE-ID. Devuelve "" si inv.verified es True (no aplica).
+
+    Fuentes de senal (todas ya existentes antes de esta funcion, ver el modulo que las produce):
+      - inv.confidence / inv.dynamic_verify["confidence"]: WpVerifyResult._auto_set_confidence()
+        en wpverify.py ya distingue 'not_reproducible' (lab no arranco/build fallo) de
+        'inconclusive' (lab OK pero sin diferencial).
+      - inv.dynamic_verify["available"]: False cuando ni se pudo intentar la verificacion dinamica
+        (p.ej. sin Docker daemon) -- ver _apply_wpverify_result().
+      - inv.source_fetch["ok"]: False cuando fetch_source()/fetch_wordpress_plugin() nunca
+        consiguio bajar codigo real para la hipotesis (source_url alucinado/invalido).
+      - inv.attempt_evidence["rediagnosis"]: failure_class_rediagnosis() en adversarial_agent.py ya
+        le pide a un segundo LLM que diagnostique auth_fix_needed/endpoint_fix_needed a partir de la
+        evidencia real (401/403, 404, cuerpo vacio) tras un fallo.
+      - inv.llm_notes["maxiter_summary"] / inv.attempt_evidence["maxiter_summary"]: solo se rellena
+        cuando el bucle de reintento (_run_evidence_retry_loop) agoto sus intentos sin confirmar.
+      - inv.vuln_class + inv.cms + inv.description: para infra_db_backend, el unico caso donde se
+        mira texto libre, y solo como heuristica de ultimo recurso restringida a SQLi y a stacks
+        donde el motor no sabe seleccionar backend (ver drupalverify.py, que SI lo hace para Drupal).
+    """
+    if getattr(inv, "verified", False):
+        return ""
+
+    confidence = (getattr(inv, "confidence", "") or "").lower()
+    dv = getattr(inv, "dynamic_verify", None) or {}
+    dv_confidence = (dv.get("confidence") or "").lower()
+    dv_attempted = bool(dv.get("attempted"))
+    dv_available = dv.get("available")
+    attempt_ev = getattr(inv, "attempt_evidence", None) or {}
+    source_fetch = getattr(inv, "source_fetch", None) or {}
+    llm_notes = getattr(inv, "llm_notes", None) or {}
+
+    # 1) El laboratorio nunca llego a un estado arrancado/reproducible -- ningun otro diagnostico
+    #    tiene sentido si esto es cierto (sin lab arriba no hay peticion real que analizar).
+    if (confidence == "not_reproducible" or dv_confidence == "not_reproducible"
+            or (dv_attempted and dv_available is False)):
+        return "infra_lab_failed_to_boot"
+
+    # 2) La hipotesis apuntaba a codigo/URL que nunca se pudo descargar/resolver como real --
+    #    sin codigo real contra el que verificar, cualquier endpoint/parametro es puramente
+    #    especulativo. source_fetch["ok"] explicito en False (no solo ausente) es la senal.
+    if source_fetch.get("ok") is False and not source_fetch.get("local_path"):
+        return "llm_hallucinated_source"
+
+    # 3) Heuristica restringida: SQLi cuya propia descripcion/advisory dice que el bug solo existe
+    #    en un motor de BD distinto del MySQL/MariaDB por defecto, en un CMS cuyo verificador no
+    #    sabe (todavia) seleccionar ese backend -- Drupal es la unica excepcion ya resuelta
+    #    (ver drupalverify.py / verify_drupal_sqli(db_backend=...)).
+    if (getattr(inv, "vuln_class", "") or "") in ("sqli", "sql-injection"):
+        desc_lower = (getattr(inv, "description", "") or "").lower()
+        db_hint = (llm_notes.get("db_backend") or "").lower()
+        mentions_other_engine = (
+            any(e in desc_lower for e in _NON_DEFAULT_DB_ENGINE_HINTS)
+            or db_hint in _NON_DEFAULT_DB_ENGINE_HINTS
+        )
+        if mentions_other_engine and (getattr(inv, "cms", "") or "").lower() != "drupal":
+            return "infra_db_backend"
+
+    # 4) Auth/autorizacion no superada -- o bien un segundo LLM ya diagnostico explicitamente
+    #    auth_fix_needed tras ver la evidencia real, o la propia evidencia trae un 401/403 /
+    #    frase de auth-gate reconocible.
+    rediag = attempt_ev.get("rediagnosis") if isinstance(attempt_ev, dict) else None
+    if isinstance(rediag, dict) and rediag.get("auth_fix_needed"):
+        return "infra_auth_required"
+    if _evidence_has_auth_signal(attempt_ev):
+        return "infra_auth_required"
+
+    # 5) El lab arranco y recibio peticiones reales (attempted + available + ok), pero ninguna
+    #    tecnica produjo diferencial -- la clasificacion estandar de wpverify.py para esto es
+    #    exactamente 'inconclusive'. El mismo segundo LLM de (4) tambien puede marcar
+    #    endpoint_fix_needed explicitamente (p.ej. tras ver un 404).
+    if isinstance(rediag, dict) and rediag.get("endpoint_fix_needed"):
+        return "endpoint_param_mismatch"
+    if dv_attempted and dv_available is not False and dv.get("ok") and dv_confidence == "inconclusive":
+        return "endpoint_param_mismatch"
+
+    # 6) El bucle de reintento (_run_evidence_retry_loop) agoto todos sus intentos sin confirmar
+    #    nada -- maxiter_summary solo se rellena en ese caso exacto (ver _summarize_maxiter).
+    if (isinstance(attempt_ev, dict) and attempt_ev.get("maxiter_summary")) or \
+       (isinstance(llm_notes, dict) and llm_notes.get("maxiter_summary")):
+        return "budget_exhausted"
+
+    return "unclassified"
 
 
 # Historial local de resultados por CVE -- confirmado en vivo esta misma sesion: reinvestigar la
@@ -291,7 +448,18 @@ def save_investigation_to_cache(inv: "Investigation") -> None:
     proxima vez que se pida la misma CVE. Best-effort a proposito: un fallo guardando (permisos,
     disco lleno...) nunca debe tirar abajo una investigacion que SI termino bien -- solo significa
     que la proxima vez no habra cache, no es un error real. Escritura atomica (temporal + rename)
-    para que dos investigaciones de la MISMA CVE en un lote en paralelo no se pisen a medias."""
+    para que dos investigaciones de la MISMA CVE en un lote en paralelo no se pisen a medias.
+
+    Tambien es el punto unico donde se rellena inv.blocker_taxonomy (ver classify_blocker_taxonomy):
+    se hace aqui, ANTES de cualquier return temprano (cache desactivada, investigacion sin intentar),
+    porque esta funcion ya se llama justo antes de cada `return inv` de investigate_cve() -- el mismo
+    sitio que ya hace el backfill/dedup de blockers/confidence de mas abajo, y asi el campo queda
+    poblado en el objeto Investigation que termina en el JSON del informe (via asdict() en cli.py)
+    independientemente de si esta ejecucion concreta llega a cachearse en disco."""
+    try:
+        inv.blocker_taxonomy = classify_blocker_taxonomy(inv)
+    except Exception:
+        pass
     if _INVESTIGATION_CACHE_DISABLED:
         return
     # Only cache investigations that reached a real verdict; a run that ended
