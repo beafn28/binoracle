@@ -28,7 +28,9 @@ from .wpverify import (  # wpverify parchea sys.path para requests si hace falta
                        _REDIRECT_HINTS, _SQLI_HINTS, _URL_HINTS, _XML_HINTS, _XSS_HINTS,
                        _XssBrowserSession, _docker_daemon_ok, _http_request,
                        _http_request_raw_path, _lab_host,
-                       _pick_param, _redirect_location_is_external, _run, _screenshot_response,
+                       _pick_param, _redirect_location_is_external, _resolve_param_placeholder,
+                       _resolve_param_placeholders_in_collection,
+                       _run, _screenshot_response,
                        _screenshot_terminal_step,
                        _token, configure_burp_mcp)  # noqa: F401 -- reexportado a proposito, ver abajo
 from .payload_kb import (load_command_injection_separators, load_open_redirect_templates,
@@ -3260,7 +3262,7 @@ def verify_generic_command_injection(
         candidate_params = [cmd_param_hint] if cmd_param_hint else (
             list(parameters.keys()) if isinstance(parameters, dict) else list(parameters or []))
         if not candidate_params:
-            candidate_params = [_pick_param(parameters, _CI_HINTS) or "input"]
+            candidate_params = [_resolve_param_placeholder(_pick_param(parameters, _CI_HINTS) or "input")]
 
         tried = []
         # Pre-compute the "clean base" for each parameter: strip any pre-injected cmd payload
@@ -3556,7 +3558,7 @@ def verify_generic_path_traversal(
             endpoint = _stripped
             _url_path_mode_from_template = True
 
-    path_param = path_param_hint or _pick_param(parameters, _PATH_HINTS)
+    path_param = _resolve_param_placeholder(path_param_hint or _pick_param(parameters, _PATH_HINTS))
     _url_path_mode = _is_url_path_mode(parameters) or _url_path_mode_from_template
 
     # Double-slash endpoint detection: when the analyst sets an endpoint that contains
@@ -3757,7 +3759,8 @@ def verify_generic_path_traversal(
             if from_scan:
                 step(f"escaneo de fuente: probando ruta descubierta: {cand_ep} "
                      f"({'URL_PATH' if cand_up else 'query'})")
-            cand_path_p = path_param_hint or _pick_param(cand_params, _PATH_HINTS) or ""
+            cand_path_p = _resolve_param_placeholder(
+                path_param_hint or _pick_param(cand_params, _PATH_HINTS) or "")
             tried: list = []
             for payload_value in attempts:
                 try:
@@ -4244,7 +4247,7 @@ def verify_generic_lfi_rce(
         res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
         return res
 
-    path_param = path_param_hint or _pick_param(parameters, _PATH_HINTS)
+    path_param = _resolve_param_placeholder(path_param_hint or _pick_param(parameters, _PATH_HINTS))
     if not path_param:
         _params_list = list(parameters.keys() if isinstance(parameters, dict) else (parameters or []))
         if _params_list:
@@ -4449,7 +4452,7 @@ def verify_generic_idor(
         res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
         return res
 
-    id_param = id_param_hint or _pick_param(parameters, _ID_HINTS)
+    id_param = _resolve_param_placeholder(id_param_hint or _pick_param(parameters, _ID_HINTS))
     if not id_param:
         res.detail = "no se identifico el parametro que lleva el ID del recurso"
         res.limitations.append("la verificacion de IDOR necesita saber que parametro lleva el "
@@ -4571,7 +4574,8 @@ def verify_generic_file_upload(
     m = "POST"
     try:
         secret = _token() * 4
-        file_param = file_param_hint or _pick_param(other_parameters, _FILE_UPLOAD_HINTS) or "file"
+        file_param = _resolve_param_placeholder(
+            file_param_hint or _pick_param(other_parameters, _FILE_UPLOAD_HINTS) or "file")
         base_params = dict(other_parameters) if isinstance(other_parameters, dict) else {}
         res.evidence.update({"base_url": base_url, "contenedor": container, "endpoint": endpoint,
                              "file_param": file_param, "canary_secret": secret})
@@ -4992,7 +4996,7 @@ def verify_generic_ssrf(
         res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
         return res
 
-    url_param = url_param_hint or _pick_param(parameters, _URL_HINTS)
+    url_param = _resolve_param_placeholder(url_param_hint or _pick_param(parameters, _URL_HINTS))
     # OIDC/OAuth identity providers (Zitadel, Keycloak, etc.) carry the SSRF vector in
     # redirect_uri / iss rather than a generic "url" parameter.  When the LLM left parameters
     # empty and no url_param was detected, check the docker image and inject OIDC params.
@@ -5793,8 +5797,10 @@ def verify_generic_sqli_blind(
         res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
         return res
 
+    parameters = _resolve_param_placeholders_in_collection(parameters)
     params_list = list(parameters.keys()) if isinstance(parameters, dict) else list(parameters or [])
-    sqli_param = sqli_param_hint or _pick_param(parameters, _SQLI_HINTS) or (params_list[0] if params_list else "")
+    sqli_param = _resolve_param_placeholder(
+        sqli_param_hint or _pick_param(parameters, _SQLI_HINTS) or (params_list[0] if params_list else ""))
     if not sqli_param:
         res.detail = "no se identifico el parametro a inyectar"
         res.limitations.append("la verificacion de SQLi necesita al menos un parametro; afina "
@@ -6861,7 +6867,7 @@ def verify_generic_xxe(
         res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
         return res
 
-    xml_param = xml_param_hint or _pick_param(parameters, _XML_HINTS)
+    xml_param = _resolve_param_placeholder(xml_param_hint or _pick_param(parameters, _XML_HINTS))
 
     boot = _bootstrap_generic_lab(source_dir, step, res, budget_s,
                                   dockerfile_body=dockerfile_body, extra_files=extra_files)
@@ -7033,7 +7039,8 @@ def verify_generic_open_redirect(
         res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
         return res
 
-    redirect_param = redirect_param_hint or _pick_param(parameters, _REDIRECT_HINTS)
+    redirect_param = _resolve_param_placeholder(
+        redirect_param_hint or _pick_param(parameters, _REDIRECT_HINTS))
     if not redirect_param:
         res.detail = "no se identifico el parametro que lleva la URL de destino"
         res.limitations.append("la verificacion de open redirect necesita saber que parametro "
@@ -7449,7 +7456,7 @@ def verify_generic_xss(
         res.limitations.append("verificacion dinamica NO intentada: sin daemon Docker")
         return res
 
-    xss_param = xss_param_hint or _pick_param(parameters, _XSS_HINTS)
+    xss_param = _resolve_param_placeholder(xss_param_hint or _pick_param(parameters, _XSS_HINTS))
     if not xss_param:
         res.detail = "no se identifico el parametro donde se refleja el payload"
         res.limitations.append("la verificacion de XSS necesita saber que parametro se refleja; "
@@ -7752,13 +7759,16 @@ def verify_generic_ssti(
              ", ".join(ep for ep, _, _ in scanned))
 
     _params_list_ssti = list(parameters.keys()) if isinstance(parameters, dict) else list(parameters or [])
-    ssti_param = ssti_param_hint or _pick_param(parameters, _XSS_HINTS) or (_params_list_ssti[0] if _params_list_ssti else "")
+    ssti_param = _resolve_param_placeholder(
+        ssti_param_hint or _pick_param(parameters, _XSS_HINTS)
+        or (_params_list_ssti[0] if _params_list_ssti else ""))
     _analyst_owns_lab = False  # only path-traversal skips scan; SSTI always uses scan
 
     # Si el LLM no identifico parametro pero el escaneo si, usar la primera ruta con parametro
     if not ssti_param and scanned:
         for s_ep, s_params, s_meth in scanned:
-            s_p = _pick_param(s_params, _XSS_HINTS) or (list(s_params.keys())[0] if s_params else "")
+            s_p = _resolve_param_placeholder(
+                _pick_param(s_params, _XSS_HINTS) or (list(s_params.keys())[0] if s_params else ""))
             if s_p:
                 endpoint, parameters, http_method, ssti_param = s_ep, s_params, s_meth, s_p
                 step(f"escaneo de fuente: parametro no identificado por LLM -- usando ruta "
@@ -7868,7 +7878,8 @@ def verify_generic_ssti(
         candidates: list = []
         seen_cands: set = set()
         for s_ep, s_params, s_meth in scanned:
-            s_p = _pick_param(s_params, _XSS_HINTS) or (list(s_params.keys())[0] if s_params else "")
+            s_p = _resolve_param_placeholder(
+                _pick_param(s_params, _XSS_HINTS) or (list(s_params.keys())[0] if s_params else ""))
             if s_p:
                 key = (s_ep, s_p, s_meth.upper())
                 if key not in seen_cands:
@@ -11907,8 +11918,9 @@ def verify_generic_crlf_injection(
     lab, base_url, container = boot
     try:
         params = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
-        param = inject_param or _pick_param(params, ["url", "redirect", "next", "return",
-                                                       "location", "path", "goto"]) or "url"
+        param = _resolve_param_placeholder(
+            inject_param or _pick_param(params, ["url", "redirect", "next", "return",
+                                                  "location", "path", "goto"]) or "url")
         canary_header = "X-Injected-By"
         # Unique per-run token so body reflection doesn't FP
         canary_value  = f"binoracle-crlf-{_token()[:8]}"

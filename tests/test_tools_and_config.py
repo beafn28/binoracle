@@ -17160,3 +17160,66 @@ def test_fetch_drupal_module_works_for_drupal_core_slug():
         _pytest.skip("sin red disponible para verificar contra Drupal.org real")
     assert "<project" in xml
     assert "drupal-" in xml or "ftp.drupal.org" in xml
+
+
+def test_resolve_param_placeholder_replaces_template_tokens():
+    # Bug real (CVE-2026-9082, Drupal core JSON:API SQLi): el parametro real extraido del
+    # aviso GHSA era 'filter[name][condition][value][<key>]' -- '<key>' es notacion de
+    # placeholder de la DOCUMENTACION del aviso (el '<key>' real es un identificador de grupo
+    # arbitrario en la sintaxis de filtro de Drupal JSON:API), pero el motor lo mandaba
+    # LITERAL en la peticion HTTP. Drupal nunca ve un parametro valido con ese texto, asi que
+    # 855 combinaciones de dialecto/contexto de SLEEP nunca pudieron confirmar nada -- el
+    # problema no era el payload, era que el propio nombre del parametro seguia siendo texto
+    # de plantilla sin resolver.
+    from binoracle.workflows.wpverify import _resolve_param_placeholder
+    assert (_resolve_param_placeholder("filter[name][condition][value][<key>]")
+            == "filter[name][condition][value][0]")
+    assert _resolve_param_placeholder("<id>") == "0"
+    # No placeholder -- se queda igual (no falsos positivos en nombres normales).
+    assert _resolve_param_placeholder("user_id") == "user_id"
+    assert _resolve_param_placeholder("filter[name][condition][value][0]") == (
+        "filter[name][condition][value][0]")
+    assert _resolve_param_placeholder("") == ""
+    assert _resolve_param_placeholder(None) is None
+
+
+def test_verify_generic_sqli_blind_resolves_param_placeholder_before_attacking(monkeypatch, tmp_path):
+    # Integracion: confirma que verify_generic_sqli_blind (donde se encontro el bug en vivo)
+    # ya no manda el '<key>' literal como parte del nombre del parametro atacado.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    seen_params: set = set()
+
+    class _Resp:
+        def __init__(self, status_code=200, text="ok", headers=None):
+            self.status_code = status_code
+            self.text = text
+            self.headers = headers or {}
+            self.elapsed = __import__("datetime").timedelta(seconds=0.1)
+
+    def fake_http_request(method, url, **kwargs):
+        data = kwargs.get("data") or kwargs.get("params") or {}
+        if isinstance(data, dict):
+            seen_params.update(data.keys())
+        return _Resp()
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    gv.verify_generic_sqli_blind(
+        str(tmp_path), "/jsonapi/node/article", "GET",
+        parameters=["filter[name][condition][value][<key>]", "filter[name][condition][operator]"],
+        sqli_param_hint="filter[name][condition][value][<key>]",
+        on_step=lambda m: None,
+        budget_s=5.0,
+    )
+
+    assert not any("<key>" in p for p in seen_params), (
+        f"se envio un placeholder sin resolver al servidor real: {seen_params}")

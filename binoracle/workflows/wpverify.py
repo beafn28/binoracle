@@ -363,6 +363,54 @@ def _detect_lfi_param_from_source(plugin_source_dir: str) -> Optional[str]:
     return None
 
 
+_TEMPLATE_PLACEHOLDER_RE = re.compile(r'<[A-Za-z_][A-Za-z0-9_]*>')
+
+
+def _resolve_param_placeholder(name: Optional[str]) -> Optional[str]:
+    """Reemplaza un placeholder de plantilla sin resolver (p.ej. '<key>', '<id>', '<n>')
+    dentro de un nombre/ruta de parametro por un valor generico ('0'), en vez de enviarlo
+    literal.
+
+    Confirmado en vivo (CVE-2026-9082, Drupal core JSON:API SQLi): el analista/LLM extrajo
+    el parametro real del aviso GHSA como 'filter[name][condition][value][<key>]' -- en la
+    sintaxis de filtro de Drupal JSON:API, el texto entre corchetes tras 'value[' es un
+    identificador de grupo ARBITRARIO elegido por quien construye la consulta, no una clave
+    fija; el aviso usa '<key>' como notacion de placeholder en su documentacion, pero el
+    motor lo mandaba literal en la peticion HTTP real -- Drupal nunca ve un parametro valido,
+    asi que los 855 dialectos/contextos de SLEEP probados por verify_generic_sqli_blind jamas
+    pudieron confirmar nada: el fallo no era el payload, era que el nombre del parametro en si
+    seguia siendo texto de plantilla sin resolver.
+
+    General, no especifico de Drupal: cualquier parametro extraido de un aviso/PoC en texto
+    libre puede traer esta misma notacion de placeholder (GHSA, NVD, writeups tecnicos la usan
+    con frecuencia para <id>/<key>/<n>/<value> etc.) -- esta funcion se usa en TODOS los puntos
+    de genericverify.py que resuelven un nombre de parametro final (sqli/xss/ssti/path/id/
+    redirect/xml/...), no solo en el de SQLi donde se encontro el bug."""
+    if not name:
+        return name
+    return _TEMPLATE_PLACEHOLDER_RE.sub('0', name)
+
+
+def _resolve_param_placeholders_in_collection(parameters):
+    """Aplica _resolve_param_placeholder a CADA clave de `parameters` (lista o dict), no solo
+    al nombre finalmente elegido para atacar.
+
+    Encontrado en vivo (CVE-2026-9082): resolver el placeholder solo en la variable
+    'sqli_param' (el nombre elegido para inyectar) no bastaba -- varios verificadores
+    tambien construyen un dict "base_params"/control directamente de la coleccion COMPLETA de
+    `parameters` (p.ej. `dict.fromkeys(parameters, "1")` para la peticion de baseline), que
+    conserva la clave original SIN RESOLVER ademas de la version ya resuelta usada para el
+    ataque -- el servidor recibia AMBAS claves en la misma peticion (una basura, otra real),
+    lo que puede confundir el parsing del backend o simplemente anadir ruido. Normalizar la
+    coleccion entera, una sola vez, al entrar en cada funcion, evita este desajuste sea cual
+    sea el uso posterior que se le de a `parameters` dentro de la funcion."""
+    if isinstance(parameters, dict):
+        return {_resolve_param_placeholder(k): v for k, v in parameters.items()}
+    if parameters:
+        return [_resolve_param_placeholder(p) for p in parameters]
+    return parameters
+
+
 def _pick_param(params, hints) -> Optional[str]:
     """Elige el nombre de parametro mas probable para un rol (id/email/password) entre los que
     cito el LLM, por coincidencia de substring contra una lista de pistas ordenada por prioridad.
