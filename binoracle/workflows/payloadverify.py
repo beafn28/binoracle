@@ -73,12 +73,12 @@ def _get_payload_token(base_url: str, step: Callable) -> Optional[str]:
         r2 = _http_request("POST", register_url,
                            data=json.dumps({**creds, "confirm-password": _PAYLOAD_ADMIN_PASSWORD}),
                            headers=headers, timeout=10)
-        if r2.status in (200, 201):
+        if r2.status_code in (200, 201):
             step("  payloadverify: primer admin creado, intentando login")
             # Now login
             r3 = _http_request("POST", login_url, data=body, headers=headers, timeout=10)
-            if r3.status in (200, 201):
-                data = json.loads(r3.body or "{}")
+            if r3.status_code in (200, 201):
+                data = json.loads(r3.text or "{}")
                 token = data.get("token") or ""
                 if token:
                     step("  payloadverify: JWT obtenido tras registro")

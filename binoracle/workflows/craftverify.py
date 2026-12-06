@@ -125,7 +125,7 @@ def _get_craft_session(base_url: str, step: Callable) -> Optional[str]:
             r2 = _http_request("GET", base_url + "/index.php?p=actions/users/session-info",
                                 headers={"Accept": "application/json"}, timeout=5)
             try:
-                data = json.loads(r2.body or "{}")
+                data = json.loads(r2.text or "{}")
                 csrf = data.get("csrfTokenValue", "")
             except Exception:
                 pass
@@ -239,7 +239,7 @@ def verify_craft_web_cve(
                     _csrf_r = _http_request("GET", base_url + "/index.php?p=admin/dashboard",
                                             timeout=5)
                     m_csrf = re.search(r'name="CRAFT_CSRF_TOKEN"\s+value="([^"]+)"',
-                                       _csrf_r.body or "")
+                                       _csrf_r.text or "")
                     if m_csrf:
                         csrf_token = m_csrf.group(1)
                     if not csrf_token:
@@ -247,7 +247,7 @@ def verify_craft_web_cve(
                         _csrf_r2 = _http_request(
                             "GET", base_url + "/index.php?p=actions/users/session-info",
                             headers={"Accept": "application/json"}, timeout=5)
-                        csrf_token = (_jcsrf.loads(_csrf_r2.body or "{}").get(
+                        csrf_token = (_jcsrf.loads(_csrf_r2.text or "{}").get(
                             "csrfTokenValue") or "")
                 except Exception:
                     pass
@@ -420,7 +420,7 @@ def verify_craft_web_cve(
                     _csrf_r = _http_request("GET", base_url + "/index.php?p=admin/dashboard",
                                             timeout=5)
                     m_csrf = re.search(r'name="CRAFT_CSRF_TOKEN"\s+value="([^"]+)"',
-                                       _csrf_r.body or "")
+                                       _csrf_r.text or "")
                     if m_csrf:
                         csrf_token = m_csrf.group(1)
                     if not csrf_token:
@@ -428,7 +428,7 @@ def verify_craft_web_cve(
                         _csrf_r2 = _http_request(
                             "GET", base_url + "/index.php?p=actions/users/session-info",
                             headers={"Accept": "application/json"}, timeout=5)
-                        csrf_token = (_jcsrf.loads(_csrf_r2.body or "{}").get(
+                        csrf_token = (_jcsrf.loads(_csrf_r2.text or "{}").get(
                             "csrfTokenValue") or "")
                 except Exception:
                     pass
