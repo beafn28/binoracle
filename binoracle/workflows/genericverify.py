@@ -9987,8 +9987,18 @@ def _discover_graphql_endpoints(base_url: str,
                                 step: Optional[Callable] = None) -> List[str]:
     """Probe common GraphQL endpoint paths and return confirmed ones.
 
-    A path is confirmed when it responds to a minimal introspection query
-    with data containing '__typename' or '__schema', or returns HTTP 200.
+    A path is confirmed ONLY when it responds to a minimal introspection query
+    with a genuinely GraphQL-shaped JSON body: either `{"data":{"__typename":...}}`
+    (introspection succeeded) or a well-formed GraphQL error envelope
+    `{"errors":[...]}` (e.g. introspection disabled, but the server still speaks
+    GraphQL). A bare HTTP 200 is NOT sufficient by itself -- many apps (SPA
+    catch-all routes, CMS front controllers, custom 404 pages served with status
+    200) answer every path with 200 and an ordinary HTML/JSON body unrelated to
+    GraphQL. Confirmed in the wild: this previously marked every one of the 7
+    candidate paths "confirmed" against a plain Drupal target with no GraphQL
+    module at all, purely because the site returned HTTP 200 for every route,
+    which then caused `_graphql_schema_probe` to fail trying to json.loads() an
+    HTML body ("Expecting value: line 1 column 1 (char 0)").
     """
     _step = step or (lambda _m: None)
     _CANDIDATES = ["/graphql", "/api/graphql", "/graphql/v1", "/v1/graphql",
@@ -9996,16 +10006,28 @@ def _discover_graphql_endpoints(base_url: str,
     _INTRO = '{"query":"{ __typename }"}'
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     confirmed: List[str] = []
+    import json as _json
     for ep in _CANDIDATES:
         try:
             status, _, resp_b = _http_lab(base_url, ep, "POST",
                                           headers=headers,
                                           body=_INTRO.encode(), timeout=8.0)
-            if status in (200, 400):
-                body = (resp_b or b"").decode("utf-8", "replace")
-                if "__typename" in body or "__schema" in body or status == 200:
-                    _step(f"  graphql: endpoint confirmado {ep} (status={status})")
-                    confirmed.append(ep)
+            if status not in (200, 400):
+                continue
+            body_raw = (resp_b or b"").decode("utf-8", "replace")
+            try:
+                parsed = _json.loads(body_raw)
+            except Exception:
+                # Not even JSON -- can't be a GraphQL response, regardless of status.
+                continue
+            if not isinstance(parsed, dict):
+                continue
+            _data = parsed.get("data")
+            _has_typename = isinstance(_data, dict) and _data.get("__typename")
+            _has_errors = isinstance(parsed.get("errors"), list) and parsed["errors"]
+            if _has_typename or _has_errors:
+                _step(f"  graphql: endpoint confirmado {ep} (status={status})")
+                confirmed.append(ep)
         except Exception:
             continue
     return confirmed
