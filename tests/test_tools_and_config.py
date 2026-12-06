@@ -7799,6 +7799,48 @@ def test_drupalverify_substitute_path_param():
     assert _substitute_path_param("/mymodule/update", "", "1") == ("/mymodule/update", False)
 
 
+def test_drupalverify_sqli_dialect_mysql_default():
+    # Encontrado investigando CVE-2026-9082 (Drupal core SA-CORE-2026-004, SQLi en el
+    # EntityQuery condition handler del backend PostgreSQL): verify_drupal_sqli ya soportaba
+    # db_backend="postgres" para elegir el motor del laboratorio (_bootstrap_drupal_lab), pero
+    # las 4 tecnicas de inyeccion seguian mandando SOLO sintaxis MySQL (extractvalue/updatexml/
+    # SLEEP, que no existen en PostgreSQL) -- asi que ni un payload 100% correcto contra un sitio
+    # Postgres real podia confirmar nada. _sqli_dialect() centraliza la eleccion de dialecto;
+    # este test fija el comportamiento MySQL (el default, sin cambios de comportamiento).
+    from binoracle.workflows.drupalverify import _sqli_dialect
+    d = _sqli_dialect("mysql")
+    assert d["is_pg"] is False
+    assert d["sleep_fn"] == "SLEEP"
+    assert "#" in d["comments"]
+    assert any("extractvalue" in fn for fn in d["error_fns"])
+    assert any("updatexml" in fn for fn in d["error_fns"])
+    # default (sin pasar db_backend / string vacio) == mysql, igual que antes de este cambio
+    assert _sqli_dialect("") == d
+    assert _sqli_dialect(None) == d
+
+
+def test_drupalverify_sqli_dialect_postgres_uses_pg_sleep_and_cast():
+    # Mismo caso que arriba, lado PostgreSQL: SLEEP()/extractvalue()/updatexml() no existen en
+    # Postgres (fallarian en el engine real, 0 posibilidad de confirmar incluso con la inyeccion
+    # real presente) -- deben usarse pg_sleep() y un CAST error (primitiva estandar
+    # cross-engine: Postgres repite el valor exacto que no pudo castear en el mensaje de error,
+    # el mismo tipo de fuga que extractvalue/updatexml en MySQL). '#' tampoco es comentario
+    # valido en Postgres.
+    import re
+    from binoracle.workflows.drupalverify import _sqli_dialect
+    for alias in ("postgres", "postgresql", "pgsql", "PostgreSQL", "  Postgres  ".strip()):
+        d = _sqli_dialect(alias)
+        assert d["is_pg"] is True, alias
+        assert d["sleep_fn"] == "pg_sleep"
+        assert d["comments"] == ["-- -"]
+        assert "#" not in d["comments"]
+        assert d["error_fns"] == ("cast((select version()) as int)",)
+        assert not any("extractvalue" in fn or "updatexml" in fn or "SLEEP" in fn
+                       for fn in d["error_fns"])
+        assert re.search(d["version_re"], "PostgreSQL 16.1 on x86_64-pc-linux-gnu")
+        assert not re.search(d["version_re"], "5.7.44")
+
+
 # --- manejo de Ctrl+C y errores en el CLI (nunca un traceback crudo) ---
 
 def test_cli_main_handles_keyboard_interrupt_cleanly(monkeypatch, capsys):
