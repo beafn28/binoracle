@@ -3909,9 +3909,21 @@ _PRE_ATTEMPT_VALIDATE_SYS = (
     "es internamente coherente, está bien respaldada por la inteligencia del CVE, y los "
     "parámetros propuestos (endpoint, método, param, payload) son plausibles para el stack. "
     "NO razonas sobre si el CVE es explotable — solo evalúas si la hipótesis está bien formada. "
+    "IMPORTANTE — procedencia del endpoint (campos 'endpoint_source'/'endpoint_source_confidence' "
+    "del contexto): si endpoint_source es 'poc_raw_http', 'poc_llm_extract', 'analyst_lock', "
+    "'taint_tracking' o 'grep_deterministic' (confianza >= 0.8), el endpoint/parametro YA viene de "
+    "evidencia externa real -- un bloque HTTP literal de un PoC publico, extraccion del texto de "
+    "ese PoC, taint tracking sobre el codigo fuente real, grep deterministico, o un analista "
+    "humano -- NO de una adivinanza del LLM. En ese caso NO lo penalices solo porque el endpoint "
+    "no este literalmente nombrado en la descripcion NVD (las descripciones NVD son prosa de alto "
+    "nivel y casi nunca citan rutas exactas), y NO trates GET con parametros de query como "
+    "sospechoso para sqli/inyeccion -- es un patron habitual (filtros tipo JSON:API, busquedas, "
+    "listados). Reserva esa sospecha para cuando endpoint_source sea bajo/vacio ('llm_guess', "
+    "'scaffold_lab', 'ajax_name_score' o ausente).\n"
     "Evalúa:\n"
-    "1. ¿El endpoint propuesto coincide con la descripción NVD/referencias del CVE?\n"
-    "2. ¿El método HTTP (GET/POST) tiene sentido para ese endpoint?\n"
+    "1. ¿El endpoint propuesto coincide con la descripción NVD/referencias del CVE (salvo que ya "
+    "venga de PoC/taint/analista, ver arriba)?\n"
+    "2. ¿El método HTTP (GET/POST) tiene sentido para ese endpoint y esa clase de vulnerabilidad?\n"
     "3. ¿El parámetro vulnerable mencionado existe en la grounding de código fuente?\n"
     "4. ¿El tipo de vulnerabilidad (sqli/ssti/lfi/etc.) es coherente con el payload propuesto?\n"
     "5. ¿Hay alguna contradicción interna (ej: sqli con payload xss, o endpoint de admin sin auth)?\n"
@@ -3950,6 +3962,13 @@ def _pre_attempt_validate(fast_llm, inv, es: bool) -> dict:
                 "confirm_string": _notes.get("confirm_string", ""),
                 "docker_image": _notes.get("docker_image", ""),
             },
+            # Procedencia del endpoint segun el sistema de confianza generalizado
+            # (ver _ENDPOINT_CONFIDENCE / _set_endpoint_with_confidence): distingue un
+            # endpoint leido de evidencia externa real (PoC publico, taint tracking,
+            # analista) de una simple adivinanza del LLM, para que el revisor no aplique
+            # el mismo nivel de sospecha a ambos.
+            "endpoint_source": _notes.get("_ep_source", ""),
+            "endpoint_source_confidence": _notes.get("_ep_confidence", 0.0),
             "grounding_found": bool(_grounding.get("found")),
             "grounding_summary": (_grounding.get("summary", "") or "")[:200],
             "static_top": [
@@ -3963,6 +3982,31 @@ def _pre_attempt_validate(fast_llm, inv, es: bool) -> dict:
         data = json.loads(raw)
         if not isinstance(data, dict):
             return {}
+        # Defense-in-depth floor (the prompt above asks the reviewer model itself to be
+        # lenient on PoC/taint/analyst-grounded endpoints, but a small/fast model doesn't
+        # always follow that instruction -- confirmed live on CVE-2026-9082: a hypothesis
+        # read verbatim from a real public PoC was scored confidence=0.30/approved=False
+        # purely on "endpoint not literally named in NVD" + "GET unusual for sqli", both
+        # weak here since the endpoint came from real PoC evidence, not a guess). When the
+        # endpoint's own provenance confidence is already high (>=0.8: poc_raw_http,
+        # poc_llm_extract, analyst_lock, taint_tracking, grep_deterministic -- i.e. NOT
+        # 'llm_guess'/'scaffold_lab'/'ajax_name_score'/absent), don't let this reviewer's
+        # score sink below a floor tied to that real evidence -- it feeds auto_chain.py's
+        # escalation-trigger threshold (pre_validate_confidence < 0.4) as if a low score
+        # here were first-party proof the HYPOTHESIS itself was shaky, which it isn't when
+        # the endpoint/param were never guessed in the first place.
+        _ep_src = _notes.get("_ep_source") or ""
+        _ep_conf = float(_notes.get("_ep_confidence") or 0.0)
+        if _ep_conf >= 0.8 and _ep_src != "llm_guess":
+            _floor = round(_ep_conf * 0.6, 2)  # e.g. poc_raw_http (1.0) -> floor 0.60
+            _orig_conf = float(data.get("confidence") or 0.0)
+            if _orig_conf < _floor:
+                data["confidence"] = _floor
+                data["approved"] = True
+                _floor_note = (f"[floor aplicado: endpoint de fuente '{_ep_src}' "
+                               f"(confianza={_ep_conf:.2f}) -- evidencia externa real, "
+                               f"no adivinanza del LLM]")
+                data["note"] = (f"{data.get('note', '')} {_floor_note}").strip()
         return data
     except Exception:
         return {}
