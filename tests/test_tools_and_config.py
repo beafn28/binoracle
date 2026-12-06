@@ -8108,6 +8108,75 @@ def test_bootstrap_generic_lab_flags_auto_generated_dockerfile_as_a_limitation(m
     assert any("Dockerfile/docker-compose.yml" in lim for lim in res.limitations)
 
 
+def test_bootstrap_generic_lab_cms_hint_covers_all_ready_signal_cmses(monkeypatch, tmp_path):
+    # Bug real: el hint de CMS que se deriva de un docker_image provisto por el analista
+    # (para que discover_http aplique el boost de reintentos "heavy_cms" y espere la señal de
+    # "realmente listo" de _CMS_READY_SIGNALS) venia de un segundo diccionario mantenido a mano
+    # por separado que solo cubria ghost/strapi/directus/payload/paperless/audiobookshelf/
+    # nextcloud/pgadmin/mattermost/masacms/zitadel -- a pesar de que drupal/joomla/typo3/
+    # contao/prestashop/craft/gitea YA tenian su propia entrada en _CMS_READY_SIGNALS (y en el
+    # set heavy_cms de discover_http). Un docker_image="drupal:10.3" (perfil real y existente
+    # en docker_profiles.py) perdia en silencio el boost de reintentos Y la espera de señal de
+    # arranque. El fix deriva el hint directamente de _CMS_READY_SIGNALS en vez de duplicarlo.
+    import binoracle.workflows.genericverify as gv
+    from binoracle.workflows.wpverify import WpVerifyResult
+
+    _real_signals = gv._GenericLab._CMS_READY_SIGNALS
+
+    class _FakeCompletedProcess:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    captured = {}
+
+    class _FakeLab:
+        _CMS_READY_SIGNALS = _real_signals
+
+        def __init__(self, tag):
+            pass
+        def build_and_run(self, target, **kw):
+            return _FakeCompletedProcess()
+        def discover_http(self, **kw):
+            captured["cms"] = kw.get("cms")
+            return ("fake-container", "8080")
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_GenericLab", _FakeLab)
+    monkeypatch.setattr(gv, "_discover_routes_from_openapi", lambda *a, **kw: [])
+    monkeypatch.setattr(gv, "_discover_graphql_endpoints", lambda *a, **kw: [])
+
+    res = WpVerifyResult()
+    boot = gv._bootstrap_generic_lab(
+        str(tmp_path), lambda _m: None, res, 900.0,
+        dockerfile_body="FROM drupal:10.3\nEXPOSE 80\n", docker_image="drupal:10.3")
+
+    assert boot is not None
+    assert captured.get("cms") == "drupal"
+
+
+def test_read_vuln_snippet_finds_vulnerable_function_in_rust_file(tmp_path):
+    # Bug real: rust (*.rs) ya es un stack de laboratorio de primera clase (Cargo.toml se
+    # reconoce en _LAB_STACK_MARKERS y _detect_lab_tech_stack devuelve "rust" para el), pero
+    # _GREP_EXTS -- usado por TODAS las estrategias de grep de _read_vuln_snippet (2: nombre
+    # de funcion vulnerable, 3: patron por clase de vuln, 4: nombre de endpoint) -- no incluia
+    # "--include=*.rs". Cualquier CVE de Rust sin vuln_file explicito (estrategia 1) nunca
+    # encontraba el fragmento de codigo vulnerable real para darselo al LLM.
+    from binoracle.workflows.cve_agent import _read_vuln_snippet
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "handler.rs").write_text(
+        "fn unsafe_handler(input: &str) -> String {\n"
+        "    // VULNERABLE_MARKER_LINE\n"
+        "    std::process::Command::new(input).output().unwrap();\n"
+        "    String::new()\n"
+        "}\n")
+    notes = {"vulnerable_functions": ["unsafe_handler"]}
+    snippet = _read_vuln_snippet(str(tmp_path), notes)
+    assert "VULNERABLE_MARKER_LINE" in snippet
+    assert "handler.rs" in snippet
+
+
 def test_genericverify_exposed_ports_from_dockerfile(tmp_path):
     from binoracle.workflows.genericverify import _exposed_ports_from_dockerfile
     df = tmp_path / "Dockerfile"
@@ -16059,6 +16128,45 @@ def test_genericverify_path_traversal_live_needs_setup_commands_and_negative_con
     assert r_patched.ok is True, r_patched.detail
     assert r_patched.verified is False, (
         "falso positivo: el objetivo con el arreglo real de PR #1181 no deberia verificar")
+
+
+def test_bootstrap_generic_lab_build_failure_detail_shows_tail_not_head(monkeypatch, tmp_path):
+    # Bug real: el `docker build` fallido se reportaba con `_build_err[:2000]` (la CABEZA de
+    # la salida) -- pero `docker build` es secuencial, asi que el error real (ultimo paso que
+    # fallo, mensaje de npm/pip, etc.) esta casi siempre al FINAL, no al principio (que son
+    # pasos de cache/FROM tempranos). Misma clase de bug que el truncado de traceback
+    # `_tb[:800]` -> `_tb[-1800:]` ya arreglado en auto_chain.py::_run_web_stage. Con un log de
+    # build mas largo que 2000 caracteres, el detalle que llega al analista mostraba solo
+    # ruido inicial y nunca el error real.
+    import binoracle.workflows.genericverify as gv
+
+    _long_log = ("cache paso de build irrelevante\n" * 400) + "REAL_BUILD_ERROR: npm ERR! code E404\n"
+    assert len(_long_log) > 2000
+
+    class _FakeCompletedProcess:
+        returncode = 1
+        stdout = _long_log
+        stderr = ""
+
+    class _FakeLab:
+        def __init__(self, tag):
+            pass
+        def build_and_run(self, target, **kw):
+            return _FakeCompletedProcess()
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_GenericLab", _FakeLab)
+    monkeypatch.setattr(gv, "_find_build_target",
+                        lambda source_dir, pkg_version=None: {"kind": "dockerfile", "path": "Dockerfile",
+                                                                "context": source_dir})
+
+    from binoracle.workflows.wpverify import WpVerifyResult
+    res = WpVerifyResult()
+    boot = gv._bootstrap_generic_lab(str(tmp_path), lambda _m: None, res, 900.0)
+
+    assert boot is None
+    assert "REAL_BUILD_ERROR" in (res.detail or "")
 
 
 def test_genericverify_path_traversal_setup_command_failure_aborts_honestly(monkeypatch, tmp_path):

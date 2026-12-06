@@ -13449,9 +13449,14 @@ def _read_vuln_snippet(source_dir: str, notes: dict) -> str:
     if not p.exists():
         return ""
 
+    # rust (*.rs) es un stack de laboratorio de primera clase (ver _LAB_STACK_MARKERS/
+    # _detect_lab_tech_stack mas arriba, que ya reconocen Cargo.toml y devuelven "rust"), pero
+    # faltaba aqui -- cualquier CVE de Rust que llegara a las estrategias 2/3/4 (sin vuln_file
+    # explicito) nunca encontraba/extraia el fragmento de codigo vulnerable real para dárselo
+    # al LLM, el mismo tipo de hueco ya arreglado para el stack PHP de _detect_wrapper_stack.
     _GREP_EXTS = ("--include=*.js", "--include=*.ts", "--include=*.py",
                   "--include=*.go", "--include=*.rb", "--include=*.php",
-                  "--include=*.java", "--include=*.kt")
+                  "--include=*.java", "--include=*.kt", "--include=*.rs")
 
     def _grep_and_extract(pattern: str, root: str = str(p)) -> str:
         try:

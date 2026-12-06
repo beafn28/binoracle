@@ -2943,14 +2943,25 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
         else:
             # Detect CMS hint from the docker_image name so discover_http gets the
             # ready-signal checks and extended tries for slow-booting images like Ghost.
+            #
+            # Self-syncing with _GenericLab._CMS_READY_SIGNALS instead of a second,
+            # independently hand-maintained dict: a prior hardcoded version of this dict only
+            # had ghost/strapi/directus/payload/paperless/audiobookshelf/nextcloud/pgadmin/
+            # mattermost/masacms/zitadel, silently missing drupal/joomla/typo3/contao/
+            # prestashop/craft/gitea even though ALL of those already have their own entry in
+            # _CMS_READY_SIGNALS (and in discover_http's heavy_cms tries-boost set) --
+            # confirmed live Docker profiles exist for "drupal:", "craftcms/craft:" and
+            # "gradio/gradio:" (docker_profiles.py), so an analyst-supplied docker_image of
+            # exactly that shape silently lost both the heavy-boot tries boost and the
+            # ready-signal wait. Deriving the keys from the same source dict used inside
+            # discover_http means any CMS added there in the future is picked up here too,
+            # with no second place to remember to update.
             _cms_from_image = None
-            _known_cms_images = {
-                "ghost": "ghost", "strapi": "strapi", "directus": "directus",
-                "payload": "payload", "ghost/ghost": "ghost",
-                "paperless-ngx": "paperless", "audiobookshelf": "audiobookshelf",
-                "nextcloud": "nextcloud", "pgadmin": "pgadmin", "mattermost": "mattermost",
-                "masacms": "masacms", "zitadel": "zitadel",
-            }
+            _known_cms_images = {_cms: _cms for _cms in _GenericLab._CMS_READY_SIGNALS}
+            # CMSs that need the heavy-boot tries boost (see heavy_cms/very_heavy_cms in
+            # discover_http) but don't have a dedicated log ready-signal yet.
+            for _heavy_only_cms in ("gradio", "masacms"):
+                _known_cms_images.setdefault(_heavy_only_cms, _heavy_only_cms)
             for _img_key, _cms_val in _known_cms_images.items():
                 if _img_key in docker_image.lower():
                     _cms_from_image = _cms_val
@@ -3057,7 +3068,15 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
                               f"(pull access denied / manifest unknown) — la imagen puede no existir en "
                               f"Docker Hub / ghcr.io con esa tag, o ser privada; verifica el nombre/tag exacto")
             else:
-                res.detail = f"fallo al construir/arrancar el objetivo: {_build_err[:2000]}"
+                # El output de `docker build` es secuencial: el error real (ultimo paso que
+                # fallo, mensaje de npm/pip/apt, "ERROR: failed to solve: ...") esta casi
+                # siempre al FINAL de la salida, no al principio (que son los pasos de cache/
+                # FROM/apt-get update tempranos y poco utiles) -- la misma clase de bug que el
+                # truncado de traceback `_tb[:800]` ya arreglado en auto_chain.py::_run_web_stage
+                # (y el mismo convenio de cola ya usado para "docker logs" en cve_agent.py,
+                # `((r.stdout or "") + (r.stderr or ""))[-2000:]`). Mostrar la cabeza en vez de
+                # la cola oculta la unica pista de diagnostico que llega al analista.
+                res.detail = f"fallo al construir/arrancar el objetivo: {_build_err[-2000:]}"
             if lab is not None:
                 lab.teardown()
             return None
