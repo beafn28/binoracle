@@ -161,6 +161,96 @@ def _docker_sandbox_status() -> tuple:
     return bool(docker), daemon_ok, img, msg
 
 
+# Agrupacion por categoria para `binoracle help` -- build_parser() ya tiene 78+ subcomandos,
+# demasiados para el listado plano/sin orden que da argparse por defecto en `-h` (todos
+# mezclados en el orden en que se registraron, sin agrupar research de CVEs con RE binaria con
+# helpers de pwntools). Solo mapea NOMBRE -> categoria aqui; el texto de ayuda de cada comando
+# se lee en vivo del propio parser (via sub._choices_actions, ver cmd_help) en vez de
+# duplicarlo, para que nunca quede desactualizado respecto al add_parser(..., help=...) real.
+# Un comando nuevo que no se anada aqui simplemente aparece en "Otros" (ver cmd_help) -- nunca
+# se pierde en silencio, a diferencia de duplicar el texto de ayuda a mano.
+_CLI_HELP_CATEGORIES: dict = {
+    "Investigacion de CVEs (motor principal)": [
+        "cveplan", "triage", "scan", "cve", "investigate", "investigate-batch",
+        "investigate-watch", "investigate-never-attempted", "re-analyze-failed",
+        "nvd-watch", "enrich-intel", "cve-chain", "cve-corpus", "autodiscover", "hunt",
+    ],
+    "Agente de explotacion de binarios (LLM + oraculos)": [
+        "ask", "chat", "explain", "audit", "autopoc", "autopwn", "primitives",
+        "phpestate", "funcid", "learn", "train", "dataset", "finetune", "rag", "kb",
+    ],
+    "Helpers de exploit-dev (pwntools)": [
+        "gadgets", "arsenal", "cyclic", "rop", "shellcode", "fmtstring",
+        "exploit-skeleton", "kernel-exploit", "firmware", "fuzz", "autofuzz", "heap",
+    ],
+    "Inspectores estaticos por formato de artefacto": [
+        "identify", "go", "rust", "elf", "pe", "macho", "wasm", "dotnet", "apk",
+        "java", "js", "asar", "plist", "jeb", "core", "rawshellcode", "evm",
+        "sqlite", "har", "secrets",
+    ],
+    "Comparacion / regresion / CI": [
+        "diff", "verify", "regress", "runs", "ci-gate",
+    ],
+    "Informes, UI y servidores": [
+        "report", "view", "serve", "web", "mcp", "analyze",
+    ],
+    "Runtime dinamico y utilidades": [
+        "dynamic", "caller-tool", "tools", "fetch", "doctor",
+    ],
+}
+
+
+def cmd_help(args, config):
+    """Ayuda organizada por categorias -- complementa, no sustituye, a `binoracle -h`
+    (argparse) y `binoracle <comando> -h` (ayuda detallada de ese comando, con todas sus
+    flags). `binoracle help` da la vision de conjunto; para el detalle de un comando concreto,
+    sigue siendo `binoracle <comando> -h`.
+
+    Con un nombre de categoria (o una palabra suelta que coincida con una), filtra a solo esa
+    categoria -- util cuando ya sabes mas o menos que quieres hacer. Sin argumento, lista todo.
+    """
+    parser = build_parser()
+    # _choices_actions: lista de pseudo-acciones, una por add_parser(), cada una con .dest
+    # (el nombre del subcomando) y .help (el texto que se le paso a help=) -- API interna de
+    # argparse pero estable y es el truco estandar para listados de ayuda agrupados/custom.
+    sub_action = next(a for a in parser._subparsers._group_actions
+                      if isinstance(a, argparse._SubParsersAction))
+    help_by_name = {a.dest: (a.help or "") for a in sub_action._choices_actions}
+    categorized = {name for names in _CLI_HELP_CATEGORIES.values() for name in names}
+    uncategorized = [n for n in help_by_name if n not in categorized]
+
+    query = (getattr(args, "topic", "") or "").strip().lower()
+    print("binoracle -- copiloto local de RE e investigacion de exploits, con grounding de "
+         "oraculos (100% Qwen/Ollama, sin APIs de pago)\n")
+    print("Uso: binoracle <comando> [opciones]")
+    print("Ayuda de un comando concreto (todas sus flags): binoracle <comando> -h\n")
+
+    any_shown = False
+    for category, names in _CLI_HELP_CATEGORIES.items():
+        if query and query not in category.lower():
+            continue
+        any_shown = True
+        print(f"── {category} " + "─" * max(1, 70 - len(category)))
+        for name in names:
+            if name not in help_by_name:
+                continue  # comando listado aqui pero renombrado/eliminado -- no reventar
+            print(f"  {name:<28} {help_by_name[name]}")
+        print()
+
+    if uncategorized and (not query or query in "otros"):
+        any_shown = True
+        print("── Otros (sin categoria asignada aun) " + "─" * 33)
+        for name in uncategorized:
+            print(f"  {name:<28} {help_by_name[name]}")
+        print()
+
+    if query and not any_shown:
+        print(f"ninguna categoria coincide con '{query}'. Categorias disponibles:")
+        for category in _CLI_HELP_CATEGORIES:
+            print(f"  - {category}")
+    return 0
+
+
 def cmd_doctor(args, config):
     print("binoracle doctor\n" + "=" * 40)
     llm = make_backend(config)
@@ -3505,6 +3595,13 @@ def build_parser() -> argparse.ArgumentParser:
     sc2.add_argument("--lang", default=None, choices=["es", "en"],
                      help="report language when --verify is used (default: from config)")
     sc2.set_defaults(func=cmd_scan)
+
+    hp = sub.add_parser("help", help="vision de conjunto de TODOS los comandos, organizada "
+                                     "por categoria (CVEs, binarios, pwntools, etc.)")
+    hp.add_argument("topic", nargs="?", default="",
+                    help="filtra a una sola categoria (coincidencia parcial, "
+                         "p.ej. 'cve' o 'pwntools')")
+    hp.set_defaults(func=cmd_help)
 
     return p
 

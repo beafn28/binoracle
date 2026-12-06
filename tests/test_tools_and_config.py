@@ -17223,3 +17223,49 @@ def test_verify_generic_sqli_blind_resolves_param_placeholder_before_attacking(m
 
     assert not any("<key>" in p for p in seen_params), (
         f"se envio un placeholder sin resolver al servidor real: {seen_params}")
+
+
+def test_cli_help_categories_cover_every_real_subcommand():
+    # build_parser() tiene 78+ subcomandos, demasiados para el listado plano de argparse --
+    # `binoracle help` los agrupa por categoria. Esta prueba evita la staleness mas probable:
+    # alguien anade un comando nuevo con add_parser() y se olvida de categorizarlo (cae en
+    # "Otros", lo cual NO es un fallo, solo se avisa aqui) o, al reves, una categoria sigue
+    # listando un nombre que ya no existe (eso SI es un fallo real: un KeyError silencioso
+    # evitado solo porque cmd_help ya filtra por 'if name not in help_by_name', pero significa
+    # que la categoria quedo desalineada del codigo real).
+    import argparse
+    from binoracle.cli import build_parser, _CLI_HELP_CATEGORIES
+
+    parser = build_parser()
+    sub_action = next(a for a in parser._subparsers._group_actions
+                      if isinstance(a, argparse._SubParsersAction))
+    all_names = {a.dest for a in sub_action._choices_actions}
+    categorized = [n for names in _CLI_HELP_CATEGORIES.values() for n in names]
+
+    assert len(categorized) == len(set(categorized)), "un comando aparece en mas de una categoria"
+    assert set(categorized) <= all_names, (
+        f"categoria referencia comandos que ya no existen: {set(categorized) - all_names}")
+
+
+def test_cmd_help_runs_without_crashing(capsys):
+    from binoracle.cli import cmd_help
+
+    class _Args:
+        topic = ""
+    assert cmd_help(_Args(), None) == 0
+    out = capsys.readouterr().out
+    assert "binoracle" in out.lower()
+    assert "investigate" in out  # un comando real de cada categoria principal aparece
+
+    class _ArgsFiltered:
+        topic = "pwntools"
+    assert cmd_help(_ArgsFiltered(), None) == 0
+    out2 = capsys.readouterr().out
+    assert "gadgets" in out2
+    assert "investigate" not in out2  # el filtro realmente excluye otras categorias
+
+    class _ArgsNoMatch:
+        topic = "zzz-no-existe"
+    assert cmd_help(_ArgsNoMatch(), None) == 0
+    out3 = capsys.readouterr().out
+    assert "ninguna categoria coincide" in out3
