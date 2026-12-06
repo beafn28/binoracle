@@ -476,6 +476,7 @@ def verify_ghost_cve(
     """
     step = on_step or print
     res = WpVerifyResult()
+    t0 = time.time()
 
     if not _docker_daemon_ok():
         res.detail = "Docker no disponible"
@@ -607,8 +608,16 @@ def verify_ghost_cve(
             # Wait for Ghost to fetch the callback URL (async processing)
             # Ghost 5.x/6.x processes webmentions asynchronously via a job queue;
             # 45s is insufficient — wait up to 120s.
+            # budget_s se aceptaba como parametro pero no se consultaba en ninguna parte
+            # de esta funcion -- mismo patron de bucle de espera SSRF ya corregido en
+            # pythonverify/directusverify (budget_s ignorado).
             _got_callback = False
+            _ssrf_deadline = t0 + budget_s
             for _w in range(120):
+                if time.time() >= _ssrf_deadline:
+                    step("ghost/ssrf: presupuesto de tiempo agotado esperando "
+                         "callback -- se deja de esperar.")
+                    break
                 time.sleep(1)
                 try:
                     _logs = subprocess.run(
