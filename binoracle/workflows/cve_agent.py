@@ -13278,24 +13278,24 @@ def _detect_lab_tech_stack(source_dir: str, llm_notes: Optional[dict] = None) ->
         return _v
 
     if p and p.is_dir():
-        for _stack, _markers in _LAB_STACK_MARKERS:
-            if any((p / m).exists() for m in _markers):
-                return _cached(_stack)
-        # Fallback: los manifiestos de arriba no estan en la raiz -- puede ser un
-        # monorepo/checkout cuyo componente vulnerable vive en una subcarpeta. Busqueda
-        # acotada antes de caer en la deteccion PHP/wordpress (ya recursiva) o en el
-        # default generico, para no perder la deteccion correcta del stack en ese caso.
-        _nested_stack = _find_nested_stack_marker(p)
-        if _nested_stack:
-            return _cached(_nested_stack)
-        # PHP/WordPress detection: any .php file at root or composer.json
-        _php_files = list(p.glob("*.php")) + list(p.glob("**/*.php"))
-        if (p / "composer.json").exists() or _php_files:
+        # PHP/WordPress primero, ANTES del bucle de _LAB_STACK_MARKERS: un marcador como
+        # composer.json o *.php en la raiz es una senal de backend fuerte y especifica,
+        # mientras que package.json (stack "nodejs") es ambiguo -- MUCHOS plugins/temas
+        # WordPress modernos (bloques Gutenberg, build de assets con webpack/vite) tienen
+        # un package.json en la raiz solo para el tooling de build JS, con el backend
+        # real en PHP. Con el orden anterior (bucle generico primero), cualquier CVE de
+        # un plugin WP con ese package.json se detectaba como "nodejs" -- el lab arrancaba
+        # un contenedor Node en vez de WordPress/PHP, y la verificacion dinamica fallaba
+        # SIEMPRE para esa clase de proyectos. Se aplica a TODOS los repos por igual (no
+        # es un caso concreto): composer.json/.php en la raiz gana sobre package.json.
+        _root_php_files = list(p.glob("*.php"))
+        if (p / "composer.json").exists() or _root_php_files:
+            _all_php_files = _root_php_files + list(p.glob("**/*.php"))
             # Distinguish WordPress plugin from generic PHP
             _wp_markers = ("functions.php", "wp-login.php", "wp-config.php")
             _is_wp = any((p / m).exists() for m in _wp_markers)
             if not _is_wp:
-                for _pf in _php_files[:3]:
+                for _pf in _all_php_files[:3]:
                     try:
                         _pf_text = _pf.read_text(errors="replace")[:500].lower()
                         if any(kw in _pf_text for kw in
@@ -13305,6 +13305,19 @@ def _detect_lab_tech_stack(source_dir: str, llm_notes: Optional[dict] = None) ->
                     except OSError:
                         pass
             return _cached("wordpress" if _is_wp else "php")
+        for _stack, _markers in _LAB_STACK_MARKERS:
+            if any((p / m).exists() for m in _markers):
+                return _cached(_stack)
+        # Fallback: los manifiestos de arriba no estan en la raiz -- puede ser un
+        # monorepo/checkout cuyo componente vulnerable vive en una subcarpeta. Busqueda
+        # acotada antes de caer en el default generico, para no perder la deteccion
+        # correcta del stack en ese caso. _LAB_STACK_MARKERS no incluye PHP/WordPress
+        # (su deteccion es el bloque especifico de arriba, no un simple marcador de
+        # fichero), asi que un composer.json/*.php solo en subcarpeta no se detecta
+        # aqui -- mismo comportamiento que tenia esta funcion antes de este cambio.
+        _nested_stack = _find_nested_stack_marker(p)
+        if _nested_stack:
+            return _cached(_nested_stack)
     # No source dir or no recognizable files — infer from llm_notes (dockerfile_body/docker_image)
     if llm_notes:
         _df = (llm_notes.get("dockerfile_body") or "").lower()
