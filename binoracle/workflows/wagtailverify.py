@@ -115,6 +115,7 @@ def verify_wagtail_web_cve(
     """Verify a Wagtail CMS CVE dynamically in an ephemeral Docker lab."""
     step = on_step or print
     res = WpVerifyResult()
+    _wagtail_fn_t0 = time.time()
 
     if not _docker_daemon_ok():
         res.detail = "Docker no disponible"
@@ -134,14 +135,19 @@ def verify_wagtail_web_cve(
         _run(["docker", "run", "-d", "--rm", "--name", container,
               "-p", f"{_WAGTAIL_PORT}:{_WAGTAIL_PORT}", container], timeout=30)
 
-        # Poll until port is open
+        # Poll until port is open (acotado por budget_s — mismo bug class ya
+        # corregido en las demas funciones de verificacion dinamica del repo)
         import socket as _sock
         host = _lab_host()
+        _wagtail_boot_deadline = _wagtail_fn_t0 + budget_s
         for _i in range(60):
             try:
                 with _sock.create_connection((host, _WAGTAIL_PORT), timeout=1):
                     break
             except OSError:
+                if time.time() >= _wagtail_boot_deadline:
+                    res.detail = f"Timeout esperando puerto {_WAGTAIL_PORT} (budget_s agotado)"
+                    return res
                 time.sleep(1)
         else:
             res.detail = f"Timeout esperando puerto {_WAGTAIL_PORT}"

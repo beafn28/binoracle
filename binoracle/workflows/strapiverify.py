@@ -143,6 +143,7 @@ def verify_strapi_web_cve(
     """
     step = on_step or (lambda _m: None)
     res = WpVerifyResult()
+    _strapi_fn_t0 = time.time()
 
     if not _docker_daemon_ok():
         res.available = False
@@ -201,11 +202,17 @@ def verify_strapi_web_cve(
 
         step(f"  strapiverify: esperando que Strapi responda en {base_url}…")
         import socket as _sock
-        for _i in range(90):  # Strapi takes time to start
+        _strapi_boot_deadline = _strapi_fn_t0 + budget_s
+        for _i in range(90):  # Strapi takes time to start (acotado por budget_s)
             try:
                 with _sock.create_connection((host, actual_port), timeout=1):
                     break
             except OSError:
+                if time.time() >= _strapi_boot_deadline:
+                    step("  strapiverify: presupuesto de tiempo agotado esperando arranque — "
+                         "se deja de esperar.")
+                    res.detail = "timeout esperando que Strapi arranque (budget_s agotado)"
+                    return res
                 time.sleep(2)
         else:
             step("  strapiverify: timeout esperando Strapi (90s)")
@@ -357,6 +364,7 @@ def verify_strapi_unauth(
     """
     step = on_step or (lambda _m: None)
     res = WpVerifyResult()
+    _strapi_unauth_fn_t0 = time.time()
 
     if not _docker_daemon_ok():
         res.available = False
@@ -409,11 +417,15 @@ def verify_strapi_unauth(
 
         step(f"  strapi-unauth: esperando que Strapi responda en {base_url}…")
         import socket as _sock
-        for _i in range(90):
+        _strapi_unauth_boot_deadline = _strapi_unauth_fn_t0 + budget_s
+        for _i in range(90):  # acotado por budget_s
             try:
                 with _sock.create_connection((host, actual_port), timeout=1):
                     break
             except OSError:
+                if time.time() >= _strapi_unauth_boot_deadline:
+                    res.detail = "timeout esperando que Strapi arranque (budget_s agotado)"
+                    return res
                 time.sleep(2)
         else:
             res.detail = "timeout esperando que Strapi arranque"

@@ -344,6 +344,7 @@ def verify_ghost_ssti(
     """
     step = on_step or print
     res = WpVerifyResult()
+    _ghost_ssti_fn_t0 = time.time()
 
     if not _docker_daemon_ok():
         res.detail = "Docker no disponible"
@@ -380,7 +381,12 @@ def verify_ghost_ssti(
 
         host = _lab_host()
         base_url = f"http://{host}:{_GHOST_PORT}"
-        _timeout = 120 if ("ghost:6" in _image or "ghost:7" in _image) else 90
+        _timeout_default = 120 if ("ghost:6" in _image or "ghost:7" in _image) else 90
+        # budget_s acotado: el wait de arranque no debe exceder lo que queda del
+        # presupuesto total de esta llamada (mismo patron ya corregido en las demas
+        # funciones de verificacion dinamica de este repo).
+        _remaining = budget_s - (time.time() - _ghost_ssti_fn_t0)
+        _timeout = max(5, min(_timeout_default, _remaining))
         if not _ghost_wait_ready(base_url, timeout=_timeout, step=step):
             res.detail = "Ghost no arrancó a tiempo"
             return res
