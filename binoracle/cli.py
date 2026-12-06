@@ -1569,6 +1569,68 @@ def _export_chain_html(cr, out_path: str, cve_id: str, lang: str) -> None:
         pass
 
 
+def _chain_result_to_report_jdata(cr) -> dict:
+    """Serializa un ChainResult (modo chain, el DEFAULT de `binoracle cve`/`investigate`/
+    investigate-batch) al mismo esquema rico que --no-chain ya escribe con
+    `dataclasses.asdict(inv)` (27+ campos: cms, vuln_class, blockers, cvss_score, llm_notes,
+    blocker_taxonomy...).
+
+    Bug real (encontrado revisando la wiki publicada): los 3 sitios que escriben JSON en modo
+    chain (cmd_cve, cmd_investigate, _run_investigate_batch_and_report) construian el dict A
+    MANO con solo 7-9 claves (cve_id, verified, engine_confidence, evidence, steps, report_path,
+    blocker_taxonomy...), descartando por completo el objeto Investigation interno
+    (chain_result.inv) que SI tiene cms/vuln_class/blockers/cvss_score -- exactamente los campos
+    que docs/build_site.py y web_cve.py leen para la tabla "CVE Results" de la wiki. Resultado:
+    todo CVE investigado en modo chain (el modo default) aparecia con "Technology: generic",
+    "Class: unknown", "Reason: -" en la wiki publica, aunque la bitacora de la campana SI tenia
+    los datos reales.
+
+    Fix generalizado (en vez de anadir claves sueltas sitio a sitio, lo que ya habia pasado una
+    vez con blocker_taxonomy): arrancar desde `dataclasses.asdict(cr.inv)` -- el mismo esquema
+    completo que usa --no-chain -- y superponer encima los campos propios de la cadena. Los
+    campos que SOLO existen en ChainResult (engine_confidence, cve_class, epss_score,
+    risk_label...) se anaden siempre; los campos que tambien existen en Investigation
+    (cve_id, verified, cvss_score, cvss_severity, description) solo sobreescriben el valor de
+    `inv` cuando el de ChainResult no esta vacio, para no machacar un dato real de `inv` con un
+    None/"" del ChainResult (p.ej. cr.cvss_score se rellena en la etapa de intel, ANTES de que
+    exista `inv`, y puede quedarse vacio si esa etapa fallo aunque `inv` si lo tenga)."""
+    import dataclasses as _dc
+    base = _dc.asdict(cr.inv) if cr.inv is not None else {}
+
+    # Campos que solo existen en ChainResult (no estan en Investigation) -- se anaden siempre,
+    # incluida "steps" que aqui pisa deliberadamente el inv.steps (list[str], pasos internos de
+    # investigate_cve) con la lista de ChainStep (etapas de la cadena de 8 pasos), que es el
+    # formato que los consumidores de este JSON ya esperaban en la clave "steps".
+    base.update({
+        "engine_confidence": cr.engine_confidence,
+        "cve_class":         cr.cve_class,
+        "epss_score":        cr.epss_score,
+        "epss_pct":          cr.epss_pct,
+        "in_cisa_kev":       cr.in_cisa_kev,
+        "risk_label":        cr.risk_label,
+        "evidence":          cr.evidence,
+        "steps":             [_dc.asdict(s) for s in cr.steps],
+        "report_path":       cr.report_path,
+        "elapsed_s":         cr.elapsed_s,
+        "patch_summary":     cr.patch_summary,
+        "mitigation_report": cr.mitigation_report,
+        "blocker_taxonomy":  getattr(cr.inv, "blocker_taxonomy", "") if cr.inv is not None else "",
+    })
+
+    # Campos que existen en AMBOS (ChainResult e Investigation) -- solo pisa el de `inv` si el
+    # del ChainResult trae algo real.
+    for _k, _v in {
+        "cve_id":        cr.cve_id,
+        "verified":      cr.verified,
+        "cvss_score":    cr.cvss_score,
+        "cvss_severity": cr.cvss_severity,
+        "description":   cr.description,
+    }.items():
+        if _v not in (None, "", [], {}):
+            base[_k] = _v
+    return base
+
+
 def cmd_cve(args, config):
     """Shortcut: binoracle cve <CVE-ID> — investigacion completa con logs estructurados."""
     import time as _time
@@ -1709,25 +1771,9 @@ def cmd_cve(args, config):
         if getattr(args, "json_out", None):
             import json as _json
             from pathlib import Path as _Path
-            import dataclasses as _dc
-            _inv_obj = chain_result.inv
-            _jdata = {
-                "cve_id": chain_result.cve_id,
-                "verified": chain_result.verified,
-                "engine_confidence": chain_result.engine_confidence,
-                "cve_class": chain_result.cve_class,
-                "cvss_score": chain_result.cvss_score,
-                "evidence": chain_result.evidence,
-                "steps": [_dc.asdict(s) for s in chain_result.steps],
-                "report_path": chain_result.report_path,
-                # chain_result.inv (the raw Investigation, populated by investigate_cve() inside
-                # run_full_chain) already carries blocker_taxonomy -- see
-                # cve_agent.save_investigation_to_cache(). Without this, the structured enum field
-                # added today is silently dropped from every chain-mode JSON (the DEFAULT mode for
-                # `binoracle cve`/`investigate`), making it unreadable from the report files it was
-                # built for.
-                "blocker_taxonomy": getattr(_inv_obj, "blocker_taxonomy", "") if _inv_obj else "",
-            }
+            # Esquema completo (cms/vuln_class/blockers/cvss_score/llm_notes/...) + campos
+            # propios de la cadena -- ver _chain_result_to_report_jdata().
+            _jdata = _chain_result_to_report_jdata(chain_result)
             _Path(args.json_out).write_text(_json.dumps(_jdata, indent=2,
                                                         ensure_ascii=False, default=str))
             colorlog.ok(f"evidencia JSON escrita en {args.json_out}")
@@ -2151,17 +2197,10 @@ def cmd_investigate(args, config):
         if getattr(args, "json", None):
             import json as _json2
             from pathlib import Path as _P2
-            import dataclasses as _dc2
-            _P2(args.json).write_text(_json2.dumps({
-                "cve_id": _cr.cve_id, "verified": _cr.verified,
-                "engine_confidence": _cr.engine_confidence,
-                "evidence": _cr.evidence, "report_path": _cr.report_path,
-                "steps": [_dc2.asdict(s) for s in _cr.steps],
-                # same gap as cmd_cve above: _cr.inv already has blocker_taxonomy populated by
-                # investigate_cve() inside run_full_chain, but this hand-picked dict (chain mode,
-                # the DEFAULT for `investigate`) never surfaced it.
-                "blocker_taxonomy": getattr(_cr.inv, "blocker_taxonomy", "") if _cr.inv else "",
-            }, indent=2, ensure_ascii=False, default=str))
+            # Esquema completo -- ver _chain_result_to_report_jdata().
+            _jdata2 = _chain_result_to_report_jdata(_cr)
+            _P2(args.json).write_text(_json2.dumps(_jdata2, indent=2,
+                                                    ensure_ascii=False, default=str))
             colorlog.ok(f"JSON → {args.json}")
         return
     inv = investigate_cve(_inv_cve, binary=_inv_binary,
@@ -2274,15 +2313,11 @@ def _run_investigate_batch_and_report(cve_ids, config, parallel: int, budget_s: 
             if cr.report_md:
                 (out_dir / f"{cve_id}.md").write_text(cr.report_md)
             import json as _j
-            (out_dir / f"{cve_id}.json").write_text(_j.dumps({
-                "cve_id": cr.cve_id, "verified": cr.verified,
-                "engine_confidence": cr.engine_confidence,
-                "cve_class": cr.cve_class, "cvss_score": cr.cvss_score,
-                "evidence": cr.evidence, "report_path": cr.report_path,
-                # same gap as cmd_cve/cmd_investigate: cr.inv already has blocker_taxonomy
-                # populated by investigate_cve() inside run_full_chain.
-                "blocker_taxonomy": getattr(cr.inv, "blocker_taxonomy", "") if cr.inv else "",
-            }, indent=2, ensure_ascii=False, default=str))
+            # Esquema completo (cms/vuln_class/blockers/cvss_score/llm_notes/...) + campos
+            # propios de la cadena -- ver _chain_result_to_report_jdata(). Mismo gap que
+            # cmd_cve/cmd_investigate tenian: este dict a mano descartaba cr.inv por completo.
+            (out_dir / f"{cve_id}.json").write_text(_j.dumps(
+                _chain_result_to_report_jdata(cr), indent=2, ensure_ascii=False, default=str))
             if html_dir:
                 _export_chain_html(cr, str(html_dir / f"{cve_id}.html"), cve_id, config.lang)
             return cr
