@@ -20214,8 +20214,20 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             auth_required=_go_gen_auth)
                         _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # mismo laboratorio efimero, para SQLi en Drupal (quinta clase de Drupal, "poco a
-            # poco" -- ver drupalverify.py).
-            elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
+            # poco" -- ver drupalverify.py). Acepta TANTO modulos contrib (is_drupal=True via
+            # fr.kind in drupal-module/local-zip/zip-url, CON plugin_dir) COMO Drupal CORE
+            # (fr.kind=="git", is_drupal siempre False para git -- ver su definicion arriba --
+            # detectado por notes['target_binary'], MISMO patron que la rama hermana "Drupal
+            # exposure" de mas arriba) -- antes de este fix, un CVE de Drupal core SQLi (p.ej.
+            # CVE-2026-9082/SA-CORE-2026-004, con db_backend=postgres YA soportado un par de
+            # lineas mas abajo) nunca llegaba aqui porque is_drupal nunca es True para fr.kind
+            # == "git" y porque exigia plugin_dir, que Drupal core nunca tiene -- se quedaba
+            # atascado en la ruta de verificacion generica (verify_generic_sqli_blind), que
+            # nunca tiene el soporte de dialecto Postgres ni el modo core-only de
+            # _bootstrap_drupal_lab (ver drupalverify.py). plugin_dir sigue viajando como
+            # 'slug' a verify_drupal_sqli tal cual (vacio para core => modo core-only).
+            elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
+                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
                   and inv.vuln_class in ("sqli", "sql-injection") and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_sqli, _pick_param
                 from .wpverify import _SQLI_HINTS

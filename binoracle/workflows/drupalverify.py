@@ -424,8 +424,19 @@ def _bootstrap_drupal_lab(lab: "_Lab", module_source_dir: str, slug: str, step,
                           budget_s: float,
                           db_backend: str = "mysql") -> Optional[_DrupalLabSession]:
     """Pasos 1-4 compartidos, analogos a _bootstrap_lab() en wpverify.py: Drupal instalado, modulo
-    activo, usuario de bajo privilegio creado y logueado. Devuelve None si algo falla, con `res`
-    ya relleno.
+    activo (o sitio core desnudo -- ver `slug`), usuario de bajo privilegio creado y logueado.
+    Devuelve None si algo falla, con `res` ya relleno.
+
+    `slug`: slug del modulo contrib a copiar/activar, o CADENA VACIA para el modo CORE-ONLY --
+    CVEs de Drupal core puro (p.ej. CVE-2026-9082/SA-CORE-2026-004) donde no hay ningun
+    `<slug>/` que empaquetar porque el codigo vulnerable vive en core/..., no en
+    modules/custom/. Con `slug=""` se salta tanto `lab.install_module()` como
+    `drush pm:enable`, y el sitio recien instalado por `drush site:install` se usa
+    directamente como objetivo -- antes de soportar este modo, `slug=""` empaquetaba el
+    checkout COMPLETO de Drupal core dentro de `modules/custom/` (install_module hace
+    `tar.add(os.path.join(module_source_dir, slug), arcname=slug)`, y con slug="" eso es
+    el propio `module_source_dir` entero) y luego fallaba en `pm:enable ''` de todas formas,
+    gastando tiempo/disco antes de un fallo garantizado.
 
     `db_backend`: "mysql" (por defecto) o "postgres". Algunos CVEs reales de Drupal solo existen
     en el camino de consulta especifico de PostgreSQL (p.ej. CVE-2026-9082) -- contra MySQL ese
@@ -485,17 +496,36 @@ def _bootstrap_drupal_lab(lab: "_Lab", module_source_dir: str, slug: str, step,
     step("Drupal instalado (el admin creado por site:install es siempre uid=1, superusuario -- "
          "el mismo papel que juega el admin en el laboratorio de WordPress).")
 
-    step(f"copiando el modulo ({slug}) al contenedor y activandolo...")
-    if not lab.install_module(module_source_dir, slug):
-        res.detail = "no se pudo copiar el modulo al laboratorio"
-        return None
-    r = lab.drush("pm:enable", slug, "-y", timeout=60)
-    if r.returncode != 0:
-        res.detail = f"activacion del modulo fallo: {(r.stderr or r.stdout or '')[:300]}"
-        res.limitations.append("si el slug/version descargados no coinciden con el afectado, o "
-                               "el modulo trae dependencias no instaladas, pm:enable puede fallar")
-        return None
-    step("modulo activo. Creando el usuario de bajo privilegio...")
+    if slug:
+        step(f"copiando el modulo ({slug}) al contenedor y activandolo...")
+        if not lab.install_module(module_source_dir, slug):
+            res.detail = "no se pudo copiar el modulo al laboratorio"
+            return None
+        r = lab.drush("pm:enable", slug, "-y", timeout=60)
+        if r.returncode != 0:
+            res.detail = f"activacion del modulo fallo: {(r.stderr or r.stdout or '')[:300]}"
+            res.limitations.append("si el slug/version descargados no coinciden con el afectado, o "
+                                   "el modulo trae dependencias no instaladas, pm:enable puede fallar")
+            return None
+        step("modulo activo. Creando el usuario de bajo privilegio...")
+    else:
+        # Modo CORE-ONLY: CVE de Drupal core puro (p.ej. CVE-2026-9082/SA-CORE-2026-004), sin
+        # ningun modulo contrib que instalar/activar -- el sitio recien instalado por
+        # `drush site:install` YA ES el objetivo completo, ya que el codigo vulnerable vive en
+        # core/... (EntityQuery, Views, Form API, etc.), no en modules/custom/.
+        #
+        # Encontrado en vivo reinvestigando CVE-2026-9082: antes de este fix, con slug="" (el
+        # caso real de Drupal core, donde no hay <slug>/ que empaquetar) se llamaba sin
+        # condicion a install_module()/pm:enable('') -- install_module() hace
+        # `tarfile.open(...).add(os.path.join(module_source_dir, ''), arcname='')`, es decir
+        # empaquetaria el checkout COMPLETO de Drupal core (varios cientos de MB) dentro de
+        # `modules/custom/` y luego `drush pm:enable ''` fallaria de todas formas (no hay
+        # ningun modulo real llamado '') -- un fallo garantizado, mas tardio y mas caro
+        # (tar/copy de todo el repo) que simplemente no intentarlo. Saltar ambos pasos cuando
+        # no hay slug deja el sitio exactamente como `site:install` lo dejo, que es el estado
+        # correcto para atacar codigo de core.
+        step("CVE de Drupal CORE (sin modulo contrib que instalar) -- usando el sitio recien "
+             "instalado directamente, sin copiar/activar ningun modulo custom...")
 
     r = lab.drush("user:create", sub_user, f"--mail={sub_user}@binoracle-lab.invalid",
                  f"--password={sub_pass}", timeout=30)
