@@ -182,6 +182,10 @@ _FILE_UPLOAD_HINTS = (
     "async-upload", "mfile", "userfile", "uploadfile", "file_upload",
     "upload_file", "img", "picture", "icon", "cover", "banner",
 )
+# Nombres de parametro habituales para el nonce de un handler AJAX (wp_ajax_*) -- usado por
+# verify_wordpress_plugin_install_rce (y cualquier otro verificador AJAX futuro) para localizar
+# el campo de nonce real entre notes["parameters"] sin asumir un nombre fijo por plugin.
+_NONCE_PARAM_HINTS = ("_nonce", "nonce", "_wpnonce", "wpnonce", "security", "token", "_token")
 # Suffixes that signal the BINARY upload field vs the filename/path hint field
 # e.g. "file_url" > "file_name" — checked after the basic hints
 _UPLOAD_BINARY_SUFFIXES  = ("_url", "_content", "_data", "_binary", "_body", "_stream")

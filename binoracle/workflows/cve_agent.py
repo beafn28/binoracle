@@ -22491,6 +22491,34 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             shortcode_name=shortcode_name_generic)
                         if wr_fw.verified:
                             wr = wr_fw
+                # Fallback plugin-install-RCE: si el upload va contra admin-ajax.php con una
+                # accion AJAX conocida, el sumidero real puede ser Plugin_Upgrader->install()
+                # (espera un ZIP de plugin valido, no un .php suelto) en vez del move directo al
+                # webroot que verify_wordpress_file_upload prueba -- por eso ese verificador
+                # falla aunque el bug sea real. Patron generico (cualquier plugin/handler con esa
+                # forma), confirmado en vivo contra CVE-2022-1329 (ver verify_wordpress_plugin_
+                # install_rce), pero NUNCA se habia conectado a este dispatch.
+                if not wr.verified and notes.get("ajax_action") and \
+                        "admin-ajax.php" in (notes.get("endpoint") or ""):
+                    from .wpverify import (verify_wordpress_plugin_install_rce,
+                                           _NONCE_PARAM_HINTS)
+                    _params_pir = notes.get("parameters") or []
+                    _nonce_p_pir = _pick_param(_params_pir, _NONCE_PARAM_HINTS) or "_nonce"
+                    step(("file-upload no confirmado, endpoint es admin-ajax.php con accion "
+                         "conocida -- intentando plugin-install RCE (ZIP via Plugin_Upgrader)..."
+                         if es else
+                         "file-upload not confirmed, endpoint is admin-ajax.php with a known "
+                         "action -- trying plugin-install RCE (ZIP via Plugin_Upgrader)..."))
+                    wr_pir = verify_wordpress_plugin_install_rce(
+                        fr.local_path, plugin_dir, notes["ajax_action"],
+                        file_param_hint=file_p or "fileToUpload",
+                        nonce_param_hint=_nonce_p_pir,
+                        on_step=step, budget_s=min(budget_s, 300.0),
+                        companion_plugins=companion_plugins,
+                        shortcode_name=_fu_shortcode,
+                        keep_lab_on_failure=keep_lab_on_failure)
+                    if wr_pir.verified:
+                        wr = wr_pir
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # "cualquier entorno": fallback generico de file-upload (ver genericverify.py) para
             # cuando el codigo descargado no es un CMS reconocido pero trae su propio Dockerfile/
