@@ -17330,3 +17330,53 @@ def test_cmd_help_runs_without_crashing(capsys):
     assert cmd_help(_ArgsNoMatch(), None) == 0
     out3 = capsys.readouterr().out
     assert "ninguna categoria coincide" in out3
+
+
+def test_run_web_investigation_tries_cms_name_itself_when_hallucinated_url_fails(monkeypatch):
+    # Bug real (CVE-2026-9082, Drupal core JSON:API SQLi): el LLM devolvio una URL COMPLETA
+    # pero alucinada ('https://downloads.wordpress.org/plugin/drupal-sa-core-2026-004-lab.
+    # 8.9.0.zip', construida a partir del ID del aviso de seguridad, no un slug real) como
+    # source_url para un CVE que en realidad es de Drupal CORE. Dos gaps generales se
+    # encontraron y arreglaron juntos:
+    # 1. "drupal core"/"joomla core" en el TEXTO de la descripcion nunca activaba
+    #    _tech_as_hint="drupal"/"joomla" (a diferencia de Ghost/Strapi/Payload/etc, que SI se
+    #    detectan asi) -- por eso cms_hint nunca llegaba a fetch_source() en absoluto.
+    # 2. Aunque cms_hint SI llegara, el "Paso 1" existente de recuperacion (probar el ultimo
+    #    segmento de la URL fallida) esta hardcodeado a cms_hint="wordpress" y exige que ese
+    #    segmento TENGA FORMA de slug WP real -- 'drupal-sa-core-2026-004-lab.8.9.0.zip' (con
+    #    extension .zip y numero de version) nunca pasa ese chequeo. El nuevo "Paso 2" prueba
+    #    el propio NOMBRE del CMS detectado ('drupal') como target, que es exactamente como
+    #    fetch_drupal_module() identifica el proyecto CORE (confirmado funcional en vivo contra
+    #    la API real de Drupal.org en esta misma sesion).
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    from binoracle.workflows import websource
+
+    attempts = []
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        attempts.append((target, cms_hint))
+        if target == "drupal":
+            return websource.SourceFetchResult(ok=True, kind="drupal-module", source=target,
+                                                local_path="/tmp/drupal-core")
+        return websource.SourceFetchResult(
+            ok=False, kind="", source=target,
+            note="404 (slug de prueba basado en el ID del aviso, no existe de verdad)")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    inv = Investigation(cve_id="CVE-2026-9082")
+    inv.vuln_class = "sqli"
+    inv.description = (
+        "Improper Neutralization of Special Elements used in an SQL Command ('SQL "
+        "Injection') vulnerability in Drupal Drupal core allows SQL Injection.")
+    inv.llm_notes = {
+        "vuln_class": "sqli",
+        "source_url": ("https://downloads.wordpress.org/plugin/"
+                       "drupal-sa-core-2026-004-lab.8.9.0.zip"),
+    }
+    _run_web_investigation(inv, lang="es", step=lambda m: None)
+
+    assert ("drupal", "drupal") in attempts, (
+        f"nunca se intento 'drupal' como target de descarga tras fallar la URL alucinada: "
+        f"{attempts}")
+    assert inv.source_fetch.get("ok") is True
+    assert inv.source_fetch.get("source") == "drupal"

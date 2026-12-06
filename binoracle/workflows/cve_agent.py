@@ -15062,6 +15062,21 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 _tech_as_hint = "wagtail"
             elif any(w in _desc_lower + _src_lower for w in ("directus",)):
                 _tech_as_hint = "directus"
+            # Drupal/Joomla: ya estaban en _CMS_NAMES mas abajo (se les respeta inv.cms una vez
+            # fijado) y en el fallback de bare-slug-que-coincide-con-un-CMS-conocido, pero nunca
+            # se detectaban por el TEXTO de la descripcion como Ghost/Strapi/Payload/etc -- asi
+            # que un CVE de "Drupal core"/Joomla sin source_url util (vacio, o un source_url
+            # alucinado que SI tiene forma de URL real, como un .zip de wordpress.org con
+            # puntos/numeros de version, que no dispara el fallback de bare-slug) nunca obtenia
+            # cms_hint="drupal"/"joomla", perdiendo la via de descarga dedicada
+            # (fetch_drupal_module(), confirmada funcional en vivo contra la API real de
+            # Drupal.org) aunque la descripcion del aviso diga "Drupal core" o "Joomla"
+            # literalmente. Encontrado en vivo en CVE-2026-9082 (Drupal core JSON:API SQLi).
+            elif any(w in _desc_lower for w in ("drupal core", "drupal cms", "drupal/drupal")):
+                _tech_as_hint = "drupal"
+            elif any(w in _desc_lower for w in ("joomla! core", "joomla core", "joomla cms",
+                                                 "joomla/joomla-cms")):
+                _tech_as_hint = "joomla"
             elif any(w in _desc_lower + _src_lower for w in ("nestjs", "nest.js", "@nestjs")):
                 _tech_as_hint = "nodejs"
             elif any(w in _desc_lower + _src_lower for w in ("node.js", "nodejs", " npm ", "javascript", "fastify", "express", "next.js", "nuxt")):
@@ -15145,6 +15160,30 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 if fr_url_seg.ok:
                     fr = fr_url_seg
                     source = _url_seg
+                    guessed_source = True
+            # Paso 2: si el source dado (URL o slug) sigue sin descargar y hay un cms_hint
+            # conocido, probar el propio NOMBRE del CMS como target -- para el proyecto CORE de
+            # un CMS (Drupal, Joomla...), el "slug" de descarga suele ser literalmente el nombre
+            # del CMS, no algo derivado del source_url que el LLM dio (que puede ser una URL
+            # completa pero totalmente equivocada, no solo un slug con forma rara -- en ese caso
+            # el Paso 1 de arriba no aplica porque exige "://" en el source Y que el ultimo
+            # segmento tenga forma de slug WP). fetch_drupal_module("drupal", ...) ya funciona
+            # contra la API real de Drupal.org (confirmado en vivo); este paso solo le da la
+            # oportunidad de intentarlo cuando el source_url original era basura. Encontrado en
+            # vivo en CVE-2026-9082 (Drupal core): source_url alucinado era una URL COMPLETA de
+            # wordpress.org con el ID del advisory como slug ('drupal-sa-core-2026-004-lab'),
+            # que no tiene forma de slug WP real y nunca activaba el Paso 1.
+            if not fr.ok and _cms_pass and _cms_pass not in ("php", "unknown", "wordpress"):
+                step((f"'{source}' no se pudo obtener -- probando '{_cms_pass}' (el propio "
+                      f"nombre del CMS detectado) como target de descarga...") if es else
+                     (f"'{source}' could not be fetched -- trying '{_cms_pass}' (the detected "
+                      f"CMS name itself) as the download target..."))
+                fr_cms_core = fetch_source(_cms_pass, version=version, on_step=step,
+                                           cms_hint=_cms_pass,
+                                           exclusive_upper_bound=version_exclusive)
+                if fr_cms_core.ok:
+                    fr = fr_cms_core
+                    source = _cms_pass
                     guessed_source = True
         # Fallback: si el slug CMS no se pudo descargar (404/etc.) pero hay un lab pip
         # scaffoldeado (disponible porque _guessed_cms_slug evitó que reemplazara source),
