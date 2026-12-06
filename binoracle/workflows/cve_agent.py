@@ -17897,7 +17897,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         id_param_hint=id_p or "", email_param_hint=email_p or "",
                         pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s)
                     _apply_wpverify_result(inv, wr, es, llm, fast_llm)
-            elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
+            elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
+                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
                     and inv.vuln_class in ("missing-authorization", "idor") and notes.get("endpoint")):
                 # primer verificador de Drupal ("poco a poco" -- ver drupalverify.py): mismo caso
                 # de account-takeover que abrio el soporte de WordPress, con Drush+un Drupal+
@@ -18331,7 +18332,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                          f"{wr.detail}"))
             # mismo mecanismo de laboratorio efimero, para path-traversal/LFI en Drupal (segunda
             # clase de Drupal, "poco a poco" -- ver drupalverify.py).
-            elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
+            elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
+                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
                   and inv.vuln_class in ("path-traversal", "lfi") and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_path_traversal, _pick_param
                 from .wpverify import _PATH_HINTS
@@ -19254,7 +19256,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # mismo laboratorio efimero, para command injection en Drupal (cuarta clase de
             # Drupal, "poco a poco" -- ver drupalverify.py).
-            elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
+            elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
+                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
                   and inv.vuln_class in ("command-injection", "os-command-injection", "rce")
                   and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_command_injection, _pick_param
@@ -21003,7 +21006,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # no expuesto) registra si el SERVIDOR hace de verdad la peticion saliente -- ver
             # verify_wordpress_ssrf. Drupal primero (sexta clase, "poco a poco"), WordPress gated
             # por 'not is_drupal' justo despues, mismo patron que el resto del dispatch.
-            elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
+            elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
+                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
                   and inv.vuln_class == "ssrf" and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_ssrf, _pick_param
                 from .wpverify import _URL_HINTS
@@ -21239,7 +21243,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # _apply_wpverify_result() mas abajo, que vuelca el resultado en inv/blockers igual que
             # los bloques anteriores (evita repetir el mismo volcado 6 veces mas). Cada clase trae
             # su propio par Drupal/WordPress, mismo patron 'is_drupal'/'not is_drupal'.
-            elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
+            elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
+                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
                   and inv.vuln_class in ("xss", "stored-xss") and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_xss, _pick_param
                 from .wpverify import _XSS_HINTS
@@ -21529,7 +21534,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # de esos guardias) -- si eso pasa, sacar de la cache el scaffold que se acaba de meter.
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "xss"), None)
-            elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
+            elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
+                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
                   and inv.vuln_class in ("ssti", "code-injection", "format-string") and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_ssti, _pick_param
                 from .wpverify import _XSS_HINTS
@@ -21811,7 +21817,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # de esos guardias) -- si eso pasa, sacar de la cache el scaffold que se acaba de meter.
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "php-object-injection"), None)
-            elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
+            elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
+                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
                   and inv.vuln_class == "xxe" and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_xxe, _pick_param
                 from .wpverify import _XML_HINTS
@@ -21971,7 +21978,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # de esos guardias) -- si eso pasa, sacar de la cache el scaffold que se acaba de meter.
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "xxe"), None)
-            elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
+            elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
+                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
                   and inv.vuln_class in _OPEN_REDIRECT_CLASSES and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_open_redirect, _pick_param
                 from .wpverify import _REDIRECT_HINTS
@@ -22143,7 +22151,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # de esos guardias) -- si eso pasa, sacar de la cache el scaffold que se acaba de meter.
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(_or_local_path_str, notes), "open-redirect"), None)
-            elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
+            elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
+                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
                   and inv.vuln_class == "file-upload" and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_file_upload, _pick_param
                 from .wpverify import _FILE_UPLOAD_HINTS
@@ -22567,7 +22576,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     on_step=step, budget_s=budget_s,
                     dockerfile_body=_zs_dockerfile, extra_files=_zs_extra)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
-            elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
+            elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
+                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
                   and inv.vuln_class == "csrf" and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_csrf, _pick_param
                 from .wpverify import _EMAIL_HINTS, _PASS_HINTS
@@ -22656,7 +22666,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     notes.get("http_method") or "POST", params,
                     serial_param_hint=serial_p or "", on_step=step, budget_s=budget_s)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
-            elif (is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir
+            elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
+                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
                   and inv.vuln_class == "deserialization" and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_deserialization, _pick_param
                 from .wpverify import _SERIAL_HINTS
