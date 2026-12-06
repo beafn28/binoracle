@@ -191,6 +191,7 @@ def verify_craft_web_cve(
     """
     step = on_step or print
     res = WpVerifyResult()
+    _t0 = time.time()
 
     if not _docker_daemon_ok():
         res.detail = "Docker no disponible"
@@ -323,8 +324,16 @@ def verify_craft_web_cve(
             else:
                 res.detail = f"HTTP {r.status_code} — endpoint no accesible"
             if not res.verified and _post_attack_path_gen and _effective_confirm:
+                # budget_s se aceptaba como parametro pero no se consultaba en el
+                # bucle de espera del canary -- mismo patron de bucle de espera
+                # SSRF/attack-retry ya corregido en ghostverify/pythonverify/
+                # directusverify/wpverify/drupalverify/joomlaverify/genericverify.
                 _canary_delays2 = [2, 4, 6, 10]
                 for _ci2, _delay2 in enumerate(_canary_delays2):
+                    if time.time() - _t0 >= budget_s:
+                        step("  craftverify: presupuesto de tiempo agotado esperando "
+                             "canary GET gen -- se deja de esperar.")
+                        break
                     import time as _time_c2
                     _time_c2.sleep(_delay2)
                     try:
@@ -520,8 +529,16 @@ def verify_craft_web_cve(
             # Only run if main request did not already verify and a post_attack_path was given.
             # Retry up to 4 times with increasing delay: PHP crash / 503 may resolve quickly.
             if not res.verified and _post_attack_path and _effective_confirm:
+                # budget_s se aceptaba como parametro pero no se consultaba en el
+                # bucle de espera del canary -- mismo patron de bucle de espera
+                # SSRF/attack-retry ya corregido en ghostverify/pythonverify/
+                # directusverify/wpverify/drupalverify/joomlaverify/genericverify.
                 _canary_delays = [2, 4, 6, 10]  # seconds before each attempt
                 for _ci, _delay in enumerate(_canary_delays):
+                    if time.time() - _t0 >= budget_s:
+                        step("  craftverify: presupuesto de tiempo agotado esperando "
+                             "canary GET -- se deja de esperar.")
+                        break
                     import time as _time_c
                     _time_c.sleep(_delay)
                     try:
