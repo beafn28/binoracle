@@ -18790,3 +18790,179 @@ def test_autofuzz_hit_log_does_not_swallow_early_stop_via_status_attr(monkeypatc
         "la parada temprana funcionando deberia ser exactamente 1 payload por parametro (se "
         "detiene en el primero porque confidence>=0.90); si es mayor, el AttributeError de "
         "`r.status` en el log del HIT se esta tragando en el except y saltandose el break")
+
+
+# ─── CVE-2024-23897 (Jenkins CLI): codec PlainCLIProtocol + handshake HTTP full-duplex ─────────
+# Contexto (ver binoracle_batch_reports/CAMPAIGN_2026-12-05.md): investigado contra el codigo
+# fuente real de Jenkins (hudson.cli.PlainCLIProtocol / FullDuplexHttpStream en jenkinsci/jenkins)
+# que el CLI remoto NO habla TCP crudo como OpenWire -- es HTTP full-duplex (dos POST a /cli
+# correlacionadas por cabecera Session) con framing binario propio DENTRO de cada conexion. Por
+# eso jenkins_cli_probe.py es un verificador HTTP especializado, no un wrapper de
+# verify_generic_raw_socket. Decision deliberada de alcance (no de presupuesto): estos tests
+# cubren el codec de frames y el handshake real (comando interno 'help', benigno) -- el
+# disparador de la CVE en si (argumento '@fichero') no se implementa, ver docstring del modulo.
+
+def test_jenkins_cli_frame_codec_round_trips_and_rejects_negative_length():
+    from binoracle.workflows.jenkins_cli_probe import (
+        CliOp, encode_frame, encode_utf_arg_frame, decode_utf, FrameReader)
+
+    # Frame sin payload (START/END_STDIN reales): 4 bytes longitud=0 + 1 byte opcode.
+    frame = encode_frame(CliOp.START)
+    assert frame == b"\x00\x00\x00\x00" + bytes([int(CliOp.START)])
+
+    # Frame ARG con un string UTF: longitud = 2 (prefijo writeUTF) + len(bytes), no cuenta el
+    # byte de opcode (replica real: dos.writeInt(data.length - 1) en PlainCLIProtocol.java).
+    arg_frame = encode_utf_arg_frame(CliOp.ARG, "help")
+    declared_len = __import__("struct").unpack(">i", arg_frame[:4])[0]
+    assert declared_len == len(arg_frame) - 5
+    assert decode_utf(arg_frame[5:]) == "help"
+
+    # FrameReader reensambla frames repartidos en trozos arbitrarios (como llegaria un stream
+    # HTTP real) y deja intacto cualquier frame parcial hasta que llegue el resto.
+    reader = FrameReader()
+    whole = encode_utf_arg_frame(CliOp.ARG, "help") + encode_frame(CliOp.START)
+    reader.feed(whole[:3])
+    assert reader.pop_frames() == []  # nada completo todavia
+    reader.feed(whole[3:])
+    frames = reader.pop_frames()
+    assert [op for op, _ in frames] == [int(CliOp.ARG), int(CliOp.START)]
+    assert decode_utf(frames[0][1]) == "help"
+
+    # Longitud negativa -> stream corrupto, nunca se interpreta como "casi vale".
+    import struct as _struct
+    corrupt = _struct.pack(">i", -1) + bytes([int(CliOp.ARG)])
+    reader2 = FrameReader()
+    reader2.feed(corrupt)
+    with pytest.raises(ValueError):
+        reader2.pop_frames()
+
+
+def _start_mock_jenkins_cli_duplex_server(respond: bool = True):
+    """Servidor HTTP local minimo que reproduce el transporte full-duplex REAL del CLI de
+    Jenkins (sin JVM, sin Docker): dos peticiones POST a /cli correlacionadas por la cabecera
+    Session (download/upload), cabecera Hudson-Duplex en la respuesta de download, byte 0x00 de
+    handshake, y eco de los frames ARG recibidos en upload como un frame STDOUT + EXIT en la
+    conexion download -- exactamente el patron que perform_cli_duplex_handshake espera. Si
+    `respond=False`, el servidor nunca manda Hudson-Duplex (simula un objetivo que NO es un CLI
+    de Jenkins, para el caso negativo)."""
+    import threading
+    import struct as _struct
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from binoracle.workflows.jenkins_cli_probe import CliOp, encode_frame, FrameReader
+
+    sessions = {}
+    lock = threading.Lock()
+
+    class _Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args):
+            pass
+
+        def do_POST(self):
+            if not self.path.startswith("/cli"):
+                self.send_response(404)
+                self.end_headers()
+                return
+            sid = self.headers.get("Session")
+            side = self.headers.get("Side")
+            with lock:
+                sess = sessions.setdefault(sid, {"event": threading.Event(), "frames": []})
+            if side == "download":
+                self.send_response(200)
+                if respond:
+                    self.send_header("Hudson-Duplex", "true")
+                self.send_header("Connection", "close")
+                self.close_connection = True
+                self.end_headers()
+                if not respond:
+                    return
+                self.wfile.write(b"\x00")
+                self.wfile.flush()
+                got = sess["event"].wait(timeout=5.0)
+                out = b""
+                if got:
+                    for op, _payload in sess["frames"]:
+                        if op == int(CliOp.ARG):
+                            out += encode_frame(CliOp.STDOUT, b"mock jenkins cli help output\n")
+                    out += encode_frame(CliOp.EXIT, _struct.pack(">i", 0))
+                self.wfile.write(out)
+                self.wfile.flush()
+            elif side == "upload":
+                length = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(length) if length else b""
+                reader = FrameReader()
+                reader.feed(body)
+                with lock:
+                    sess["frames"] = reader.pop_frames()
+                sess["event"].set()
+                self.send_response(200)
+                self.send_header("Connection", "close")
+                self.close_connection = True
+                self.end_headers()
+            else:
+                self.send_response(400)
+                self.end_headers()
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    host, port = srv.server_address
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    return f"http://{host}:{port}", srv, t
+
+
+def test_jenkins_cli_duplex_handshake_confirms_real_protocol_round_trip():
+    # Caso positivo: contra un servidor que SI habla el protocolo real (Hudson-Duplex + framing
+    # PlainCLIProtocol correcto), perform_cli_duplex_handshake debe completar el handshake de
+    # dos conexiones correlacionadas por Session y devolver los frames STDOUT/EXIT reales.
+    from binoracle.workflows.jenkins_cli_probe import (
+        CliOp, build_help_invocation_body, perform_cli_duplex_handshake)
+
+    base_url, srv, _t = _start_mock_jenkins_cli_duplex_server(respond=True)
+    try:
+        result = perform_cli_duplex_handshake(base_url, build_help_invocation_body())
+        assert result is not None
+        ops = [op for op, _ in result["frames"]]
+        assert int(CliOp.STDOUT) in ops
+        assert int(CliOp.EXIT) in ops
+        stdout_payload = next(p for op, p in result["frames"] if op == int(CliOp.STDOUT))
+        assert b"mock jenkins cli help output" in stdout_payload
+    finally:
+        srv.shutdown()
+
+
+def test_jenkins_cli_duplex_handshake_returns_none_without_hudson_duplex_header():
+    # Caso negativo (fail-before de este modulo): un objetivo que no es un CLI de Jenkins real
+    # (sin la cabecera Hudson-Duplex) nunca debe tratarse como "protocolo confirmado" -- misma
+    # disciplina de prueba dura que el resto del motor.
+    from binoracle.workflows.jenkins_cli_probe import build_help_invocation_body, perform_cli_duplex_handshake
+
+    base_url, srv, _t = _start_mock_jenkins_cli_duplex_server(respond=False)
+    try:
+        result = perform_cli_duplex_handshake(base_url, build_help_invocation_body())
+        assert result is None
+    finally:
+        srv.shutdown()
+
+
+def test_verify_jenkins_cli_duplex_handshake_never_reports_cve_confirmed(monkeypatch):
+    # verify_jenkins_cli_duplex_handshake SOLO prueba transporte/protocolo -- por decision
+    # deliberada de alcance (ver docstring de jenkins_cli_probe.py), debe ser estructuralmente
+    # IMPOSIBLE que devuelva confidence='confirmed' para CVE-2024-23897 incluso cuando el
+    # handshake completo tiene exito.
+    import binoracle.workflows.jenkins_cli_probe as jcp
+
+    monkeypatch.setattr(jcp, "_docker_daemon_ok", lambda timeout=8.0: True)
+    _fake_lab = type("FakeLab", (), {"teardown": lambda self: None})()
+
+    base_url, srv, _t = _start_mock_jenkins_cli_duplex_server(respond=True)
+    try:
+        monkeypatch.setattr(
+            jcp, "_bootstrap_generic_lab",
+            lambda *a, **k: (_fake_lab, base_url, "fake_container"))
+        res = jcp.verify_jenkins_cli_duplex_handshake("/tmp/does-not-matter")
+        assert res.confidence != "confirmed"
+        assert res.verified is False
+        assert any("2024-23897" in lim for lim in res.limitations)
+    finally:
+        srv.shutdown()

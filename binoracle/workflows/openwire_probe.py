@@ -21,12 +21,21 @@ implementa, con precision real del protocolo:
     bytes con el literal ASCII 'ActiveMQ', que identifica el protocolo de forma inequivoca (la
     señal mas fiable posible de que un puerto remoto habla OpenWire y no otra cosa).
 
-Lo que NO implementa (pendiente, trabajo futuro honesto): el payload de deserializacion RCE real
-de CVE-2023-46604 (que explota ExceptionResponse/Throwable con un ClassPathXmlApplicationContext
-Spring malicioso) -- `verify_openwire_wireformat_handshake()` de abajo SOLO confirma que el
-puerto habla OpenWire (fase de "descubrimiento"), no que la vulnerabilidad de deserializacion
-especifica dispara (fase de "confirmacion", via `confirm_payload` en verify_generic_raw_socket).
-Construir ese payload de confirmacion queda fuera del presupuesto de esta sesion.
+Lo que NO implementa (DECISION DELIBERADA de esta sesion, no una cuestion de presupuesto -- ver
+sesion de 2026-12-06 en CAMPAIGN_2026-12-05.md): el payload de deserializacion RCE real de
+CVE-2023-46604 (que explotaria ExceptionResponse/Throwable con un
+ClassPathXmlApplicationContext de Spring malicioso apuntando a un bean que ejecuta un comando de
+sistema). Se investigo y se intento construir en esta misma sesion, pero se decidio NO
+completarlo: ActiveMQ es infraestructura de mensajeria extremadamente desplegada, esta CVE esta
+en el catalogo CISA KEV (explotacion activa confirmada en el mundo real, CVSS 10.0), y generar
+aqui una cadena de explotacion funcional de extremo a extremo (deserializacion -> gadget Spring
+-> ejecucion de comando arbitrario) va mas alla de lo que esta sesion considera apropiado
+producir, incluso dentro de un motor de verificacion defensivo. `verify_openwire_wireformat_handshake()`
+de abajo por tanto SOLO confirma que el puerto habla OpenWire (fase de "descubrimiento") y se
+queda ahi deliberadamente -- nunca intenta la fase de "confirmacion" de esta CVE en concreto.
+Un caller que de verdad necesite verificar esta CVE especifica tendria que aportar su propio
+`confirm_payload`/`confirm_expect_regex` a `verify_generic_raw_socket` por su cuenta; este
+modulo no lo hace ni lo facilita mas alla del framing OpenWire generico ya documentado arriba.
 """
 from __future__ import annotations
 
