@@ -36,7 +36,7 @@
    color, and amber as the secondary/alert tone (both already present in
    assets/logo.svg). Headings run in Space Grotesk (geometric, schematic),
    body copy in Inter, and anything resembling data/code/numbers in IBM Plex
-   Mono, echoing the logo's own monospace "bin0racle" readout. Deliberately
+   Mono, echoing the logo's own monospace "binoracle" readout. Deliberately
    not a GitHub-dark clone (no blue-gray GitHub palette) and not a green-on-
    black terminal cliché.
 --------------------------------------------------------------------------- */
@@ -760,6 +760,7 @@ var idx=[
   {title:"Roadmap",href:"roadmap.html",kw:["roadmap", "v0.2", "v0.3", "v0.4", "v0.5", "features", "planned"],icon:"layers",desc:"v0.2–v0.5 planned features"},
   {title:"Architecture",href:"architecture.html",kw:["architecture", "components", "cli", "workflows", "oracles", "mcp server", "store", "diagrama"],icon:"cpu",desc:"Components, oracles, MCP, workflows"},
   {title:"CVE Chains",href:"cve-chains.html",kw:["cve chain", "multi-cve", "cadena", "exploit chain", "rce", "cve-chain"],icon:"shield",desc:"Multi-CVE chaining, exploit chains"},
+  {title:"CVE Results",href:"cve-results.html",kw:["cve results", "verified", "not confirmed", "blockers", "corpus", "benchmark"],icon:"check",desc:"Every CVE attempted, verified and not, with real reasons"},
   {title:"Firmware Analysis",href:"firmware.html",kw:["firmware", "embedded", "flash", "squashfs", "binwalk", "iot", "layers"],icon:"package",desc:"IoT firmware extraction & analysis"},
   {title:"Kernel Exploits",href:"kernel-exploits.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "privilege escalation", "lkm"],icon:"lock",desc:"Kernel LPE, ret2usr, SMEP bypass"},
   {title:"LoRA Fine-tuning",href:"finetune.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "training", "model", "fine-tuning"],icon:"cpu",desc:"LoRA fine-tuning on security data"},
@@ -781,6 +782,7 @@ var idx=[
   {title:"Hoja de Ruta (ES)",href:"roadmap-es.html",kw:["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"],icon:"layers",desc:"Funcionalidades planeadas v0.2-v0.5"},
   {title:"Arquitectura (ES)",href:"architecture-es.html",kw:["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"],icon:"cpu",desc:"Componentes, oráculos, MCP, workflows"},
   {title:"Cadenas de CVEs (ES)",href:"cve-chains-es.html",kw:["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"],icon:"shield",desc:"Encadenado de varios CVEs, cadenas de exploit"},
+  {title:"Resultados de CVEs (ES)",href:"cve-results-es.html",kw:["resultados de cve", "verificado", "no confirmado", "bloqueadores", "corpus", "benchmark"],icon:"check",desc:"Todos los CVEs intentados, verificados y no, con motivos reales"},
   {title:"Análisis de firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
   {title:"Exploits de kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
   {title:"Fine-tuning LoRA (ES)",href:"finetune-es.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"],icon:"cpu",desc:"Fine-tuning LoRA con datos de seguridad"},
@@ -882,6 +884,7 @@ document.addEventListener('click',function(e){
 <a href="contributing-es.html">Contribuir</a>
 <p class="sidebar-group">Profundización</p>
 <a href="cve-chains-es.html">Cadenas de CVEs</a>
+<a href="cve-results-es.html">Resultados de CVEs</a>
 <a href="firmware-es.html">Firmware</a>
 <a href="kernel-exploits-es.html">Exploits de kernel</a>
 <a href="finetune-es.html">Fine-tuning</a>
@@ -936,7 +939,7 @@ document.addEventListener('click',function(e){
         <div class="doc-metric"><div class="metric-value">10</div><div class="metric-label">Formatos binarios</div></div>
         <div class="doc-metric"><div class="metric-value">~100</div><div class="metric-label">Herramientas MCP</div></div>
         <div class="doc-metric"><div class="metric-value">40+</div><div class="metric-label">Muestras de práctica</div></div>
-        <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">Tasa verif. CVE</div></div>
+        <div class="doc-metric"><div class="metric-value">56.8%</div><div class="metric-label">Tasa verif. CVE</div></div>
       </div>
     </section>
 
@@ -1057,7 +1060,7 @@ binoracle autopwn ./binario</code></pre>
 <tr><td>Subida de ficheros / webshell</td><td><code>Python</code></td><td class="cmp-yes">sí</td></tr>
 <tr><td>Redirección abierta</td><td><code>Python, Ruby, Node</code></td><td class="cmp-yes">sí</td></tr>
 <tr><td>CSRF</td><td><code>Python, Ruby</code></td><td class="cmp-yes">sí</td></tr>
-<tr><td>Plugins WordPress (100+)</td><td><code>WP Docker</code></td><td class="cmp-yes">sí</td></tr>
+<tr><td>Plugins WordPress (cualquier slug público de wordpress.org)</td><td><code>WP Docker</code></td><td class="cmp-yes">sí</td></tr>
 <tr><td>Extensiones Joomla</td><td><code>Joomla Docker</code></td><td class="cmp-yes">sí</td></tr>
 <tr><td>Módulos Drupal</td><td><code>Drupal Docker</code></td><td class="cmp-yes">sí</td></tr>
 <tr><td>Apache httpd</td><td><code>httpd Docker</code></td><td class="cmp-yes">sí</td></tr>
@@ -1086,13 +1089,13 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --paral
 # Lote con directorio de salida
 binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
 
-    <h2 id="benchmark">Benchmark: Tasa de verificación CVE</h2>
-    <p>binoracle se evalúa sobre un corpus de 79 CVEs que abarca plugins de WordPress, frameworks Python, CMS Node.js / Ruby y objetivos Docker genéricos. Cada CVE se verifica con evidencia concreta (exfiltración de datos, salida RCE, marcador XSS) en un laboratorio Docker aislado, nunca se acepta un HTTP 200 como prueba.</p>
+    <h2 id="benchmark">Tasa de verificación CVE</h2>
+    <p>binoracle se ha ejecutado sobre un corpus de 81 CVEs que abarca plugins de WordPress, frameworks Python, CMS Node.js / Ruby y objetivos Docker genéricos. Cada resultado exige un artefacto concreto en un laboratorio Docker aislado (datos extraídos para SQLi, código ejecutado para RCE, marcador disparado para XSS, recurso interno recuperado para SSRF) -- nunca se acepta un código de estado HTTP ni la propia confianza declarada del LLM como prueba. El listado completo, incluyendo cada CVE que NO se verificó y por qué, está en la página de <a href="cve-results-es.html">Resultados de CVEs</a>.</p>
 
     <div class="doc-metrics">
-      <div class="doc-metric"><div class="metric-value">79</div><div class="metric-label">CVEs en corpus</div></div>
-      <div class="doc-metric"><div class="metric-value">52</div><div class="metric-label">Verificados</div></div>
-      <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">Tasa de verificación</div></div>
+      <div class="doc-metric"><div class="metric-value">81</div><div class="metric-label">CVEs en corpus</div></div>
+      <div class="doc-metric"><div class="metric-value">46</div><div class="metric-label">Verificados</div></div>
+      <div class="doc-metric"><div class="metric-value">56.8%</div><div class="metric-label">Tasa de verificación</div></div>
       <div class="doc-metric"><div class="metric-value">$0</div><div class="metric-label">Coste por CVE</div></div>
     </div>
 
@@ -1101,8 +1104,8 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
       <tbody>
         <tr>
           <td><strong>binoracle</strong></td>
-          <td>79 (plugins WP, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
-          <td class="cmp-yes"><strong>65,8 %</strong></td>
+          <td>81 (plugins WP, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
+          <td class="cmp-yes">56.8 %</td>
           <td class="cmp-yes">$0 (Qwen 2.5 Coder via Ollama)</td>
           <td class="cmp-yes">sí</td>
         </tr>
@@ -1117,7 +1120,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
     </table>
 
     <div class="doc-callout tip">
-      <strong>Metodología.</strong> Cada resultado CVE exige un artefacto concreto: datos extraídos para SQLi, código ejecutado para RCE, marcador disparado para XSS, recurso interno recuperado para SSRF. Los códigos de estado HTTP y los mensajes de error nunca se aceptan como prueba de explotación.
+      <strong>Metodología y matices.</strong> Cada resultado de binoracle exige un artefacto concreto, nunca un código HTTP o un mensaje de error por sí solo. La fila de CVE-Genie se incluye como contexto, no como una comparación directa: los dos corpus son distintos (81 objetivos mayormente de WordPress aquí frente a 100 aplicaciones web generales allí), la mezcla de clases de vulnerabilidad difiere, y "verificado" puede no estar definido de forma idéntica entre ambos proyectos -- trata la comparación como orientativa, no como un benchmark controlado.
     </div>
 
     <h2 id="motor-re-binario">Motor RE Binario: Reversing y Explotación</h2>
@@ -1236,10 +1239,10 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
   }
 }</code></pre>
     <details>
-      <summary>Ejemplo de herramientas MCP (119 en total, ver la referencia completa)</summary>
+      <summary>Ejemplo de herramientas MCP (95 en total, ver la referencia completa)</summary>
       <p style="margin-top:.75rem;line-height:2">
         <code>triage</code> <code>hunt</code> <code>primitives</code> <code>analyze_chains</code> <code>rop_arsenal</code> <code>autopwn</code> <code>decompile_native</code> <code>open_binary</code> <code>identify_artifact</code> <code>investigate_cve</code> <code>scan</code> <code>scan_iocs</code> <code>inspect_elf_layout</code> <code>inspect_pe</code> <code>inspect_apk</code> <code>inspect_macho</code> <code>inspect_dotnet_assembly</code> <code>inspect_wasm_artifact</code> <code>inspect_sqlite_database</code> <code>inspect_evm_bytecode</code> <code>autofuzz_afl</code> <code>dynamic_adb</code> <code>dynamic_frida</code> <code>dynamic_browser</code> <code>inspect_core_dump</code> <code>one_gadget</code> <code>cve_chain</code> <code>kernel_exploit_chain</code> <code>firmware_analyze</code> <code>kb_search</code> <code>finetune_dataset</code> <code>regression_diff</code>
-        … y 87 más que cubren Java/JAR, HAR, ASAR, plist, binarios Go/Rust, Flutter/Dart AOT, JS/Electron, grafos de llamadas, xrefs y el ledger de evidencia. Ver la <a href="mcp-tools-es.html">Referencia de herramientas MCP</a> para la tabla completa curada.
+        … y 63 más que cubren Java/JAR, HAR, ASAR, plist, binarios Go/Rust, Flutter/Dart AOT, JS/Electron, grafos de llamadas, xrefs y el ledger de evidencia. Ver la <a href="mcp-tools-es.html">Referencia de herramientas MCP</a> para la tabla completa curada.
       </p>
     </details>
 

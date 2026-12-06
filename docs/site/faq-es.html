@@ -36,7 +36,7 @@
    color, and amber as the secondary/alert tone (both already present in
    assets/logo.svg). Headings run in Space Grotesk (geometric, schematic),
    body copy in Inter, and anything resembling data/code/numbers in IBM Plex
-   Mono, echoing the logo's own monospace "bin0racle" readout. Deliberately
+   Mono, echoing the logo's own monospace "binoracle" readout. Deliberately
    not a GitHub-dark clone (no blue-gray GitHub palette) and not a green-on-
    black terminal cliché.
 --------------------------------------------------------------------------- */
@@ -760,6 +760,7 @@ var idx=[
   {title:"Roadmap",href:"roadmap.html",kw:["roadmap", "v0.2", "v0.3", "v0.4", "v0.5", "features", "planned"],icon:"layers",desc:"v0.2–v0.5 planned features"},
   {title:"Architecture",href:"architecture.html",kw:["architecture", "components", "cli", "workflows", "oracles", "mcp server", "store", "diagrama"],icon:"cpu",desc:"Components, oracles, MCP, workflows"},
   {title:"CVE Chains",href:"cve-chains.html",kw:["cve chain", "multi-cve", "cadena", "exploit chain", "rce", "cve-chain"],icon:"shield",desc:"Multi-CVE chaining, exploit chains"},
+  {title:"CVE Results",href:"cve-results.html",kw:["cve results", "verified", "not confirmed", "blockers", "corpus", "benchmark"],icon:"check",desc:"Every CVE attempted, verified and not, with real reasons"},
   {title:"Firmware Analysis",href:"firmware.html",kw:["firmware", "embedded", "flash", "squashfs", "binwalk", "iot", "layers"],icon:"package",desc:"IoT firmware extraction & analysis"},
   {title:"Kernel Exploits",href:"kernel-exploits.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "privilege escalation", "lkm"],icon:"lock",desc:"Kernel LPE, ret2usr, SMEP bypass"},
   {title:"LoRA Fine-tuning",href:"finetune.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "training", "model", "fine-tuning"],icon:"cpu",desc:"LoRA fine-tuning on security data"},
@@ -781,6 +782,7 @@ var idx=[
   {title:"Hoja de Ruta (ES)",href:"roadmap-es.html",kw:["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"],icon:"layers",desc:"Funcionalidades planeadas v0.2-v0.5"},
   {title:"Arquitectura (ES)",href:"architecture-es.html",kw:["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"],icon:"cpu",desc:"Componentes, oráculos, MCP, workflows"},
   {title:"Cadenas de CVEs (ES)",href:"cve-chains-es.html",kw:["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"],icon:"shield",desc:"Encadenado de varios CVEs, cadenas de exploit"},
+  {title:"Resultados de CVEs (ES)",href:"cve-results-es.html",kw:["resultados de cve", "verificado", "no confirmado", "bloqueadores", "corpus", "benchmark"],icon:"check",desc:"Todos los CVEs intentados, verificados y no, con motivos reales"},
   {title:"Análisis de firmware (ES)",href:"firmware-es.html",kw:["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"],icon:"package",desc:"Extracción y análisis de firmware IoT"},
   {title:"Exploits de kernel (ES)",href:"kernel-exploits-es.html",kw:["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"],icon:"lock",desc:"LPE de kernel, ret2usr, bypass de SMEP"},
   {title:"Fine-tuning LoRA (ES)",href:"finetune-es.html",kw:["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"],icon:"cpu",desc:"Fine-tuning LoRA con datos de seguridad"},
@@ -882,6 +884,7 @@ document.addEventListener('click',function(e){
 <a href="contributing-es.html">Contribuir</a>
 <p class="sidebar-group">Profundización</p>
 <a href="cve-chains-es.html">Cadenas de CVEs</a>
+<a href="cve-results-es.html">Resultados de CVEs</a>
 <a href="firmware-es.html">Firmware</a>
 <a href="kernel-exploits-es.html">Exploits de kernel</a>
 <a href="finetune-es.html">Fine-tuning</a>
@@ -936,7 +939,7 @@ document.addEventListener('click',function(e){
   <p>El CI solo corre en Ubuntu (Linux). macOS se usa en la práctica — el código tiene manejo específico de macOS (abrir informes con <code>open</code> en vez de <code>xdg-open</code>, y un workaround documentado <code>BINORACLE_FORCE_AMD64</code> para Apple Silicon contra imágenes Docker solo-x86). El soporte de Windows está <strong>sin confirmar</strong>: no se encontró ninguna ruta de código específica de Windows ni ningún job de CI, y el fallback nativo (sin Docker) del sandbox de exploits de binarios exige Linux explícitamente.</p>
 
   <h3>¿Puedo usarlo desde Claude Desktop o VS Code?</h3>
-  <p>Sí, vía MCP: binoracle expone 119 herramientas a través de su servidor MCP (<code>mcp_server.py</code>), conectable desde Claude Desktop, VS Code (Continue), Zed, o cualquier otro cliente compatible con MCP. Ver <a href="mcp-tools-es.html">Herramientas MCP</a> para la configuración.</p>
+  <p>Sí, vía MCP: binoracle expone sus herramientas (95 registradas con <code>@_tool(...)</code> en <code>mcp_server.py</code>, contadas en el momento de construir el sitio) a través de su servidor MCP, conectable desde Claude Desktop, VS Code (Continue), Zed, o cualquier otro cliente compatible con MCP. Ver <a href="mcp-tools-es.html">Herramientas MCP</a> para la configuración.</p>
 
   <h3>¿Cuál es la diferencia entre <code>binoracle investigate</code> y <code>binoracle cve-chain</code>?</h3>
   <p><code>investigate</code> ejecuta el pipeline completo para un único CVE: consulta NVD, hipótesis del LLM, construcción del laboratorio, verificación del PoC, informe. <code>cve-chain</code> orquesta varios CVEs como etapas de una sola ruta de ataque (por ejemplo, un CVE de RCE web que te da una shell, alimentando a un CVE de escalada de privilegios local que te da root), llevando el resultado asumido de cada etapa como precondición de la siguiente, y produce un único informe de cadena combinado. Ver <a href="cve-chains-es.html">Cadenas de CVEs</a> para más detalles.</p>

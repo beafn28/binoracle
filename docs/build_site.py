@@ -100,7 +100,7 @@ CSS = """
    color, and amber as the secondary/alert tone (both already present in
    assets/logo.svg). Headings run in Space Grotesk (geometric, schematic),
    body copy in Inter, and anything resembling data/code/numbers in IBM Plex
-   Mono, echoing the logo's own monospace "bin0racle" readout. Deliberately
+   Mono, echoing the logo's own monospace "binoracle" readout. Deliberately
    not a GitHub-dark clone (no blue-gray GitHub palette) and not a green-on-
    black terminal cliché.
 --------------------------------------------------------------------------- */
@@ -828,6 +828,7 @@ SEARCH_INDEX = [
     ("Roadmap", "roadmap.html", ["roadmap", "v0.2", "v0.3", "v0.4", "v0.5", "features", "planned"]),
     ("Architecture", "architecture.html", ["architecture", "components", "cli", "workflows", "oracles", "mcp server", "store", "diagrama"]),
     ("CVE Chains", "cve-chains.html", ["cve chain", "multi-cve", "cadena", "exploit chain", "rce", "cve-chain"]),
+    ("CVE Results", "cve-results.html", ["cve results", "verified", "not confirmed", "blockers", "corpus", "benchmark"]),
     ("Firmware Analysis", "firmware.html", ["firmware", "embedded", "flash", "squashfs", "binwalk", "iot", "layers"]),
     ("Kernel Exploits", "kernel-exploits.html", ["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "privilege escalation", "lkm"]),
     ("LoRA Fine-tuning", "finetune.html", ["finetune", "lora", "sft", "dataset", "jsonl", "training", "model", "fine-tuning"]),
@@ -849,6 +850,7 @@ SEARCH_INDEX = [
     ("Hoja de Ruta (ES)", "roadmap-es.html", ["roadmap", "hoja de ruta", "v0.2", "v0.3", "v0.4", "v0.5", "planeado"]),
     ("Arquitectura (ES)", "architecture-es.html", ["arquitectura", "componentes", "cli", "workflows", "oraculos", "servidor mcp", "diagrama"]),
     ("Cadenas de CVEs (ES)", "cve-chains-es.html", ["cadena de cve", "multi-cve", "cadena", "cadena de exploit", "rce", "cve-chain"]),
+    ("Resultados de CVEs (ES)", "cve-results-es.html", ["resultados de cve", "verificado", "no confirmado", "bloqueadores", "corpus", "benchmark"]),
     ("Análisis de firmware (ES)", "firmware-es.html", ["firmware", "embebido", "flash", "squashfs", "binwalk", "iot", "capas"]),
     ("Exploits de kernel (ES)", "kernel-exploits-es.html", ["kernel", "exploit", "ret2usr", "smep", "kaslr", "lpe", "escalada de privilegios"]),
     ("Fine-tuning LoRA (ES)", "finetune-es.html", ["finetune", "lora", "sft", "dataset", "jsonl", "entrenamiento", "modelo", "fine-tuning"]),
@@ -898,6 +900,7 @@ def nav(current="index", lang_other=None):
         "index.html": "zap", "index-es.html": "book", "tutorial.html": "terminal",
         "tutorial-es.html": "terminal", "roadmap.html": "layers",
         "architecture.html": "cpu", "cve-chains.html": "shield",
+        "cve-results.html": "check", "cve-results-es.html": "check",
         "firmware.html": "package", "kernel-exploits.html": "lock",
         "finetune.html": "cpu", "mcp-tools.html": "server",
         "web-ui.html": "layers",
@@ -923,6 +926,8 @@ def nav(current="index", lang_other=None):
         "roadmap.html": "v0.2–v0.5 planned features",
         "architecture.html": "Components, oracles, MCP, workflows",
         "cve-chains.html": "Multi-CVE chaining, exploit chains",
+        "cve-results.html": "Every CVE attempted, verified and not, with real reasons",
+        "cve-results-es.html": "Todos los CVEs intentados, verificados y no, con motivos reales",
         "firmware.html": "IoT firmware extraction & analysis",
         "kernel-exploits.html": "Kernel LPE, ret2usr, SMEP bypass",
         "finetune.html": "LoRA fine-tuning on security data",
@@ -1162,6 +1167,7 @@ NAV_GROUPS = {
         ]),
         ("Deep dives", [
             ("cve-chains",     "cve-chains.html",     "CVE Chains"),
+            ("cve-results",    "cve-results.html",    "CVE Results"),
             ("firmware",       "firmware.html",       "Firmware"),
             ("kernel-exploits","kernel-exploits.html","Kernel Exploits"),
             ("finetune",       "finetune.html",       "Fine-tuning"),
@@ -1190,6 +1196,7 @@ NAV_GROUPS = {
         ]),
         ("Profundización", [
             ("cve-chains",       "cve-chains-es.html",        "Cadenas de CVEs"),
+            ("cve-results",      "cve-results-es.html",       "Resultados de CVEs"),
             ("firmware",         "firmware-es.html",          "Firmware"),
             ("kernel-exploits",  "kernel-exploits-es.html",   "Exploits de kernel"),
             ("finetune",         "finetune-es.html",          "Fine-tuning"),
@@ -1466,6 +1473,17 @@ def wiki_sidebar(current, lang="en"):
                 ("#output",       "Formato de salida"),
             ]
         ),
+        "cve-results": (
+            [
+                ("#overview",     "Overview"),
+                ("#by-class",     "By Vulnerability Class"),
+                ("#full-table",   "Full CVE List"),
+            ] if lang == "en" else [
+                ("#overview",     "Visión general"),
+                ("#by-class",     "Por clase de vulnerabilidad"),
+                ("#full-table",   "Listado completo de CVEs"),
+            ]
+        ),
         "firmware": (
             [
                 ("#overview",     "Overview"),
@@ -1645,6 +1663,15 @@ def wiki_sidebar(current, lang="en"):
 # Landing page (English wiki home)
 # ---------------------------------------------------------------------------
 def index_page():
+    # Read live from binoracle_batch_reports/*.json (same source _load_cve_results() the
+    # CVE Results page uses) instead of a hardcoded number -- a hardcoded count is exactly
+    # what went stale here before (ROADMAP.md's "52/79" fix, 2026-12-06): the moment the
+    # corpus grows, a number typed into this page's prose silently stops being true.
+    _cve_rows = _load_cve_results()
+    _cve_total = len(_cve_rows)
+    _cve_verified = sum(1 for r in _cve_rows if r["verified"])
+    _cve_rate = round(100 * _cve_verified / _cve_total, 1) if _cve_total else 0.0
+    _mcp_tool_count = _count_mcp_tools()
     vuln_rows = [
         ("SSTI", "Jinja2, Twig, Smarty", "yes"),
         ("SQLi (GET / POST / JSON / header)", "Python, Ruby, PHP, Java", "yes"),
@@ -1658,7 +1685,7 @@ def index_page():
         ("File upload / webshell", "Python", "yes"),
         ("Open redirect", "Python, Ruby, Node", "yes"),
         ("CSRF", "Python, Ruby", "yes"),
-        ("WordPress plugins (100+)", "WP Docker", "yes"),
+        ("WordPress plugins (any public slug from wordpress.org)", "WP Docker", "yes"),
         ("Joomla extensions", "Joomla Docker", "yes"),
         ("Drupal modules", "Drupal Docker", "yes"),
         ("Apache httpd", "httpd Docker", "yes"),
@@ -1784,7 +1811,7 @@ def index_page():
         <div class="doc-metric"><div class="metric-value">10</div><div class="metric-label">Binary formats</div></div>
         <div class="doc-metric"><div class="metric-value">~100</div><div class="metric-label">MCP tools</div></div>
         <div class="doc-metric"><div class="metric-value">40+</div><div class="metric-label">Practice samples</div></div>
-        <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">CVE verif. rate</div></div>
+        <div class="doc-metric"><div class="metric-value">{_cve_rate}%</div><div class="metric-label">CVE verif. rate</div></div>
       </div>
     </section>
 
@@ -1912,13 +1939,13 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --paral
 # Batch with HTML output directory
 binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parallel 2</code></pre>
 
-    <h2 id="benchmark">Benchmark: CVE Verification Rate</h2>
-    <p>binoracle is evaluated on a 79-CVE corpus spanning WordPress plugins, Python frameworks, Node.js / Ruby CMS, and generic Docker targets. Each CVE is verified against concrete evidence (data exfiltration, RCE output, XSS marker) in an isolated Docker lab, not just an HTTP 200.</p>
+    <h2 id="benchmark">CVE Verification Rate</h2>
+    <p>binoracle has been run against a {_cve_total}-CVE corpus spanning WordPress plugins, Python frameworks, Node.js / Ruby CMS, and generic Docker targets. Each CVE result requires a concrete artifact in an isolated Docker lab (extracted data for SQLi, executed code for RCE, a fired marker for XSS, a retrieved internal resource for SSRF) -- an HTTP status code or the LLM's own confidence statement is never accepted as proof. The full list, including every CVE that did <em>not</em> verify and why, is on the <a href="cve-results.html">CVE Results</a> page.</p>
 
     <div class="doc-metrics">
-      <div class="doc-metric"><div class="metric-value">79</div><div class="metric-label">CVEs in corpus</div></div>
-      <div class="doc-metric"><div class="metric-value">52</div><div class="metric-label">Verified</div></div>
-      <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">Verification rate</div></div>
+      <div class="doc-metric"><div class="metric-value">{_cve_total}</div><div class="metric-label">CVEs in corpus</div></div>
+      <div class="doc-metric"><div class="metric-value">{_cve_verified}</div><div class="metric-label">Verified</div></div>
+      <div class="doc-metric"><div class="metric-value">{_cve_rate}%</div><div class="metric-label">Verification rate</div></div>
       <div class="doc-metric"><div class="metric-value">$0</div><div class="metric-label">Cost per CVE</div></div>
     </div>
 
@@ -1927,8 +1954,8 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ 
       <tbody>
         <tr>
           <td><strong>binoracle</strong></td>
-          <td>79 (WP plugins, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
-          <td class="cmp-yes"><strong>65.8 %</strong></td>
+          <td>{_cve_total} (WP plugins, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
+          <td class="cmp-yes">{_cve_rate} %</td>
           <td class="cmp-yes">$0 (Qwen 2.5 Coder via Ollama)</td>
           <td class="cmp-yes">yes</td>
         </tr>
@@ -1943,7 +1970,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ 
     </table>
 
     <div class="doc-callout tip">
-      <strong>Methodology.</strong> Every CVE result requires a concrete artifact: extracted data for SQLi, executed code for RCE, a fired marker for XSS, a retrieved internal resource for SSRF. HTTP status codes and error messages are never accepted as proof of exploitation.
+      <strong>Methodology and caveats.</strong> Every binoracle result requires a concrete artifact, never an HTTP status code or error message alone. The CVE-Genie row is included for context, not as a head-to-head claim: the two corpora are different ({_cve_total} WordPress-heavy targets here vs. 100 general web apps there), the vulnerability-class mix differs, and "verified" may not be defined identically between the two projects -- treat the comparison as directional, not a controlled benchmark.
     </div>
 
     <h2 id="binary-re">Binary RE Engine: Reversing &amp; Exploitation</h2>
@@ -2048,10 +2075,10 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ 
   }}
 }}</code></pre>
     <details>
-      <summary>Example MCP tools (119 total, see the full reference)</summary>
+      <summary>Example MCP tools ({_mcp_tool_count or "~100"} total, see the full reference)</summary>
       <p style="margin-top:.75rem;line-height:2">
         <code>triage</code> <code>hunt</code> <code>primitives</code> <code>analyze_chains</code> <code>rop_arsenal</code> <code>autopwn</code> <code>decompile_native</code> <code>open_binary</code> <code>identify_artifact</code> <code>investigate_cve</code> <code>scan</code> <code>scan_iocs</code> <code>inspect_elf_layout</code> <code>inspect_pe</code> <code>inspect_apk</code> <code>inspect_macho</code> <code>inspect_dotnet_assembly</code> <code>inspect_wasm_artifact</code> <code>inspect_sqlite_database</code> <code>inspect_evm_bytecode</code> <code>autofuzz_afl</code> <code>dynamic_adb</code> <code>dynamic_frida</code> <code>dynamic_browser</code> <code>inspect_core_dump</code> <code>one_gadget</code> <code>cve_chain</code> <code>kernel_exploit_chain</code> <code>firmware_analyze</code> <code>kb_search</code> <code>finetune_dataset</code> <code>regression_diff</code>
-        … and 87 more covering Java/JAR, HAR, ASAR, plist, Go/Rust binaries, Flutter/Dart AOT, JS/Electron, call graphs, xrefs, and the evidence ledger. See the <a href="mcp-tools.html">MCP Tools Reference</a> for the full, curated table.
+        … and {max(_mcp_tool_count - 32, 0) if _mcp_tool_count else "more"} more covering Java/JAR, HAR, ASAR, plist, Go/Rust binaries, Flutter/Dart AOT, JS/Electron, call graphs, xrefs, and the evidence ledger. See the <a href="mcp-tools.html">MCP Tools Reference</a> for the full, curated table.
       </p>
     </details>
 
@@ -2174,6 +2201,13 @@ def doc_page(source_path, title, current, lang_other=None):
 # Spanish wiki home (pure HTML, avoids markdown conversion issues)
 # ---------------------------------------------------------------------------
 def docs_es_page():
+    # Misma fuente en vivo que index_page() -- ver su comentario arriba de la llamada:
+    # evita exactamente la staleness que tuvo el "52/79" de ROADMAP.md (arreglado 2026-12-06).
+    _cve_rows = _load_cve_results()
+    _cve_total = len(_cve_rows)
+    _cve_verified = sum(1 for r in _cve_rows if r["verified"])
+    _cve_rate = round(100 * _cve_verified / _cve_total, 1) if _cve_total else 0.0
+    _mcp_tool_count = _count_mcp_tools()
     vuln_rows_es = [
         ("SSTI", "Jinja2, Twig, Smarty", "sí"),
         ("SQLi (GET / POST / JSON / cabecera)", "Python, Ruby, PHP, Java", "sí"),
@@ -2187,7 +2221,7 @@ def docs_es_page():
         ("Subida de ficheros / webshell", "Python", "sí"),
         ("Redirección abierta", "Python, Ruby, Node", "sí"),
         ("CSRF", "Python, Ruby", "sí"),
-        ("Plugins WordPress (100+)", "WP Docker", "sí"),
+        ("Plugins WordPress (cualquier slug público de wordpress.org)", "WP Docker", "sí"),
         ("Extensiones Joomla", "Joomla Docker", "sí"),
         ("Módulos Drupal", "Drupal Docker", "sí"),
         ("Apache httpd", "httpd Docker", "sí"),
@@ -2313,7 +2347,7 @@ def docs_es_page():
         <div class="doc-metric"><div class="metric-value">10</div><div class="metric-label">Formatos binarios</div></div>
         <div class="doc-metric"><div class="metric-value">~100</div><div class="metric-label">Herramientas MCP</div></div>
         <div class="doc-metric"><div class="metric-value">40+</div><div class="metric-label">Muestras de práctica</div></div>
-        <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">Tasa verif. CVE</div></div>
+        <div class="doc-metric"><div class="metric-value">{_cve_rate}%</div><div class="metric-label">Tasa verif. CVE</div></div>
       </div>
     </section>
 
@@ -2441,13 +2475,13 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --paral
 # Lote con directorio de salida
 binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/ --parallel 2</code></pre>
 
-    <h2 id="benchmark">Benchmark: Tasa de verificación CVE</h2>
-    <p>binoracle se evalúa sobre un corpus de 79 CVEs que abarca plugins de WordPress, frameworks Python, CMS Node.js / Ruby y objetivos Docker genéricos. Cada CVE se verifica con evidencia concreta (exfiltración de datos, salida RCE, marcador XSS) en un laboratorio Docker aislado, nunca se acepta un HTTP 200 como prueba.</p>
+    <h2 id="benchmark">Tasa de verificación CVE</h2>
+    <p>binoracle se ha ejecutado sobre un corpus de {_cve_total} CVEs que abarca plugins de WordPress, frameworks Python, CMS Node.js / Ruby y objetivos Docker genéricos. Cada resultado exige un artefacto concreto en un laboratorio Docker aislado (datos extraídos para SQLi, código ejecutado para RCE, marcador disparado para XSS, recurso interno recuperado para SSRF) -- nunca se acepta un código de estado HTTP ni la propia confianza declarada del LLM como prueba. El listado completo, incluyendo cada CVE que NO se verificó y por qué, está en la página de <a href="cve-results-es.html">Resultados de CVEs</a>.</p>
 
     <div class="doc-metrics">
-      <div class="doc-metric"><div class="metric-value">79</div><div class="metric-label">CVEs en corpus</div></div>
-      <div class="doc-metric"><div class="metric-value">52</div><div class="metric-label">Verificados</div></div>
-      <div class="doc-metric"><div class="metric-value">66%</div><div class="metric-label">Tasa de verificación</div></div>
+      <div class="doc-metric"><div class="metric-value">{_cve_total}</div><div class="metric-label">CVEs en corpus</div></div>
+      <div class="doc-metric"><div class="metric-value">{_cve_verified}</div><div class="metric-label">Verificados</div></div>
+      <div class="doc-metric"><div class="metric-value">{_cve_rate}%</div><div class="metric-label">Tasa de verificación</div></div>
       <div class="doc-metric"><div class="metric-value">$0</div><div class="metric-label">Coste por CVE</div></div>
     </div>
 
@@ -2456,8 +2490,8 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
       <tbody>
         <tr>
           <td><strong>binoracle</strong></td>
-          <td>79 (plugins WP, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
-          <td class="cmp-yes"><strong>65,8 %</strong></td>
+          <td>{_cve_total} (plugins WP, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
+          <td class="cmp-yes">{_cve_rate} %</td>
           <td class="cmp-yes">$0 (Qwen 2.5 Coder via Ollama)</td>
           <td class="cmp-yes">sí</td>
         </tr>
@@ -2472,7 +2506,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
     </table>
 
     <div class="doc-callout tip">
-      <strong>Metodología.</strong> Cada resultado CVE exige un artefacto concreto: datos extraídos para SQLi, código ejecutado para RCE, marcador disparado para XSS, recurso interno recuperado para SSRF. Los códigos de estado HTTP y los mensajes de error nunca se aceptan como prueba de explotación.
+      <strong>Metodología y matices.</strong> Cada resultado de binoracle exige un artefacto concreto, nunca un código HTTP o un mensaje de error por sí solo. La fila de CVE-Genie se incluye como contexto, no como una comparación directa: los dos corpus son distintos ({_cve_total} objetivos mayormente de WordPress aquí frente a 100 aplicaciones web generales allí), la mezcla de clases de vulnerabilidad difiere, y "verificado" puede no estar definido de forma idéntica entre ambos proyectos -- trata la comparación como orientativa, no como un benchmark controlado.
     </div>
 
     <h2 id="motor-re-binario">Motor RE Binario: Reversing y Explotación</h2>
@@ -2577,10 +2611,10 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./informes/
   }}
 }}</code></pre>
     <details>
-      <summary>Ejemplo de herramientas MCP (119 en total, ver la referencia completa)</summary>
+      <summary>Ejemplo de herramientas MCP ({_mcp_tool_count or "~100"} en total, ver la referencia completa)</summary>
       <p style="margin-top:.75rem;line-height:2">
         <code>triage</code> <code>hunt</code> <code>primitives</code> <code>analyze_chains</code> <code>rop_arsenal</code> <code>autopwn</code> <code>decompile_native</code> <code>open_binary</code> <code>identify_artifact</code> <code>investigate_cve</code> <code>scan</code> <code>scan_iocs</code> <code>inspect_elf_layout</code> <code>inspect_pe</code> <code>inspect_apk</code> <code>inspect_macho</code> <code>inspect_dotnet_assembly</code> <code>inspect_wasm_artifact</code> <code>inspect_sqlite_database</code> <code>inspect_evm_bytecode</code> <code>autofuzz_afl</code> <code>dynamic_adb</code> <code>dynamic_frida</code> <code>dynamic_browser</code> <code>inspect_core_dump</code> <code>one_gadget</code> <code>cve_chain</code> <code>kernel_exploit_chain</code> <code>firmware_analyze</code> <code>kb_search</code> <code>finetune_dataset</code> <code>regression_diff</code>
-        … y 87 más que cubren Java/JAR, HAR, ASAR, plist, binarios Go/Rust, Flutter/Dart AOT, JS/Electron, grafos de llamadas, xrefs y el ledger de evidencia. Ver la <a href="mcp-tools-es.html">Referencia de herramientas MCP</a> para la tabla completa curada.
+        … y {max(_mcp_tool_count - 32, 0) if _mcp_tool_count else "más"} más que cubren Java/JAR, HAR, ASAR, plist, binarios Go/Rust, Flutter/Dart AOT, JS/Electron, grafos de llamadas, xrefs y el ledger de evidencia. Ver la <a href="mcp-tools-es.html">Referencia de herramientas MCP</a> para la tabla completa curada.
       </p>
     </details>
 
@@ -3035,7 +3069,7 @@ binoracle cve CVE-2025-27516 --html ./reports/CVE-2025-27516.html</code></pre>
         <tr><td>Auth bypass / IDOR</td><td><code>pip</code> / <code>gem</code> / <code>npm</code></td></tr>
         <tr><td>File upload / webshell</td><td><code>pip</code></td></tr>
         <tr><td>CSRF</td><td><code>pip</code> / <code>gem</code></td></tr>
-        <tr><td>WordPress plugins (100+)</td><td>WP Docker</td></tr>
+        <tr><td>WordPress plugins (any public slug)</td><td>WP Docker</td></tr>
         <tr><td>Joomla / Drupal extensions</td><td>CMS Docker</td></tr>
         <tr><td>Java / Maven (Spring, Struts, Log4j)</td><td><code>maven</code></td></tr>
         <tr><td>PHP Composer packages</td><td><code>php</code></td></tr>
@@ -4975,6 +5009,195 @@ Duration: 142.3s
 
 
 # ---------------------------------------------------------------------------
+# CVE Results page: every CVE investigation attempted, read live from
+# binoracle_batch_reports/*.json at build time -- not a hand-maintained list,
+# so it can never drift out of sync the way ROADMAP.md's hardcoded "52/79"
+# count did (see the 2026-12-06 fix commit). Includes NOT-verified CVEs with
+# their real blocker, on purpose: the point of this page is to show the whole
+# corpus honestly, not a curated list of successes.
+# ---------------------------------------------------------------------------
+def _count_mcp_tools():
+    """Counts real `@_tool(...)` registrations in mcp_server.py at build time, instead of a
+    hand-typed number -- found FAQ saying "119 tools" while the real count (checked live
+    the same day) was 95, off by nearly a quarter. Returns 0 (callers should fall back to a
+    hedged "~100"-style phrasing) if the file can't be read, rather than guessing."""
+    try:
+        with open(os.path.join(ROOT, "binoracle", "mcp_server.py"), encoding="utf-8") as f:
+            src = f.read()
+    except Exception:
+        return 0
+    return len(re.findall(r'^@_tool\(', src, re.MULTILINE))
+
+
+def _load_cve_results():
+    import glob, json, re
+    reports_dir = os.path.join(ROOT, "binoracle_batch_reports")
+    rows = []
+    for fp in sorted(glob.glob(os.path.join(reports_dir, "CVE-*.json"))):
+        try:
+            with open(fp, encoding="utf-8") as f:
+                d = json.load(f)
+        except Exception:
+            continue
+        cve_id = os.path.basename(fp)[:-len(".json")]
+        notes = d.get("llm_notes") or {}
+        cms = (d.get("cms") or "").strip()
+        img = (notes.get("docker_image") or "").strip()
+        # Best-effort technology label: explicit `cms` field first, else derive a short
+        # name from the Docker image tag (strip registry/namespace and version), else
+        # "generic" (a plain Dockerfile/compose target with no named base image yet).
+        if cms:
+            tech = cms
+        elif img:
+            tech = img.split(":")[0].split("/")[-1]
+        else:
+            tech = "generic"
+        vclass = notes.get("vuln_class") or d.get("vuln_class") or "unknown"
+        verified = bool(d.get("verified"))
+        reason = ""
+        if not verified:
+            blockers = d.get("blockers") or []
+            if blockers:
+                # Blockers are long free-text sentences, often with a " -- " explanation
+                # clause or a bracketed "[INCONCLUSIVO...]" qualifier tacked on -- take
+                # just the first clause so the table stays scannable; the full text is
+                # still in the JSON for anyone who wants it.
+                b0 = re.split(r"\s*--\s*|\s*\[", blockers[0])[0].strip()
+                if len(b0) > 160:
+                    b0 = b0[:160].rsplit(" ", 1)[0] + "…"
+                reason = b0
+        rows.append({"id": cve_id, "tech": tech, "vclass": vclass,
+                    "verified": verified, "reason": reason})
+    return rows
+
+
+def _cve_results_by_class(rows):
+    from collections import OrderedDict
+    by_class = OrderedDict()
+    for r in rows:
+        c = by_class.setdefault(r["vclass"], {"total": 0, "verified": 0})
+        c["total"] += 1
+        if r["verified"]:
+            c["verified"] += 1
+    # Most-attempted class first -- purely a reading-order choice, not a ranking claim.
+    return sorted(by_class.items(), key=lambda kv: kv[1]["total"], reverse=True)
+
+
+def cve_results_page():
+    rows = _load_cve_results()
+    total = len(rows)
+    verified = sum(1 for r in rows if r["verified"])
+    rate = round(100 * verified / total, 1) if total else 0.0
+
+    class_trs = "\n".join(
+        f'<tr><td><code>{cls}</code></td><td>{stats["total"]}</td>'
+        f'<td>{stats["verified"]}</td>'
+        f'<td>{round(100*stats["verified"]/stats["total"]) if stats["total"] else 0}%</td></tr>'
+        for cls, stats in _cve_results_by_class(rows)
+    )
+
+    full_trs = "\n".join(
+        f'<tr><td><code>{r["id"]}</code></td><td>{r["tech"] or "&mdash;"}</td>'
+        f'<td><code>{r["vclass"]}</code></td>'
+        + (f'<td class="cmp-yes">verified</td><td>&mdash;</td></tr>' if r["verified"]
+           else f'<td class="cmp-no">not verified</td><td>{r["reason"] or "&mdash;"}</td></tr>')
+        for r in rows
+    )
+
+    body = f"""
+<div class="doc-layout">
+  {wiki_sidebar("cve-results", "en")}
+  <main class="doc-content">
+    <h1 id="overview">CVE Results</h1>
+    <p class="page-lead">Every CVE investigation attempted by the engine, read directly from <code>binoracle_batch_reports/*.json</code> at build time -- including the ones that did not verify, with the real reason. Not a curated list of successes.</p>
+
+    <div class="doc-callout tip">
+      <strong>What "verified" means here.</strong> A CVE counts as verified only when the engine produced a concrete artifact in its own ephemeral Docker lab: extracted data for SQLi, executed code for RCE, a fired marker for XSS, a retrieved internal resource for SSRF, and so on -- never an HTTP status code or an LLM's own confidence statement alone (see the <a href="security.html">Security Model</a> page). "Not verified" is the default, honest outcome for a CVE the engine attempted and could not confirm within its time budget; it does not mean the vulnerability is false, only that this run did not produce evidence for it.</p>
+    </div>
+
+    <div class="doc-metrics">
+      <div class="doc-metric"><div class="metric-value">{total}</div><div class="metric-label">CVEs attempted</div></div>
+      <div class="doc-metric"><div class="metric-value">{verified}</div><div class="metric-label">Verified</div></div>
+      <div class="doc-metric"><div class="metric-value">{rate}%</div><div class="metric-label">Verification rate</div></div>
+    </div>
+
+    <h2 id="by-class">By Vulnerability Class</h2>
+    <p>The vulnerability class is whatever the engine's own LLM hypothesis or source-code grounding assigned for that CVE -- some are broad (<code>sqli</code>), some narrower (<code>werkzeug-debug</code>); this is a direct readout of <code>llm_notes.vuln_class</code>, not a hand-curated taxonomy.</p>
+    <table>
+      <thead><tr><th>Class</th><th>Attempted</th><th>Verified</th><th>Rate</th></tr></thead>
+      <tbody>{class_trs}</tbody>
+    </table>
+
+    <h2 id="full-table">Full CVE List</h2>
+    <p>Technology is the engine's <code>cms</code> field when set, else a short name derived from the Docker image tag it used, else "generic" for a plain Dockerfile/compose target. The reason column is the first clause of the real <code>blockers</code> entry the engine recorded -- see the JSON file itself (named after the CVE ID, in <code>binoracle_batch_reports/</code>) for the full blocker text, including any evidence gathered along the way.</p>
+    <table>
+      <thead><tr><th>CVE</th><th>Technology</th><th>Class</th><th>Status</th><th>Reason if not verified</th></tr></thead>
+      <tbody>{full_trs}</tbody>
+    </table>
+
+  </main>
+</div>"""
+    return shell("CVE Results: binoracle docs", "cve-results", body, lang_other=("ES", "cve-results-es.html"))
+
+
+def cve_results_es_page():
+    rows = _load_cve_results()
+    total = len(rows)
+    verified = sum(1 for r in rows if r["verified"])
+    rate = round(100 * verified / total, 1) if total else 0.0
+
+    class_trs = "\n".join(
+        f'<tr><td><code>{cls}</code></td><td>{stats["total"]}</td>'
+        f'<td>{stats["verified"]}</td>'
+        f'<td>{round(100*stats["verified"]/stats["total"]) if stats["total"] else 0}%</td></tr>'
+        for cls, stats in _cve_results_by_class(rows)
+    )
+
+    full_trs = "\n".join(
+        f'<tr><td><code>{r["id"]}</code></td><td>{r["tech"] or "&mdash;"}</td>'
+        f'<td><code>{r["vclass"]}</code></td>'
+        + (f'<td class="cmp-yes">verificado</td><td>&mdash;</td></tr>' if r["verified"]
+           else f'<td class="cmp-no">no verificado</td><td>{r["reason"] or "&mdash;"}</td></tr>')
+        for r in rows
+    )
+
+    body = f"""
+<div class="doc-layout">
+  {wiki_sidebar("cve-results", "es")}
+  <main class="doc-content">
+    <h1 id="overview">Resultados de CVEs</h1>
+    <p class="page-lead">Todas las investigaciones de CVEs intentadas por el motor, leídas directamente de <code>binoracle_batch_reports/*.json</code> en el momento de construir el sitio -- incluyendo las que no se confirmaron, con el motivo real. No es una lista seleccionada de éxitos.</p>
+
+    <div class="doc-callout tip">
+      <strong>Qué significa "verificado" aquí.</strong> Un CVE cuenta como verificado solo cuando el motor produjo un artefacto concreto en su propio laboratorio Docker efímero: datos extraídos para SQLi, código ejecutado para RCE, un marcador disparado para XSS, un recurso interno recuperado para SSRF, etc. -- nunca un código de estado HTTP o la propia confianza declarada del LLM por sí sola (ver la página de <a href="security-es.html">Modelo de seguridad</a>). "No verificado" es el resultado honesto por defecto para un CVE que el motor intentó y no pudo confirmar dentro de su presupuesto de tiempo; no significa que la vulnerabilidad sea falsa, solo que esta ejecución no produjo evidencia de ella.</p>
+    </div>
+
+    <div class="doc-metrics">
+      <div class="doc-metric"><div class="metric-value">{total}</div><div class="metric-label">CVEs intentados</div></div>
+      <div class="doc-metric"><div class="metric-value">{verified}</div><div class="metric-label">Verificados</div></div>
+      <div class="doc-metric"><div class="metric-value">{rate}%</div><div class="metric-label">Tasa de verificación</div></div>
+    </div>
+
+    <h2 id="by-class">Por Clase de Vulnerabilidad</h2>
+    <p>La clase de vulnerabilidad es la que asignó la propia hipótesis del LLM o el análisis del código fuente del motor para ese CVE -- algunas son amplias (<code>sqli</code>), otras más estrechas (<code>werkzeug-debug</code>); es una lectura directa de <code>llm_notes.vuln_class</code>, no una taxonomía elaborada a mano.</p>
+    <table>
+      <thead><tr><th>Clase</th><th>Intentados</th><th>Verificados</th><th>Tasa</th></tr></thead>
+      <tbody>{class_trs}</tbody>
+    </table>
+
+    <h2 id="full-table">Listado Completo de CVEs</h2>
+    <p>La tecnología es el campo <code>cms</code> del motor cuando está fijado, si no un nombre corto derivado del tag de la imagen Docker usada, si no "generic" para un objetivo con Dockerfile/compose simple. La columna de motivo es la primera cláusula de la entrada real de <code>blockers</code> que registró el motor -- consulta el propio fichero JSON (con el nombre del CVE, en <code>binoracle_batch_reports/</code>) para el texto completo del bloqueador, incluyendo cualquier evidencia reunida en el camino.</p>
+    <table>
+      <thead><tr><th>CVE</th><th>Tecnología</th><th>Clase</th><th>Estado</th><th>Motivo si no verificado</th></tr></thead>
+      <tbody>{full_trs}</tbody>
+    </table>
+
+  </main>
+</div>"""
+    return shell("Resultados de CVEs: documentación binoracle", "cve-results", body, lang_other=("EN", "cve-results.html"))
+
+
+# ---------------------------------------------------------------------------
 # Firmware Analysis page
 # ---------------------------------------------------------------------------
 def firmware_page():
@@ -6089,6 +6312,7 @@ def security_es_page():
 # FAQ page
 # ---------------------------------------------------------------------------
 def faq_page():
+    _mcp_tool_count = _count_mcp_tools()
     body = f"""
 <div class="doc-layout">
 {wiki_sidebar("faq", "en")}
@@ -6123,7 +6347,7 @@ def faq_page():
   <p>CI only runs on Ubuntu (Linux). macOS is used in practice — the codebase has macOS-specific handling (opening reports with <code>open</code> instead of <code>xdg-open</code>, and a documented <code>BINORACLE_FORCE_AMD64</code> workaround for Apple Silicon against x86-only Docker images). Windows support is <strong>unconfirmed</strong>: no Windows-specific code path or CI job was found, and the native (non-Docker) binary-exploit sandbox fallback explicitly requires Linux.</p>
 
   <h3>Can I use it from Claude Desktop or VS Code?</h3>
-  <p>Yes, via MCP: binoracle exposes 119 tools through its MCP server (<code>mcp_server.py</code>), connectable from Claude Desktop, VS Code (Continue), Zed, or any other MCP-compatible client. See <a href="mcp-tools.html">MCP Tools</a> for setup.</p>
+  <p>Yes, via MCP: binoracle exposes its tools ({_mcp_tool_count or "~100"} registered with <code>@_tool(...)</code> in <code>mcp_server.py</code>, counted at build time) through its MCP server, connectable from Claude Desktop, VS Code (Continue), Zed, or any other MCP-compatible client. See <a href="mcp-tools.html">MCP Tools</a> for setup.</p>
 
   <h3>What's the difference between <code>binoracle investigate</code> and <code>binoracle cve-chain</code>?</h3>
   <p><code>investigate</code> runs the full pipeline for a single CVE: NVD lookup, LLM hypothesis, lab build, PoC verification, report. <code>cve-chain</code> orchestrates several CVEs as stages of one attack path (for example, a web RCE CVE that gets you a shell, feeding into a local-privilege-escalation CVE that gets you root), carrying each stage's assumed outcome forward as the next stage's precondition, and produces one combined chain report. See <a href="cve-chains.html">CVE Chains</a> for details.</p>
@@ -6134,6 +6358,7 @@ def faq_page():
 
 
 def faq_es_page():
+    _mcp_tool_count = _count_mcp_tools()
     body = f"""
 <div class="doc-layout">
 {wiki_sidebar("faq", "es")}
@@ -6168,7 +6393,7 @@ def faq_es_page():
   <p>El CI solo corre en Ubuntu (Linux). macOS se usa en la práctica — el código tiene manejo específico de macOS (abrir informes con <code>open</code> en vez de <code>xdg-open</code>, y un workaround documentado <code>BINORACLE_FORCE_AMD64</code> para Apple Silicon contra imágenes Docker solo-x86). El soporte de Windows está <strong>sin confirmar</strong>: no se encontró ninguna ruta de código específica de Windows ni ningún job de CI, y el fallback nativo (sin Docker) del sandbox de exploits de binarios exige Linux explícitamente.</p>
 
   <h3>¿Puedo usarlo desde Claude Desktop o VS Code?</h3>
-  <p>Sí, vía MCP: binoracle expone 119 herramientas a través de su servidor MCP (<code>mcp_server.py</code>), conectable desde Claude Desktop, VS Code (Continue), Zed, o cualquier otro cliente compatible con MCP. Ver <a href="mcp-tools-es.html">Herramientas MCP</a> para la configuración.</p>
+  <p>Sí, vía MCP: binoracle expone sus herramientas ({_mcp_tool_count or "~100"} registradas con <code>@_tool(...)</code> en <code>mcp_server.py</code>, contadas en el momento de construir el sitio) a través de su servidor MCP, conectable desde Claude Desktop, VS Code (Continue), Zed, o cualquier otro cliente compatible con MCP. Ver <a href="mcp-tools-es.html">Herramientas MCP</a> para la configuración.</p>
 
   <h3>¿Cuál es la diferencia entre <code>binoracle investigate</code> y <code>binoracle cve-chain</code>?</h3>
   <p><code>investigate</code> ejecuta el pipeline completo para un único CVE: consulta NVD, hipótesis del LLM, construcción del laboratorio, verificación del PoC, informe. <code>cve-chain</code> orquesta varios CVEs como etapas de una sola ruta de ataque (por ejemplo, un CVE de RCE web que te da una shell, alimentando a un CVE de escalada de privilegios local que te da root), llevando el resultado asumido de cada etapa como precondición de la siguiente, y produce un único informe de cadena combinado. Ver <a href="cve-chains-es.html">Cadenas de CVEs</a> para más detalles.</p>
@@ -6284,6 +6509,14 @@ def build():
     with open(os.path.join(SITE, "cve-chains-es.html"), "w", encoding="utf-8") as f:
         f.write(cve_chains_es_page())
     print("  cve-chains-es.html")
+
+    with open(os.path.join(SITE, "cve-results.html"), "w", encoding="utf-8") as f:
+        f.write(cve_results_page())
+    print("  cve-results.html")
+
+    with open(os.path.join(SITE, "cve-results-es.html"), "w", encoding="utf-8") as f:
+        f.write(cve_results_es_page())
+    print("  cve-results-es.html")
 
     with open(os.path.join(SITE, "firmware.html"), "w", encoding="utf-8") as f:
         f.write(firmware_page())
