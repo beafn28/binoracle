@@ -939,7 +939,7 @@ document.addEventListener('click',function(e){
         <div class="doc-metric"><div class="metric-value">10</div><div class="metric-label">Binary formats</div></div>
         <div class="doc-metric"><div class="metric-value">~100</div><div class="metric-label">MCP tools</div></div>
         <div class="doc-metric"><div class="metric-value">40+</div><div class="metric-label">Practice samples</div></div>
-        <div class="doc-metric"><div class="metric-value">56.8%</div><div class="metric-label">CVE verif. rate</div></div>
+        <div class="doc-metric"><div class="metric-value">55.2%</div><div class="metric-label">CVE verif. rate</div></div>
       </div>
     </section>
 
@@ -1090,12 +1090,12 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --paral
 binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parallel 2</code></pre>
 
     <h2 id="benchmark">CVE Verification Rate</h2>
-    <p>bin0racle has been run against a 81-CVE corpus spanning WordPress plugins, Python frameworks, Node.js / Ruby CMS, and generic Docker targets. Each CVE result requires a concrete artifact in an isolated Docker lab (extracted data for SQLi, executed code for RCE, a fired marker for XSS, a retrieved internal resource for SSRF) -- an HTTP status code or the LLM's own confidence statement is never accepted as proof. The full list, including every CVE that did <em>not</em> verify and why, is on the <a href="cve-results.html">CVE Results</a> page.</p>
+    <p>bin0racle has been run against a corpus of 87 CVEs spanning WordPress plugins, Python frameworks, Node.js / Ruby CMS, and generic Docker targets. Each CVE result requires a concrete artifact in an isolated Docker lab (extracted data for SQLi, executed code for RCE, a fired marker for XSS, a retrieved internal resource for SSRF) -- an HTTP status code or the LLM's own confidence statement is never accepted as proof. The full list, including every CVE that did <em>not</em> verify and why, is on the <a href="cve-results.html">CVE Results</a> page.</p>
 
     <div class="doc-metrics">
-      <div class="doc-metric"><div class="metric-value">81</div><div class="metric-label">CVEs in corpus</div></div>
-      <div class="doc-metric"><div class="metric-value">46</div><div class="metric-label">Verified</div></div>
-      <div class="doc-metric"><div class="metric-value">56.8%</div><div class="metric-label">Verification rate</div></div>
+      <div class="doc-metric"><div class="metric-value">87</div><div class="metric-label">CVEs in corpus</div></div>
+      <div class="doc-metric"><div class="metric-value">48</div><div class="metric-label">Verified</div></div>
+      <div class="doc-metric"><div class="metric-value">55.2%</div><div class="metric-label">Verification rate</div></div>
       <div class="doc-metric"><div class="metric-value">$0</div><div class="metric-label">Cost per CVE</div></div>
     </div>
 
@@ -1104,8 +1104,8 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ 
       <tbody>
         <tr>
           <td><strong>bin0racle</strong></td>
-          <td>81 (WP plugins, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
-          <td class="cmp-yes">56.8 %</td>
+          <td>87 (WP plugins, Django, Flask, Ghost, Directus, Strapi, Ruby, Rack…)</td>
+          <td class="cmp-yes">55.2 %</td>
           <td class="cmp-yes">$0 (Qwen 2.5 Coder via Ollama)</td>
           <td class="cmp-yes">yes</td>
         </tr>
@@ -1120,7 +1120,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ 
     </table>
 
     <div class="doc-callout tip">
-      <strong>Methodology and caveats.</strong> Every bin0racle result requires a concrete artifact, never an HTTP status code or error message alone. The CVE-Genie row is included for context, not as a head-to-head claim: the two corpora are different (81 WordPress-heavy targets here vs. 100 general web apps there), the vulnerability-class mix differs, and "verified" may not be defined identically between the two projects -- treat the comparison as directional, not a controlled benchmark.
+      <strong>Methodology and caveats.</strong> Every bin0racle result requires a concrete artifact, never an HTTP status code or error message alone. The CVE-Genie row is included for context, not as a head-to-head claim: the two corpora are different (87 WordPress-heavy targets here vs. 100 general web apps there), the vulnerability-class mix differs, and "verified" may not be defined identically between the two projects -- treat the comparison as directional, not a controlled benchmark.
     </div>
 
     <h2 id="binary-re">Binary RE Engine: Reversing &amp; Exploitation</h2>

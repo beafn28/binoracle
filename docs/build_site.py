@@ -1940,7 +1940,7 @@ binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 CVE-2025-59681 --paral
 binoracle investigate-batch CVE-2025-27516 CVE-2024-23334 --html-dir ./reports/ --parallel 2</code></pre>
 
     <h2 id="benchmark">CVE Verification Rate</h2>
-    <p>bin0racle has been run against a {_cve_total}-CVE corpus spanning WordPress plugins, Python frameworks, Node.js / Ruby CMS, and generic Docker targets. Each CVE result requires a concrete artifact in an isolated Docker lab (extracted data for SQLi, executed code for RCE, a fired marker for XSS, a retrieved internal resource for SSRF) -- an HTTP status code or the LLM's own confidence statement is never accepted as proof. The full list, including every CVE that did <em>not</em> verify and why, is on the <a href="cve-results.html">CVE Results</a> page.</p>
+    <p>bin0racle has been run against a corpus of {_cve_total} CVEs spanning WordPress plugins, Python frameworks, Node.js / Ruby CMS, and generic Docker targets. Each CVE result requires a concrete artifact in an isolated Docker lab (extracted data for SQLi, executed code for RCE, a fired marker for XSS, a retrieved internal resource for SSRF) -- an HTTP status code or the LLM's own confidence statement is never accepted as proof. The full list, including every CVE that did <em>not</em> verify and why, is on the <a href="cve-results.html">CVE Results</a> page.</p>
 
     <div class="doc-metrics">
       <div class="doc-metric"><div class="metric-value">{_cve_total}</div><div class="metric-label">CVEs in corpus</div></div>
