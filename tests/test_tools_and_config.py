@@ -3613,10 +3613,14 @@ def test_chainanalyzer_wires_up_tcache_dup_driver():
     # funciona sin comprobacion de tamano). Con free@GOT retargeteada a system() (resuelto desde
     # la libc local del sandbox), la propia operacion free() del binario sobre una nota cuyo
     # CONTENIDO es '/bin/sh' se convierte en system('/bin/sh') = shell real.
+    # Mismo guard incompleto que otros tests de este sandbox: comprobar solo el binario
+    # docker, no la imagen 'binoracle-pwn' que realmente usa (ver _docker_image_ok()).
     import os
-    import shutil
+    from binoracle.workflows._sandbox import native_available, _docker_image_ok
     b = "samples/bin/notes_heap"
-    if not os.path.exists(b) or not shutil.which("docker"):
+    if not os.path.exists(b):
+        return
+    if not _docker_image_ok() and not native_available(b)[0]:
         return
     from binoracle.workflows.chainanalyzer import analyze_chains
     an = analyze_chains(b, None, verify=True, lang="es")
@@ -3645,10 +3649,14 @@ def test_chainanalyzer_wires_up_uaf_funcptr_hijack_driver():
     # cubierta por uaf_tcache/autoheap.py (esa necesita fabricar un chunk falso en free@GOT). El
     # menu (numeros de opcion) se reconoce dinamicamente por las cadenas del binario, no esta
     # cableado al protocolo concreto de este sample (1)new 2)free 3)run 4)note).
+    # Mismo guard incompleto que otros tests de este sandbox: comprobar solo el binario
+    # docker, no la imagen 'binoracle-pwn' que realmente usa (ver _docker_image_ok()).
     import os
-    import shutil
+    from binoracle.workflows._sandbox import native_available, _docker_image_ok
     b = "samples/bin/uaf"
-    if not os.path.exists(b) or not shutil.which("docker"):
+    if not os.path.exists(b):
+        return
+    if not _docker_image_ok() and not native_available(b)[0]:
         return
     from binoracle.workflows.chainanalyzer import analyze_chains
     from binoracle.workflows.autopoc import find_win
@@ -3672,10 +3680,14 @@ def test_chainanalyzer_wires_up_format_string_driver():
     # printf@GOT a system usando la libc local (misma logica que ret2libc con leak, pero sin
     # necesitar ninguna fuga real porque estamos verificando en sandbox controlado) y la propia
     # siguiente llamada a printf(buf) del programa se convierte en system(buf).
+    # Mismo guard incompleto que otros tests de este sandbox: comprobar solo el binario
+    # docker, no la imagen 'binoracle-pwn' que realmente usa (ver _docker_image_ok()).
     import os
-    import shutil
+    from binoracle.workflows._sandbox import native_available, _docker_image_ok
     b = "samples/bin/fmtstring"
-    if not os.path.exists(b) or not shutil.which("docker"):
+    if not os.path.exists(b):
+        return
+    if not _docker_image_ok() and not native_available(b)[0]:
         return
     from binoracle.workflows.chainanalyzer import analyze_chains
     an = analyze_chains(b, None, verify=True, lang="es")
@@ -3727,10 +3739,14 @@ def test_chainanalyzer_wires_up_working_heap_driver():
     # correctly tagged these binaries 'uaf', but no chain ever attempted the working driver, so
     # they stayed 'template, not verified' forever regardless of budget (confirmed across 3
     # training runs in this session, all reporting 0/N heap binaries verified).
+    # Mismo guard incompleto que otros tests de este sandbox: comprobar solo el binario
+    # docker, no la imagen 'binoracle-pwn' que realmente usa (ver _docker_image_ok()).
     import os
-    import shutil
+    from binoracle.workflows._sandbox import native_available, _docker_image_ok
     b = "samples/bin/heapexp"
-    if not os.path.exists(b) or not shutil.which("docker"):
+    if not os.path.exists(b):
+        return
+    if not _docker_image_ok() and not native_available(b)[0]:
         return
     from binoracle.workflows.chainanalyzer import analyze_chains
     an = analyze_chains(b, None, verify=True, lang="es")
@@ -11324,6 +11340,16 @@ def test_run_web_investigation_falls_back_to_guessed_slug_when_llm_gives_none(mo
                        "allows SQL Injection.This issue affects Automatic: from n/a through "
                        "3.92.0.")
     inv.llm_notes = {"vuln_class": "sqli"}  # SIN source_url -- el caso real que fallo
+    # Desactualizado tras commit 9c612c44 (gate generic WP-slug patterns on real NVD
+    # reference signal, ver su propio comentario en _guess_wp_slug_from_description): el
+    # patron generico de esta descripcion ("vulnerability in X allows... This issue affects
+    # X:") ahora exige una senal independiente de ecosistema WP (palabra "wordpress" en el
+    # texto, o una referencia a wpscan/patchstack/wordpress.org) antes de confiar en el --
+    # este test no la daba, asi que el fallback nunca se activaba (no es un bug nuevo, el
+    # mismo gap que en test_guess_wp_slug_from_description_patchstack_format). El propio
+    # codigo de produccion lee esta senal de inv._cve_info_refs (ver su llamada real a
+    # _guess_wp_slug_from_description en cve_agent.py).
+    inv._cve_info_refs = [{"url": "https://patchstack.com/database/vulnerability/automatic/..."}]
     _run_web_investigation(inv, lang="es", step=lambda m: None)
     assert called.get("source") == "automatic"
     assert inv.source_fetch["source_guessed_from_description"] is True
@@ -15545,15 +15571,19 @@ def test_investigate_binary_path_falls_back_to_full_autopwn_engine():
     # verificadas (el leak de infoleak-chaining no esta modelado ahi), mientras que
     # autopwn ya verificaba 'leak-chain' en ese mismo binario desde que se construyo
     # ("Automatic infoleak chaining" del ROADMAP). _augment_with_autopwn cierra ese hueco.
+    # Mismo guard incompleto que otros tests de este sandbox: shutil.which("docker") solo
+    # comprueba el binario, no la imagen 'binoracle-pwn' que el sandbox realmente necesita
+    # (ver _docker_image_ok()) -- rota por una limpieza de disco que la borro esta sesion.
     import os
     import shutil
     import pytest
+    from binoracle.workflows._sandbox import _docker_image_ok
     from binoracle.workflows.cveplan import ExploitPlan, _augment_with_autopwn
     b = "samples/bin/leakchain"
     if not os.path.exists(b):
         pytest.skip("sample leakchain no compilado (samples/build.sh)")
-    if not shutil.which("docker") and not shutil.which("unshare"):
-        pytest.skip("ni docker ni unshare disponibles -- sin sandbox para verificar")
+    if not _docker_image_ok() and not shutil.which("unshare"):
+        pytest.skip("ni la imagen 'binoracle-pwn' ni unshare disponibles -- sin sandbox para verificar")
 
     pl = ExploitPlan(vuln_class="stack-overflow")
     _augment_with_autopwn(pl, b, "es", True)
