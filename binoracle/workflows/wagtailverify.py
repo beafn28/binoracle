@@ -68,7 +68,7 @@ def _get_wagtail_session(base_url: str, step) -> Optional[str]:
             csrf = m.group(1)
         if not csrf:
             m = re.search(r'name="csrfmiddlewaretoken"\s+value="([^"]+)"',
-                          r_get.body or "")
+                          r_get.text or "")
             if m:
                 csrf = m.group(1)
         if not csrf:

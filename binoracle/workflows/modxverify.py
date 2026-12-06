@@ -68,7 +68,7 @@ def _get_modx_session(base_url: str, step: Callable) -> Optional[str]:
         r0 = _http_request("GET", mgr_login_url, timeout=10)
         cookies_hdr = ""
         if r0.headers:
-            for h, v in r0.headers:
+            for h, v in r0.headers.items():
                 if h.lower() == "set-cookie":
                     cookies_hdr += v.split(";")[0] + "; "
 
@@ -83,7 +83,7 @@ def _get_modx_session(base_url: str, step: Callable) -> Optional[str]:
         if r.status_code in (200, 302):
             session_cookie = ""
             if r.headers:
-                for h, v in r.headers:
+                for h, v in r.headers.items():
                     if h.lower() == "set-cookie":
                         part = v.split(";")[0]
                         if "PHPSESSID" in part or "modx" in part.lower():
@@ -115,7 +115,7 @@ def _get_modx_session(base_url: str, step: Callable) -> Optional[str]:
         if r.status_code in (200, 302):
             cookie_str = ""
             if r.headers:
-                for h, v in r.headers:
+                for h, v in r.headers.items():
                     if h.lower() == "set-cookie":
                         cookie_str += v.split(";")[0] + "; "
             if cookie_str:

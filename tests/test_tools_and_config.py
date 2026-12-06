@@ -18585,3 +18585,208 @@ def test_scan_go_routes_also_finds_rust_actix_axum_routes(tmp_path):
     assert "/api/users/{id}" in routes, (
         f"ruta Rust (Actix attribute macro) no detectada por el pre-scan; rutas encontradas: {routes}")
     assert "/api/admin/reset" in routes
+
+
+def test_wagtail_get_session_uses_status_code_and_text_not_status_body(monkeypatch):
+    # Mismo bug real que railsverify.py::_get_rails_session() (ver arriba), encontrado en
+    # wagtailverify.py::_get_wagtail_session(): el fallback que extrae el
+    # csrfmiddlewaretoken embebido en el HTML (cuando el GET a /admin/login/ no pone la cookie
+    # csrftoken en Set-Cookie) leia `r_get.body` -- atributo que NO existe en un
+    # requests.Response real devuelto por _http_request() (wpverify.py), que expone
+    # `.status_code`/`.text`. El AttributeError se tragaba en el `except Exception as e:` de la
+    # funcion, asi que el login de admin Wagtail fallaba siempre que el servidor no fijase la
+    # cookie csrftoken en el GET inicial -- sin ningun test que lo cubriera.
+    import binoracle.workflows.wagtailverify as wv
+
+    class _FakeResp:
+        """Mimica un requests.Response real: solo .status_code/.text/.headers, SIN .status/.body."""
+        def __init__(self, status_code, text, headers=None):
+            self.status_code = status_code
+            self.text = text
+            self.headers = headers or {}
+
+    calls = {"get": 0, "post": 0}
+
+    def _fake_http_request(method, url, **kw):
+        if method == "GET":
+            calls["get"] += 1
+            # Sin csrftoken en Set-Cookie -- fuerza el fallback que lee el body.
+            body = '<input type="hidden" name="csrfmiddlewaretoken" value="tok456">'
+            return _FakeResp(200, body, headers={})
+        calls["post"] += 1
+        return _FakeResp(302, "", headers={"set-cookie": "sessionid=realsession456; Path=/"})
+
+    monkeypatch.setattr(wv, "_http_request", _fake_http_request)
+
+    cookie = wv._get_wagtail_session("http://127.0.0.1:8000", lambda m: None)
+    assert cookie is not None, (
+        "la sesion Wagtail deberia haberse obtenido via el fallback de csrfmiddlewaretoken en "
+        "el body; si esto es None, _get_wagtail_session sigue leyendo .body en vez de .text y "
+        "el AttributeError se esta tragando en silencio")
+    assert "sessionid=realsession456" in cookie
+    assert calls["post"] >= 1
+
+
+def test_concrete_get_session_uses_status_code_and_header_items_not_status_tuples(monkeypatch):
+    # Mismo patron de bug encontrado en concreteverify.py::_get_concrete_session(): dos fallos
+    # distintos sobre el mismo requests.Response real devuelto por _http_request():
+    #   1. `r2.status` en vez de `r2.status_code` (no existe .status en requests.Response).
+    #   2. `for h, v in r.headers:` -- iterar un dict (CaseInsensitiveDict) da solo las claves,
+    #      no tuplas (clave, valor); desempaquetar cada clave en (h, v) lanza ValueError. Esto
+    #      rompe ANTES de llegar siquiera al bug #1, en la primera peticion GET.
+    # Ambos quedaban silenciados por el `except Exception as e:` de la funcion, asi que el login
+    # admin de Concrete CMS fallaba siempre, para cualquier CVE con auth_required=True.
+    import binoracle.workflows.concreteverify as cv
+
+    class _FakeResp:
+        def __init__(self, status_code, text, headers=None):
+            self.status_code = status_code
+            self.text = text
+            self.headers = headers or {}
+
+    calls = {"get": 0, "post": 0}
+
+    def _fake_http_request(method, url, **kw):
+        if method == "GET":
+            calls["get"] += 1
+            body = '<input type="hidden" name="ccm_token" value="tokABC">'
+            return _FakeResp(200, body, headers={"set-cookie": "CONCRETE5=preauth; Path=/"})
+        calls["post"] += 1
+        return _FakeResp(302, "", headers={"set-cookie": "CONCRETE5=realsession789; Path=/"})
+
+    monkeypatch.setattr(cv, "_http_request", _fake_http_request)
+
+    cookie = cv._get_concrete_session("http://127.0.0.1:8080", lambda m: None)
+    assert cookie is not None, (
+        "la sesion admin Concrete deberia haberse obtenido contra un requests.Response real; "
+        "si esto es None, _get_concrete_session sigue usando .status y/o iterando r.headers "
+        "como tuplas (h, v) en vez de r.headers.items(), y la excepcion se traga en silencio")
+    assert "realsession789" in cookie
+    assert calls["post"] >= 1
+
+
+def test_modx_get_session_uses_header_items_not_header_tuples(monkeypatch):
+    # Mismo bug (#2 de concreteverify, arriba) en modxverify.py::_get_modx_session(): las 3
+    # extracciones de cookie (`for h, v in r0.headers:` / `r.headers:` / `r.headers:`) iteran un
+    # requests.Response.headers (CaseInsensitiveDict) como si fuese una lista de tuplas
+    # (clave, valor) -- iterar un dict da solo las claves, asi que desempaquetar cada clave en
+    # (h, v) lanza ValueError, tragado por el `except Exception as e:` de cada bloque. Esto
+    # rompe tanto el login por connector como el fallback por formulario del manager, para
+    # cualquier CVE MODX con auth_required=True.
+    import binoracle.workflows.modxverify as mv
+
+    class _FakeResp:
+        def __init__(self, status_code, text, headers=None):
+            self.status_code = status_code
+            self.text = text
+            self.headers = headers or {}
+
+    calls = {"get": 0, "post": 0}
+
+    def _fake_http_request(method, url, **kw):
+        if method == "GET":
+            calls["get"] += 1
+            return _FakeResp(200, "", headers={"set-cookie": "PHPSESSID=preauth; Path=/"})
+        calls["post"] += 1
+        import json as _json
+        return _FakeResp(
+            200, _json.dumps({"success": True}),
+            headers={"set-cookie": "PHPSESSID=realsessionMODX; Path=/"})
+
+    monkeypatch.setattr(mv, "_http_request", _fake_http_request)
+
+    cookie = mv._get_modx_session("http://127.0.0.1:8081", lambda m: None)
+    assert cookie is not None, (
+        "la sesion admin MODX deberia haberse obtenido contra un requests.Response real; si "
+        "esto es None, _get_modx_session sigue iterando r.headers como tuplas (h, v) en vez de "
+        "usar r.headers.items(), y el ValueError se esta tragando en silencio")
+    assert "realsessionMODX" in cookie
+    assert calls["post"] >= 1
+
+
+def test_difftest_uses_status_code_and_text_not_status_body(monkeypatch):
+    # Mismo bug real encontrado en difftest.py::differential_test(): `res.vuln_status` /
+    # `res.vuln_body_snippet` y sus equivalentes "patched_*" leian `r_vuln.status` / `r_vuln.body`
+    # -- atributos que NO existen en el requests.Response real que devuelve _http_request()
+    # (wpverify.py). El AttributeError quedaba atrapado por el `except Exception as e:` de cada
+    # bloque y reportado como "Request a container vulnerable/parchado fallo", cuando en
+    # realidad la peticion SI tuvo exito -- solo el acceso al atributo fallaba. Esto rompia la
+    # funcion de test diferencial (vulnerable vs parchado) para CUALQUIER CVE que la usara (via
+    # auto_chain.py), sin ningun test que lo cubriera.
+    import binoracle.workflows.difftest as dt
+
+    class _FakeResp:
+        def __init__(self, status_code, text):
+            self.status_code = status_code
+            self.text = text
+
+    calls = {"n": 0}
+
+    def _fake_http_request(method, url, **kw):
+        calls["n"] += 1
+        if ":18080" in url:
+            return _FakeResp(200, "vulnerable response body")
+        return _FakeResp(403, "patched response body")
+
+    monkeypatch.setattr(dt, "_http_request", _fake_http_request)
+    monkeypatch.setattr(dt, "_build_and_start", lambda *a, **k: True)
+    monkeypatch.setattr(dt, "_wait_for_port", lambda *a, **k: True)
+    monkeypatch.setattr(dt, "_lab_host", lambda: "127.0.0.1")
+    monkeypatch.setattr(dt, "_docker_daemon_ok", lambda: True)
+
+    res = dt.differential_test(
+        source_dir="/tmp/fake-src", patched_source_dir="/tmp/fake-patched",
+        endpoint="/vuln-endpoint",
+        http_method="GET", payload="", vuln_port=18080, patched_port=18081,
+        on_step=lambda m: None)
+
+    assert res.error == "", (
+        f"differential_test deberia haber completado sin error; res.error={res.error!r} -- si "
+        "contiene 'Request a container ... fallo', vuln_status/vuln_body_snippet (o los "
+        "equivalentes patched_*) siguen leyendo .status/.body en vez de .status_code/.text")
+    assert res.vuln_status == 200
+    assert res.patched_status == 403
+    assert "vulnerable response body" in res.vuln_body_snippet
+    assert "patched response body" in res.patched_body_snippet
+    assert calls["n"] == 2
+
+
+def test_autofuzz_hit_log_does_not_swallow_early_stop_via_status_attr(monkeypatch):
+    # Bug real en autofuzz.py::fuzz_parameters(): tras registrar un HIT de alta confianza
+    # (confidence>=0.90, ej. "reflection"), el log de ese HIT via step() leia `r.status` --
+    # atributo que no existe en el requests.Response real que devuelve _http_request(). El
+    # AttributeError lo traga el `except Exception: continue` del bucle, que salta ademas el
+    # `if confidence >= 0.90: break` que viene justo despues en el codigo (la parada temprana
+    # por parametro). Resultado: en vez de parar tras el primer payload de maxima confianza por
+    # parametro, el fuzzer sigue probando TODOS los payloads para TODOS los parametros --
+    # desperdicio de tiempo/presupuesto sin ningun beneficio, ya que el hit ya quedo registrado.
+    import re
+    import binoracle.workflows.autofuzz as af
+
+    _canary_re = re.compile(r"BNO[0-9A-F]{8}")
+
+    class _FakeResp:
+        def __init__(self, text):
+            self.status_code = 200
+            self.text = text
+
+    def _fake_http_request(method, url, data=None, headers=None, timeout=None):
+        haystack = (url or "") + (data or "")
+        m = _canary_re.search(haystack)
+        canary = m.group(0) if m else ""
+        return _FakeResp(f"reflected: {canary}")
+
+    monkeypatch.setattr(af, "_http_request", _fake_http_request)
+
+    res = af.fuzz_parameters(
+        "http://127.0.0.1:9999", "/search", http_method="GET",
+        vuln_class="xss", on_step=lambda m: None, budget_s=30.0,
+        requests_per_second=1000.0,
+    )
+
+    assert res.hits, "deberia haber encontrado hits (reflection, confidence 0.95)"
+    assert res.payloads_sent == res.params_tested, (
+        f"se enviaron {res.payloads_sent} payloads para {res.params_tested} parametros -- con "
+        "la parada temprana funcionando deberia ser exactamente 1 payload por parametro (se "
+        "detiene en el primero porque confidence>=0.90); si es mayor, el AttributeError de "
+        "`r.status` en el log del HIT se esta tragando en el except y saltandose el break")

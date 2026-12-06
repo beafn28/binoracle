@@ -59,7 +59,7 @@ def _get_concrete_session(base_url: str, step: Callable) -> Optional[str]:
             csrf_token = m.group(1)
         cookies_hdr = ""
         if r.headers:
-            for h, v in r.headers:
+            for h, v in r.headers.items():
                 if h.lower() == "set-cookie":
                     cookies_hdr += v.split(";")[0] + "; "
         auth_url = base_url.rstrip("/") + "/login/authenticate/concrete"
@@ -70,10 +70,10 @@ def _get_concrete_session(base_url: str, step: Callable) -> Optional[str]:
         if cookies_hdr:
             headers["Cookie"] = cookies_hdr.strip("; ")
         r2 = _http_request("POST", auth_url, data=body, headers=headers, timeout=12)
-        if r2.status in (200, 302):
+        if r2.status_code in (200, 302):
             session_cookie = ""
             if r2.headers:
-                for h, v in r2.headers:
+                for h, v in r2.headers.items():
                     if h.lower() == "set-cookie":
                         session_cookie += v.split(";")[0] + "; "
             if session_cookie:

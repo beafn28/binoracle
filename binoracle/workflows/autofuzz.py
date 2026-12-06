@@ -336,7 +336,7 @@ def fuzz_parameters(
                         signal=signal, confidence=confidence, canary=canary)
                     res.hits.append(hit)
                     step(f"  autofuzz: HIT param={param!r} signal={signal} "
-                         f"conf={confidence:.0%} status={r.status}")
+                         f"conf={confidence:.0%} status={r.status_code}")
                     if confidence >= 0.90:
                         # High confidence — stop looking
                         break

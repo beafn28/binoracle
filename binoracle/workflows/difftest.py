@@ -284,8 +284,8 @@ def differential_test(
         try:
             r_vuln = _http_request(http_method.upper(), vuln_url,
                                    data=body, headers=headers, timeout=15)
-            res.vuln_status = r_vuln.status
-            res.vuln_body_snippet = (r_vuln.body or "")[:400]
+            res.vuln_status = r_vuln.status_code
+            res.vuln_body_snippet = (r_vuln.text or "")[:400]
         except Exception as e:
             res.error = f"Request a container vulnerable falló: {e}"
             return res
@@ -293,8 +293,8 @@ def differential_test(
         try:
             r_patched = _http_request(http_method.upper(), patched_url,
                                       data=body, headers=headers, timeout=15)
-            res.patched_status = r_patched.status
-            res.patched_body_snippet = (r_patched.body or "")[:400]
+            res.patched_status = r_patched.status_code
+            res.patched_body_snippet = (r_patched.text or "")[:400]
         except Exception as e:
             res.error = f"Request a container parchado falló: {e}"
             return res
