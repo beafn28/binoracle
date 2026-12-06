@@ -200,6 +200,7 @@ def verify_directus_web_cve(
     """Verify a Directus CMS CVE dynamically in an ephemeral Docker lab."""
     step = on_step or print
     res = WpVerifyResult()
+    t0 = time.time()
 
     if not _docker_daemon_ok():
         res.detail = "Docker no disponible"
@@ -355,9 +356,17 @@ def verify_directus_web_cve(
                 step(f"  directus/ssrf: HTTP {_r_ssrf.status_code}")
             except Exception as _e:
                 res.evidence["ssrf_error"] = str(_e)[:100]
-            # Wait up to 60s for the callback (Directus processes file imports async)
+            # Wait up to 60s for the callback (Directus processes file imports async).
+            # budget_s se acepta como parametro pero no se consultaba en ninguna parte de
+            # esta funcion -- mismo patron de bucle de espera ya corregido para los
+            # timing-pairs de SQLi en wpverify/drupalverify/joomlaverify/genericverify.
             _got_callback = False
+            _ssrf_deadline = t0 + budget_s
             for _w in range(60):
+                if time.time() >= _ssrf_deadline:
+                    step("directus/ssrf: presupuesto de tiempo agotado esperando "
+                         "callback -- se deja de esperar.")
+                    break
                 _ssrf_time.sleep(1)
                 try:
                     _logs = __import__("subprocess").run(

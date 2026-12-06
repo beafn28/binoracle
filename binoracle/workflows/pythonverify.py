@@ -284,6 +284,7 @@ def verify_python_web_cve(source_path: str, endpoint: str,
     """
     step = on_step or print
     res = WpVerifyResult()
+    t0 = time.time()
 
     if not _docker_daemon_ok():
         res.detail = "Docker no disponible"
@@ -474,7 +475,16 @@ def verify_python_web_cve(source_path: str, endpoint: str,
             except Exception as _e:
                 res.evidence["ssrf_error"] = str(_e)[:100]
             _got_callback = False
+            # budget_s se acepta como parametro pero no se consultaba en ninguna parte de
+            # esta funcion (docker build fijo a 180s, poll de puerto fijo a 30s, y esta espera
+            # fija a 45s) -- mismo patron de bucle de espera ya corregido para los timing-pairs
+            # de SQLi en wpverify/drupalverify/joomlaverify/genericverify (budget_s ignorado).
+            _ssrf_deadline = t0 + budget_s
             for _w in range(45):
+                if time.time() >= _ssrf_deadline:
+                    step("pythonverify/ssrf: presupuesto de tiempo agotado esperando "
+                         "callback -- se deja de esperar.")
+                    break
                 time.sleep(1)
                 try:
                     _logs = subprocess.run(["docker", "logs", _listener_name],
