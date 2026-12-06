@@ -1112,7 +1112,7 @@ def _best_matching_git_tag(url: str, ref: str, timeout: float = 15.0) -> Optiona
             continue
         shorter_len = min(len(ref_tuple), len(t_tuple))
         common = 0
-        for a, b in zip(ref_tuple[:shorter_len], t_tuple[:shorter_len]):
+        for a, b in zip(ref_tuple[:shorter_len], t_tuple[:shorter_len], strict=True):
             if a != b:
                 break
             common += 1
