@@ -11225,19 +11225,30 @@ def test_payload_kb_load_open_redirect_templates_skips_multi_param_queries():
 # source_url para un CVE de WordPress cuyo nombre de plugin SI estaba en la descripcion ---
 
 def test_guess_wp_slug_from_description_patchstack_format():
+    # Desactualizado tras commit 9c612c44 (gate generic WP-slug patterns on real NVD
+    # reference signal): los patrones GENERICOS ("vulnerability in X allows...") ahora
+    # exigen _has_wp_ecosystem_signal (palabra "wordpress" en la descripcion, o una
+    # referencia NVD a wpscan/patchstack/wordpress.org) antes de confiar en ellos -- ver
+    # CVE-2025-55182 (Next.js) en el docstring de _guess_wp_slug_from_description para el
+    # falso positivo real que motivo el gate. Este test predata ese commit y no pasaba
+    # `references`; ahora pasa una referencia Patchstack real (coincide con el nombre del
+    # test) para seguir probando el comportamiento real/correcto, no uno obsoleto.
     from binoracle.workflows.cve_agent import _guess_wp_slug_from_description
     desc = ("Improper Neutralization of Special Elements used in an SQL Command ('SQL "
            "Injection') vulnerability in ValvePress Automatic allows SQL Injection.This issue "
            "affects Automatic: from n/a through 3.92.0.")
-    assert _guess_wp_slug_from_description(desc) == "automatic"
+    refs = [{"url": "https://patchstack.com/database/vulnerability/automatic/..."}]
+    assert _guess_wp_slug_from_description(desc, refs) == "automatic"
 
 
 def test_guess_wp_slug_from_description_multiword_plugin_name():
+    # Mismo ajuste que el test de arriba -- ver su comentario.
     from binoracle.workflows.cve_agent import _guess_wp_slug_from_description
     desc = ("Cross-Site Request Forgery (CSRF) vulnerability in John Doe Contact Form 7 "
            "Extended allows Stored XSS.This issue affects Contact Form 7 Extended: from n/a "
            "through 1.2.3.")
-    assert _guess_wp_slug_from_description(desc) == "contact-form-7-extended"
+    refs = [{"url": "https://wpscan.com/vulnerability/..."}]
+    assert _guess_wp_slug_from_description(desc, refs) == "contact-form-7-extended"
 
 
 def test_guess_wp_slug_from_description_wordpress_plugin_phrasing():
@@ -11888,6 +11899,22 @@ def test_looks_like_real_source_identifier_rejects_product_names():
     assert _looks_like_real_source_identifier("serbian-transliteration") is True
     assert _looks_like_real_source_identifier("drupal-sa-core-2026-004-lab") is True  # forma
     # valida pero no es de WordPress -- eso lo cubre _has_wp_ecosystem_signal, no esta funcion.
+
+
+def test_looks_like_real_source_identifier_accepts_local_paths():
+    # Regresion real: al endurecer esta funcion (ver test de arriba) para rechazar prosa
+    # como 'Ally - Web Accessibility & Usability', la regla de "forma de slug" quedo como un
+    # regex que exige que el primer caracter sea alfanumerico -- lo cual rechaza '/tmp/x.zip'
+    # (empieza por '/'), un input LEGITIMO y preexistente: websource.py tiene su propia
+    # deteccion de local-zip (`t.lower().endswith(".zip") and os.path.isfile(t)`), usada
+    # cuando el analista pasa --source a mano con una ruta local. Rompio en vivo
+    # test_cve_agent_renders_real_evidence_not_a_placeholder_on_verified, que fija
+    # source_url="/tmp/x.zip" y espera que SI se use.
+    from binoracle.workflows.cve_agent import _looks_like_real_source_identifier
+    assert _looks_like_real_source_identifier("/tmp/x.zip") is True
+    assert _looks_like_real_source_identifier("/home/user/plugin.zip") is True
+    assert _looks_like_real_source_identifier("./local-plugin.zip") is True
+    assert _looks_like_real_source_identifier("../fixtures/plugin.zip") is True
 
 
 def test_main_hypothesis_source_url_placeholder_falls_back_to_description_slug(monkeypatch):

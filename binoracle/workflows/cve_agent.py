@@ -10641,6 +10641,16 @@ def _looks_like_real_source_identifier(source_url: str) -> bool:
         return False
     if s.startswith(("http://", "https://", "git://")):
         return True
+    # Local filesystem path (absolute, or relative with ./ or ../) -- an established,
+    # pre-existing input form (see websource.py's own local-zip detection:
+    # `t.lower().endswith(".zip") and os.path.isfile(t)`), used when the analyst passes
+    # --source by hand or a local path is supplied programmatically. Found live as a
+    # REGRESSION while hardening this function: '/tmp/x.zip' doesn't start with a URL
+    # scheme and the slug-only regex below rejects the leading '/', so a perfectly valid
+    # local path got blanked out exactly like a real placeholder -- test
+    # test_cve_agent_renders_real_evidence_not_a_placeholder_on_verified caught this.
+    if s.startswith(("/", "./", "../")):
+        return True
     return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", s))
 
 
