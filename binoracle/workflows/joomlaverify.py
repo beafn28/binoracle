@@ -1360,7 +1360,15 @@ def verify_joomla_sqli(
         # Drupal de esta misma funcion.
         timing_tried = []
         winner = None
+        # Cada par cuesta 1 peticion rapida + 2 SLEEP(5) reales (~10-11s incluso sin match);
+        # sin deadline, 3 pares pueden acercarse a ~33s de tiempo real -- se respeta budget_s
+        # igual que en la version Drupal de esta misma funcion.
+        _tb_deadline = t0 + budget_s
         for slow_p, fast_p in timing_pairs:
+            if time.time() >= _tb_deadline:
+                step("SQLi time-based: presupuesto de tiempo agotado antes de probar todos los "
+                     "pares SLEEP -- se omiten los restantes.")
+                break
             try:
                 t0_f = time.time()
                 send(fast_p)

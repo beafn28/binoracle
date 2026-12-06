@@ -1488,7 +1488,15 @@ def verify_drupal_sqli(
         # y no depende de que mas de una FORMA sea valida para el objetivo real. Replicado aqui.
         timing_tried = []
         winner = None
+        # Cada par cuesta 1 peticion rapida + 2 SLEEP(5) reales (~10-11s incluso sin match);
+        # sin deadline, 4 pares pueden acercarse a ~44s de tiempo real -- se respeta budget_s
+        # igual que _bootstrap_drupal_lab ya hace antes de llegar aqui.
+        _tb_deadline = t0 + budget_s
         for slow_p, fast_p in timing_pairs:
+            if time.time() >= _tb_deadline:
+                step("SQLi time-based: presupuesto de tiempo agotado antes de probar todos los "
+                     "pares SLEEP -- se omiten los restantes.")
+                break
             try:
                 t0_f = time.time()
                 send(fast_p)

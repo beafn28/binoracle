@@ -10185,7 +10185,16 @@ def verify_wordpress_sqli(
         res.evidence["sqli_time_threshold_s"] = round(_time_threshold, 2)
         timing_tried = []
         timing_consistent = 0
+        # Este bucle tiene 13 pares, cada uno con 1 peticion rapida + 1 SLEEP(5) real (~6-11s
+        # por par incluso sin match) -- sin deadline puede llegar a ~130s, agotando budget_s
+        # por si solo cuando llega tarde (error-based/boolean-blind ya consumieron su parte).
+        # Mismo patron de deadline ya usado mas arriba en esta funcion para boolean-blind/WAF.
+        _tb_deadline = t0 + budget_s
         for slow_p, fast_p in timing_pairs:
+            if time.time() >= _tb_deadline:
+                step("SQLi time-based: presupuesto de tiempo agotado antes de probar todos los "
+                     "pares SLEEP/pg_sleep/WAITFOR -- se omiten los restantes.")
+                break
             try:
                 t0_f = time.time()
                 send(fast_p)
