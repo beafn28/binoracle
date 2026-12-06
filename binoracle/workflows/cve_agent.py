@@ -10974,7 +10974,11 @@ def _extract_payload_value_from_prose(llm, cve_id: str, prose_text: str,
     return out
 
 
-_PLUGIN_NAME_PATTERNS = [
+# Patrones GENERICOS: son formas de frase de NVD que aparecen en CUALQUIER CVE (de cualquier
+# ecosistema), no solo en plugins de WordPress -- confirmado en vivo que #1/#2 solos producen
+# falsos positivos (ver KNOWN GAP mas abajo, CVE-2025-55182 Next.js). Solo se aceptan si hay
+# una senal independiente de que el aviso SI es de WordPress.org (ver _has_wp_ecosystem_signal).
+_PLUGIN_NAME_PATTERNS_GENERIC = [
     # Patron Patchstack/NVD casi universal para CVEs de plugins de WordPress (confirmado en
     # vivo: CVE-2024-27956 "...vulnerability in ValvePress Automatic allows SQL Injection.This
     # issue affects Automatic: from n/a through 3.92.0." -- el nombre REAL del plugin es el que
@@ -10982,6 +10986,10 @@ _PLUGIN_NAME_PATTERNS = [
     # (ahi se cuela el vendor, que NO es parte del slug de WordPress.org)).
     re.compile(r"[Tt]his issue affects ([A-Za-z0-9][A-Za-z0-9 .\-]{1,60}?):"),
     re.compile(r"vulnerability in ([A-Za-z0-9][A-Za-z0-9 .\-]{1,60}?) allows"),
+]
+# Patrones ESPECIFICOS: el texto emparejado incluye literalmente "WordPress"/"plugin", asi que
+# ya son auto-corroborantes y no necesitan la senal de referencias externa.
+_PLUGIN_NAME_PATTERNS = [
     re.compile(r"in the ([A-Za-z0-9][A-Za-z0-9 .\-]{1,60}?) WordPress plugin"),
     # otro fraseo muy comun de WPScan/Patchstack (confirmado en vivo: CVE-2024-3552 "The Web
     # Directory Free WordPress plugin before 1.7.0 does not sanitise...") -- "The <X> WordPress
@@ -11022,7 +11030,32 @@ _SLUG_REJECT_PREFIXES = ("an-issue-in-", "this-issue-", "the-issue-", "an-auth-"
                           "sql-injection-in-", "sqli-in-", "xss-in-", "rce-in-")
 
 
-def _guess_wp_slug_from_description(description: str) -> Optional[str]:
+# Dominios cuya sola presencia en las referencias NVD de un CVE es una senal fiable de que el
+# aviso es REALMENTE de un plugin/tema de WordPress.org (no una coincidencia textual) -- es el
+# tipo de dato (CPE/referencia) que el KNOWN GAP de abajo identifico como el que faltaba, en vez
+# de seguir adivinando solo con regexes sobre la descripcion libre.
+_WP_ECOSYSTEM_REF_DOMAINS = (
+    "wpscan.com", "patchstack.com", "wordpress.org/plugins", "wordpress.org/themes",
+    "plugins.trac.wordpress.org", "themes.trac.wordpress.org",
+)
+
+
+def _has_wp_ecosystem_signal(description: str, references: Optional[list] = None) -> bool:
+    """True si hay una senal de que el CVE es de WordPress.org independiente del fraseo
+    generico de la descripcion: la palabra 'WordPress' en el texto, o una URL de referencia
+    NVD en un dominio del ecosistema WP (wpscan/patchstack/wordpress.org). Usado para filtrar
+    los patrones GENERICOS de _guess_wp_slug_from_description antes de confiar en ellos."""
+    if description and "wordpress" in description.lower():
+        return True
+    for ref in (references or []):
+        url = (ref.get("url") if isinstance(ref, dict) else ref) or ""
+        if any(dom in url.lower() for dom in _WP_ECOSYSTEM_REF_DOMAINS):
+            return True
+    return False
+
+
+def _guess_wp_slug_from_description(description: str,
+                                     references: Optional[list] = None) -> Optional[str]:
     """Fallback DETERMINISTA para cuando el LLM no propuso source_url (confirmado en vivo que
     pasa: el texto libre del LLM no siempre extrae/adivina el slug de WordPress.org aunque el
     nombre del plugin este literal en la descripcion del CVE) -- el formato de descripcion que
@@ -11034,40 +11067,52 @@ def _guess_wp_slug_from_description(description: str) -> Optional[str]:
     con honestidad si el slug no existe de verdad)."""
     if not description:
         return None
-    # KNOWN GAP (reverted a same-day attempted fix -- see git history for why): patterns
-    # #1/#2 ("This issue affects X:", "vulnerability in X allows") are generic NVD sentence
-    # shapes that appear in ANY CVE description, not just WordPress plugins -- confirmed
-    # live on CVE-2025-55182 (Next.js React Server Components deserialization RCE):
-    # "...vulnerability in React Server Components allows remote code execution..." matched
-    # pattern #2, extracted "react", which then got tried as a WordPress.org plugin slug,
-    # found an UNRELATED real plugin coincidentally also named "react", and the whole
-    # investigation built a WordPress+MySQL lab for a Node.js bug. A first attempt at a fix
-    # (require the literal word "wordpress" somewhere in the description) was reverted: the
-    # REAL NVD description for CVE-2024-27956 (ValvePress Automatic, the exact case pattern
-    # #2 exists for) is "...vulnerability in ValvePress Automatic allows SQL Injection.This
-    # issue affects Automatic: from n/a through 3.92.0." -- confirmed live via the NVD API,
-    # it never says "wordpress" either, so that guard would have broken the common case to
-    # fix a rare one. The real fix needs a signal this function doesn't have access to (CPE/
-    # vendor data or reference URLs distinguishing "this is really a WP.org plugin" from "this
-    # coincidentally matches one") -- not a text-pattern-only fix. Left as a documented gap.
+
+    def _extract(name: str) -> Optional[str]:
+        name = name.strip().rstrip(".")
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+        if not slug or len(slug) < 3:
+            return None
+        # Recover real slug from NVD phrasing artifacts:
+        # "unauthenticated-sql-injection-in-capella" → "capella"
+        # Apply iteratively: each pass strips one prefix until stable.
+        changed = True
+        while changed:
+            changed = False
+            for pfx in _SLUG_REJECT_PREFIXES:
+                if slug.startswith(pfx):
+                    slug = slug[len(pfx):]
+                    changed = True
+                    break
+        return slug if slug and len(slug) >= 3 else None
+
+    # Patrones ESPECIFICOS primero: el texto emparejado ya contiene "WordPress"/"plugin"
+    # literalmente, asi que son auto-corroborantes (no necesitan la senal de referencias).
     for pattern in _PLUGIN_NAME_PATTERNS:
         m = pattern.search(description)
         if m:
-            name = m.group(1).strip().rstrip(".")
-            slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-            if slug and len(slug) >= 3:
-                # Recover real slug from NVD phrasing artifacts:
-                # "unauthenticated-sql-injection-in-capella" → "capella"
-                # Apply iteratively: each pass strips one prefix until stable.
-                changed = True
-                while changed:
-                    changed = False
-                    for pfx in _SLUG_REJECT_PREFIXES:
-                        if slug.startswith(pfx):
-                            slug = slug[len(pfx):]
-                            changed = True
-                            break
-                if slug and len(slug) >= 3:
+            slug = _extract(m.group(1))
+            if slug:
+                return slug
+
+    # KNOWN GAP RESUELTO (ver git history del intento anterior, revertido, de exigir la palabra
+    # literal "wordpress"): los patrones #1/#2 ("This issue affects X:", "vulnerability in X
+    # allows") son formas de frase GENERICAS de NVD que aparecen en CUALQUIER CVE, no solo en
+    # plugins de WordPress -- confirmado en vivo en CVE-2025-55182 (Next.js React Server
+    # Components deserialization RCE), que coincidia con el patron #2 y extraia "react", probado
+    # luego como slug de WordPress.org y encontrado un plugin real sin relacion tambien llamado
+    # "react". Exigir la palabra "wordpress" en la descripcion se revirtio porque CVE-2024-27956
+    # (ValvePress Automatic, el caso real que el patron #2 existe para) tampoco la dice. La senal
+    # que realmente distingue los dos casos es independiente del texto libre: las referencias NVD
+    # de un aviso de WordPress.org casi siempre enlazan a wpscan.com/patchstack.com/wordpress.org
+    # (el CVE de Next.js no lo hace), asi que los patrones genericos solo se aceptan si
+    # _has_wp_ecosystem_signal confirma esa senal independiente.
+    if _has_wp_ecosystem_signal(description, references):
+        for pattern in _PLUGIN_NAME_PATTERNS_GENERIC:
+            m = pattern.search(description)
+            if m:
+                slug = _extract(m.group(1))
+                if slug:
                     return slug
     return None
 
@@ -14760,7 +14805,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
 
     guessed_source = False
     if not source:
-        guess = _guess_wp_slug_from_description(inv.description)
+        guess = _guess_wp_slug_from_description(inv.description, getattr(inv, "_cve_info_refs", None))
         if guess:
             source = guess
             guessed_source = True
@@ -14819,7 +14864,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                  (f"'{source}' looks like a PoC repo URL (last segment is '{_src_last_seg}'), "
                   f"not the actual plugin source — skipping and looking for the real slug..."))
             # Intentar slug desde descripcion
-            _slug_from_desc = _guess_wp_slug_from_description(inv.description)
+            _slug_from_desc = _guess_wp_slug_from_description(inv.description, getattr(inv, "_cve_info_refs", None))
             if _slug_from_desc:
                 source = _slug_from_desc
                 guessed_source = True
