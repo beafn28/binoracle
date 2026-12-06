@@ -5994,6 +5994,28 @@ def _looks_like_drupal_module(local_path: str, plugin_dir: str) -> bool:
     return False
 
 
+def _notes_signal_drupal_core(notes: dict) -> bool:
+    """True si las notas del analista/LLM apuntan a Drupal CORE (fr.kind=="git", sin
+    plugin_dir, is_drupal siempre False -- ver su definicion en _run_web_investigation) --
+    mismo detector usado en los ~13 gates `(fr.kind == "git" and ...)` repartidos por los
+    distintos bloques de dispatch Drupal de _run_web_investigation (SQLi, exposure, path-
+    traversal, command-injection, ssrf, xss, etc.), para que un fix aqui se propague a todos
+    sin tener que tocar cada bloque.
+
+    Hasta ahora todos esos gates miraban UNICAMENTE notes['target_binary']. Investigando
+    CVE-2026-9082 en vivo (ver CAMPAIGN_2026-12-05.md, "3rd gap") se encontro que el analista
+    LLM puede en cambio rellenar notes['docker_image'] (p.ej. "drupal:10.3") sin tocar
+    target_binary -- con eso el gate nunca se activaba y el CVE caia a una rama generica (sin
+    el dialecto Postgres ni el modo core-only de _bootstrap_drupal_lab). Se amplia el
+    detector para mirar tambien docker_image, con el mismo patron de substring ya usado para
+    target_binary -- ningun CVE/modulo concreto hardcodeado, solo reconoce la señal "drupal"
+    en cualquiera de los dos campos que el LLM puede rellenar."""
+    for _key in ("target_binary", "docker_image"):
+        if "drupal" in (notes.get(_key) or "").lower():
+            return True
+    return False
+
+
 def _looks_like_joomla_extension(local_path: str, plugin_dir: str) -> bool:
     """True si `plugin_dir` dentro de `local_path` tiene pinta de extension de Joomla (un .xml de
     manifiesto con `<extension type="component|module|plugin|template|library|package">`) --
@@ -17898,7 +17920,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s)
                     _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
-                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
+                   or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
                     and inv.vuln_class in ("missing-authorization", "idor") and notes.get("endpoint")):
                 # primer verificador de Drupal ("poco a poco" -- ver drupalverify.py): mismo caso
                 # de account-takeover que abrio el soporte de WordPress, con Drush+un Drupal+
@@ -18333,7 +18355,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # mismo mecanismo de laboratorio efimero, para path-traversal/LFI en Drupal (segunda
             # clase de Drupal, "poco a poco" -- ver drupalverify.py).
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
-                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
+                   or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
                   and inv.vuln_class in ("path-traversal", "lfi") and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_path_traversal, _pick_param
                 from .wpverify import _PATH_HINTS
@@ -19219,8 +19241,10 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     _scaffold_cache.pop((_detect_lab_tech_stack(_auth_local_path_str, notes), inv.vuln_class or "missing-authorization"), None)
             # Drupal exposure CVEs: installer/setup pages accessible on installed instances.
             # Uses HTTP confirm verifier instead of command injection (no cmd param exists).
-            # Works for both module CVEs (is_drupal=True) and core CVEs (target_binary=drupal).
-            elif ((is_drupal or "drupal" in (notes.get("target_binary") or "").lower()) and
+            # Works for both module CVEs (is_drupal=True) and core CVEs (target_binary/
+            # docker_image=drupal, via _notes_signal_drupal_core -- same gate as the other
+            # Drupal-core dispatch branches below, see its docstring).
+            elif ((is_drupal or _notes_signal_drupal_core(notes)) and
                   inv.vuln_class in ("command-injection", "os-command-injection", "rce",
                                      "xss", "reflected-xss", "cross-site-scripting") and
                   notes.get("endpoint") and notes.get("confirm_string") and
@@ -19257,7 +19281,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # mismo laboratorio efimero, para command injection en Drupal (cuarta clase de
             # Drupal, "poco a poco" -- ver drupalverify.py).
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
-                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
+                   or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
                   and inv.vuln_class in ("command-injection", "os-command-injection", "rce")
                   and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_command_injection, _pick_param
@@ -20230,7 +20254,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # _bootstrap_drupal_lab (ver drupalverify.py). plugin_dir sigue viajando como
             # 'slug' a verify_drupal_sqli tal cual (vacio para core => modo core-only).
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
-                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
+                   or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
                   and inv.vuln_class in ("sqli", "sql-injection") and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_sqli, _pick_param
                 from .wpverify import _SQLI_HINTS
@@ -21007,7 +21031,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # verify_wordpress_ssrf. Drupal primero (sexta clase, "poco a poco"), WordPress gated
             # por 'not is_drupal' justo despues, mismo patron que el resto del dispatch.
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
-                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
+                   or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
                   and inv.vuln_class == "ssrf" and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_ssrf, _pick_param
                 from .wpverify import _URL_HINTS
@@ -21244,7 +21268,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # los bloques anteriores (evita repetir el mismo volcado 6 veces mas). Cada clase trae
             # su propio par Drupal/WordPress, mismo patron 'is_drupal'/'not is_drupal'.
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
-                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
+                   or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
                   and inv.vuln_class in ("xss", "stored-xss") and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_xss, _pick_param
                 from .wpverify import _XSS_HINTS
@@ -21535,7 +21559,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "xss"), None)
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
-                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
+                   or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
                   and inv.vuln_class in ("ssti", "code-injection", "format-string") and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_ssti, _pick_param
                 from .wpverify import _XSS_HINTS
@@ -21818,7 +21842,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "php-object-injection"), None)
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
-                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
+                   or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
                   and inv.vuln_class == "xxe" and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_xxe, _pick_param
                 from .wpverify import _XML_HINTS
@@ -21979,7 +22003,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "xxe"), None)
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
-                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
+                   or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
                   and inv.vuln_class in _OPEN_REDIRECT_CLASSES and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_open_redirect, _pick_param
                 from .wpverify import _REDIRECT_HINTS
@@ -22152,7 +22176,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(_or_local_path_str, notes), "open-redirect"), None)
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
-                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
+                   or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
                   and inv.vuln_class == "file-upload" and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_file_upload, _pick_param
                 from .wpverify import _FILE_UPLOAD_HINTS
@@ -22577,7 +22601,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     dockerfile_body=_zs_dockerfile, extra_files=_zs_extra)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
-                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
+                   or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
                   and inv.vuln_class == "csrf" and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_csrf, _pick_param
                 from .wpverify import _EMAIL_HINTS, _PASS_HINTS
@@ -22667,7 +22691,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     serial_param_hint=serial_p or "", on_step=step, budget_s=budget_s)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
-                   or (fr.kind == "git" and "drupal" in (notes.get("target_binary") or "").lower()))
+                   or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
                   and inv.vuln_class == "deserialization" and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_deserialization, _pick_param
                 from .wpverify import _SERIAL_HINTS

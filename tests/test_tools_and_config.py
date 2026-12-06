@@ -6881,6 +6881,23 @@ def test_cve_agent_looks_like_drupal_module(tmp_path):
     assert _looks_like_drupal_module(str(tmp_path), "") is False
 
 
+def test_cve_agent_notes_signal_drupal_core():
+    from binoracle.workflows.cve_agent import _notes_signal_drupal_core
+    # target_binary alone (pre-existing signal).
+    assert _notes_signal_drupal_core({"target_binary": "drupal"}) is True
+    assert _notes_signal_drupal_core({"target_binary": "Drupal Core"}) is True
+    # docker_image alone (the 3rd gap diagnosed live against CVE-2026-9082: the LLM
+    # analyst populated docker_image instead of target_binary, so the old
+    # target_binary-only gate never fired -- see CAMPAIGN_2026-12-05.md).
+    assert _notes_signal_drupal_core({"docker_image": "drupal:10.3"}) is True
+    assert _notes_signal_drupal_core({"docker_image": "bitnami/drupal:latest"}) is True
+    # neither field, or an unrelated CMS -- no false positive.
+    assert _notes_signal_drupal_core({}) is False
+    assert _notes_signal_drupal_core({"target_binary": "", "docker_image": ""}) is False
+    assert _notes_signal_drupal_core({"docker_image": "wordpress:6.5"}) is False
+    assert _notes_signal_drupal_core({"target_binary": "joomla"}) is False
+
+
 def test_drupalverify_path_traversal_requires_path_param(monkeypatch, tmp_path):
     import binoracle.workflows.drupalverify as dv
     monkeypatch.setattr(dv, "_docker_daemon_ok", lambda timeout=8.0: True)
