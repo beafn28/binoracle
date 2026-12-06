@@ -18111,6 +18111,33 @@ def test_classify_blocker_taxonomy_endpoint_param_mismatch_from_inconclusive_lab
     assert classify_blocker_taxonomy(inv) == "endpoint_param_mismatch"
 
 
+def test_classify_blocker_taxonomy_infra_lab_failed_to_boot_from_inconclusive_but_not_ok():
+    # El lab arranco (available=True) pero el flujo de ataque NUNCA corrio hasta el final --
+    # una excepcion de red/timeout lo corto antes de cualquier tecnica real (WpVerifyResult.ok
+    # se queda en su default False). _auto_set_confidence() etiqueta esto como 'inconclusive'
+    # igual que un intento exhaustivo limpio (ok=True, ver el test de arriba), pero NO lo es:
+    # sin esta rama caia en 'unclassified' aunque la senal (dynamic_verify['ok']) ya existia.
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1009-B", vuln_class="sqli")
+    inv.dynamic_verify = {"attempted": True, "available": True, "ok": False, "verified": False,
+                          "confidence": "inconclusive",
+                          "detail": "fallo enviando la peticion: ConnectionResetError"}
+    assert classify_blocker_taxonomy(inv) == "infra_lab_failed_to_boot"
+
+
+def test_classify_blocker_taxonomy_auth_signal_wins_over_inconclusive_not_ok():
+    # Un 401/403 real en la evidencia es una senal mas especifica que el simple ok=False del
+    # dynamic_verify -- debe ganar siempre, aunque el flujo tampoco haya llegado a ok=True.
+    from binoracle.workflows.cve_agent import Investigation, classify_blocker_taxonomy
+
+    inv = Investigation(cve_id="CVE-2099-1009-C", vuln_class="sqli")
+    inv.dynamic_verify = {"attempted": True, "available": True, "ok": False, "verified": False,
+                          "confidence": "inconclusive"}
+    inv.attempt_evidence = {"status_code_respuesta": 401}
+    assert classify_blocker_taxonomy(inv) == "infra_auth_required"
+
+
 def test_classify_blocker_taxonomy_budget_exhausted_from_maxiter_summary():
     # _summarize_maxiter()/Gap #3 (ver _run_evidence_retry_loop en cve_agent.py) solo rellena
     # 'maxiter_summary' cuando el bucle de reintento agoto TODOS sus intentos sin confirmar nada.

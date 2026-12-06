@@ -361,6 +361,11 @@ def classify_blocker_taxonomy(inv: "Investigation") -> str:
       - inv.vuln_class + inv.cms + inv.description: para infra_db_backend, el unico caso donde se
         mira texto libre, y solo como heuristica de ultimo recurso restringida a SQLi y a stacks
         donde el motor no sabe seleccionar backend (ver drupalverify.py, que SI lo hace para Drupal).
+      - inv.dynamic_verify["ok"]: WpVerifyResult.ok (wpverify.py/genericverify.py/cve_agent.py
+        comparten el dataclass) es False cuando el flujo de ataque NO corrio hasta el final sin
+        errores de infraestructura -- distingue un 'inconclusive' limpio (ok=True: se intentaron
+        tecnicas reales y ninguna produjo diferencial) de uno que en realidad nunca se completo
+        (ok=False: una excepcion/timeout de red corto el flujo antes de cualquier decision real).
     """
     if getattr(inv, "verified", False):
         return ""
@@ -423,6 +428,22 @@ def classify_blocker_taxonomy(inv: "Investigation") -> str:
     if (isinstance(attempt_ev, dict) and attempt_ev.get("maxiter_summary")) or \
        (isinstance(llm_notes, dict) and llm_notes.get("maxiter_summary")):
         return "budget_exhausted"
+
+    # 7) El lab SI arranco (available=True) pero el propio flujo de ataque se corto por un error
+    #    de infraestructura (timeout de red, excepcion al enviar la peticion) antes de llegar a
+    #    NINGUN punto de decision real -- WpVerifyResult.ok (ver wpverify.py) documenta
+    #    explicitamente que False significa justo eso: "el flujo NO corrio hasta el final sin
+    #    errores de infraestructura". dv_confidence=='inconclusive' con ok=False no es un
+    #    'inconclusive' limpio (lab OK, ninguna tecnica produjo diferencial, como en el caso (5)
+    #    donde ok SI es True) -- es un intento que nunca se completo, igual de real que un lab que
+    #    nunca arranco. Sin esta rama, estos casos caian en 'unclassified' aunque la senal (ok)
+    #    ya la calcula el motor para CUALQUIER verificador (wpverify.py/genericverify.py/
+    #    cve_agent.py comparten el mismo dataclass). Se comprueba DESPUES de (4)/(5)/(6) para no
+    #    robarle casos a una senal mas especifica (auth/endpoint_fix_needed/maxiter) que tambien
+    #    pueda coexistir con ok=False.
+    if dv_attempted and dv_available is not False and dv_confidence == "inconclusive" \
+            and not dv.get("ok"):
+        return "infra_lab_failed_to_boot"
 
     return "unclassified"
 
