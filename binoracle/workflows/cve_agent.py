@@ -24410,8 +24410,17 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # si sola (ver docstring de verify_openwire_wireformat_handshake): confirmar la
             # deserializacion RCE especifica necesitaria ademas un confirm_payload real, que
             # no se fabrica aqui. Aun asi, es una verificacion dinamica honesta en vez de cero.
+            # Fix adicional: la condicion de entrada solo miraba fr.local_path/dockerfile_body,
+            # no docker_image -- a diferencia de las ~30 ramas hermanas en este mismo fichero
+            # (idor, xxe, ssrf, cryptographic-failure, etc.), que SI incluyen "or
+            # notes.get('docker_image')". ActiveMQ no tiene codigo fuente clonable tipico (no es
+            # un plugin/tema web), asi que el caso real es casi siempre solo docker_image (p.ej.
+            # "activemq:5.15.x") sin dockerfile_body ni fr.local_path -- y ese caso se saltaba
+            # esta rama por completo, cayendo al LLM sin lab real. _notes_dockerfile() de abajo
+            # ya sabia convertir docker_image en "FROM {image}" para el lab; solo faltaba en el
+            # gate de entrada.
             elif (not plugin_dir and
-                  (fr.local_path or notes.get("dockerfile_body")) and
+                  (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("openwire-rce", "openwire", "activemq-openwire")):
                 from .openwire_probe import verify_openwire_wireformat_handshake
                 step(("intentando verificacion DINAMICA -- OPENWIRE (handshake WireFormatInfo "
