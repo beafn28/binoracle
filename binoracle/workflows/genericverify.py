@@ -9507,7 +9507,16 @@ def run_request_chain(
         _chain_session.verify = False
 
         def _chain_request(method: str, url: str, **kwargs):
-            """Session-aware request; falls back to _http_request on error."""
+            """Session-aware request; falls back to _http_request on error.
+
+            Mismo salvavidas que _http_request_once en wpverify.py: requests sin timeout
+            explicito bloquea indefinidamente si el lab Docker acepta la conexion TCP pero
+            nunca responde, lo que congelaria TODA la cadena multistep (y el scan) sin que
+            ningun watchdog lo detecte. Todos los call sites actuales ya pasan su propio
+            timeout; setdefault es una red de seguridad para cualquier paso futuro que lo
+            omita, y no pisa un timeout explicito ya pasado.
+            """
+            kwargs.setdefault("timeout", 30)
             try:
                 return _chain_session.request(method, url, **kwargs)
             except Exception:
