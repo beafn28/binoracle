@@ -5697,6 +5697,16 @@ _SSTI_CLASSES = ("ssti", "template-injection", "server-side-template-injection")
 # mas fuerte via account-takeover) y anadirla aqui arriesgaria activar el lab debil equivocado.
 _GENERIC_IDOR_CLASSES = ("idor", "broken-object-level-authorization", "bola")
 
+# Mismo problema para "file-upload": el fallback WordPress (~linea 22514) y los genericos
+# (~lineas 22558/22643/22810) ya tratan esta clase como ("file-upload", "arbitrary-file-upload",
+# "unrestricted-file-upload") -- alias usados tambien en poc_generator.py, webexploit.py
+# (_build_file_upload) y cve_agent.py linea ~8259/10215/9523 -- pero los verificadores fuertes
+# especificos de CMS para Drupal y Joomla (webshell subido que calcula una suma, MySQL efimero
+# en Docker) comparaban con `inv.vuln_class == "file-upload"` exacto: un CVE clasificado como
+# "arbitrary-file-upload" o "unrestricted-file-upload" en un proyecto Drupal/Joomla saltaba el
+# lab fuerte especifico del CMS y caia al fallback generico (o a ninguno).
+_FILE_UPLOAD_CLASSES = ("file-upload", "arbitrary-file-upload", "unrestricted-file-upload")
+
 # version de _GENERIC_RETRY_SYS CONSCIENTE de que el objetivo es WordPress -- para las tecnicas
 # WordPress que todavia usan el prompt generico (sin mencion de nonce/wp-admin, que no tendria
 # sentido para Drupal/Node/un contenedor Docker cualquiera, los otros objetivos que ese mismo
@@ -22464,7 +22474,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     _scaffold_cache.pop((_detect_lab_tech_stack(_or_local_path_str, notes), "open-redirect"), None)
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
                    or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
-                  and inv.vuln_class == "file-upload" and notes.get("endpoint")):
+                  and inv.vuln_class in _FILE_UPLOAD_CLASSES and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_file_upload, _pick_param
                 from .wpverify import _FILE_UPLOAD_HINTS
                 params = notes.get("parameters") or []
@@ -22486,7 +22496,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     technique_label="file upload Drupal", inv=inv)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "file-upload" and notes.get("endpoint")):
+                  and inv.vuln_class in _FILE_UPLOAD_CLASSES and notes.get("endpoint")):
                 from .joomlaverify import verify_joomla_file_upload, _pick_param
                 from .wpverify import _FILE_UPLOAD_HINTS
                 params = notes.get("parameters") or []
@@ -22555,7 +22565,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             _params_keys: list = (list(_params_dict.keys()) if isinstance(_params_dict, dict)
                                   else list(_params_dict) if isinstance(_params_dict, list) else [])
             _is_url_based_upload = (
-                inv.vuln_class in ("file-upload", "arbitrary-file-upload") and
+                inv.vuln_class in _FILE_UPLOAD_CLASSES and
                 bool(_params_keys) and
                 any("[url]" in str(k).lower() or str(k).lower() in _url_key_hints
                     for k in _params_keys) and
@@ -22640,7 +22650,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # NOTA: 'if' (no 'elif') para que corra en el mismo pass que el auto-detect de arriba.
             if (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class in ("file-upload", "arbitrary-file-upload") and notes.get("endpoint")
+                  and inv.vuln_class in _FILE_UPLOAD_CLASSES and notes.get("endpoint")
                   and not _is_url_based_upload):
                 from .wpverify import (verify_wordpress_file_upload, _pick_param,
                                        _FILE_UPLOAD_HINTS, _UPLOAD_FORM_PLUGIN_CONFIG)
@@ -22807,7 +22817,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # nunca la ejecucion (eso exigiria conocer la URL publica real, especifica del stack).
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class in ("file-upload", "arbitrary-file-upload") and
+                  inv.vuln_class in _FILE_UPLOAD_CLASSES and
                   _endpoint_or_scaffoldable(notes, llm, fr.local_path)):
                 from .genericverify import verify_generic_file_upload, _pick_param
                 from .wpverify import _FILE_UPLOAD_HINTS
