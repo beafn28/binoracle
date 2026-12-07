@@ -2164,10 +2164,32 @@ class _GenericLab:
             if os.environ.get("BINORACLE_FORCE_AMD64", "").strip() in ("1", "true", "yes"):
                 _patch_compose_platform(target["path"])
             env = dict(os.environ, COMPOSE_PROJECT_NAME=self.compose_project)
-            r = subprocess.run(["docker", "compose", "-f", target["path"], "-p",
-                                self.compose_project, "up", "-d", "--build"],
-                               cwd=target["context"], env=env, capture_output=True, text=True,
-                               timeout=timeout_build)
+            _compose_cmd = ["docker", "compose", "-f", target["path"], "-p",
+                            self.compose_project, "up", "-d", "--build"]
+
+            def _run_compose_up():
+                return subprocess.run(_compose_cmd, cwd=target["context"], env=env,
+                                       capture_output=True, text=True, timeout=timeout_build)
+
+            # Retry on Docker Hub rate-limit (HTTP 429) with exponential backoff -- the
+            # Dockerfile build path above (self.kind == "dockerfile") already gets this
+            # treatment (_max_build_attempts), but this compose path pulls base images
+            # (python:*, node:*, mysql:*, etc.) exactly the same way and was hitting the
+            # same Hub throttling with zero retry: a rate-limited scan against a
+            # compose-based generic lab failed hard on the very first `docker compose
+            # ... up --build` instead of backing off like its Dockerfile sibling.
+            _max_compose_attempts = 3
+            r = None
+            for _attempt in range(_max_compose_attempts):
+                r = _run_compose_up()
+                if r.returncode == 0:
+                    break
+                _combined = (r.stdout or "") + (r.stderr or "")
+                if "429" in _combined or "toomanyrequests" in _combined.lower():
+                    if _attempt + 1 < _max_compose_attempts:
+                        time.sleep(60 * (2 ** _attempt))
+                        continue
+                break
             # C11: on exec format error, retry with platform injection
             if r.returncode != 0:
                 _combined = (r.stdout or "") + (r.stderr or "")
@@ -2176,11 +2198,7 @@ class _GenericLab:
                         "does not match" in _combined):
                     _patched = _patch_compose_platform(target["path"])
                     if _patched:
-                        r = subprocess.run(
-                            ["docker", "compose", "-f", target["path"], "-p",
-                             self.compose_project, "up", "-d", "--build"],
-                            cwd=target["context"], env=env, capture_output=True, text=True,
-                            timeout=timeout_build)
+                        r = _run_compose_up()
             self._created.append(("compose", target["path"]))
             return r
 
