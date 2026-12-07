@@ -113,3 +113,78 @@ def test_write_path_traversal_upload_live_confirms_and_negative_control():
         "", extra_files={"app.py": _APP_PY_FIXED}, **common_kwargs)
     assert r_fixed.verified is False, (
         "falso positivo: la version con secure_filename() no deberia verificar")
+
+
+_APP_PY_VULN_CONCAT = """\
+import os
+from flask import Flask, request
+
+app = Flask(__name__)
+UPLOAD_DIR = "/app/uploads"
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+@app.route("/upload2", methods=["POST"])
+def upload():
+    f = request.files.get("file")
+    if not f:
+        return "no file", 400
+    # VULNERABLE via naive STRING CONCATENATION (no os.path.join involved at all,
+    # so the Python os.path.join "second absolute arg wins" quirk cannot apply here --
+    # this is classic relative '../' traversal, the kind that also affects Node.js
+    # string-concat upload handlers or anything that rejects an absolute filename but
+    # is still vulnerable to '../'). Only a RELATIVE '../' candidate rooted at 'tmp/'
+    # can ever confirm this -- an absolute candidate like '/tmp/x' just becomes a
+    # literal (non-existent) subdirectory '/app/uploads/tmp/x' and the open() call
+    # fails with ENOENT since no intermediate directories exist.
+    dest = UPLOAD_DIR + "/" + f.filename
+    with open(dest, "wb") as fh:
+        fh.write(f.read())
+    return "ok", 200
+
+@app.route("/upload", methods=["POST"])
+def upload_joinvariant():
+    f = request.files.get("file")
+    if not f:
+        return "no file", 400
+    dest = os.path.join(UPLOAD_DIR, f.filename)
+    f.save(dest)
+    return "ok", 200
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000)
+"""
+
+
+def test_write_path_traversal_relative_concat_regression():
+    """Regresion dirigida al bug encontrado en code-review: antes del fix, los
+    candidatos RELATIVOS del primitivo de escritura no llevaban el prefijo 'tmp/'
+    (a diferencia del primitivo de LECTURA, que sí usa `rel = canary_path.lstrip('/')`
+    con el canario ya en /tmp), asi que jamas podian aterrizar en /tmp -- donde el paso
+    de confirmacion (`cat /tmp/...`) efectivamente mira. Esta app usa concatenacion de
+    strings pura (sin os.path.join), asi que el candidato absoluto NUNCA puede confirmar
+    (produce una ruta literal inexistente bajo uploads/), dejando SOLO los candidatos
+    relativos como via de deteccion posible -- exactamente el caso que el bug rompia."""
+    if not _docker_daemon_ok(timeout=5.0):
+        pytest.skip("Docker daemon no disponible en este entorno")
+
+    r_vuln = verify_generic_path_traversal(
+        "", endpoint="/upload2", http_method="POST", parameters={"file": ""},
+        extra_files={"app.py": _APP_PY_VULN_CONCAT}, dockerfile_body=_DOCKERFILE,
+        budget_s=180.0)
+    assert r_vuln.verified is True, (
+        "falso negativo: la app vulnerable por concatenacion de strings (solo "
+        "detectable via candidato RELATIVO '../'-rooted en tmp/) no fue confirmada -- "
+        f"detalle: {r_vuln.detail}")
+    assert r_vuln.evidence.get("bypass_type") == "write-path-traversal-upload"
+    # El payload ganador DEBE ser uno de los candidatos relativos (contiene '../'),
+    # nunca el absoluto puro (que no puede funcionar contra concatenacion de strings).
+    _payload = r_vuln.evidence.get("filename_payload", "")
+    assert "../" in _payload or "..%2" in _payload.lower(), (
+        f"se esperaba un candidato relativo con traversal, se obtuvo: {_payload!r}")
+
+    r_fixed = verify_generic_path_traversal(
+        "", endpoint="/upload", http_method="POST", parameters={"file": ""},
+        extra_files={"app.py": _APP_PY_FIXED}, dockerfile_body=_DOCKERFILE,
+        budget_s=180.0)
+    assert r_fixed.verified is False, (
+        "falso positivo: la version con secure_filename() no deberia verificar")

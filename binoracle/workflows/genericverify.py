@@ -3896,11 +3896,25 @@ def _attempt_write_path_traversal_via_upload(
     secret = _token()[:16]
     target_name = f"binoracle_writetrav_{secret}.txt"
     target_abs = f"/tmp/{target_name}"
+    # IMPORTANTE: igual que `rel = canary_path.lstrip("/")` en el primitivo de LECTURA
+    # (verify_generic_path_traversal mas abajo), los candidatos RELATIVOS deben llevar el
+    # componente 'tmp/' incluido para que, tras escapar N niveles con '../', la ruta
+    # resultante vuelva a aterrizar en /tmp/<target_name> -- que es justo lo que el paso
+    # de confirmacion comprueba (`cat {target_abs}`). Sin el prefijo 'tmp/', un candidato
+    # relativo como '../../../binoracle_writetrav_X.txt' escapa hacia la RAIZ del filesystem
+    # (o a cualquier directorio N niveles arriba), nunca hacia /tmp -- por lo que ningun
+    # objetivo vulnerable a traversal relativo clasico (concatenacion de strings, Node.js
+    # path.join, o cualquier handler que rechace nombres absolutos pero SI sea vulnerable a
+    # '../') podia ser detectado jamas por este primitivo: solo el candidato absoluto
+    # (que "funciona" via el quirk de os.path.join de "el segundo argumento absoluto gana")
+    # podia confirmar, generando un falso negativo para cualquier target con concatenacion
+    # de strings o similar.
+    target_rel = f"tmp/{target_name}"
     depths = (1, 2, 3, 4, 6, 8)
     candidates = [target_abs]
-    candidates += [("../" * n) + target_name for n in depths]
-    candidates += [("..%2f" * n) + target_name for n in depths]
-    candidates += [("..%2F" * n) + target_name for n in depths]
+    candidates += [("../" * n) + target_rel for n in depths]
+    candidates += [("..%2f" * n) + target_rel for n in depths]
+    candidates += [("..%2F" * n) + target_rel for n in depths]
     candidates += ["/" + target_name, "//" + target_name]
 
     base_params = dict(parameters) if isinstance(parameters, dict) else {}
