@@ -673,6 +673,22 @@ def _build_stack_signals() -> tuple:
           "RUN gradle bootJar -x test -q || gradle shadowJar -x test -q || gradle assemble -x test -q || true",
           'ENV SERVER_PORT=8080',
           'CMD ["sh", "-c", "java -jar build/libs/*.jar || gradle bootRun"]']),
+        # Elixir/Phoenix: detected by mix.exs (Mix project file). Sin esto, cualquier app
+        # Elixir caia directamente al LLM sin levantar laboratorio Docker real, igual que
+        # el resto de stacks ya cubiertos arriba (Node/Ruby/Python/PHP/Go/Rust/.NET/Java...).
+        # mix.exs no colisiona con ningun otro signal_file existente. Puerto 4000 es el
+        # default de Phoenix (config/dev.exs http: [port: 4000]); mix run --no-halt cubre
+        # apps Elixir "puras" sin Phoenix (p.ej. solo Plug/Cowboy).
+        ("mix.exs", "elixir:1.16-alpine", 4000,
+         ["RUN apk add --no-cache build-base git npm",
+          "WORKDIR /app", "COPY . .",
+          "RUN mix local.hex --force && mix local.rebar --force",
+          "RUN mix deps.get || true",
+          "RUN mix ecto.create --quiet 2>/dev/null; "
+          "mix ecto.migrate --quiet 2>/dev/null || true",
+          'ENV MIX_ENV=dev PHX_SERVER=true PORT=4000',
+          'CMD ["sh", "-c", '
+          '"mix phx.server || elixir -S mix run --no-halt"]']),
     )
 
 
