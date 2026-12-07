@@ -13867,7 +13867,25 @@ _LAB_STACK_MARKERS = (
     ("rust",   ("Cargo.toml",)),
     ("ruby",   ("Gemfile",)),
     ("java",   ("pom.xml", "build.gradle", "build.gradle.kts")),
+    # C# / ASP.NET Core: *.csproj/*.sln no tienen nombre fijo (incluyen el nombre del
+    # proyecto), a diferencia del resto de marcadores -- de ahi el patron glob. El
+    # Dockerfile auto-generado (genericverify.py's _detect_and_write_auto_dockerfile)
+    # ya reconoce "*.csproj" y arranca un lab .NET correctamente; esta funcion (la que
+    # alimenta el "Stack detectado: {tech}" que ve el LLM al disenar el scaffold, y que
+    # decide la rama de cada dispatcher en ~15 call sites de este modulo) no conocia
+    # "dotnet" en absoluto y caia en el default "nodejs" para CUALQUIER CVE de .NET sin
+    # llm_notes explicito -- aplica a todos los repos C#/.NET por igual, no a un caso.
+    ("dotnet", ("*.csproj", "*.sln")),
 )
+
+
+def _stack_marker_hit(names, markers) -> bool:
+    """True si algun nombre de 'names' coincide con algun marcador de 'markers'.
+    Soporta patrones glob (p.ej. "*.csproj") y nombres literales (p.ej. "go.mod") con
+    el mismo mecanismo -- fnmatch trata un nombre sin '*'/'?'/'[' como match exacto,
+    asi que no hace falta una rama separada por tipo de marcador."""
+    import fnmatch as _fnmatch_stack
+    return any(_fnmatch_stack.fnmatch(n, m) for n in names for m in markers)
 # Directorios pesados/irrelevantes a excluir al buscar manifiestos en subdirectorios --
 # aplica a TODOS los stacks por igual (sin hardcodear ningun proyecto concreto).
 _LAB_STACK_PRUNE_DIRS = frozenset((
@@ -13892,9 +13910,8 @@ def _find_nested_stack_marker(root, max_depth: int = 3) -> str:
             continue
         dirnames[:] = [d for d in dirnames if d not in _LAB_STACK_PRUNE_DIRS
                        and not d.startswith(".")]
-        _fset = set(filenames)
         for _stack, _markers in _LAB_STACK_MARKERS:
-            if any(m in _fset for m in _markers):
+            if _stack_marker_hit(filenames, _markers):
                 return _stack
     return ""
 
@@ -13946,8 +13963,9 @@ def _detect_lab_tech_stack(source_dir: str, llm_notes: Optional[dict] = None) ->
                     except OSError:
                         pass
             return _cached("wordpress" if _is_wp else "php")
+        _root_names = [f.name for f in p.iterdir() if f.is_file()] if p.is_dir() else []
         for _stack, _markers in _LAB_STACK_MARKERS:
-            if any((p / m).exists() for m in _markers):
+            if _stack_marker_hit(_root_names, _markers):
                 return _cached(_stack)
         # Fallback: los manifiestos de arriba no estan en la raiz -- puede ser un
         # monorepo/checkout cuyo componente vulnerable vive en una subcarpeta. Busqueda
@@ -13979,6 +13997,9 @@ def _detect_lab_tech_stack(source_dir: str, llm_notes: Optional[dict] = None) ->
             return "java"
         if any(x in _hint for x in ("rust", "cargo")):
             return "rust"
+        if any(x in _hint for x in ("dotnet", ".net", "csproj", "asp.net", "aspnet",
+                                     "aspnetcore", "mcr.microsoft.com/dotnet", "c#")):
+            return "dotnet"
     return "nodejs"
 
 
