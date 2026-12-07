@@ -578,6 +578,26 @@ def _build_stack_signals() -> tuple:
         "RUN pip install --no-cache-dir -r requirements.txt || true",
         'CMD ["sh", "-c", "python app.py || python main.py || python manage.py runserver 0.0.0.0:5000"]',
     ]
+    # Python packaged via PEP 517/518 (Poetry, Hatch, PDM, setuptools+pyproject) instead of a
+    # plain requirements.txt. Sin esta entrada, cualquier app Python moderna sin requirements.txt
+    # caia directo al fallback PHP/Flask (o a None) aunque el stack SI fuese detectable -- mismo
+    # gap que go.mod/Cargo.toml/pom.xml ya cubren para sus ecosistemas. Se comprueba DESPUES de
+    # requirements.txt en _STACK_SIGNALS (el loop se detiene en el primer match), asi que un repo
+    # con ambos ficheros sigue usando requirements.txt sin cambios. Prueba instalar el propio
+    # paquete primero (cubre setuptools/Hatch/PDM vía pip >=21.3, que ya entiende pyproject.toml
+    # nativamente); si eso falla, usa Poetry explicitamente (requiere su propio binario).
+    pyproject_run_lines: list = ["WORKDIR /app", "COPY . ."]
+    if "alpine" in py_image:
+        pyproject_run_lines.append(_alpine_python_build_deps())
+    pyproject_run_lines += [
+        "RUN pip install --no-cache-dir . || pip install --no-cache-dir -e . || "
+        "(pip install --no-cache-dir poetry && "
+        "poetry config virtualenvs.create false && "
+        "poetry install --no-interaction --no-ansi) || true",
+        'CMD ["sh", "-c", "python app.py || python main.py || '
+        'python -m flask run --host=0.0.0.0 --port=5000 || '
+        'python manage.py runserver 0.0.0.0:5000"]',
+    ]
     return (
         ("package.json", "node:20-alpine", 3000,
          ["WORKDIR /app", "COPY . .", "RUN npm install || npm install --legacy-peer-deps || true",
@@ -689,6 +709,11 @@ def _build_stack_signals() -> tuple:
           'ENV MIX_ENV=dev PHX_SERVER=true PORT=4000',
           'CMD ["sh", "-c", '
           '"mix phx.server || elixir -S mix run --no-halt"]']),
+        # Python via PEP 517/518 (Poetry/Hatch/PDM/setuptools) instead of requirements.txt.
+        # Checked LAST among single-file manifests -- pyproject.toml also shows up as plain
+        # tool config (black/pytest/ruff) in repos whose real stack is something else entirely
+        # (Go/Rust/Node/...), so every more specific manifest above must get first refusal.
+        ("pyproject.toml", py_image, 5000, pyproject_run_lines),
     )
 
 
