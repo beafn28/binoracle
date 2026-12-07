@@ -15857,18 +15857,50 @@ def verify_wordpress_deserialization(
     from .deserialize_gadgets import find_all_gadgets, build_payload as _build_deser_payload
     plugin_root = os.path.join(plugin_source_dir, slug)
     step("escaneando el codigo real del plugin (incluyendo vendor/) en busca de gadgets de "
-         "deserializacion (file_write / exec / call_func / eval_code)...")
+         "deserializacion (file_write / exec / call_func / eval_code / method_call)...")
     gadgets = find_all_gadgets(plugin_root, limit=5)
     if not gadgets:
         res.detail = ("no se encontro ningun gadget de deserializacion en el codigo del plugin "
                       "ni en su vendor/ (file_put_contents, system/exec, call_user_func, eval "
-                      "con propiedades publicas o dinamicas en __wakeup/__destruct)")
+                      "con propiedades publicas, protegidas, privadas o dinamicas en "
+                      "__wakeup/__destruct, incluyendo una llamada a metodo sobre una "
+                      "propiedad-objeto)")
         res.limitations.append("la verificacion de deserializacion busca gadgets propios del "
                                "plugin (incluyendo vendor/) pero no cadenas de WP core ni "
                                "librerias externas no incluidas -- si el plugin no trae gadget "
                                "propio, no hay nada que verificar sin inventarse una cadena")
         return res
 
+    # method_call es un punto de ENTRADA de una cadena POP de varias clases, no un sink
+    # autocontenido (ver deserialize_gadgets.py) -- build_payload() se niega a fabricarle un
+    # payload a proposito, asi que se filtra aqui y se reporta como diagnostico si es lo UNICO
+    # encontrado, en vez de dejar que la excepcion llegue sin contexto al catch-all de abajo.
+    actionable = [g for g in gadgets if g.gadget_type != "method_call"]
+    chain_entry_only = [g for g in gadgets if g.gadget_type == "method_call"]
+    if not actionable:
+        g0 = chain_entry_only[0]
+        res.detail = (f"se encontro un punto de entrada de cadena POP candidato -- clase "
+                      f"'{g0.full_class_name}' en {g0.file}:{g0.line} ({g0.magic_method} -> "
+                      f"$this->{g0.obj_prop}->{g0.called_method}(...)) -- pero completar la "
+                      f"cadena en un efecto real (escritura/exec) requeriria una SEGUNDA clase "
+                      f"gadget que implemente '{g0.called_method}' de forma peligrosa; este "
+                      f"modulo no busca esa segunda clase (ver deserialize_gadgets.py), asi que "
+                      f"no se intenta ninguna entrega dinamica -- hallazgo diagnostico, no "
+                      f"verificado")
+        res.limitations.append("se encontro una clase con __wakeup()/__destruct() que llama a "
+                               "un metodo sobre una propiedad-objeto (candidato de cadena POP), "
+                               "pero verificar esto de verdad requeriria localizar una segunda "
+                               "clase gadget compatible en todo el codigo disponible -- fuera "
+                               "del alcance de esta heuristica de una sola clase")
+        res.evidence["gadgets_cadena_candidatos"] = [
+            {"clase": g.full_class_name, "ubicacion": f"{g.file}:{g.line}",
+             "metodo_magico": g.magic_method, "propiedad_objeto": g.obj_prop,
+             "metodo_llamado": g.called_method, "visibilidad": g.visibility}
+            for g in chain_entry_only]
+        res.ok = True
+        return res
+
+    gadgets = actionable  # la "segunda vuelta" mas abajo tampoco debe probar method_call
     gadget = gadgets[0]
     _gtype_desc = {
         "file_write": f"file_put_contents($this->{gadget.path_prop}, $this->{gadget.content_prop})",
@@ -15881,6 +15913,9 @@ def verify_wordpress_deserialization(
          f"en {gadget.file}:{gadget.line} ({gadget.magic_method} -> {_gtype_desc})")
     if len(gadgets) > 1:
         step(f"({len(gadgets) - 1} gadgets adicionales encontrados; probando con el primero)")
+    if chain_entry_only:
+        step(f"({len(chain_entry_only)} punto(s) de entrada de cadena POP adicionales "
+             f"encontrados pero no accionables -- ver 'gadgets_cadena_candidatos' en evidence)")
 
     serial_param = serial_param_hint or _pick_param(parameters, _SERIAL_HINTS)
 
@@ -15924,6 +15959,11 @@ def verify_wordpress_deserialization(
             "canary_secret": secret, "objeto_serializado": payload_obj,
             "serial_param": serial_param or "(cuerpo crudo)", "metodo": m, "endpoint": endpoint,
         })
+        if chain_entry_only:
+            res.evidence["gadgets_cadena_candidatos"] = [
+                {"clase": g.full_class_name, "ubicacion": f"{g.file}:{g.line}",
+                 "metodo_magico": g.magic_method, "propiedad_objeto": g.obj_prop,
+                 "metodo_llamado": g.called_method} for g in chain_entry_only]
 
         tried = []
         found = False

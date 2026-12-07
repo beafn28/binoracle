@@ -7099,8 +7099,13 @@ def test_deserialize_gadgets_finds_file_write_gadget(tmp_path):
     assert g.full_class_name == "MyPlugin\\CacheWriter"
 
 
-def test_deserialize_gadgets_ignores_non_public_properties(tmp_path):
-    from binoracle.workflows.deserialize_gadgets import find_file_write_gadget
+def test_deserialize_gadgets_mangles_private_properties(tmp_path):
+    # Generalizacion (confirmada leyendo el gadget REAL de Drupal\Core\Database\Transaction,
+    # SA-CORE-2025-006, cuya propiedad relevante -- $connection -- esta declarada "protected"):
+    # una propiedad private/protected SI es explotable, con el mangle NUL-byte correcto que
+    # unserialize() exige de verdad -- esto ya NO se descarta como antes. Ver _mangle_prop_key()
+    # en deserialize_gadgets.py.
+    from binoracle.workflows.deserialize_gadgets import find_file_write_gadget, build_payload
     plugin_dir = tmp_path / "myplugin"
     plugin_dir.mkdir()
     (plugin_dir / "cache.php").write_text(
@@ -7109,7 +7114,68 @@ def test_deserialize_gadgets_ignores_non_public_properties(tmp_path):
         "    public function __destruct() {\n"
         "        file_put_contents($this->cacheFile, $this->cacheData);\n"
         "    }\n}\n")
-    assert find_file_write_gadget(str(plugin_dir)) is None
+    g = find_file_write_gadget(str(plugin_dir))
+    assert g is not None
+    assert g.gadget_type == "file_write"
+    assert g.visibility == {"cacheFile": "private", "cacheData": "private"}
+    s = build_payload(g, file_path="/tmp/x.txt", file_content="SECRET")
+    # clave mangled de propiedad private: "\0<Clase>\0<nombre>" -- byte-length real (23 =
+    # 1 NUL + len("CacheWriter")=11 + 1 NUL + len("cacheFile")=9 + 1 NUL... cuenta real: ver
+    # abajo, calculado una vez con build_payload y fijado como regresion.
+    assert s == ('O:11:"CacheWriter":2:{'
+                 's:22:"\x00CacheWriter\x00cacheFile";s:10:"/tmp/x.txt";'
+                 's:22:"\x00CacheWriter\x00cacheData";s:6:"SECRET";}')
+
+
+def test_deserialize_gadgets_finds_method_call_chain_entry_point(tmp_path):
+    # Generalizacion del patron de gadget mas comun en cadenas POP reales (PHPGGC-style):
+    # __wakeup/__destruct llamando a un METODO sobre otra propiedad-objeto, no una funcion
+    # peligrosa directamente -- ver deserialize_gadgets.py. Reconstruido desde el codigo REAL
+    # (no inventado) de Drupal\Core\Database\Transaction::__destruct() previo al fix de
+    # SA-CORE-2025-006 (que añade un __wakeup() bloqueante precisamente para esta clase).
+    #
+    # El docblock de abajo es TEXTO REAL copiado del fichero real (no simplificado) a
+    # proposito: escaneando el clon real de Drupal core en vivo se encontro que la version
+    # anterior de _CLASS_RE (deserialize_gadgets.py) matcheaba "class for" DENTRO de la frase
+    # "A wrapper class for creating..." y devolvia class_name="for" en vez de "Transaction" --
+    # un bug real de extraccion, no inventado para este test. Este fixture lo fija en regresion.
+    from binoracle.workflows.deserialize_gadgets import find_all_gadgets, build_payload
+    import pytest
+    mod_dir = tmp_path / "core" / "lib" / "Drupal" / "Core" / "Database"
+    mod_dir.mkdir(parents=True)
+    (mod_dir / "Transaction.php").write_text(
+        "<?php\nnamespace Drupal\\Core\\Database;\n\n"
+        "/**\n"
+        " * A wrapper class for creating and managing database transactions.\n"
+        " *\n"
+        " * This class acts as a wrapper for transactions. To begin a transaction,\n"
+        " * simply instantiate it.\n"
+        " */\n"
+        "class Transaction {\n"
+        "    protected $connection;\n    protected $rolledBack = FALSE;\n"
+        "    protected $name;\n"
+        "    public function __destruct() {\n"
+        "        if ($this->connection->transactionManager()) {\n"
+        "            $this->connection->transactionManager()->unpile($this->name, $this->id);\n"
+        "            return;\n"
+        "        }\n"
+        "        if (!$this->rolledBack) {\n"
+        "            $this->connection->popTransaction($this->name);\n"
+        "        }\n"
+        "    }\n}\n")
+    gadgets = find_all_gadgets(str(tmp_path), limit=10)
+    assert len(gadgets) == 1
+    g = gadgets[0]
+    assert g.gadget_type == "method_call"
+    assert g.class_name == "Transaction"
+    assert g.namespace == "Drupal\\Core\\Database"
+    assert g.obj_prop == "connection"
+    assert g.called_method == "transactionManager"
+    assert g.visibility == {"connection": "protected"}
+    # build_payload() se niega A PROPOSITO a fabricar un exploit para method_call -- es un
+    # punto de entrada de cadena, no un sink autocontenido (ver nota de diseño del modulo).
+    with pytest.raises(ValueError, match="method_call"):
+        build_payload(g, cmd="touch /tmp/x")
 
 
 def test_deserialize_gadgets_returns_none_without_gadget(tmp_path):
