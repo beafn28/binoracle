@@ -5644,6 +5644,46 @@ _OPEN_REDIRECT_CLASSES = ("open-redirect", "open_redirect", "redirect",
 # sincronizado en unos sitios y no en otros.
 _PATH_TRAVERSAL_LAB_CLASSES = ("path-traversal", "lfi")
 
+# Mismo problema que _OPEN_REDIRECT_CLASSES/_PATH_TRAVERSAL_LAB_CLASSES pero para "SSRF": esta
+# misma clase ya se trata en este fichero (linea ~1941, Check de analisis estatico) y en
+# genericverify.py como ("ssrf", "server-side-request-forgery") -- classify_cve()/_CLASSES
+# (cveplan.py) y exploit_primitives.py (ExploitPrimitive.aliases de "ssrf") confirman que
+# "server-side-request-forgery" es el mismo mecanismo, no una clase distinta. Pero los 3 puntos
+# de despacho de verificacion DINAMICA especifica de CMS (Drupal/Joomla/WordPress -- listener
+# interno con token aleatorio en _run_web_investigation) comparaban con
+# `inv.vuln_class == "ssrf"` exacto: un CVE clasificado como "server-side-request-forgery"
+# nunca disparaba el verificador fuerte especifico del CMS y caia directamente al fallback
+# generico mas debil (o a ninguno, si el proyecto no trae su propio Dockerfile/compose).
+_SSRF_CLASSES = ("ssrf", "server-side-request-forgery")
+
+# Mismo problema para "XXE": este fichero ya trata esta clase (linea ~3003) como ("xxe",
+# "xml-external-entity", "xml_injection", "xml-injection"), y exploit_primitives.py lista
+# "xml-external-entity"/"xxe-injection" como aliases de "xxe". Los 4 puntos de despacho de
+# verificacion DINAMICA especifica de CMS (Drupal/Joomla/WordPress) para XXE comparaban con
+# `inv.vuln_class == "xxe"` exacto -- mismo efecto que con SSRF: un CVE clasificado con
+# cualquiera de esos alias nunca llegaba al verificador fuerte.
+_XXE_CLASSES = ("xxe", "xml-external-entity", "xml_injection", "xml-injection")
+
+# Mismo problema para "SSTI": este fichero ya trata esta clase (lineas ~2018/2685) como
+# ("ssti", "template-injection", "server-side-template-injection"). El generador de
+# laboratorio Python/Flask para SSTI (mas abajo, ~linea 12365) comparaba con
+# `vuln_class == "ssti"` exacto -- un CVE clasificado como "template-injection" o
+# "server-side-template-injection" caia a la rama generica del scaffolder (lab sin el sink
+# Jinja2 real) y nunca se verificaba dinamicamente, igual que el bug ya corregido de
+# _PATH_TRAVERSAL_LAB_CLASSES en los scaffolders per-stack.
+_SSTI_CLASSES = ("ssti", "template-injection", "server-side-template-injection")
+
+# Mismo problema para el fallback GENERICO de IDOR (ver verify_generic_idor en
+# genericverify.py, usado cuando el proyecto no es un CMS reconocido pero trae su propio
+# Dockerfile/compose): el Check 12 de analisis estatico (linea ~2090) ya reconoce "idor" y
+# "broken-object-level-authorization"/"bola" como el mismo mecanismo (lookup de objeto por ID
+# sin validar propiedad), pero el despacho de verificacion DINAMICA generica comparaba con
+# `inv.vuln_class == "idor"` exacto -- un CVE clasificado como BOLA nunca disparaba ese lab.
+# "broken-access-control" se deja fuera deliberadamente: es una categoria mas amplia que IDOR
+# (puede ser auth-bypass/missing-authorization, que ya tienen su propia ruta de verificacion
+# mas fuerte via account-takeover) y anadirla aqui arriesgaria activar el lab debil equivocado.
+_GENERIC_IDOR_CLASSES = ("idor", "broken-object-level-authorization", "bola")
+
 # version de _GENERIC_RETRY_SYS CONSCIENTE de que el objetivo es WordPress -- para las tecnicas
 # WordPress que todavia usan el prompt generico (sin mencion de nonce/wp-admin, que no tendria
 # sentido para Drupal/Node/un contenedor Docker cualquiera, los otros objetivos que ese mismo
@@ -12362,7 +12402,7 @@ def _gen_pip_app(pkg: str, vuln_class: str, endpoint: str, param: str, pkg_versi
             "if __name__ == '__main__':\n"
             "    app.run(host='0.0.0.0', port=5000)\n"
         )
-    if vuln_class == "ssti":
+    if vuln_class in _SSTI_CLASSES:
         if "flask" in pkg_lower or "reuploaded" in pkg_lower:
             # Flask-Reuploaded SSTI: en versiones <1.4.0, cuando el app renderiza el nombre
             # del fichero subido a traves de render_template_string, el motor Jinja2 lo evalua
@@ -12666,7 +12706,7 @@ def _scaffold_pip_lab(target: str, version: str, vuln_class: str,
         req_lines.append("flask>=2.0")
     # Para flask-reuploaded con ssti, el lab NO importa flask_reuploaded (causa ImportError
     # con Flask>=3 por APIs eliminadas). Solo necesita Flask; req_lines queda solo con Flask.
-    if "reuploaded" in pkg and vuln_class == "ssti":
+    if "reuploaded" in pkg and vuln_class in _SSTI_CLASSES:
         req_lines = ["flask>=2.0"]
     # Para el lab de command-injection el paquete principal a menudo no existe en PyPI
     # (es un proyecto de GitHub) -- `pip install -r requirements.txt || true` falla todo
@@ -17113,7 +17153,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         # en WordPress, escanear el plugin en busca de acciones AJAX que usen
                         # parametros DataTables comunes (order, start, etc.) y construir el
                         # endpoint determinista. Cubre el caso 'error-log-viewer-wp' sin Ollama.
-                        if inv.vuln_class == "ssrf":
+                        if inv.vuln_class in _SSRF_CLASSES:
                             from .websource import find_ajax_action_for_ssrf
                             _ssrf_det = find_ajax_action_for_ssrf(fr.local_path)
                             if _ssrf_det:
@@ -19067,7 +19107,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # marca `verified`, solo deja constancia de una diferencia real observada sin login.
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class == "idor" and notes.get("endpoint") and
+                  inv.vuln_class in _GENERIC_IDOR_CLASSES and notes.get("endpoint") and
                   not notes.get("request_chain") and
                   not any(cms in (notes.get("docker_image") or "").lower()
                           for cms in ("directus", "ghost", "strapi", "payload", "wagtail"))):
@@ -21241,7 +21281,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # por 'not is_drupal' justo despues, mismo patron que el resto del dispatch.
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
                    or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
-                  and inv.vuln_class == "ssrf" and notes.get("endpoint")):
+                  and inv.vuln_class in _SSRF_CLASSES and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_ssrf, _pick_param
                 from .wpverify import _URL_HINTS
                 params = notes.get("parameters") or []
@@ -21265,7 +21305,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # mismo laboratorio efimero, para SSRF en Joomla (equivalente Joomla de
             # verify_drupal_ssrf -- ver joomlaverify.py).
             elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "ssrf" and notes.get("endpoint")):
+                  and inv.vuln_class in _SSRF_CLASSES and notes.get("endpoint")):
                 from .joomlaverify import verify_joomla_ssrf, _pick_param
                 from .wpverify import _URL_HINTS
                 params = notes.get("parameters") or []
@@ -21287,7 +21327,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     technique_label="SSRF Joomla", inv=inv)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "ssrf" and notes.get("endpoint")):
+                  and inv.vuln_class in _SSRF_CLASSES and notes.get("endpoint")):
                 # SSRF hook: escaner deterministico para encontrar la accion AJAX correcta
                 # (el LLM frecuentemente propone una accion erronea para SSRF porque la
                 # descripcion de la CVE no menciona el nombre exacto del action). Este escaner
@@ -22054,7 +22094,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "php-object-injection"), None)
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
                    or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
-                  and inv.vuln_class == "xxe" and notes.get("endpoint")):
+                  and inv.vuln_class in _XXE_CLASSES and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_xxe, _pick_param
                 from .wpverify import _XML_HINTS
                 params = notes.get("parameters") or []
@@ -22076,7 +22116,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     technique_label="XXE Drupal", inv=inv)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "xxe" and notes.get("endpoint")):
+                  and inv.vuln_class in _XXE_CLASSES and notes.get("endpoint")):
                 from .joomlaverify import verify_joomla_xxe, _pick_param
                 from .wpverify import _XML_HINTS
                 params = notes.get("parameters") or []
@@ -22098,7 +22138,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     technique_label="XXE Joomla", inv=inv)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "xxe" and notes.get("endpoint")):
+                  and inv.vuln_class in _XXE_CLASSES and notes.get("endpoint")):
                 from .wpverify import verify_wordpress_xxe, _pick_param, _XML_HINTS
                 params = notes.get("parameters") or []
                 xml_p = _notes_param("xml_param", notes, params, _pick_param, _XML_HINTS)
@@ -22134,7 +22174,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # codigo descargado no es un CMS reconocido pero trae su propio Dockerfile/compose.
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class == "xxe" and
+                  inv.vuln_class in _XXE_CLASSES and
                   _endpoint_or_scaffoldable(notes, llm, fr.local_path)):
                 from .genericverify import verify_generic_xxe, _pick_param
                 from .wpverify import _XML_HINTS
