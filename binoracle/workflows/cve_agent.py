@@ -9870,8 +9870,7 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
             inv.llm_notes["xss_view_path"] = xss["view_path"]
 
     # ------------------------------------------------------------------ Missing-auth / IDOR / auth-bypass / info-disclosure
-    elif vc in ("missing-authorization", "idor", "auth-bypass",
-                "information-disclosure", "sensitive-info-exposure") and not notes.get("endpoint"):
+    elif vc in ("missing-authorization", "idor", "auth-bypass") + _INFO_DISCLOSURE_CLASSES and not notes.get("endpoint"):
         # Structural scanner: find AJAX handlers sorted by number of auth issues
         # (no nonce, no capability, nopriv, unsanitized sensitive input).
         auth_hits = find_missing_auth_handlers(lpath)
@@ -10221,8 +10220,8 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                           f"payload={hint.get('payload','?')[:40]}"))
 
     # ------------------------------------------------------------------ Auth bypass (non-PHP)
-    elif vc in ("missing-authorization", "idor", "auth-bypass",
-                "information-disclosure", "sensitive-info-exposure") and tech != "php" and not notes.get("endpoint"):
+    elif (vc in ("missing-authorization", "idor", "auth-bypass") + _INFO_DISCLOSURE_CLASSES
+          and tech != "php" and not notes.get("endpoint")):
         auth_hits = find_auth_bypass_generic(lpath, tech)
         if auth_hits:
             _hit = auth_hits[0]
@@ -12642,7 +12641,7 @@ def _gen_gem_app(pkg: str, vuln_class: str, version: str) -> str:
             "  urls: ['/static']\n\n"
             "run lambda { |env| [200, {'content-type' => 'text/plain'}, ['rack lab ok']] }\n"
         )
-    if vuln_class in ("information-disclosure", "sensitive-data-exposure", "data-exposure"):
+    if vuln_class in _INFO_DISCLOSURE_CLASSES:
         if "flask" in pkg.lower():
             # Flask CVE-2023-30861: vulnerable Flask (<2.3.2) omits Vary:Cookie when setting
             # session cookies. The lab sets a session so the verifier can check the header.
@@ -15527,8 +15526,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 break
     # Flask session cookie CVE-2023-30861: missing Vary:Cookie. Auto-fill missing_response_header
     # so the information-disclosure verifier knows to check the Vary header.
-    if (notes.get("vuln_class") or inv.vuln_class or "") in (
-            "information-disclosure", "sensitive-data-exposure", "data-exposure"):
+    if (notes.get("vuln_class") or inv.vuln_class or "") in _INFO_DISCLOSURE_CLASSES:
         _flask_desc = (inv.description or "").lower()
         if ("flask" in _flask_desc or "flask" in (notes.get("docker_image") or "").lower()):
             if not notes.get("missing_response_header"):
@@ -16684,8 +16682,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         # If LLM said information-disclosure but source shows file inclusion → lfi.
                         # WordPress AJAX handlers that include/require a user-controlled path are LFI,
                         # not information-disclosure — rerouting to the LFI verifier gives a real PoC.
-                        elif (_vc in ("information-disclosure", "sensitive-info-exposure",
-                                      "data-exposure", "sensitive-data-exposure")
+                        elif (_vc in _INFO_DISCLOSURE_CLASSES
                               and _has_file_read and not _has_sql and not _has_unser):
                             inv.vuln_class = "lfi"
                             step(("auto-corrección vuln_class: information-disclosure→lfi "
@@ -16703,8 +16700,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 _vc_desc_now = (inv.vuln_class or "").lower()
                 _d_low_desc = (inv.description or "").lower()
                 # information-disclosure/data-exposure → lfi when description says "file inclusion"
-                if (_vc_desc_now in ("information-disclosure", "sensitive-info-exposure",
-                                     "data-exposure", "sensitive-data-exposure")
+                if (_vc_desc_now in _INFO_DISCLOSURE_CLASSES
                         and any(kw in _d_low_desc for kw in (
                             "local file inclusion", "local php file inclusion",
                             " lfi ", "file inclusion vulnerability", "arbitrary file read",
@@ -16714,8 +16710,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     step(("auto-corrección vuln_class (descripción): information-disclosure→lfi" if es else
                           "auto-correct vuln_class (description): information-disclosure→lfi"))
                 # information-disclosure/data-exposure → ssrf when description says "ssrf"
-                elif (_vc_desc_now in ("information-disclosure", "sensitive-info-exposure",
-                                       "data-exposure")
+                elif (_vc_desc_now in _INFO_DISCLOSURE_CLASSES
                         and any(kw in _d_low_desc for kw in (
                             "server-side request forgery", "ssrf", "make http request to",
                         ))):
