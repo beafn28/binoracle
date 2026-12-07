@@ -19816,7 +19816,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                          "broken-access-control", "ssti", "rce",
                                          "command-injection", "os-command-injection")
                   and notes.get("endpoint")):
-                from .strapiverify import detect_strapi, verify_strapi_web_cve
+                from .strapiverify import detect_strapi, verify_strapi_web_cve, verify_strapi_unauth
                 if detect_strapi(str(fr.local_path)):
                     step(("  strapiverify: Strapi detectado — iniciando lab" if es else
                           "  strapiverify: Strapi detected — starting lab"))
@@ -19835,6 +19835,34 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_step=step,
                         budget_s=budget_s,
                     )
+                    # Para missing-authorization/auth-bypass/broken-access-control, el lab
+                    # generico de verify_strapi_web_cve solo busca confirm_string en UNA
+                    # respuesta (con o sin auth segun auth_required) -- no aporta evidencia
+                    # de que el endpoint realmente deberia requerir auth. verify_strapi_unauth
+                    # existia ya implementado (lab Docker real + comparacion sin-auth vs
+                    # con-auth via Admin API JWT) pero nunca se despachaba desde cve_agent.py.
+                    # Se activa como fallback -- igual que verify_generic_missing_authorization
+                    # mas abajo -- para TODAS las CVEs de esta clase en Strapi, sin
+                    # hardcodear ningun caso particular; solo sustituye wr si su propio
+                    # dynamic_verify.verified sale True contra el lab real.
+                    if (not wr.verified and (inv.vuln_class or "").lower() in (
+                            "missing-authorization", "auth-bypass", "broken-access-control")):
+                        step(("  strapiverify: sin verificar aun -- probando "
+                              "verificacion de missing-authorization (sin-auth vs con-auth)..."
+                              if es else
+                              "  strapiverify: not yet verified -- trying "
+                              "missing-authorization verification (unauth vs auth)..."))
+                        wr_ext = verify_strapi_unauth(
+                            str(fr.local_path),
+                            endpoint=notes.get("endpoint") or "/",
+                            http_method=notes.get("http_method") or "GET",
+                            parameters=notes.get("parameters") or [],
+                            confirm_string=notes.get("confirm_string") or "",
+                            on_step=step,
+                            budget_s=budget_s,
+                        )
+                        if wr_ext.verified:
+                            wr = wr_ext
                     _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Craft CMS: PHP-based CMS with CSRF+cookie session auth
             elif (not plugin_dir and fr.local_path and
