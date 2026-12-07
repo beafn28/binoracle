@@ -328,7 +328,8 @@ def build_payload(gadget: DeserializationGadget, *,
 
     - file_write  : requiere file_path + file_content
     - exec        : requiere cmd  (p.ej. "touch /tmp/canary.txt")
-    - call_func   : requiere cmd  (se manda como callable='system', arg=cmd)
+    - call_func   : requiere cmd Y gadget.arg_prop no vacio (se manda como callable='system',
+      arg=cmd). Si arg_prop es "" levanta ValueError -- ver nota debajo.
     - eval_code   : requiere php_code (p.ej. "file_put_contents('/tmp/x','y');")
     - method_call : NUNCA soportado aqui -- ver nota de diseño en el docstring del modulo.
       Es un punto de entrada de cadena (clase + propiedad-objeto + metodo llamado sobre ella),
@@ -338,6 +339,13 @@ def build_payload(gadget: DeserializationGadget, *,
       vez de fabricar un objeto que solo reconstruiria la propiedad sin ningun efecto real --
       el caller debe reportarlo como hallazgo diagnostico (cadena no completada), nunca
       alimentarlo a este constructor.
+
+    Nota sobre call_func SIN arg_prop: call_user_func($this->func) con un UNICO argumento
+    (el propio callable) solo permite invocar esa funcion con CERO parametros -- en PHP real
+    no hay forma de convertir eso en system($cmd) sin una segunda propiedad que aporte el
+    argumento. Por eso, igual que method_call, este gadget levanta ValueError a proposito en
+    vez de fabricar un objeto que "parece" un payload pero nunca ejecutaria el comando
+    atacante: el caller debe tratarlo como hallazgo diagnostico, no como exploit.
     """
     cls = gadget.full_class_name
 
@@ -357,14 +365,16 @@ def build_payload(gadget: DeserializationGadget, *,
         props = [(gadget.cmd_prop, cmd)]
 
     elif gadget.gadget_type == "call_func":
-        props = [(gadget.func_prop, "system")]
-        if gadget.arg_prop:
-            props.append((gadget.arg_prop, cmd))
-        else:
-            # si no hay argumento separado, intenta meter el cmd en el callable como
-            # "system(cmd)" con una cadena que PHP evalua como function
-            props = [(gadget.func_prop, "system")]
-            # Nota: sin arg_prop la ejecucion dependera del contexto; guardamos igualmente
+        if not gadget.arg_prop:
+            raise ValueError(
+                f"build_payload() no fabrica exploits para gadget_type='call_func' sin "
+                f"arg_prop (clase {cls!r}, {gadget.magic_method} -> "
+                f"call_user_func($this->{gadget.func_prop})): call_user_func con un unico "
+                f"argumento solo invoca el callable con CERO parametros -- no hay forma de "
+                f"pasarle cmd={cmd!r} como argumento en esta forma del gadget, asi que no es "
+                f"un primitivo de ejecucion de comando arbitrario utilizable. Trata este "
+                f"gadget como hallazgo diagnostico, no como exploit.")
+        props = [(gadget.func_prop, "system"), (gadget.arg_prop, cmd)]
 
     elif gadget.gadget_type == "eval_code":
         code = php_code or f"file_put_contents('{file_path}','{file_content}');"
@@ -398,3 +408,80 @@ def _mangle_prop_key(prop: str, visibility: str, class_name: str) -> str:
     if visibility == "private":
         return f"\0{class_name}\0{prop}"
     return prop
+
+
+# --- helpers compartidos wpverify.py/drupalverify.py/joomlaverify.py -----------------------
+#
+# Antes vivian como un bloque de ~25 lineas copiado-pegado en cada uno de los 3 modulos
+# (filtrar actionable/chain_entry_only, construir res.detail/limitations, poblar
+# evidence["gadgets_cadena_candidatos"]). Factorizado aqui para que un fix futuro a la
+# redaccion/claves de evidencia/filtrado se aplique UNA vez, no 3 (regla del proyecto: nada de
+# parches duplicados por modulo).
+
+def split_actionable_gadgets(gadgets):
+    """Separa los gadgets con sink autocontenido (fabricables por build_payload) de los que
+    son solo un punto de ENTRADA de cadena POP (method_call -- ver nota de diseno arriba en
+    el modulo). Devuelve (actionable, chain_entry_only)."""
+    actionable = [g for g in gadgets if g.gadget_type != "method_call"]
+    chain_entry_only = [g for g in gadgets if g.gadget_type == "method_call"]
+    return actionable, chain_entry_only
+
+
+def chain_entry_evidence(chain_entry_only, *, include_visibility: bool = True) -> list:
+    """Construye la lista de evidencia 'gadgets_cadena_candidatos' para gadgets method_call
+    (los 3 call sites la usan tal cual, salvo el campo 'visibilidad' que solo aparece en el
+    reporte diagnostico puro -- ver build_method_call_diagnostic)."""
+    out = []
+    for g in chain_entry_only:
+        d = {"clase": g.full_class_name, "ubicacion": f"{g.file}:{g.line}",
+             "metodo_magico": g.magic_method, "propiedad_objeto": g.obj_prop,
+             "metodo_llamado": g.called_method}
+        if include_visibility:
+            d["visibilidad"] = g.visibility
+        out.append(d)
+    return out
+
+
+def build_method_call_diagnostic(chain_entry_only: list):
+    """Construye el hallazgo diagnostico completo para cuando los UNICOS gadgets encontrados
+    son method_call (puntos de entrada de cadena POP sin sink autocontenido): el texto de
+    detail, la limitacion a anadir, y la evidencia 'gadgets_cadena_candidatos'. El caller debe
+    hacer res.ok = True (el escaneo SI corrio hasta el final, solo que no hay nada accionable
+    que entregar dinamicamente) y devolver res sin tocar la red.
+
+    Devuelve (detail: str, limitation: str, evidence: list)."""
+    g0 = chain_entry_only[0]
+    detail = (f"se encontro un punto de entrada de cadena POP candidato -- clase "
+              f"'{g0.full_class_name}' en {g0.file}:{g0.line} ({g0.magic_method} -> "
+              f"$this->{g0.obj_prop}->{g0.called_method}(...)) -- pero completar la "
+              f"cadena en un efecto real (escritura/exec) requeriria una SEGUNDA clase "
+              f"gadget que implemente '{g0.called_method}' de forma peligrosa; este "
+              f"modulo no busca esa segunda clase (ver deserialize_gadgets.py), asi que "
+              f"no se intenta ninguna entrega dinamica -- hallazgo diagnostico, no "
+              f"verificado")
+    limitation = ("se encontro una clase con __wakeup()/__destruct() que llama a "
+                  "un metodo sobre una propiedad-objeto (candidato de cadena POP), "
+                  "pero verificar esto de verdad requeriria localizar una segunda "
+                  "clase gadget compatible en todo el codigo disponible -- fuera "
+                  "del alcance de esta heuristica de una sola clase")
+    evidence = chain_entry_evidence(chain_entry_only, include_visibility=True)
+    return detail, limitation, evidence
+
+
+def build_unweaponizable_diagnostic(gadget: "DeserializationGadget", error: Exception):
+    """Cuando build_payload() rechaza (ValueError) un gadget que el escaneo estatico SI
+    clasifico como 'actionable' pero que resulta no tener forma utilizable sola (p.ej.
+    call_func sin arg_prop -- ver build_payload), construye el mismo tipo de hallazgo
+    diagnostico que build_method_call_diagnostic: se encontro el gadget, pero no se intenta
+    ninguna entrega dinamica porque el payload no seria funcional. Nunca debe traducirse en
+    un crash sin contexto ni en verified=True.
+
+    Devuelve (detail: str, limitation: str)."""
+    detail = (f"se encontro el gadget '{gadget.full_class_name}' ({gadget.gadget_type}) en "
+              f"{gadget.file}:{gadget.line} pero no es un primitivo de exploit utilizable "
+              f"por si solo: {error}")
+    limitation = ("el escaneo estatico encontro un gadget de deserializacion, pero "
+                  "build_payload() determino que esta forma concreta del gadget no alcanza "
+                  "para fabricar un payload funcional (falta una propiedad necesaria para "
+                  "pasar el argumento atacante) -- hallazgo diagnostico, no verificado")
+    return detail, limitation
