@@ -5717,6 +5717,19 @@ _FILE_UPLOAD_CLASSES = ("file-upload", "arbitrary-file-upload", "unrestricted-fi
 # (o a ninguno), igual que el bug ya corregido para SSRF/XXE/SSTI/IDOR/file-upload.
 _CSRF_CLASSES = ("csrf", "cross-site-request-forgery", "xsrf")
 
+# Mismo problema para "information-disclosure": varios puntos de este mismo fichero (p.ej.
+# lineas ~18453 y ~18565, la sonda no-auth generica y el fallback WP sin plugin_dir) ya tratan
+# esta clase como ("information-disclosure", "sensitive-info-exposure", "data-exposure",
+# "unauthorized-read", "sensitive-data-exposure") -- alias que classify_cve() puede devolver
+# para el mismo mecanismo (endpoint que filtra datos sin autenticar). Pero el re-routing que
+# detecta una CVE de information-disclosure mal clasificada que en realidad es PHP object
+# injection/deserializacion (keywords en la descripcion) comparaba con
+# `inv.vuln_class == "information-disclosure"` exacto -- un CVE clasificado con cualquiera de
+# los otros alias nunca se rerruteaba al verificador de deserializacion aunque la descripcion
+# mencionara el gadget real.
+_INFO_DISCLOSURE_CLASSES = ("information-disclosure", "sensitive-info-exposure",
+                            "data-exposure", "unauthorized-read", "sensitive-data-exposure")
+
 # Mismo problema, encontrado para "deserialization": el Check 13 de analisis estatico
 # (linea ~2161) y el fallback generico de dynamic-verify (~linea 23901, verify_generic_
 # http_confirm via node-serialize IIFE/pickle) ya tratan esta clase como ("deserialization",
@@ -18534,7 +18547,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         _deser_kws = ("deserializ", "object injection", "object-inject",
                                       "maybe_serialize", "unserialize", "php objec")
                         _desc_lo_d = (inv.description or "").lower()
-                        if (inv.vuln_class == "information-disclosure" and
+                        if ((inv.vuln_class or "") in _INFO_DISCLOSURE_CLASSES and
                                 any(kw in _desc_lo_d for kw in _deser_kws)):
                             from .wpverify import verify_wordpress_deserialization, _pick_param, _SERIAL_HINTS
                             _d_params = notes.get("parameters") or []
