@@ -6016,6 +6016,35 @@ def _notes_signal_drupal_core(notes: dict) -> bool:
     return False
 
 
+# Fallback endpoint usado por TODOS los gates de dispatch de deserializacion (genericverify's
+# verify_generic_http_confirm y los verificadores DEDICADOS de WordPress/Joomla/Drupal que
+# escanean el codigo real -- find_file_write_gadget/find_all_gadgets en deserialize_gadgets.py).
+# Diagnosticado en vivo investigando CVE-2025-13081/CVE-2026-55803 (Drupal core SA-CORE, ver
+# CAMPAIGN_2026-12-05.md): los gates DEDICADOS exigian `notes.get("endpoint")` para siquiera
+# despachar, mientras su hermano GENERICO ya hacia `notes.get("endpoint") or "/api/deserialize"`.
+# Para esta clase de vuln, a diferencia de casi todas las demas (IDOR, SSRF, etc.), el endpoint
+# NO hace falta para la parte que realmente prueba algo: los tres verificadores dedicados
+# buscan el gadget PRIMERO en el codigo fuente real (clonado/descargado) y si no hay gadget
+# devuelven un resultado honesto sin tocar la red en absoluto -- el endpoint solo decide DONDE
+# entregar el objeto serializado una vez que el gadget YA se encontro. Exigir endpoint en el
+# gate de dispatch, antes de ese escaneo estatico, tiraba la busqueda de gadget real entera
+# aunque no tuviera nada que ver con ella, y el CVE caia al hermano generico (que no busca
+# gadgets reales, solo confirm_string/LLM-scaffold) sin que el verificador fuerte tuviera
+# oportunidad de correr. Un solo helper para que los cuatro gates (generico + 3 dedicados)
+# compartan la misma convencion en vez de cada uno hardcodeando su propio literal.
+_DEFAULT_DESERIALIZATION_ENDPOINT = "/api/deserialize"
+
+
+def _dynamic_verification_default_endpoint(notes: dict, cms_default: str = "") -> str:
+    """Endpoint a usar para la entrega dinamica de una verificacion de deserializacion cuando
+    el analista/LLM no dejo uno en notes['endpoint']. `cms_default` permite que una llamada
+    concreta ofrezca un path mas plausible para su tecnologia (p.ej. una ruta propia del modulo)
+    sin que ese literal quede hardcodeado dentro del propio gate de dispatch; sin override cae
+    al mismo default generico que ya usaba el hermano generico (verify_generic_http_confirm),
+    manteniendo una sola convencion compartida."""
+    return notes.get("endpoint") or cms_default or _DEFAULT_DESERIALIZATION_ENDPOINT
+
+
 def _looks_like_joomla_extension(local_path: str, plugin_dir: str) -> bool:
     """True si `plugin_dir` dentro de `local_path` tiene pinta de extension de Joomla (un .xml de
     manifiesto con `<extension type="component|module|plugin|template|library|package">`) --
@@ -22766,7 +22795,14 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # encuentra se levanta el laboratorio. Tercera clase comun a los tres CMS que llega
             # a este punto ("poco a poco").
             elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "deserialization" and notes.get("endpoint")):
+                  and inv.vuln_class == "deserialization"):
+                # NOTA: a diferencia de casi todos los demas gates de este archivo, aqui NO se
+                # exige notes.get("endpoint") -- ver _dynamic_verification_default_endpoint()
+                # arriba. verify_joomla_deserialization busca el gadget PRIMERO en el codigo
+                # real; el endpoint solo decide donde entregar el payload UNA VEZ que el gadget
+                # ya se encontro, asi que no tener uno todavia no impide que la parte que
+                # realmente prueba algo corra (diagnosticado junto con el caso Drupal gemelo,
+                # CAMPAIGN_2026-12-05.md).
                 from .joomlaverify import verify_joomla_deserialization, _pick_param
                 from .wpverify import _SERIAL_HINTS
                 params = notes.get("parameters") or []
@@ -22776,13 +22812,25 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- deserialization gadget from the "
                      "extension's own code (ephemeral Joomla+MySQL in Docker)..."))
                 wr = verify_joomla_deserialization(
-                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
+                    fr.local_path, plugin_dir, _dynamic_verification_default_endpoint(notes),
                     notes.get("http_method") or "POST", params,
                     serial_param_hint=serial_p or "", on_step=step, budget_s=budget_s)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
                    or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
-                  and inv.vuln_class == "deserialization" and notes.get("endpoint")):
+                  and inv.vuln_class == "deserialization"):
+                # Mismo fix que el gate de Joomla justo arriba -- GAP real diagnosticado en vivo
+                # investigando CVE-2025-13081/CVE-2026-55803 (Drupal core SA-CORE): este gate
+                # exigia notes.get("endpoint") para despachar, pero verify_drupal_deserialization
+                # busca el gadget de deserializacion PRIMERO en el codigo real de Drupal core/
+                # modulo (find_file_write_gadget) -- si no hay gadget, devuelve un resultado
+                # honesto sin tocar la red en absoluto. El endpoint solo decide DONDE entregar
+                # el objeto serializado DESPUES de que el gadget ya se encontro. Exigirlo en el
+                # dispatch tiraba esa busqueda estatica entera (el unico sitio donde este
+                # verificador aporta algo que el hermano generico no tiene: gadgets reales de
+                # Drupal core, no un confirm_string/LLM-scaffold) cada vez que la hipotesis del
+                # LLM no incluia un endpoint confirmado -- que es exactamente lo que pasa con
+                # las dos CVEs de SA-CORE citadas arriba.
                 from .drupalverify import verify_drupal_deserialization, _pick_param
                 from .wpverify import _SERIAL_HINTS
                 params = notes.get("parameters") or []
@@ -22792,10 +22840,19 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                      "attempting DYNAMIC verification -- deserialization gadget from the "
                      "module's own code (ephemeral Drupal+MySQL in Docker)..."))
                 wr = verify_drupal_deserialization(
-                    fr.local_path, plugin_dir, notes.get("endpoint") or "",
+                    fr.local_path, plugin_dir, _dynamic_verification_default_endpoint(notes),
                     notes.get("http_method") or "POST", params,
                     serial_param_hint=serial_p or "", on_step=step, budget_s=budget_s)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+            # NOTA: los dos gates de WordPress que siguen (tabla propia y generico dedicado)
+            # tienen el MISMO patron -- exigen notes.get("endpoint") antes del escaneo estatico
+            # de gadgets -- pero ademas traen un bucle de reintento/feedback (_run_evidence_
+            # retry_loop) que ya usa notes.get("endpoint") en varios sitios como semilla. No se
+            # tocan en esta sesion porque solo se pudo verificar en vivo el caso Drupal/Joomla
+            # (CVE-2025-13081/CVE-2026-55803); aplicarles el mismo relax sin un CVE de WordPress
+            # real para confirmar el comportamiento del bucle de reintento seria el "blind mass
+            # find/replace" que las reglas del proyecto piden evitar. Mismo gap, documentado,
+            # pendiente de su propia verificacion en vivo.
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
                   and inv.vuln_class == "deserialization" and notes.get("endpoint")
                   and notes.get("table_name") and notes.get("column_name")):
@@ -23626,7 +23683,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   inv.vuln_class in ("deserialization", "insecure-deserialization",
                                      "unsafe-deserialization", "object-injection")):
                 from .genericverify import verify_generic_http_confirm
-                _dser_ep     = notes.get("endpoint") or "/api/deserialize"
+                _dser_ep     = _dynamic_verification_default_endpoint(notes)
                 _dser_method = notes.get("http_method") or "POST"
                 _dser_cs     = notes.get("confirm_string") or ""
                 step(("intentando verificacion DINAMICA GENERICA -- Deserialization "

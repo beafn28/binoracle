@@ -8773,6 +8773,98 @@ def test_cve_agent_drupal_core_dispatch_reaches_sqli_via_docker_image_only(monke
     assert inv.verified is True
 
 
+def test_cve_agent_drupal_deserialization_dispatch_without_endpoint(monkeypatch, tmp_path):
+    # GAP real diagnosticado en vivo investigando CVE-2025-13081/CVE-2026-55803 (Drupal core,
+    # SA-CORE, ver CAMPAIGN_2026-12-05.md): la hipotesis del LLM para deserializacion de
+    # Drupal core suele traer docker_image/target_binary con la senal "drupal" pero SIN
+    # notes['endpoint'] (el LLM identifica la clase de vuln pero no un endpoint concreto). El
+    # gate de dispatch dedicado exigia notes.get("endpoint") para siquiera llamar a
+    # verify_drupal_deserialization() -- sin el, el CVE caia SIEMPRE al hermano generico
+    # (verify_generic_http_confirm, sin busqueda real de gadget en el codigo de Drupal core).
+    # Esta prueba fija ese comportamiento: con fr.kind=="git" + docker_image="drupal:10.3" +
+    # SIN endpoint, el dispatch debe seguir llegando a verify_drupal_deserialization() con el
+    # fallback de endpoint compartido (_dynamic_verification_default_endpoint).
+    from binoracle.workflows.cve_agent import (
+        Investigation, _run_web_investigation, _dynamic_verification_default_endpoint,
+        _DEFAULT_DESERIALIZATION_ENDPOINT,
+    )
+    from binoracle.workflows import websource, drupalverify
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="git", source=target,
+                                           local_path=str(tmp_path), plugin_dir="")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    calls = []
+    def fake_deser(module_source_dir, slug, endpoint, http_method, parameters,
+                   serial_param_hint="", on_step=None, budget_s=1200.0, **kw):
+        calls.append(endpoint)
+        return drupalverify.WpVerifyResult(ok=True, available=True, verified=True,
+                                           detail="DESERIALIZATION confirmada (fake)")
+    monkeypatch.setattr(drupalverify, "verify_drupal_deserialization", fake_deser)
+
+    inv = Investigation(cve_id="CVE-2025-13081")
+    inv.vuln_class = "deserialization"
+    inv.description = "unserialize() of attacker-controlled data in Drupal core"
+    # Forma real: SIN "endpoint" en absoluto -- el gap que nunca llamaba al verificador dedicado.
+    inv.llm_notes = {"source_url": "git://example/drupal/drupal",
+                     "http_method": "POST", "parameters": {"data": "x"},
+                     "docker_image": "drupal:10.3", "vulnerable_functions": []}
+    assert "endpoint" not in inv.llm_notes
+    _run_web_investigation(inv, lang="es", step=lambda m: None, llm=None)
+
+    assert calls, ("verify_drupal_deserialization() nunca se disparo -- el gate sigue exigiendo "
+                   "notes.get('endpoint') y el CVE cayo al hermano generico")
+    assert calls[0] == _DEFAULT_DESERIALIZATION_ENDPOINT
+    assert inv.verified is True
+    # el helper devuelve el mismo default compartido con el hermano generico cuando no hay
+    # override de CMS ni endpoint en notes
+    assert _dynamic_verification_default_endpoint({}) == _DEFAULT_DESERIALIZATION_ENDPOINT
+    assert _dynamic_verification_default_endpoint({"endpoint": "/x"}) == "/x"
+
+
+def test_cve_agent_joomla_deserialization_dispatch_without_endpoint(monkeypatch, tmp_path):
+    # Mismo gap, hermano Joomla (verify_joomla_deserialization tiene el mismo diseno:
+    # busca el gadget PRIMERO en el codigo real de la extension, el endpoint solo decide
+    # donde entregarlo DESPUES).
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    from binoracle.workflows import websource, joomlaverify
+
+    ext_dir = tmp_path / "com_myext"
+    ext_dir.mkdir()
+    (ext_dir / "com_myext.xml").write_text(
+        '<?xml version="1.0"?><extension type="component">'
+        '<name>com_myext</name></extension>')
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="local-zip", source=target,
+                                           local_path=str(tmp_path), plugin_dir="com_myext")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    calls = []
+    def fake_deser(ext_source_dir, slug, endpoint, http_method, parameters,
+                   serial_param_hint="", on_step=None, budget_s=1200.0, **kw):
+        calls.append(endpoint)
+        return joomlaverify.WpVerifyResult(ok=True, available=True, verified=True,
+                                           detail="DESERIALIZATION confirmada (fake)")
+    monkeypatch.setattr(joomlaverify, "verify_joomla_deserialization", fake_deser)
+
+    inv = Investigation(cve_id="CVE-2099-00033")
+    inv.vuln_class = "deserialization"
+    inv.description = "unserialize() of attacker-controlled data in a Joomla extension"
+    inv.llm_notes = {"source_url": "com_myext.zip",
+                     "http_method": "POST", "parameters": {"data": "x"},
+                     "vulnerable_functions": []}
+    assert "endpoint" not in inv.llm_notes
+    _run_web_investigation(inv, lang="es", step=lambda m: None, llm=None)
+
+    assert calls, ("verify_joomla_deserialization() nunca se disparo -- el gate sigue exigiendo "
+                   "notes.get('endpoint')")
+    assert inv.verified is True
+
+
 def test_cve_agent_drupal_path_traversal_retries_with_llm_suggestion(monkeypatch, tmp_path):
     import json as _json
     from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
