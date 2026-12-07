@@ -1075,7 +1075,16 @@ def verify_drupal_command_injection(
             # "time-based-blind") SI exige 2 repeticiones independientes del mismo payload
             # por encima del umbral antes de contar como encontrado. Replicado aqui para
             # que ambas tecnicas de timing sigan el mismo estandar de rigor.
+            # Cada payload cuesta hasta 2 peticiones de ~sleep_n+15s (2 repeticiones
+            # independientes); sin deadline, 5 payloads pueden acercarse a ~210s de
+            # tiempo real -- se respeta budget_s igual que la tecnica hermana de
+            # timing-blind para SQLi en este mismo fichero (mas abajo).
+            _cmdi_tb_deadline = t0 + budget_s
             for sp in sleep_attempts:
+                if time.time() >= _cmdi_tb_deadline:
+                    step("command injection blind/timing: presupuesto de tiempo agotado antes "
+                         "de probar todos los payloads de sleep -- se omiten los restantes.")
+                    break
                 payload = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
                 payload[cmd_param] = sp
                 step(f"probando {m} {endpoint} con {cmd_param}={sp!r} (temporizacion, repeticion 1/2)...")

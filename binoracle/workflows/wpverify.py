@@ -6907,7 +6907,15 @@ def verify_wordpress_command_injection(
             sleep_n = 6
             sleep_attempts = [f"; sleep {sleep_n}", f"| sleep {sleep_n}", f"`sleep {sleep_n}`",
                               f"$(sleep {sleep_n})", f"&& sleep {sleep_n}"]
+            # Cada payload cuesta hasta sleep_n+15s (~21s); sin deadline, 5 payloads pueden
+            # acercarse a ~105s de tiempo real -- se respeta budget_s igual que la tecnica
+            # hermana de timing-blind para SQLi en verify_wordpress_sqli.
+            _cmdi_tb_deadline = t0 + budget_s
             for sp in sleep_attempts:
+                if time.time() >= _cmdi_tb_deadline:
+                    step("command injection blind/timing: presupuesto de tiempo agotado antes "
+                         "de probar todos los payloads de sleep -- se omiten los restantes.")
+                    break
                 payload = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "")
                 payload[cmd_param] = sp
                 step(f"probando {m} {endpoint} con {cmd_param}={sp!r} (temporizacion)...")
@@ -6947,7 +6955,12 @@ def verify_wordpress_command_injection(
                 f"$(echo {_oob_marker} > {_oob_path})",
                 f"\necho {_oob_marker} > {_oob_path}\n",
             ]
+            _oob_deadline = t0 + budget_s
             for _oob_pl in _oob_payloads:
+                if time.time() >= _oob_deadline:
+                    step("command injection OOB-file: presupuesto de tiempo agotado antes de "
+                         "probar todos los payloads -- se omiten los restantes.")
+                    break
                 payload = dict(base_params)
                 payload[cmd_param] = _oob_pl
                 try:
