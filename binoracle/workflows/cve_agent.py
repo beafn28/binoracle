@@ -19553,8 +19553,18 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # verify_node_web_cve() -- ver jsverify.py.
             # package.json guard: sin este check el elif consume el chain para proyectos Python
             # (django, flask, etc.) donde detect_js_framework devuelve "unknown" y no se verifica nada.
+            # Guard PHP/composer.json: igual que ya hace _detect_lab_tech_stack() (y la rama
+            # command-injection de arriba, que la reusa) -- muchos proyectos PHP/Symfony/
+            # WordPress modernos traen un package.json solo para el tooling de build de
+            # assets JS (webpack/vite/Encore), con el backend real en PHP. Sin esta
+            # exclusion, el gate construye un Dockerfile Node.js para una app que en
+            # realidad corre en PHP y el contenedor nunca llega a responder HTTP (visto
+            # en vivo con CVE-2026-4776/Mautic: composer.json + package.json de Webpack
+            # Encore, lab Node.js cayendose al arrancar). Se aplica a TODOS los casos, no
+            # solo a Mautic -- misma regla que ya usa _detect_lab_tech_stack().
             elif (not plugin_dir and fr.local_path and
                   os.path.isfile(os.path.join(str(fr.local_path), "package.json")) and
+                  _detect_lab_tech_stack(str(fr.local_path), notes) not in ("php", "wordpress") and
                   inv.vuln_class in ("xss", "sqli", "sql-injection", "ssrf", "idor",
                                      "missing-authorization", "auth-bypass",
                                      "broken-access-control", "ssti", "rce",
