@@ -5631,6 +5631,19 @@ _CLI_ARGV_RETRY_EVIDENCE_KEYS = {
 _OPEN_REDIRECT_CLASSES = ("open-redirect", "open_redirect", "redirect",
                           "unvalidated-redirect", "open-redirection", "url-redirect")
 
+# Mismo problema que _OPEN_REDIRECT_CLASSES pero para "path traversal"/"lfi": classify_cve()
+# (cveplan.py) puede devolver "lfi" como clase final y distinta de "path-traversal" (p.ej.
+# "local file inclusion" explicito en la descripcion -- ver _classify_cve_hints alrededor de
+# la linea 474 de cveplan.py), y la mayoria de los puntos de despacho dinamico (SQLi/LFI/
+# command-injection genericos, _run_web_investigation, etc.) ya tratan ("path-traversal",
+# "lfi") como el mismo mecanismo (lectura arbitraria de fichero). Pero los ~10 generadores de
+# laboratorio Docker per-stack (Go/.NET/Rust/Python/Ruby/Node/PHP/Apache httpd en
+# _scaffold_*_lab) comparaban con `vuln_class == "path-traversal"` exacto -- un CVE
+# clasificado como "lfi" caia al else/rama generica (lab sin fichero traversal real) y nunca
+# se verificaba dinamicamente. Un solo tuple compartido evita que un alias nuevo quede
+# sincronizado en unos sitios y no en otros.
+_PATH_TRAVERSAL_LAB_CLASSES = ("path-traversal", "lfi")
+
 # version de _GENERIC_RETRY_SYS CONSCIENTE de que el objetivo es WordPress -- para las tecnicas
 # WordPress que todavia usan el prompt generico (sin mencion de nonce/wp-admin, que no tendria
 # sentido para Drupal/Node/un contenedor Docker cualquiera, los otros objetivos que ese mismo
@@ -11789,7 +11802,7 @@ def _scaffold_dotnet_lab(target: str, version: str, vuln_class: str,
 
     _port = 8080
 
-    if vuln_class == "path-traversal":
+    if vuln_class in _PATH_TRAVERSAL_LAB_CLASSES:
         _program_cs = f"""\
 using Microsoft.AspNetCore.StaticFiles;
 
@@ -11928,7 +11941,7 @@ def _scaffold_go_lab(target: str, version: str, vuln_class: str,
         _go_mod += f'\nrequire {_import} {_ver_suffix or "latest"}\n'
 
     # main.go — different templates per vuln_class and package
-    if vuln_class == "path-traversal":
+    if vuln_class in _PATH_TRAVERSAL_LAB_CLASSES:
         _port = _port  # keep
         _serve_root = "/app/static"
         if pkg in ("gin", "gin-gonic"):
@@ -12068,7 +12081,7 @@ func main() {{
         "WORKDIR /app",
         "COPY --from=builder /server /app/server",
     ]
-    if vuln_class == "path-traversal":
+    if vuln_class in _PATH_TRAVERSAL_LAB_CLASSES:
         _df_lines += [
             "RUN mkdir -p /app/static && echo 'binoracle-go-static' > /app/static/index.html",
         ]
@@ -12117,7 +12130,7 @@ tokio = {{ version = "1", features = ["full"] }}
 {pkg} = {{ {_cargo_ver} }}
 """
 
-    if vuln_class == "path-traversal":
+    if vuln_class in _PATH_TRAVERSAL_LAB_CLASSES:
         if pkg in ("actix-web", "actix_web"):
             _main_rs = f"""\
 use actix_web::{{web, App, HttpServer}};
@@ -12297,7 +12310,7 @@ def _gen_pip_app(pkg: str, vuln_class: str, endpoint: str, param: str, pkg_versi
             "if __name__ == '__main__':\n"
             "    app.run(debug=True, use_reloader=False, host='0.0.0.0', port=5000)\n"
         )
-    if vuln_class == "path-traversal":
+    if vuln_class in _PATH_TRAVERSAL_LAB_CLASSES:
         if "aiohttp" in pkg_lower:
             return (
                 "from aiohttp import web\n"
@@ -12504,7 +12517,7 @@ def _gen_pip_app(pkg: str, vuln_class: str, endpoint: str, param: str, pkg_versi
 
 def _gen_gem_app(pkg: str, vuln_class: str, version: str) -> str:
     """Genera el config.ru Ruby/Rack minimal que expone el camino vulnerable."""
-    if vuln_class == "path-traversal" and "rack" in pkg.lower():
+    if vuln_class in _PATH_TRAVERSAL_LAB_CLASSES and "rack" in pkg.lower():
         # CVE-2025-27610: Rack::Static sirve ficheros bajo root: aunque no estén bajo urls:
         # cuando el atacante usa rutas traversal codificadas.  root: apunta a /app (el directorio
         # del propio proceso), urls: sólo permite /static -- la combinación vulnerable canónica.
@@ -13019,7 +13032,7 @@ def _scaffold_npm_lab(target: str, version: str, vuln_class: str,
         )
         with open(_os.path.join(lab_dir, "Dockerfile"), "w") as f:
             f.write(dockerfile)
-    elif vuln_class == "path-traversal" and pkg == "h3":
+    elif vuln_class in _PATH_TRAVERSAL_LAB_CLASSES and pkg == "h3":
         # CVE-2026-86253 (h3 < 1.15.6/2.0.1-rc.15): serveStatic() sin normalizar %2e%2e.
         # El servidor usa ESM (h3 es ESM-first) con toNodeListener para HTTP nativo de Node.
         # La ruta estatica se sirve desde /app/public; el traversal escapa de ahi con %2e%2e/.
@@ -13054,7 +13067,7 @@ def _scaffold_npm_lab(target: str, version: str, vuln_class: str,
             f.write(h3_srv)
         notes.setdefault("endpoint", "/")
         notes.setdefault("parameters", ["URL_PATH"])
-    elif vuln_class == "path-traversal" and pkg in ("vite", "svelte-kit", "sveltekit"):
+    elif vuln_class in _PATH_TRAVERSAL_LAB_CLASSES and pkg in ("vite", "svelte-kit", "sveltekit"):
         # CVE-2025-30208 (Vite < 5.4.15/6.2.3): servidor Vite dev en modo URL_PATH.
         # El bypass /@fs/<abs_path>?raw& funciona porque Vite < 5.4.15 no valida la query
         # string antes de permitir acceso al filesystem via /@fs.
@@ -13436,7 +13449,7 @@ def _scaffold_php_lab(target: str, version: str, vuln_class: str,
             "echo \"Input received: \" . htmlspecialchars($input) . \"\\n\";\n"
             "?>"
         )
-    elif vuln_class == "path-traversal":
+    elif vuln_class in _PATH_TRAVERSAL_LAB_CLASSES:
         php_code = (
             "<?php\n"
             "require_once __DIR__ . '/vendor/autoload.php';\n"
@@ -13561,7 +13574,7 @@ def _guess_package_lab(description: str, target_binary: str, vuln_class: str,
     # Apache httpd se chequea primero: es un binario, no un paquete pip/gem/npm.
     # La deteccion mira target_binary Y la descripcion para no depender de que el LLM
     # ponga exactamente "httpd" en target_binary (a veces pone "Apache HTTP Server").
-    if vuln_class == "path-traversal":
+    if vuln_class in _PATH_TRAVERSAL_LAB_CLASSES:
         _apache_hit = (
             _APACHE_HTTPD_RE.search(candidate) if candidate else False
         ) or (
@@ -17333,7 +17346,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             # generador antes de que ese import se ejecute.
                             from .wpverify import _PATH_HINTS as _ph_const
                             if (any(p in _ph_const for p in _cur_param_names)
-                                    and inv.vuln_class == "path-traversal"):
+                                    and inv.vuln_class in _PATH_TRAVERSAL_LAB_CLASSES):
                                 _skip_params_override = True
                         # Tambien: si el analista fijo el endpoint Y proporciono params concretos
                         # (dict, no lista), esos params tambien ganan sobre el grep.
