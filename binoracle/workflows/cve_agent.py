@@ -3903,6 +3903,59 @@ def _cheerleader_analysis(llm, inv, wr, es: bool) -> dict:
         return {}
 
 
+# Vuln classes for which this engine's OWN generic ("cualquier entorno") dispatch fallback,
+# further down in _run_web_investigation, already tolerates a hypothesis with NO endpoint and
+# reasons one out from the real downloaded source/dockerfile via _scaffold_llm_lab_for_class (the
+# deserialization/graphql branches go further still and hardcode a class-level default endpoint
+# outright, e.g. "/api/deserialize"/"/graphql"). This is a class-level, codebase-wide convention,
+# not a per-CVE guess -- confirmed by reading each "cualquier entorno" branch in cve_agent.py and
+# its genericverify.py counterpart. Used in two places: (1) _pre_attempt_validate below, so it
+# doesn't auto-reject a hypothesis at confidence=0.00 purely for missing endpoint/method/params
+# when a real verifier can still run afterwards for that class; (2) _endpoint_or_scaffoldable,
+# which relaxes the matching dispatch gates themselves so they're actually reachable without an
+# endpoint, for the same classes. Classes NOT in this set get no such leniency anywhere: if the
+# engine has no generic fallback for them, a detail-free hypothesis really does risk spending
+# budget on a pure guess, and the original hard rejection/gate stays exactly as conservative as
+# before this change.
+_CLASSES_WITH_GENERIC_ENDPOINT_FALLBACK = frozenset({
+    "xss", "stored-xss", "reflected-xss", "dom-xss",
+    "sqli", "sql-injection", "blind-sqli",
+    "ssrf", "k8s-ssrf", "kubernetes-ssrf", "imds-ssrf", "cloud-ssrf",
+    "ssti", "code-injection", "format-string",
+    "xxe",
+    "open-redirect", "oauth-open-redirect",
+    "file-upload", "arbitrary-file-upload",
+    "path-traversal", "lfi",
+    "command-injection", "os-command-injection", "rce",
+    "deserialization", "insecure-deserialization", "unsafe-deserialization", "object-injection",
+    "graphql", "graphql-bypass", "graphql-injection", "graphql-auth", "graphql-authorization",
+})
+
+
+def _endpoint_or_scaffoldable(notes: dict, llm, local_path=None) -> bool:
+    """True when the hypothesis already names a concrete endpoint, OR nothing was named but
+    there's real material to reason from (a downloaded source dir or an already-built
+    dockerfile_body) AND an LLM available to scaffold a concrete endpoint out of it via
+    _scaffold_llm_lab_for_class -- the exact same mechanism the deserialization/graphql generic
+    dispatch branches already rely on for their own class-level default, not a new one invented
+    here. Intended for the "cualquier entorno" generic fallback elif gates in
+    _run_web_investigation: without this, those gates required `notes.get("endpoint")` truthy to
+    even be entered, so a hypothesis missing endpoint/method/params never reached the
+    scaffold-building code that was already designed to handle exactly that case (confirmed live
+    investigating CVE-2026-6365: a Drupal-core XSS hypothesis with no endpoint never dispatched
+    to ANY verifier, generic or CMS-specific, even though the generic XSS fallback a few hundred
+    lines below already calls _scaffold_llm_lab_for_class when no dockerfile exists yet).
+
+    Deliberately conservative: when there's no source/dockerfile material OR no LLM to reason
+    with, returns False exactly like the old bare `notes.get("endpoint")` check did -- this never
+    loosens the gate for a target the engine has nothing real to go on for."""
+    if notes.get("endpoint"):
+        return True
+    if llm is None:
+        return False
+    return bool(local_path or notes.get("dockerfile_body"))
+
+
 _PRE_ATTEMPT_VALIDATE_SYS = (
     "Eres un revisor de hipótesis de seguridad. Se te da la hipótesis generada por el LLM para "
     "explotar un CVE antes de lanzar un laboratorio Docker. Tu tarea es evaluar si la hipótesis "
@@ -4007,6 +4060,57 @@ def _pre_attempt_validate(fast_llm, inv, es: bool) -> dict:
                                f"(confianza={_ep_conf:.2f}) -- evidencia externa real, "
                                f"no adivinanza del LLM]")
                 data["note"] = (f"{data.get('note', '')} {_floor_note}").strip()
+        # Second, independent floor: the hypothesis itself provided NO endpoint/method/params
+        # at all -- the exact case this reviewer tends to reject at confidence=0.00 (confirmed
+        # live investigating CVE-2026-6365, Drupal core XSS/SA-CORE-2026-001: "La hipotesis no
+        # proporciona detalles especificos sobre el endpoint, metodo HTTP o parametros"). That
+        # rejection is sound advice ONLY when nothing downstream could substitute a sensible
+        # default either. For vuln_class values in _CLASSES_WITH_GENERIC_ENDPOINT_FALLBACK, this
+        # engine's own generic dispatch fallback (see the "cualquier entorno" branches in
+        # _run_web_investigation, now gated by _endpoint_or_scaffoldable instead of a bare
+        # endpoint check -- see that function and the constant above) already tolerates a
+        # missing endpoint and reasons one out from the real downloaded source via
+        # _scaffold_llm_lab_for_class. Auto-rejecting at confidence 0.00 here doesn't protect any
+        # budget that a verifier wasn't already going to spend carefully; it only feeds a
+        # misleadingly low score into auto_chain.py's escalation-trigger threshold
+        # (pre_validate_confidence < 0.4), triggering an unnecessary re-hypothesis pass as if the
+        # LLM's REASONING were at fault rather than simply "no endpoint named yet". Floor, don't
+        # force a high score: the hypothesis may still have OTHER real problems the reviewer
+        # found (wrong method, contradictory payload, etc.) -- only raise the floor when the
+        # reviewer's own concerns/note are ABOUT the missing detail and nothing else.
+        _vc = (getattr(inv, "vuln_class", "") or "").lower().strip()
+        _no_endpoint_given = not (_notes.get("endpoint") or "").strip()
+        if _no_endpoint_given and _vc in _CLASSES_WITH_GENERIC_ENDPOINT_FALLBACK:
+            _concerns_txt = " ".join(str(c) for c in (data.get("concerns") or [])).lower()
+            _note_txt = (data.get("note") or "").lower()
+            _reason_txt = _concerns_txt + " " + _note_txt
+            # Dos conjuntos de palabras en vez de frases literales completas: el modelo rapido
+            # no siempre frasea el mismo motivo igual -- confirmado en vivo investigando
+            # CVE-2026-6365, Stage 5 vs Stage 5b de la MISMA ejecucion: el intento 1 devolvio en
+            # INGLES "The hypothesis lacks essential details such as endpoint, HTTP method, and
+            # parameters" (no contenia la frase literal "lacks detail" por el "essential" en
+            # medio -- el piso NO se aplico ahi) mientras el intento 2 devolvio en ESPAÑOL "no
+            # proporciona detalles especificos sobre el endpoint, metodo HTTP o parametros" (SI
+            # coincidia con una frase literal -- el piso SI se aplico). Exigir un termino sobre
+            # EL TEMA (endpoint/metodo/parametro) Y por separado un termino de AUSENCIA
+            # (no/sin/lack/missing/vacio/...) es robusto a la frase exacta sin tener que listar
+            # cada variante posible, y sigue sin disparar para una contradiccion real no
+            # relacionada (esas no mencionan "endpoint"/"metodo"/"parametro" en absoluto).
+            _topic_hit = any(kw in _reason_txt for kw in (
+                "endpoint", "metodo", "método", "method", "parametro", "parámetro", "parameter"))
+            _absence_hit = any(kw in _reason_txt for kw in (
+                "no proporciona", "no especifica", "no provide", "lacks", "missing",
+                "sin endpoint", "sin metodo", "sin parametro", "ausente", "vacio", "vacío",
+                "empty", "no concrete", "not provide", "no details", "no specific"))
+            _only_missing_detail = _topic_hit and _absence_hit
+            _orig_conf2 = float(data.get("confidence") or 0.0)
+            if _only_missing_detail and _orig_conf2 < 0.3:
+                data["confidence"] = 0.3
+                data["approved"] = True
+                _fb_note = (f"[floor aplicado: vuln_class '{_vc}' tiene fallback generico con "
+                            f"endpoint por defecto en el motor -- un verificador real aun puede "
+                            f"intentarlo pese a la hipotesis incompleta]")
+                data["note"] = (f"{data.get('note', '')} {_fb_note}").strip()
         return data
     except Exception:
         return {}
@@ -19465,7 +19569,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("command-injection", "os-command-injection", "rce")
-                  and notes.get("endpoint")
+                  and _endpoint_or_scaffoldable(notes, llm, fr.local_path)
                   # When analyst set confirm_string, use HTTP confirm (output is in response body)
                   # rather than the file-canary approach (which looks for a written file on disk).
                   and not (notes.get("analyst_endpoint_lock") and notes.get("confirm_string"))
@@ -20995,7 +21099,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # positivos/negativos.
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class in ("sqli", "sql-injection") and notes.get("endpoint")):
+                  inv.vuln_class in ("sqli", "sql-injection") and
+                  _endpoint_or_scaffoldable(notes, llm, fr.local_path)):
                 from .genericverify import verify_generic_sqli_blind, _pick_param
                 from .wpverify import _SQLI_HINTS
                 params = notes.get("parameters") or []
@@ -21250,7 +21355,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("ssrf", "k8s-ssrf", "kubernetes-ssrf", "imds-ssrf",
-                                     "cloud-ssrf") and notes.get("endpoint")):
+                                     "cloud-ssrf") and
+                  _endpoint_or_scaffoldable(notes, llm, fr.local_path)):
                 from .genericverify import verify_generic_ssrf, _pick_param
                 from .wpverify import _URL_HINTS
                 params = notes.get("parameters") or []
@@ -21559,7 +21665,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # "cualquier entorno": fallback generico de XSS (ver genericverify.py).
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class in ("xss", "stored-xss") and notes.get("endpoint")):
+                  inv.vuln_class in ("xss", "stored-xss") and
+                  _endpoint_or_scaffoldable(notes, llm, fr.local_path)):
                 from .genericverify import verify_generic_xss, _pick_param
                 from .wpverify import _XSS_HINTS
                 params = notes.get("parameters") or []
@@ -22014,7 +22121,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # codigo descargado no es un CMS reconocido pero trae su propio Dockerfile/compose.
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class == "xxe" and notes.get("endpoint")):
+                  inv.vuln_class == "xxe" and
+                  _endpoint_or_scaffoldable(notes, llm, fr.local_path)):
                 from .genericverify import verify_generic_xxe, _pick_param
                 from .wpverify import _XML_HINTS
                 params = notes.get("parameters") or []
@@ -22174,7 +22282,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # "cualquier entorno": fallback generico de open-redirect (ver genericverify.py).
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class in _OPEN_REDIRECT_CLASSES and notes.get("endpoint")):
+                  inv.vuln_class in _OPEN_REDIRECT_CLASSES and
+                  _endpoint_or_scaffoldable(notes, llm, fr.local_path)):
                 from .genericverify import verify_generic_open_redirect, _pick_param
                 from .wpverify import _REDIRECT_HINTS
                 params = notes.get("parameters") or []
@@ -22611,7 +22720,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # nunca la ejecucion (eso exigiria conocer la URL publica real, especifica del stack).
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class in ("file-upload", "arbitrary-file-upload") and notes.get("endpoint")):
+                  inv.vuln_class in ("file-upload", "arbitrary-file-upload") and
+                  _endpoint_or_scaffoldable(notes, llm, fr.local_path)):
                 from .genericverify import verify_generic_file_upload, _pick_param
                 from .wpverify import _FILE_UPLOAD_HINTS
                 params = notes.get("parameters") or []

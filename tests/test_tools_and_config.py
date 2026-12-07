@@ -11118,6 +11118,102 @@ def test_cve_agent_dispatches_generic_xss_for_unrecognized_source(monkeypatch, t
     assert inv.verified is True
 
 
+def test_cve_agent_generic_fallback_reaches_scaffold_when_endpoint_missing_but_llm_available(
+        monkeypatch, tmp_path):
+    # Bug real diagnosticado en vivo investigando CVE-2026-6365 (Drupal core XSS,
+    # SA-CORE-2026-001, ver binoracle_batch_reports/CAMPAIGN_2026-12-05.md): la hipotesis del
+    # LLM no traia endpoint/metodo/parametros, y CADA elif de despacho de "cualquier entorno"
+    # para XSS/SQLi/SSRF/XXE/open-redirect/file-upload/command-injection exigia
+    # `notes.get("endpoint")` como condicion DURA de entrada -- incluso el fallback generico
+    # final (sin ningun CMS especifico detectado), que YA llama a _scaffold_llm_lab_for_class
+    # internamente para razonar un endpoint concreto a partir del codigo fuente real cuando no
+    # hay Dockerfile todavia. Resultado: con endpoint vacio, NINGUN verificador se llegaba a
+    # intentar -- "no rastro de intento de verificacion dinamica en el log". El fix
+    # (_endpoint_or_scaffoldable en cve_agent.py) relaja esa condicion para admitir el caso
+    # "sin endpoint pero con fuente real + LLM disponible para escafoldar uno", reusando el
+    # MISMO mecanismo _scaffold_llm_lab_for_class que la propia rama ya invocaba -- no inventa
+    # un endpoint por defecto nuevo, simplemente deja que el codigo YA EXISTENTE se ejecute.
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    import binoracle.workflows.cve_agent as cve_agent_mod
+    from binoracle.workflows import websource, genericverify
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="git", source=target,
+                                           local_path=str(tmp_path), plugin_dir="")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    scaffold_calls = {}
+    def fake_scaffold(llm, source_dir, notes, cve_id, vuln_class, step, es, **kw):
+        scaffold_calls["vuln_class"] = vuln_class
+        scaffold_calls["source_dir"] = source_dir
+        return {"dockerfile_body": "FROM scratch\n", "extra_files": {},
+                "endpoint": "/scaffolded-by-llm", "xss_param": "q", "parameters": {"q": "x"}}
+    monkeypatch.setattr(cve_agent_mod, "_scaffold_llm_lab_for_class", fake_scaffold)
+
+    called = {}
+    def fake_generic_xss(local_path, endpoint, method, params, xss_param_hint="", on_step=None,
+                         budget_s=900.0, **kw):
+        called["endpoint"] = endpoint
+        from binoracle.workflows.wpverify import WpVerifyResult
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="XSS confirmado (fake, via scaffold)")
+    monkeypatch.setattr(genericverify, "verify_generic_xss", fake_generic_xss)
+
+    # cve_id deliberadamente FALSO (nunca existira en NVD/OSV real): el mismo patron que usan
+    # los demas tests "dispatches_generic_*" de este fichero -- un CVE-ID real (p.ej. el propio
+    # CVE-2026-6365) dispara enriquecimiento de inteligencia por RED real dentro de
+    # _run_web_investigation (auto_enrich_before_analysis/gather_cve_intelligence), lo que hace
+    # el test no determinista.
+    inv = Investigation(cve_id="CVE-2099-00042")
+    inv.vuln_class = "xss"
+    # Deliberadamente SIN endpoint/http_method/parameters -- la hipotesis incompleta que
+    # antes del fix bloqueaba CUALQUIER despacho.
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
+                     "vulnerable_functions": []}
+    _run_web_investigation(inv, lang="es", step=lambda m: None, llm=_FakeMainLLM())
+
+    # El verificador generico SI se llego a invocar (antes del fix, ningun elif coincidia y
+    # esto se quedaba vacio) y uso el endpoint que el scaffold -- grounded en el codigo fuente
+    # real via source_dir -- determino, no un endpoint fijo inventado por el gate.
+    assert called.get("endpoint") == "/scaffolded-by-llm"
+    assert scaffold_calls.get("vuln_class") == "xss"
+    assert scaffold_calls.get("source_dir") == str(tmp_path)
+    assert inv.verified is True
+
+
+def test_cve_agent_generic_fallback_still_blocked_without_llm_or_endpoint(monkeypatch, tmp_path):
+    # Contraparte conservadora del test anterior: cuando NO hay endpoint Y NO hay LLM
+    # disponible para escafoldar uno a partir del codigo fuente, el gate debe seguir
+    # bloqueado exactamente como antes de este cambio -- no hay nada real de lo que razonar
+    # un endpoint, asi que lanzar el verificador generico igual seria gastar presupuesto en
+    # una adivinanza sin ninguna base, que es justo lo que el gate existe para evitar.
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    from binoracle.workflows import websource, genericverify
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="git", source=target,
+                                           local_path=str(tmp_path), plugin_dir="")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    called = {}
+    def fake_generic_xss(*a, **kw):
+        called["invoked"] = True
+        from binoracle.workflows.wpverify import WpVerifyResult
+        return WpVerifyResult(ok=True, available=True, verified=True, detail="no deberia llegar aqui")
+    monkeypatch.setattr(genericverify, "verify_generic_xss", fake_generic_xss)
+
+    inv = Investigation(cve_id="CVE-2026-9999")
+    inv.vuln_class = "xss"
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-app.git",
+                     "vulnerable_functions": []}
+    _run_web_investigation(inv, lang="es", step=lambda m: None, llm=None)
+
+    assert "invoked" not in called
+    assert inv.verified is not True
+
+
 def test_cve_agent_dispatches_generic_ssti_for_unrecognized_source(monkeypatch, tmp_path):
     from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
     from binoracle.workflows import websource, genericverify
@@ -17557,6 +17653,135 @@ def test_extract_failure_context_threads_real_pre_validate_confidence():
     ctx2 = _extract_failure_context(result2, llm_notes={})
     assert ctx2["failure_reason"] == "404"
     assert ctx2["pre_validate_confidence"] is None
+
+
+class _FakeFastLLMRaw:
+    """Fast-model stub for _pre_attempt_validate: returns a fixed JSON payload verbatim,
+    unlike _FakeFastLLM above (which always answers the 'de_acuerdo' shape used by
+    _apply_wpverify_result's second-opinion path)."""
+    def __init__(self, payload: dict, available: bool = True):
+        self._payload = payload
+        self._available = available
+        self.chat_calls = 0
+
+    def available(self):
+        return self._available
+
+    def chat(self, messages, json_mode=True, temperature=0.0):
+        self.chat_calls += 1
+        import json as _json
+        return _json.dumps(self._payload)
+
+
+def test_pre_attempt_validate_floors_no_detail_rejection_for_class_with_generic_fallback():
+    # Bug real diagnosticado en vivo investigando CVE-2026-6365 (Drupal core XSS,
+    # SA-CORE-2026-001): _pre_attempt_validate() rechazaba de plano (confidence=0.00,
+    # approved=False) una hipotesis sin endpoint/metodo/parametros con el motivo "La
+    # hipotesis no proporciona detalles especificos sobre el endpoint, metodo HTTP o
+    # parametros" -- SIN saber que, para varios vuln_class (deserialization entre ellos),
+    # el propio motor ya tiene un fallback generico que tolera justo esa falta de detalle y
+    # razona/aplica un endpoint por defecto el mismo (ver _CLASSES_WITH_GENERIC_ENDPOINT_FALLBACK
+    # y _endpoint_or_scaffoldable en cve_agent.py). Antes del fix, ese 0.00 se propagaba tal
+    # cual a auto_chain.py (umbral de escalada pre_validate_confidence < 0.4), disparando una
+    # re-hipotesis innecesaria como si el LLM hubiera razonado mal, cuando el unico problema
+    # real era "no nombro un endpoint todavia".
+    from binoracle.workflows.cve_agent import Investigation, _pre_attempt_validate
+
+    inv = Investigation(cve_id="CVE-2026-6365")
+    inv.vuln_class = "deserialization"
+    inv.llm_notes = {}  # sin endpoint/http_method/parameters -- la hipotesis incompleta real
+    fast_llm = _FakeFastLLMRaw({
+        "confidence": 0.0, "approved": False,
+        "concerns": ["La hipotesis no proporciona detalles especificos sobre el endpoint, "
+                     "metodo HTTP o parametros"],
+        "note": "La hipotesis no proporciona detalles especificos sobre el endpoint, metodo "
+                "HTTP o parametros",
+    })
+
+    result = _pre_attempt_validate(fast_llm, inv, es=True)
+
+    # Comportamiento ANTERIOR al fix (lo que este test demuestra que YA NO pasa): sin el
+    # piso aplicado, confidence seguiria en 0.0 y approved en False pese a que
+    # "deserialization" SI tiene un verificador generico capaz de intentarlo igual.
+    assert result["confidence"] >= 0.3
+    assert result["approved"] is True
+    assert "floor" in result["note"].lower() or "fallback" in result["note"].lower()
+
+
+def test_pre_attempt_validate_floor_robust_to_english_phrasing_variant():
+    # Regresion de la re-ejecucion en vivo de CVE-2026-6365 con el fix activo: el MISMO gate,
+    # en la MISMA ejecucion, devolvio dos fraseos distintos del fast model para el mismo motivo
+    # (Stage 5 vs Stage 5b tras el re-hipotesis): el intento 1 en ingles, "The hypothesis lacks
+    # essential details such as endpoint, HTTP method, and parameters" -- el "essential" en
+    # medio de "lacks ... details" rompia la coincidencia de frase literal original y el piso
+    # NO se aplicaba ahi (confidence seguia en 0.00); el intento 2 en español SI coincidia. Este
+    # test fija el fraseo EXACTO del intento 1 que se le escapaba al matching anterior, para que
+    # la heuristica de dos conjuntos de palabras (tema + ausencia) no dependa de la frase exacta
+    # del modelo.
+    from binoracle.workflows.cve_agent import Investigation, _pre_attempt_validate
+
+    inv = Investigation(cve_id="CVE-2026-6365")
+    inv.vuln_class = "xss"
+    inv.llm_notes = {}
+    fast_llm = _FakeFastLLMRaw({
+        "confidence": 0.0, "approved": False,
+        "concerns": ["No endpoint, HTTP method, or parameters provided in the hypothesis."],
+        "note": "The hypothesis lacks essential details such as endpoint, HTTP method, and "
+                "parameters.",
+    })
+
+    result = _pre_attempt_validate(fast_llm, inv, es=True)
+
+    assert result["confidence"] >= 0.3
+    assert result["approved"] is True
+
+
+def test_pre_attempt_validate_still_rejects_no_detail_hypothesis_without_known_fallback():
+    # Contraparte conservadora: para un vuln_class que el motor NO sabe atacar de forma
+    # generica (nada en _CLASSES_WITH_GENERIC_ENDPOINT_FALLBACK), el mismo rechazo por falta
+    # de detalle debe seguir siendo EXACTAMENTE tan duro como antes de este cambio -- no hay
+    # ningun verificador real que pudiera sustituir un endpoint razonable, asi que dejar pasar
+    # la hipotesis si gastaria presupuesto en una adivinanza sin ninguna base, justo lo que
+    # este gate existe para evitar.
+    from binoracle.workflows.cve_agent import Investigation, _pre_attempt_validate
+
+    inv = Investigation(cve_id="CVE-2026-0001")
+    inv.vuln_class = "business-logic"  # sin fallback generico conocido en el motor
+    inv.llm_notes = {}
+    fast_llm = _FakeFastLLMRaw({
+        "confidence": 0.0, "approved": False,
+        "concerns": ["La hipotesis no proporciona detalles especificos sobre el endpoint, "
+                     "metodo HTTP o parametros"],
+        "note": "La hipotesis no proporciona detalles especificos sobre el endpoint, metodo "
+                "HTTP o parametros",
+    })
+
+    result = _pre_attempt_validate(fast_llm, inv, es=True)
+
+    assert result["confidence"] == 0.0
+    assert result["approved"] is False
+
+
+def test_pre_attempt_validate_does_not_floor_unrelated_contradictions():
+    # El piso solo debe aplicarse cuando el UNICO motivo de rechazo es la falta de detalle --
+    # si el revisor senala una contradiccion real distinta (p.ej. metodo HTTP incoherente con
+    # la clase), esa confianza baja es evidencia legitima y no debe inflarse artificialmente
+    # solo porque el vuln_class tenga, ademas, un fallback generico conocido.
+    from binoracle.workflows.cve_agent import Investigation, _pre_attempt_validate
+
+    inv = Investigation(cve_id="CVE-2026-0002")
+    inv.vuln_class = "deserialization"
+    inv.llm_notes = {"endpoint": "/admin/secret", "http_method": "GET"}
+    fast_llm = _FakeFastLLMRaw({
+        "confidence": 0.1, "approved": False,
+        "concerns": ["sqli con payload de xss, contradiccion interna clara"],
+        "note": "contradiccion interna: tipo de vulnerabilidad no coincide con el payload",
+    })
+
+    result = _pre_attempt_validate(fast_llm, inv, es=True)
+
+    assert result["confidence"] == 0.1
+    assert result["approved"] is False
 
 
 def test_escalation_decision_triggers_on_low_confidence_even_for_infra_category():
