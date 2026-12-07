@@ -5707,6 +5707,17 @@ _GENERIC_IDOR_CLASSES = ("idor", "broken-object-level-authorization", "bola")
 # lab fuerte especifico del CMS y caia al fallback generico (o a ninguno).
 _FILE_UPLOAD_CLASSES = ("file-upload", "arbitrary-file-upload", "unrestricted-file-upload")
 
+# Mismo problema para "CSRF": el Check de analisis estatico (linea ~3261) y el punto de
+# despacho de account-takeover (linea ~24237) ya tratan esta clase como ("csrf",
+# "cross-site-request-forgery", "xsrf") -- alias que classify_cve() (cveplan.py) puede
+# devolver explicitamente cuando la descripcion dice "cross-site request forgery" o "XSRF"
+# en vez de "CSRF". Pero los 3 verificadores fuertes especificos de CMS para self-CSRF sin
+# token/nonce (Drupal+MySQL, Joomla+MySQL, WordPress+MySQL, todos efimeros en Docker)
+# comparaban con `inv.vuln_class == "csrf"` exacto -- un CVE clasificado con cualquiera de
+# esos alias saltaba el lab fuerte especifico del CMS y caia al fallback generico mas debil
+# (o a ninguno), igual que el bug ya corregido para SSRF/XXE/SSTI/IDOR/file-upload.
+_CSRF_CLASSES = ("csrf", "cross-site-request-forgery", "xsrf")
+
 # version de _GENERIC_RETRY_SYS CONSCIENTE de que el objetivo es WordPress -- para las tecnicas
 # WordPress que todavia usan el prompt generico (sin mencion de nonce/wp-admin, que no tendria
 # sentido para Drupal/Node/un contenedor Docker cualquiera, los otros objetivos que ese mismo
@@ -22928,7 +22939,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
                    or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
-                  and inv.vuln_class == "csrf" and notes.get("endpoint")):
+                  and inv.vuln_class in _CSRF_CLASSES and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_csrf, _pick_param
                 from .wpverify import _EMAIL_HINTS, _PASS_HINTS
                 params = notes.get("parameters") or []
@@ -22944,7 +22955,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                         pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "csrf" and notes.get("endpoint")):
+                  and inv.vuln_class in _CSRF_CLASSES and notes.get("endpoint")):
                 from .joomlaverify import verify_joomla_csrf, _pick_param
                 from .wpverify import _EMAIL_HINTS, _PASS_HINTS
                 params = notes.get("parameters") or []
@@ -22960,7 +22971,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                         pass_param_hint=pass_p or "", on_step=step, budget_s=budget_s)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "csrf" and notes.get("endpoint")):
+                  and inv.vuln_class in _CSRF_CLASSES and notes.get("endpoint")):
                 from .wpverify import (verify_wordpress_csrf, _pick_param, _EMAIL_HINTS,
                                        _PASS_HINTS)
                 params = notes.get("parameters") or []
@@ -25126,7 +25137,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
     poc = build_http_poc(inv.vuln_class, inv.cve_id, notes, lang=lang)
     if poc:
         inv.developed_script = poc
-        inv.poc_kind = "html" if inv.vuln_class == "csrf" else "http"
+        inv.poc_kind = "html" if inv.vuln_class in _CSRF_CLASSES else "http"
     elif not inv.verified:
         # Only a "limitation" when there's no real dynamic proof yet. If a Docker
         # lab already verified this class (dynamic_verify.verified=True set by
