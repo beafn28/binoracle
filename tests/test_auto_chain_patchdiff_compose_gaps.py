@@ -24,12 +24,16 @@ Fastify/@fastify-static, Grafana, actix-web).
    variable is not set" / "The 'remote_addr' variable is not set" en el log real
    de `docker compose up`, lab roto, fallback a "lab simple" sin lab de proxy.
 """
+from types import SimpleNamespace
+
+from binoracle.workflows import auto_chain
+from binoracle.workflows import patchdiff as patchdiff_mod
 from binoracle.workflows.auto_chain import (
     PATCH_DIFF_VC_OVERRIDE_MIN_CONF,
     _escape_compose_literal_dollars,
     _patch_diff_confident_enough_to_override_vuln_class,
 )
-from binoracle.workflows.patchdiff import _classify_fix
+from binoracle.workflows.patchdiff import PatchDiffAnalysis, _classify_fix
 
 
 # ── Gap 1: patch-diff vuln_class override confidence gate ──────────────────────
@@ -70,6 +74,79 @@ def test_override_threshold_boundary():
     assert not _patch_diff_confident_enough_to_override_vuln_class(0.6999)
     assert not _patch_diff_confident_enough_to_override_vuln_class(0.65)  # generic fallback
     assert not _patch_diff_confident_enough_to_override_vuln_class(0.60)  # auth_bypass fallback
+
+
+class _StopAfterPatchDiff(Exception):
+    """Sentinel raised from the stubbed Stage 5 to abort run_full_chain() right
+    after the patch-diff vuln_class override block (Stage 4b) has executed, so
+    the test never touches real network/Docker/LLM work."""
+
+
+def _run_chain_up_to_patch_diff(monkeypatch, tmp_path, override_threshold, pdiff_confidence):
+    """Drives the REAL `run_full_chain()` for a synthetic CVE, stubbing every stage
+    before and after the patch-diff vuln_class override so only that gate's actual
+    production code executes, then returns the captured `on_step()` log lines.
+
+    This exercises the real call site inside run_full_chain() end-to-end — not the
+    module-level helper in isolation — so it can only pass if that call site reads
+    the *current* value of `PATCH_DIFF_VC_OVERRIDE_MIN_CONF` (directly or via the
+    helper), not a local, independently-declared copy of the threshold.
+    """
+    monkeypatch.setattr(auto_chain, "PATCH_DIFF_VC_OVERRIDE_MIN_CONF", override_threshold)
+
+    fake_cve_info = SimpleNamespace(description="", cpe_matches=[], references=[], cwe="")
+    monkeypatch.setattr(auto_chain, "_gather_intelligence",
+                         lambda cve_id, result, step: fake_cve_info)
+
+    def _fake_patch_stage(cve_id, cve_info, result, step, tmpdir):
+        result.evidence["raw_patch_text"] = "diff --git a/x b/x\n" + ("x" * 150)
+        return ""
+    monkeypatch.setattr(auto_chain, "_run_patch_stage", _fake_patch_stage)
+
+    fake_analysis = PatchDiffAnalysis(confidence=pdiff_confidence, fix_class="sqli")
+    monkeypatch.setattr(patchdiff_mod, "analyze_patch_diff",
+                         lambda patch_text: fake_analysis)
+
+    def _stop(*a, **kw):
+        raise _StopAfterPatchDiff()
+    monkeypatch.setattr(auto_chain, "_run_web_stage", _stop)
+    monkeypatch.setattr(auto_chain, "_checkpoint_path",
+                         lambda cve_id: str(tmp_path / f"{cve_id}.json"))
+
+    steps = []
+    try:
+        auto_chain.run_full_chain(
+            "CVE-2099-00001", llm=object(), budget_s=60.0,
+            on_step=steps.append, save_report=False, no_cache=True,
+        )
+    except _StopAfterPatchDiff:
+        pass
+    return steps
+
+
+def test_run_full_chain_does_not_override_when_confidence_below_threshold(monkeypatch, tmp_path):
+    """Same confidence (0.65, the real generic-sanitize-fallback value) as the live
+    bug — with the module threshold at its real default (0.70), the real call site
+    inside run_full_chain() must NOT hijack vuln_class."""
+    steps = _run_chain_up_to_patch_diff(
+        monkeypatch, tmp_path, override_threshold=0.70, pdiff_confidence=0.65)
+    assert not any("vuln_class actualizado" in s for s in steps)
+
+
+def test_run_full_chain_override_tracks_module_level_threshold(monkeypatch, tmp_path):
+    """THE regression test for the duplicated-threshold bug: lowering the
+    module-level `PATCH_DIFF_VC_OVERRIDE_MIN_CONF` must change the REAL call
+    site's behavior inside run_full_chain(), proving it reads the same constant
+    the tests above already cover instead of an independent, hardcoded copy.
+
+    Before the fix, run_full_chain() re-declared its own local
+    `_PATCH_DIFF_VC_OVERRIDE_MIN_CONF = 0.70` and compared `_pdiff.confidence`
+    against THAT, ignoring the module-level constant entirely — this test would
+    FAIL on that code: confidence=0.65 would never clear the stale inline 0.70
+    no matter what the module-level constant was patched to."""
+    steps = _run_chain_up_to_patch_diff(
+        monkeypatch, tmp_path, override_threshold=0.60, pdiff_confidence=0.65)
+    assert any("vuln_class actualizado a 'sqli'" in s for s in steps)
 
 
 # ── Gap 2: docker-compose.yml literal '$' escaping ──────────────────────────────

@@ -4352,9 +4352,15 @@ def run_full_chain(
                     # (generic-sanitize 0.65, auth-bypass-por-ausencia 0.60), sin
                     # hardcodear ninguna clase ni CVE concreto: aplica a CUALQUIER diff
                     # cuya clasificacion dependa de esos dos fallbacks genericos.
-                    _PATCH_DIFF_VC_OVERRIDE_MIN_CONF = 0.70
+                    #
+                    # NOTA: el umbral vive UNICAMENTE en `PATCH_DIFF_VC_OVERRIDE_MIN_CONF`
+                    # / `_patch_diff_confident_enough_to_override_vuln_class()` (modulo,
+                    # arriba, cubierto por tests/test_auto_chain_patchdiff_compose_gaps.py).
+                    # No re-declarar una copia local aqui: si alguien actualiza la
+                    # constante de modulo sin tocar este call site, el gate real divergiria
+                    # en silencio de la logica testeada.
                     if (_mapped_vc and result.cve_class not in ("native", "binary")
-                            and _pdiff.confidence >= _PATCH_DIFF_VC_OVERRIDE_MIN_CONF):
+                            and _patch_diff_confident_enough_to_override_vuln_class(_pdiff.confidence)):
                         result.cve_class = "web"
                         # Only update vuln_class if LLM was vague or absent,
                         # and analyst did not lock the class (analyst_endpoint_lock).
