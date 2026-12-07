@@ -4081,9 +4081,6 @@ def _pre_attempt_validate(fast_llm, inv, es: bool) -> dict:
         _vc = (getattr(inv, "vuln_class", "") or "").lower().strip()
         _no_endpoint_given = not (_notes.get("endpoint") or "").strip()
         if _no_endpoint_given and _vc in _CLASSES_WITH_GENERIC_ENDPOINT_FALLBACK:
-            _concerns_txt = " ".join(str(c) for c in (data.get("concerns") or [])).lower()
-            _note_txt = (data.get("note") or "").lower()
-            _reason_txt = _concerns_txt + " " + _note_txt
             # Dos conjuntos de palabras en vez de frases literales completas: el modelo rapido
             # no siempre frasea el mismo motivo igual -- confirmado en vivo investigando
             # CVE-2026-6365, Stage 5 vs Stage 5b de la MISMA ejecucion: el intento 1 devolvio en
@@ -4094,15 +4091,31 @@ def _pre_attempt_validate(fast_llm, inv, es: bool) -> dict:
             # coincidia con una frase literal -- el piso SI se aplico). Exigir un termino sobre
             # EL TEMA (endpoint/metodo/parametro) Y por separado un termino de AUSENCIA
             # (no/sin/lack/missing/vacio/...) es robusto a la frase exacta sin tener que listar
-            # cada variante posible, y sigue sin disparar para una contradiccion real no
-            # relacionada (esas no mencionan "endpoint"/"metodo"/"parametro" en absoluto).
-            _topic_hit = any(kw in _reason_txt for kw in (
-                "endpoint", "metodo", "método", "method", "parametro", "parámetro", "parameter"))
-            _absence_hit = any(kw in _reason_txt for kw in (
+            # cada variante posible.
+            #
+            # IMPORTANTE (fix de code-review, 2026-12-07): el topic_hit y el absence_hit deben
+            # coincidir dentro de la MISMA cadena (el mismo concern individual, o la nota
+            # individual) -- NO en el blob entero de concerns+note concatenados. Evaluar sobre
+            # el blob entero permite que un concern genuinamente real y sin relacion (p.ej. "uses
+            # the id parameter insecurely") aporte el topic_hit mientras otro concern totalmente
+            # distinto (p.ej. "the fix lacks proper rate limiting") aporta el absence_hit,
+            # sin que ninguno de los dos este realmente hablando de un endpoint/metodo/parametro
+            # AUSENTE. Eso enmascararia un rechazo legitimo por un motivo real no relacionado.
+            # Comprobar cada cadena por separado conserva la FLEXIBILIDAD (conjuntos de
+            # palabras, no frases literales) pero corrige el ALCANCE (misma frase, no el blob
+            # completo) -- ver test_pre_attempt_validate_does_not_floor_cooccurring_unrelated_words.
+            _topic_words = (
+                "endpoint", "metodo", "método", "method", "parametro", "parámetro", "parameter")
+            _absence_words = (
                 "no proporciona", "no especifica", "no provide", "lacks", "missing",
                 "sin endpoint", "sin metodo", "sin parametro", "ausente", "vacio", "vacío",
-                "empty", "no concrete", "not provide", "no details", "no specific"))
-            _only_missing_detail = _topic_hit and _absence_hit
+                "empty", "no concrete", "not provide", "no details", "no specific")
+            _reason_candidates = [str(c).lower() for c in (data.get("concerns") or [])]
+            _reason_candidates.append((data.get("note") or "").lower())
+            _only_missing_detail = any(
+                any(kw in _cand for kw in _topic_words) and any(kw in _cand for kw in _absence_words)
+                for _cand in _reason_candidates
+            )
             _orig_conf2 = float(data.get("confidence") or 0.0)
             if _only_missing_detail and _orig_conf2 < 0.3:
                 data["confidence"] = 0.3

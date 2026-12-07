@@ -17850,6 +17850,42 @@ def test_pre_attempt_validate_does_not_floor_unrelated_contradictions():
     assert result["approved"] is False
 
 
+def test_pre_attempt_validate_does_not_floor_cooccurring_unrelated_words():
+    # Bug real encontrado en code-review (2026-12-07) del fix de arriba (commit 08dd0993):
+    # _topic_hit y _absence_hit se comprobaban sobre el BLOB entero de concerns+note
+    # concatenados, no sobre si ambos describen la MISMA queja de endpoint/metodo/parametro
+    # ausente. Caso concreto: dos concerns SIN relacion entre si -- "uses the id parameter
+    # insecurely" (aporta el topic_hit via "parameter", pero habla de un USO inseguro, no de
+    # una ausencia) y "the fix lacks proper rate limiting" (aporta el absence_hit via "lacks",
+    # pero habla de rate limiting, no de un endpoint/metodo/parametro). Ninguna de las dos
+    # frases trata realmente sobre un endpoint/metodo/parametro AUSENTE, pero la version
+    # anterior del gate las combinaba igualmente y aplicaba el piso de 0.3/approved=True,
+    # enmascarando el 0.1 real del revisor (una preocupacion legitima y sin relacion) y
+    # alimentando una confianza inflada al umbral de escalada de auto_chain.py.
+    #
+    # Sin el fix (comprobacion sobre el blob completo) este test falla: confidence pasaria a
+    # 0.3 y approved a True. Con el fix (comprobacion por-cadena-individual) debe conservarse
+    # el 0.1/False original del revisor.
+    from binoracle.workflows.cve_agent import Investigation, _pre_attempt_validate
+
+    inv = Investigation(cve_id="CVE-2026-0003")
+    inv.vuln_class = "deserialization"  # SI tiene fallback generico -- el piso podria aplicar
+    inv.llm_notes = {}  # sin endpoint -- _no_endpoint_given es True, como en el escenario real
+    fast_llm = _FakeFastLLMRaw({
+        "confidence": 0.1, "approved": False,
+        "concerns": [
+            "uses the id parameter insecurely",
+            "the fix lacks proper rate limiting",
+        ],
+        "note": "Overall confidence is low due to the rate limiting gap noted above.",
+    })
+
+    result = _pre_attempt_validate(fast_llm, inv, es=True)
+
+    assert result["confidence"] == 0.1
+    assert result["approved"] is False
+
+
 def test_escalation_decision_triggers_on_low_confidence_even_for_infra_category():
     # La decision de escalada (Stage 5b, auto_chain.py) debe escalar cuando la confianza
     # REAL de pre-validate es baja, incluso si _extract_failure_context categorizo el
