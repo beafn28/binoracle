@@ -19985,26 +19985,44 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                      "broken-access-control", "ssti", "rce",
                                      "path-traversal", "information-disclosure") and
                   notes.get("endpoint")):
-                from .ghostverify import verify_ghost_cve
                 step(("  ghostverify: Ghost detectado — iniciando lab" if es else
                       "  ghostverify: Ghost detected — starting lab"))
                 _ghost_docker_img = notes.get("docker_image") or ""
                 _ghost_ver = notes.get("affected_version") or inv.llm_notes.get("vulnerable_version") or ""
-                wr = verify_ghost_cve(
-                    str(fr.local_path) if fr.local_path else "",
-                    endpoint=notes.get("endpoint") or "/",
-                    vuln_class=inv.vuln_class,
-                    http_method=notes.get("http_method") or "GET",
-                    parameters=notes.get("parameters") or [],
-                    payload=notes.get("payload") or "",
-                    confirm_string=notes.get("confirm_string") or "",
-                    auth_required=_notes_auth_required(notes),
-                    docker_image=_ghost_docker_img,
-                    injectable_param=(notes.get("sqli_param") or notes.get("xss_param")
-                                      or notes.get("injectable_param") or ""),
-                    on_step=step,
-                    budget_s=budget_s,
-                )
+                if (inv.vuln_class or "").lower() == "ssti" and not notes.get("request_chain"):
+                    # SSTI Handlebars en Ghost solo se dispara subiendo y activando un
+                    # theme malicioso (/ghost/api/admin/themes/upload + settings) -- el
+                    # flujo generico de verify_ghost_cve (fire-and-check sobre el propio
+                    # endpoint) nunca ejecuta esa cadena, asi que un SSTI real caia sin
+                    # verificar. verify_ghost_ssti implementa el flujo real pero nunca
+                    # estaba conectado al dispatcher.
+                    from .ghostverify import verify_ghost_ssti
+                    wr = verify_ghost_ssti(
+                        str(fr.local_path) if fr.local_path else "",
+                        payload=notes.get("payload") or
+                                "{{#each @root}}{{@key}}:{{this}},{{/each}}",
+                        confirm_string=notes.get("confirm_string") or "",
+                        docker_image=_ghost_docker_img,
+                        on_step=step,
+                        budget_s=budget_s,
+                    )
+                else:
+                    from .ghostverify import verify_ghost_cve
+                    wr = verify_ghost_cve(
+                        str(fr.local_path) if fr.local_path else "",
+                        endpoint=notes.get("endpoint") or "/",
+                        vuln_class=inv.vuln_class,
+                        http_method=notes.get("http_method") or "GET",
+                        parameters=notes.get("parameters") or [],
+                        payload=notes.get("payload") or "",
+                        confirm_string=notes.get("confirm_string") or "",
+                        auth_required=_notes_auth_required(notes),
+                        docker_image=_ghost_docker_img,
+                        injectable_param=(notes.get("sqli_param") or notes.get("xss_param")
+                                          or notes.get("injectable_param") or ""),
+                        on_step=step,
+                        budget_s=budget_s,
+                    )
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Concrete CMS: PHP CMS (formerly concrete5) — CSRF session auth
             elif (not plugin_dir and fr.local_path and
