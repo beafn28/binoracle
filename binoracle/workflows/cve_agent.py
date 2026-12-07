@@ -2158,8 +2158,7 @@ def _static_vuln_precheck(local_path: str, plugin_dir: str, vuln_class: str,
     # PyYAML yaml.load() without Loader=SafeLoader, Java ObjectInputStream.readObject().
     # If the code has these sinks but also wraps them in allowed-class checks or
     # uses safe alternatives (json.loads, yaml.safe_load, pickle with HMAC), block.
-    if vuln_class in ("deserialization", "php-object-injection", "insecure-deserialization",
-                      "rce") and local_path:
+    if vuln_class in _DESERIALIZATION_CLASSES + ("rce",) and local_path:
         import os as _os_ds
         _DESER_SINK_RE = re.compile(
             # PHP — direct superglobal
@@ -5717,6 +5716,22 @@ _FILE_UPLOAD_CLASSES = ("file-upload", "arbitrary-file-upload", "unrestricted-fi
 # esos alias saltaba el lab fuerte especifico del CMS y caia al fallback generico mas debil
 # (o a ninguno), igual que el bug ya corregido para SSRF/XXE/SSTI/IDOR/file-upload.
 _CSRF_CLASSES = ("csrf", "cross-site-request-forgery", "xsrf")
+
+# Mismo problema, encontrado para "deserialization": el Check 13 de analisis estatico
+# (linea ~2161) y el fallback generico de dynamic-verify (~linea 23901, verify_generic_
+# http_confirm via node-serialize IIFE/pickle) ya tratan esta clase como ("deserialization",
+# "php-object-injection", "insecure-deserialization", "unsafe-deserialization",
+# "object-injection") -- alias que classify_cve() puede devolver cuando la descripcion dice
+# "object injection"/"unsafe deserialization" en vez de "deserialization". Pero los 4
+# verificadores FUERTES especificos de CMS que buscan el gadget real en el codigo (Joomla+
+# MySQL, Drupal+MySQL, WordPress+MySQL x2, todos efimeros en Docker -- ver
+# deserialize_gadgets.py) comparaban con `inv.vuln_class == "deserialization"` exacto: un CVE
+# clasificado con cualquiera de esos alias saltaba el lab fuerte de gadget real y caia
+# directo al fallback generico mas debil (confirm_string heuristico, sin gadget confirmado),
+# igual que el bug ya corregido para SSRF/XXE/SSTI/IDOR/file-upload/CSRF.
+_DESERIALIZATION_CLASSES = ("deserialization", "php-object-injection",
+                            "insecure-deserialization", "unsafe-deserialization",
+                            "object-injection")
 
 # version de _GENERIC_RETRY_SYS CONSCIENTE de que el objetivo es WordPress -- para las tecnicas
 # WordPress que todavia usan el prompt generico (sin mencion de nonce/wp-admin, que no tendria
@@ -16823,7 +16838,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # populates ssrf_param with a header name instead of ssrf_header.
             # Also promote ssrf_param → ssrf_header when the param looks like a header name.
             if (not notes.get("ssrf_header") and
-                    (inv.vuln_class or "").lower() == "ssrf"):
+                    (inv.vuln_class or "").lower() in _SSRF_CLASSES):
                 # If ssrf_param is an HTTP header name (x-*), move it to ssrf_header
                 _sp = (notes.get("ssrf_param") or "").strip()
                 if (_sp and (_sp.lower().startswith("x-") or
@@ -20249,16 +20264,17 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                    or any(w in (getattr(inv, "cms", "") or "").lower() for w in ("ghost",))
                    or any(w in (notes.get("cms") or "").lower() for w in ("ghost",))) and
                   (inv.vuln_class or notes.get("vuln_class", "")).lower() in (
-                                     "xss", "sqli", "sql-injection", "ssrf", "idor",
-                                     "missing-authorization", "auth-bypass",
-                                     "broken-access-control", "ssti", "rce",
-                                     "path-traversal", "information-disclosure") and
+                                     ("xss", "sqli", "sql-injection", "idor",
+                                      "missing-authorization", "auth-bypass",
+                                      "broken-access-control", "rce",
+                                      "path-traversal", "information-disclosure")
+                                     + _SSRF_CLASSES + _SSTI_CLASSES) and
                   notes.get("endpoint")):
                 step(("  ghostverify: Ghost detectado — iniciando lab" if es else
                       "  ghostverify: Ghost detected — starting lab"))
                 _ghost_docker_img = notes.get("docker_image") or ""
                 _ghost_ver = notes.get("affected_version") or inv.llm_notes.get("vulnerable_version") or ""
-                if (inv.vuln_class or "").lower() == "ssti" and not notes.get("request_chain"):
+                if (inv.vuln_class or "").lower() in _SSTI_CLASSES and not notes.get("request_chain"):
                     # SSTI Handlebars en Ghost solo se dispara subiendo y activando un
                     # theme malicioso (/ghost/api/admin/themes/upload + settings) -- el
                     # flujo generico de verify_ghost_cve (fire-and-check sobre el propio
@@ -23013,7 +23029,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # encuentra se levanta el laboratorio. Tercera clase comun a los tres CMS que llega
             # a este punto ("poco a poco").
             elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "deserialization"):
+                  and inv.vuln_class in _DESERIALIZATION_CLASSES):
                 # NOTA: a diferencia de casi todos los demas gates de este archivo, aqui NO se
                 # exige notes.get("endpoint") -- ver _dynamic_verification_default_endpoint()
                 # arriba. verify_joomla_deserialization busca el gadget PRIMERO en el codigo
@@ -23036,7 +23052,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
                    or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
-                  and inv.vuln_class == "deserialization"):
+                  and inv.vuln_class in _DESERIALIZATION_CLASSES):
                 # Mismo fix que el gate de Joomla justo arriba -- GAP real diagnosticado en vivo
                 # investigando CVE-2025-13081/CVE-2026-55803 (Drupal core SA-CORE): este gate
                 # exigia notes.get("endpoint") para despachar, pero verify_drupal_deserialization
@@ -23072,7 +23088,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # find/replace" que las reglas del proyecto piden evitar. Mismo gap, documentado,
             # pendiente de su propia verificacion en vivo.
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "deserialization" and notes.get("endpoint")
+                  and inv.vuln_class in _DESERIALIZATION_CLASSES and notes.get("endpoint")
                   and notes.get("table_name") and notes.get("column_name")):
                 # variante EN DOS PASOS (tabla propia del plugin, el mecanismo REAL de object
                 # injection almacenado en WordPress -- la API de Options/Transients esta cerrada
@@ -23122,7 +23138,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         on_suggestion=_on_dct_suggestion, inv=inv))
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class == "deserialization" and notes.get("endpoint")):
+                  and inv.vuln_class in _DESERIALIZATION_CLASSES and notes.get("endpoint")):
                 from .wpverify import verify_wordpress_deserialization, _pick_param, _SERIAL_HINTS
                 params = notes.get("parameters") or []
                 serial_p = _notes_param("serial_param", notes, params, _pick_param, _SERIAL_HINTS)
@@ -23898,8 +23914,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # rama dedicada, mas fuerte, nunca se alcanzaria para ellos.
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class in ("deserialization", "insecure-deserialization",
-                                     "unsafe-deserialization", "object-injection")):
+                  inv.vuln_class in _DESERIALIZATION_CLASSES):
                 from .genericverify import verify_generic_http_confirm
                 _dser_ep     = _dynamic_verification_default_endpoint(notes)
                 _dser_method = notes.get("http_method") or "POST"
