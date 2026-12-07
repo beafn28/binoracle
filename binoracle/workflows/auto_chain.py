@@ -108,6 +108,31 @@ def _cve_field(cve_info, key: str, default=""):
     return getattr(cve_info, key, default) or default
 
 
+# Gap real (confirmado en vivo con CVE-2026-128242 / actix-web, campaña 2026-12-07): el
+# override de `vuln_class` a partir de `patchdiff.analyze_patch_diff()` no comprobaba la
+# confianza de la clasificacion en absoluto -- cualquier `fix_class` mapeado, aunque viniera
+# del fallback mas debil de `_classify_fix()` (patchdiff.py: "generic sanitize word added" a
+# 0.65, o "auth keyword solo en added" a 0.60 -- ninguno de los dos exige un patron
+# vulnerable+parche REAL, solo la presencia de una palabra generica), secuestraba
+# `vuln_class` de la clase real/CWE del NVD a 'sqli' (o la que fuera) con total seguridad. En
+# ese CVE, "encode" en un test de `zstd::encode()` (nada que ver con sanitizacion de input)
+# disparo el fallback y la investigacion entera persiguio SQLi en vez del DoS por
+# descompresion sin limite que el CVE realmente es. Las reglas especificas de
+# `_FIX_RULES` (par de regex removed+added que SI corresponden a un patron vulnerable
+# conocido) arrancan en 0.75 -- este umbral se queda en 0.70 para dejar pasar esas pero
+# bloquear los dos fallbacks genericos débiles, sin hardcodear ninguna clase ni CVE
+# concreto: aplica a CUALQUIER diff cuya clasificacion dependa de esos dos fallbacks.
+PATCH_DIFF_VC_OVERRIDE_MIN_CONF = 0.70
+
+
+def _patch_diff_confident_enough_to_override_vuln_class(confidence: float) -> bool:
+    """True si la confianza de `analyze_patch_diff()` basta para secuestrar `vuln_class`.
+
+    Ver comentario de `PATCH_DIFF_VC_OVERRIDE_MIN_CONF` arriba para la causa raiz real que
+    motiva este umbral (gap encontrado en vivo, no un numero arbitrario)."""
+    return confidence >= PATCH_DIFF_VC_OVERRIDE_MIN_CONF
+
+
 def _banner(step, msg: str):
     step(f"{'─'*60}")
     step(f"  {msg}")
@@ -1463,6 +1488,35 @@ def _needs_compose_lab(cve_info, llm_notes: dict) -> bool:
     return has_primary or has_secondary
 
 
+def _escape_compose_literal_dollars(compose_yaml: str) -> str:
+    """Escape bare '$' in an LLM-generated docker-compose.yml so Compose's own
+    ${VAR}/$VAR interpolation pass does not clobber them before the file is parsed.
+
+    Gap real (confirmado en vivo con CVE-2025-3454/Grafana, campaña 2026-12-07): el
+    docker-compose.yml que genera el LLM para labs "CVE de proxy" (nginx + app, ver
+    `_needs_compose_lab`/`_COMPOSE_SYSTEM_PROMPT`) se escribia a disco TAL CUAL y se le
+    pasaba directo a `docker compose up`. `docker compose` aplica su PROPIA sustitucion
+    de variables (`$VAR`/`${VAR}`, pensada para `.env`/variables de entorno exportadas)
+    a TODO el fichero YAML antes de que el motor de Compose siquiera lo parsee -- este
+    lab nunca usa ese mecanismo a proposito (no hay `.env`, nada exportado en el proceso
+    para que lo lea), pero el LLM, al escribir directivas nginx inline dentro del YAML
+    (`proxy_set_header Host $host;`, `X-Forwarded-For $proxy_add_x_forwarded_for;`...),
+    usa exactamente esa misma sintaxis para las variables PROPIAS de nginx. Compose las
+    confunde con las suyas, avisa "variable is not set, defaulting to a blank string" y
+    las sustituye por cadena vacia -- el `proxy_set_header Host $host;` que nginx
+    necesita para reproducir un bypass de autorizacion basado en el host/proxy llega
+    corrompido (`proxy_set_header Host ;`) antes de que nginx arranque. Esto no es
+    especifico de Grafana ni de `$host`: afecta a CUALQUIER CVE de clase proxy donde el
+    LLM escriba una directiva nginx con una de sus variables reservadas (`$remote_addr`,
+    `$proxy_add_x_forwarded_for`, `$scheme`, `$uri`, `$request_uri`...) dentro del mismo
+    YAML. Como este fichero nunca usa la sustitucion de Compose a proposito, escapar
+    TODO '$' literal como '$$' (la forma estandar de Compose de pedir un '$' literal) es
+    seguro en general: desactiva la interpolacion por completo en vez de intentar
+    adivinar que nombres de variable son "de nginx" y cuales "de Compose".
+    """
+    return compose_yaml.replace("$", "$$")
+
+
 def _generate_compose_lab(cve_id: str, cve_info, llm_notes: dict,
                            tmpdir: str, step, llm=None) -> str | None:
     """Generate a docker-compose.yml lab with nginx + vulnerable app.
@@ -1496,6 +1550,8 @@ def _generate_compose_lab(cve_id: str, cve_info, llm_notes: dict,
         ln for ln in compose_yaml.splitlines()
         if not ln.strip().startswith("version:")
     )
+
+    compose_yaml = _escape_compose_literal_dollars(compose_yaml)
 
     lab_dir = os.path.join(tmpdir, "compose_lab")
     os.makedirs(lab_dir, exist_ok=True)
@@ -4279,7 +4335,26 @@ def run_full_chain(
                         "account_takeover":   "account-takeover",
                     }
                     _mapped_vc = _DIFF_TO_VULN_CLASS.get(_pdiff.fix_class, "")
-                    if _mapped_vc and result.cve_class not in ("native", "binary"):
+                    # Gap real (confirmado en vivo con CVE-2026-128242 / actix-web): este
+                    # override no comprobaba `_pdiff.confidence` en absoluto -- cualquier
+                    # clase mapeada, aunque viniera del fallback mas debil de
+                    # `_classify_fix()` en patchdiff.py (0.65, dispara solo con que una
+                    # palabra generica como "encode"/"decode"/"sanitize" aparezca en las
+                    # lineas añadidas del diff, SIN relacion real con sanitizacion de
+                    # input -- en ese CVE "encode" venia de un test que llama a
+                    # `utils::zstd::encode()`, nada que ver con injection), secuestraba
+                    # `vuln_class` de 'web'/CWE-409 (resource exhaustion) a 'sqli' con
+                    # confianza total, y el resto de la investigacion perseguia la clase
+                    # equivocada (scaffold de lab Rust para SQLi) en vez del DoS real. Las
+                    # reglas especificas de `_FIX_RULES` (par de regex removed+added que SI
+                    # corresponden a un patron real) arrancan en 0.75 — el umbral se pone en
+                    # 0.70 para dejar pasar esas pero bloquear los dos fallbacks debiles
+                    # (generic-sanitize 0.65, auth-bypass-por-ausencia 0.60), sin
+                    # hardcodear ninguna clase ni CVE concreto: aplica a CUALQUIER diff
+                    # cuya clasificacion dependa de esos dos fallbacks genericos.
+                    _PATCH_DIFF_VC_OVERRIDE_MIN_CONF = 0.70
+                    if (_mapped_vc and result.cve_class not in ("native", "binary")
+                            and _pdiff.confidence >= _PATCH_DIFF_VC_OVERRIDE_MIN_CONF):
                         result.cve_class = "web"
                         # Only update vuln_class if LLM was vague or absent,
                         # and analyst did not lock the class (analyst_endpoint_lock).
