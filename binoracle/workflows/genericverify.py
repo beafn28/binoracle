@@ -2015,6 +2015,15 @@ class _GenericLab:
     """Analogo generico de _Lab (wpverify.py), pero el contenido del contenedor es el que trae
     el propio repo -- no hay imagen base fija ni sabemos de antemano el stack."""
 
+    # Un contenedor que crashea justo tras `docker run -d`/`compose up` (OOM en el arranque,
+    # una env var que falta, un hiccup del daemon) se queda "exited" para el RESTO de la
+    # ventana de polling de discover_http() -- antes de esto nada lo reiniciaba, asi que se
+    # gastaba todo el presupuesto de tries (hasta 6min para CMSs pesados) sondeando un puerto
+    # en el que nadie escuchaba. Acotado para no entrar en un bucle de reinicios con una app
+    # que crashea en bucle (la propia ventana de tries ya lo acota, pero esto evita machacar
+    # al daemon de Docker con `docker start` cada 3s indefinidamente).
+    _MAX_AUTO_RESTARTS = 5
+
     def __init__(self, tag: str):
         self.tag = tag
         # F28: per-CVE isolated network name prevents cross-lab interference
@@ -2025,6 +2034,7 @@ class _GenericLab:
         self.kind = ""
         self._created: List[Tuple[str, str]] = []
         self._net_created = False
+        self._auto_restarts = 0
 
     def sh(self, *args, timeout=60.0, input_text=None):
         return _run(["docker"] + list(args), timeout=timeout, input_text=input_text)
@@ -2034,12 +2044,26 @@ class _GenericLab:
         r = self.sh("inspect", "--format", "{{.State.Running}}", self.container, timeout=10)
         return (r.returncode == 0 and (r.stdout or "").strip().lower() == "true")
 
-    def restart_if_stopped(self) -> bool:
-        """Restart a stopped container instead of creating a new one. Returns True if restarted."""
-        r = self.sh("inspect", "--format", "{{.State.Status}}", self.container, timeout=10)
-        status = (r.stdout or "").strip().lower()
-        if status == "exited":
-            rr = self.sh("start", self.container, timeout=30)
+    def restart_if_stopped(self, name: Optional[str] = None) -> bool:
+        """Restart a crashed container instead of leaving it dead for the rest of the polling
+        window. `name` defaults to the lab's main container, but takes any container name so
+        this works uniformly for both Dockerfile labs (one container) and compose labs (many) --
+        discover_http() calls this for every container `running_containers()` returns, not just
+        the one named at construction time.
+
+        Only restarts on a NON-ZERO exit code (a real crash) -- a container that exited 0 is
+        typically a one-shot init/migration job in a compose stack that is DONE, not stuck;
+        restarting it risks re-running it (duplicate seeding, re-migrating) for no benefit,
+        since it is the separate app container that discover_http() is actually waiting on."""
+        target = name or self.container
+        r = self.sh("inspect", "--format", "{{.State.Status}}|{{.State.ExitCode}}",
+                    target, timeout=10)
+        out = (r.stdout or "").strip().lower()
+        if r.returncode != 0 or "|" not in out:
+            return False
+        status, _, exit_code = out.partition("|")
+        if status in ("exited", "dead") and exit_code.strip() not in ("", "0"):
+            rr = self.sh("start", target, timeout=30)
             return rr.returncode == 0
         return False
 
@@ -2246,6 +2270,16 @@ class _GenericLab:
         ready_signals = self._CMS_READY_SIGNALS.get((cms or "").lower(), [])
         host = _lab_host()
         for _try in range(tries):
+            # Un contenedor que crasheo (OOM, env var que falta, hiccup del daemon) justo
+            # tras arrancar se queda "exited" para el resto de esta ventana -- sin esto, las
+            # ~60-120 iteraciones restantes solo sondean un puerto muerto hasta agotar `tries`.
+            # Aplica a CUALQUIER contenedor que running_containers() devuelva (uno para labs
+            # Dockerfile, varios para compose), no solo al nombrado en __init__ -- mismo camino
+            # para TODOS los verify_generic_* que pasan por aqui, sin tocar cada verificador.
+            if self._auto_restarts < self._MAX_AUTO_RESTARTS:
+                for _c in self.running_containers():
+                    if self.restart_if_stopped(_c):
+                        self._auto_restarts += 1
             # Para CMSs con señal conocida: verificar primero los logs antes de probar HTTP
             if ready_signals and _try > 0 and _try % 5 == 0:
                 for c in self.running_containers():
