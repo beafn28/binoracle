@@ -61,6 +61,9 @@ class CVEInfo:
     epss_percentile: Optional[float] = None   # percentile vs all CVEs
     # CISA KEV — Known Exploited Vulnerabilities catalog
     in_cisa_kev: bool = False
+    # True cuando la propia NVD marca la CVE como "Rejected" (vulnStatus) -- el CNA la
+    # retiro/rechazo y no representa una vulnerabilidad real a investigar.
+    rejected: bool = False
 
     @property
     def is_gap(self) -> bool:
@@ -361,6 +364,21 @@ def fetch_cve(cve_id: str, timeout: float = 20.0, enrich: bool = True) -> CVEInf
             info.description = (d.get("value") or "").strip()
             break
     info.published = (cve.get("published") or "")[:10]
+    # CVE rechazada/retirada por su CNA (NVD vulnStatus="Rejected"): NO es una vulnerabilidad
+    # real. NVD sigue devolviendo una "description" no vacia para estos casos (el texto
+    # suele empezar por "Rejected reason: ..."), lo que hacia info.ok=True aguas abajo y
+    # disparaba la investigacion dinamica completa (hipotesis LLM + build de lab Docker +
+    # sondeo web, minutos de trabajo) contra un CVE ID que la propia NVD dice que no existe.
+    # Se detecta por el campo oficial vulnStatus (no por texto/heuristica) y se trata igual
+    # que "sin datos" en vez de como un hueco investigable -- se aplica a toda CVE rechazada,
+    # sin lista hardcodeada de IDs.
+    if (cve.get("vulnStatus") or "").strip().lower() == "rejected":
+        info.rejected = True
+        info.ok = False
+        info.description = ""
+        info.note = ("la CVE fue rechazada/retirada por su CNA (NVD vulnStatus=Rejected) -- "
+                     "no representa una vulnerabilidad real, no se investiga")
+        return info
     # CVSS — usa el score más alto entre v3.1/v3.0/v2; v4.0 se guarda solo si no hay
     # ningún v3.x (CVSS 4.0 tiende a puntuar más bajo para la misma vuln que v3.1,
     # lo que causa que el filtro min_cvss descarte CVEs realmente críticos).

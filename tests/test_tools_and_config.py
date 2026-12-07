@@ -1615,6 +1615,43 @@ def test_render_cve_info_gap_vs_public():
     assert "SI consta" in md2 and "EDB-12345" in md2
 
 
+def test_fetch_cve_rejected_vulnstatus_short_circuits_before_investigation(monkeypatch):
+    # Bug real encontrado en binoracle_batch_reports/CVE-2026-71269.md: NVD sigue devolviendo
+    # una "description" NO vacia para CVEs con vulnStatus="Rejected" (el texto empieza por
+    # "Rejected reason: ..."), lo que dejaba info.ok=True y disparaba hipotesis LLM + lab
+    # Docker + sondeo web completos (382s reales) contra un CVE ID que la propia NVD dice
+    # que no representa una vulnerabilidad. fetch_cve() debe detectarlo via el campo OFICIAL
+    # vulnStatus (no heuristica de texto) y tratarlo como "sin datos investigables", para
+    # TODA CVE rechazada, sin lista hardcodeada de IDs.
+    import json as _json
+    import io as _io
+    from binoracle.workflows import cvelookup
+
+    fake_body = _json.dumps({
+        "vulnerabilities": [{"cve": {
+            "vulnStatus": "Rejected",
+            "descriptions": [{"lang": "en", "value": "Rejected reason: duplicate of CVE-X."}],
+            "published": "2026-08-05T00:00:00.000",
+        }}]
+    }).encode("utf-8")
+
+    class _FakeResp(_io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    monkeypatch.setattr(cvelookup, "_nvd_cache_load", lambda cid: None)
+    monkeypatch.setattr(cvelookup, "_nvd_cache_save", lambda cid, data: None)
+    monkeypatch.setattr(cvelookup.urllib.request, "urlopen",
+                         lambda req, timeout=20.0: _FakeResp(fake_body))
+
+    info = cvelookup.fetch_cve("CVE-2026-71269", enrich=False)
+    assert info.rejected is True
+    assert info.ok is False
+    assert info.description == ""  # no debe alimentar al LLM con el texto de rechazo
+    assert info.is_gap is False
+    assert "rechazada" in info.note or "Rejected" in info.note
+
+
 def test_sft_sample_chat_format():
     from binoracle.workflows.exploit_dataset import Sample
     s = Sample(cls="stack-overflow", arch="x86", facts={"nx": "true", "pie": False, "bits": "64"},
