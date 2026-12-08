@@ -1938,7 +1938,7 @@ def _static_vuln_precheck(local_path: str, plugin_dir: str, vuln_class: str,
 
     # --- Check 10: IP allowlist / SSRF protection — if the endpoint chains through
     # a URL validator that blocks 127.0.0.1/localhost, SSRF is likely patched.
-    if vuln_class in ("ssrf", "server-side-request-forgery") and local_path:
+    if vuln_class in _SSRF_ALL_CLASSES and local_path:
         import os as _os_ip
         _SSRF_GUARD_RE = re.compile(
             r'127\.0\.0\.1|localhost|::1|0\.0\.0\.0'
@@ -5646,6 +5646,19 @@ _PATH_TRAVERSAL_LAB_CLASSES = ("path-traversal", "lfi")
 # generico mas debil (o a ninguno, si el proyecto no trae su propio Dockerfile/compose).
 _SSRF_CLASSES = ("ssrf", "server-side-request-forgery")
 
+# Familia completa de alias SSRF que los 3 puntos de despacho de verificacion DINAMICA generica
+# (lineas ~20108, ~20623 y ~21591, los 3 via genericverify.verify_generic_ssrf) ya tratan como el
+# mismo mecanismo: ("ssrf", "k8s-ssrf", "kubernetes-ssrf", "imds-ssrf", "cloud-ssrf"). Pero el
+# Check 10 de analisis estatico (linea ~1941, deteccion de guard IP-allowlist/SSRF-protection) y
+# _CLASSES_WITH_GENERIC_ENDPOINT_FALLBACK (mas abajo) solo conocian _SSRF_CLASSES + un subconjunto
+# parcial ("imds-ssrf", "cloud-ssrf" sin "k8s-ssrf"/"kubernetes-ssrf") -- un CVE clasificado como
+# "k8s-ssrf"/"kubernetes-ssrf" sin endpoint explicito nunca se beneficiaba de la relajacion de
+# confianza para endpoint-fallback (quedaba con confidence=0.00 fijo por _pre_attempt_validate y
+# nunca llegaba a _endpoint_or_scaffoldable), aunque el verificador dinamico SI lo trata como
+# SSRF generico. Un solo tuple derivado de _SSRF_CLASSES evita que los puntos de despacho
+# dinamico y los gates de confianza/deteccion estatica vuelvan a desincronizarse entre si.
+_SSRF_ALL_CLASSES = _SSRF_CLASSES + ("k8s-ssrf", "kubernetes-ssrf", "imds-ssrf", "cloud-ssrf")
+
 # Mismo problema para "XXE": este fichero ya trata esta clase (linea ~3003) como ("xxe",
 # "xml-external-entity", "xml_injection", "xml-injection"), y exploit_primitives.py lista
 # "xml-external-entity"/"xxe-injection" como aliases de "xxe". Los 4 puntos de despacho de
@@ -5785,7 +5798,7 @@ _ACCOUNT_TAKEOVER_CLASSES = ("missing-authorization", "idor", "auth-bypass",
 _CLASSES_WITH_GENERIC_ENDPOINT_FALLBACK = frozenset({
     "xss", "stored-xss", "reflected-xss", "dom-xss",
     "sqli", "sql-injection", "blind-sqli",
-    *_SSRF_CLASSES, "imds-ssrf", "cloud-ssrf",
+    *_SSRF_ALL_CLASSES,
     "ssti", "code-injection", "format-string",
     *_XXE_CLASSES,
     *_OPEN_REDIRECT_CLASSES, "oauth-open-redirect",
@@ -20105,8 +20118,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             confirm_string=notes.get("confirm_string") or "",
                             auth_required=_gen_auth)
                         _apply_wpverify_result(inv, wr, es, llm, fast_llm)
-                    elif inv.vuln_class in ("ssrf", "k8s-ssrf", "kubernetes-ssrf",
-                                            "imds-ssrf", "cloud-ssrf"):
+                    elif inv.vuln_class in _SSRF_ALL_CLASSES:
                         from .genericverify import verify_generic_ssrf, _pick_param
                         from .wpverify import _URL_HINTS
                         _url_p_gen = (_notes_param("url_param", notes, _gen_params,
@@ -20620,8 +20632,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             confirm_string=notes.get("confirm_string") or "",
                             auth_required=_go_gen_auth)
                         _apply_wpverify_result(inv, wr, es, llm, fast_llm)
-                    elif inv.vuln_class in ("ssrf", "k8s-ssrf", "kubernetes-ssrf",
-                                            "imds-ssrf", "cloud-ssrf"):
+                    elif inv.vuln_class in _SSRF_ALL_CLASSES:
                         from .genericverify import verify_generic_ssrf, _pick_param
                         from .wpverify import _URL_HINTS
                         _url_p_go = (_notes_param("url_param", notes, _go_gen_params,
@@ -21588,8 +21599,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # docker-compose.yml.
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class in ("ssrf", "k8s-ssrf", "kubernetes-ssrf", "imds-ssrf",
-                                     "cloud-ssrf") and
+                  inv.vuln_class in _SSRF_ALL_CLASSES and
                   _endpoint_or_scaffoldable(notes, llm, fr.local_path)):
                 from .genericverify import verify_generic_ssrf, _pick_param
                 from .wpverify import _URL_HINTS
