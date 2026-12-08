@@ -8397,7 +8397,14 @@ def _synthesize_exploit_from_intel(
                  "unauthenticated-access", "improper-authentication"):
         _vc_normalized = "auth-bypass"
     elif _vc in ("rce", "remote-code-execution", "code-injection", "command-injection",
-                 "os-command-injection", "php-object-injection"):
+                 "os-command-injection"):
+        # "php-object-injection" se excluye aqui a proposito: tiene su propia rama mas abajo
+        # (-> _vc_normalized = "php-object-injection") con una spec dedicada y mucho mas
+        # especifica (clase PHP alcanzable, magic method con sink peligroso, POP chain,
+        # formato del objeto serializado, type juggling -- ver
+        # _CLASS_SPECS["php-object-injection"]) que la generica de "rce". Al venir antes en
+        # este if/elif, esta rama le robaba el match y ese alias caia siempre en la spec
+        # generica de rce sin que la rama dedicada fuera nunca alcanzable para ese literal.
         _vc_normalized = "rce"
     elif _vc in ("server-side-template-injection", "template-injection", "ssti"):
         _vc_normalized = "ssti"
