@@ -727,7 +727,7 @@ def _build_exploit_poc(
     m = _method
 
     # ── curl ────────────────────────────────────────────────────────────────
-    curl_parts = ["curl", "-s", "-i"]
+    curl_parts = ["curl", "-s", "-i", "--max-time", "15"]
     if m in ("POST", "PUT", "PATCH"):
         curl_parts += ["-X", m]
         if json_body:
@@ -756,15 +756,15 @@ def _build_exploit_poc(
     if m in ("POST", "PUT", "PATCH"):
         py_lines.append(f"data = {_json.dumps(params, indent=4)}")
         if json_body:
-            py_lines.append(f'r = requests.{m.lower()}(TARGET, json=data, headers=headers, verify=False)')
+            py_lines.append(f'r = requests.{m.lower()}(TARGET, json=data, headers=headers, verify=False, timeout=15)')
         else:
-            py_lines.append(f'r = requests.{m.lower()}(TARGET, data=data, headers=headers, verify=False)')
+            py_lines.append(f'r = requests.{m.lower()}(TARGET, data=data, headers=headers, verify=False, timeout=15)')
     elif _url_path_mode:
         # Payload already embedded in TARGET URL — simple GET with no extra params
-        py_lines.append('r = requests.get(TARGET, headers=headers, verify=False)')
+        py_lines.append('r = requests.get(TARGET, headers=headers, verify=False, timeout=15)')
     else:
         py_lines.append(f"params = {_json.dumps(params, indent=4)}")
-        py_lines.append('r = requests.get(TARGET, params=params, headers=headers, verify=False)')
+        py_lines.append('r = requests.get(TARGET, params=params, headers=headers, verify=False, timeout=15)')
     py_lines += ["print(r.status_code)", "print(r.text[:500])"]
     python_script = "\n".join(py_lines)
 
