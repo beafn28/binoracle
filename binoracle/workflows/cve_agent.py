@@ -5737,6 +5737,22 @@ _DESERIALIZATION_CLASSES = ("deserialization", "php-object-injection",
 # fallback mas debil (o a ninguno), nunca llegando al punto que fija dynamic_verify.verified.
 _COMMAND_INJECTION_CLASSES = ("command-injection", "os-command-injection", "rce")
 
+# Mismo problema para el despacho de account-takeover (~linea 18230 en adelante): la rama
+# WordPress (~linea 18318, bug real confirmado en vivo con CVE-2026-2991/KiviCare -- ver su
+# comentario) ya trata esta familia como ("missing-authorization", "idor", "auth-bypass",
+# "information-disclosure", "sensitive-info-exposure", "data-exposure", "unauthorized-read"),
+# porque classify_cve() (cveplan.py) puede devolver "auth-bypass" o cualquiera de los alias de
+# information-disclosure para el mismo mecanismo (login bypass / lectura no autenticada de
+# datos ajenos), incluso cuando --vuln-class missing-authorization se pasa a mano. Pero las
+# ramas gemelas de Joomla y Drupal (mismo elif-chain, mismo mecanismo de account-takeover, solo
+# cambia el CMS) y el blocker de "no se pudo detectar plugin_dir en el .zip" seguian comparando
+# con el tuple viejo y estrecho ("missing-authorization", "idor") -- un CVE de Joomla/Drupal
+# clasificado como "auth-bypass" (o cualquier alias de information-disclosure) saltaba el
+# verificador fuerte de account-takeover entero y no se verificaba dinamicamente.
+_ACCOUNT_TAKEOVER_CLASSES = ("missing-authorization", "idor", "auth-bypass",
+                             "information-disclosure", "sensitive-info-exposure",
+                             "data-exposure", "unauthorized-read")
+
 # Vuln classes for which this engine's OWN generic ("cualquier entorno") dispatch fallback,
 # further up in _run_web_investigation, already tolerates a hypothesis with NO endpoint and
 # reasons one out from the real downloaded source/dockerfile via _scaffold_llm_lab_for_class (the
@@ -18234,7 +18250,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # gratuito). `plugin_dir`/`is_drupal`/`is_joomla` ya se calcularon mas arriba (los
             # necesitaba tambien el refinamiento determinista de endpoint/parametros).
             if (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
-                    and inv.vuln_class in ("missing-authorization", "idor") and notes.get("endpoint")):
+                    and inv.vuln_class in _ACCOUNT_TAKEOVER_CLASSES and notes.get("endpoint")):
                 # primer verificador de Joomla ("poco a poco" -- ver joomlaverify.py): mismo caso
                 # de account-takeover que abrio el soporte de WordPress y Drupal, con el CLI
                 # oficial de Joomla + un Joomla+MySQL efimeros en Docker. No hay resolucion de
@@ -18267,7 +18283,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
                    or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
-                    and inv.vuln_class in ("missing-authorization", "idor") and notes.get("endpoint")):
+                    and inv.vuln_class in _ACCOUNT_TAKEOVER_CLASSES and notes.get("endpoint")):
                 # primer verificador de Drupal ("poco a poco" -- ver drupalverify.py): mismo caso
                 # de account-takeover que abrio el soporte de WordPress, con Drush+un Drupal+
                 # MySQL efimeros en vez de wp-cli+WordPress. Las demas clases (path-traversal,
@@ -18315,9 +18331,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     # (CVE-2024-12404, CVE-2026-39732, CVE-2026-94259) que traían un request_chain +
                     # analyst_request_chain=True correctos y companion_plugins instalables, pero
                     # nunca llegaban a SEXTA-BIS y caían al lab generico (sin companion_plugins).
-                    and ((inv.vuln_class in ("missing-authorization", "idor", "auth-bypass",
-                                             "information-disclosure", "sensitive-info-exposure",
-                                             "data-exposure", "unauthorized-read")
+                    and ((inv.vuln_class in _ACCOUNT_TAKEOVER_CLASSES
                           and notes.get("endpoint"))
                          or (notes.get("analyst_request_chain") and notes.get("request_chain")))):
                 # el mecanismo exacto de account-takeover no es siempre el mismo (ver wpverify.py):
@@ -18636,7 +18650,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             if wr2 and wr2.verified:
                                 _apply_wpverify_result(inv, wr2, es, llm, fast_llm)
             elif (fr.kind in ("local-zip", "zip-url") and not plugin_dir
-                  and inv.vuln_class in ("missing-authorization", "idor")):
+                  and inv.vuln_class in _ACCOUNT_TAKEOVER_CLASSES):
                 inv.blockers.append(("verificacion dinamica no intentada: no se pudo determinar "
                                      "automaticamente la carpeta del plugin dentro del .zip "
                                      "(varias carpetas de primer nivel, ninguna con una cabecera "
@@ -18645,9 +18659,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                      "the plugin folder inside the .zip (multiple top-level "
                                      "folders, none with a recognizable 'Plugin Name:' header)"))
             elif (not is_drupal and not is_joomla and not plugin_dir
-                  and inv.vuln_class in ("missing-authorization", "idor", "auth-bypass",
-                                         "information-disclosure", "sensitive-info-exposure",
-                                         "data-exposure", "unauthorized-read")
+                  and inv.vuln_class in _ACCOUNT_TAKEOVER_CLASSES
                   and notes.get("endpoint")
                   and (notes.get("docker_image") or "").lower().startswith("wordpress:")
                   and any((notes.get("endpoint") or "").startswith(p) for p in
