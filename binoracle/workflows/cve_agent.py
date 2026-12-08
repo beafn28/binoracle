@@ -8383,8 +8383,15 @@ def _synthesize_exploit_from_intel(
                  "unauthorized-read", "sensitive-data-exposure"):
         _vc_normalized = "idor"
     elif _vc in ("privilege-escalation", "privesc", "broken-auth",
-                 "role-escalation", "account-takeover",
-                 "session-fixation", "session-hijacking", "token-fixation"):
+                 "role-escalation", "token-fixation"):
+        # "account-takeover"/"session-fixation"/"session-hijacking" se excluyen aqui a
+        # proposito: tienen su propia rama mas abajo (-> _vc_normalized = "account-takeover")
+        # con una spec dedicada y mucho mas especifica (password-reset token prediction,
+        # host-header-injection en el email de reset, IDOR en account-update, OAuth state
+        # bypass, session fixation -- ver _CLASS_SPECS["account-takeover"]) que la generica de
+        # "privesc". Al venir antes en este if/elif, esta rama les robaba el match y esos 3 CVEs
+        # caian siempre en la spec generica de privesc sin que ninguna de las 2 ramas fuera
+        # inalcanzable por error de sintaxis -- solo por orden.
         _vc_normalized = "privesc"
     elif _vc in ("auth-bypass", "authentication-bypass", "broken-authentication",
                  "unauthenticated-access", "improper-authentication"):
