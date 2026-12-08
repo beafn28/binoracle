@@ -5746,6 +5746,19 @@ _DESERIALIZATION_CLASSES = ("deserialization", "php-object-injection",
                             "insecure-deserialization", "unsafe-deserialization",
                             "object-injection")
 
+# Mismo problema que los tuples anteriores pero para "command injection": la mayoria de los
+# despachos de este fichero (p.ej. linea ~11927, ~19542, ~19859, ~20486, el dispatch CLI de
+# _run_web_investigation) ya tratan ("command-injection", "os-command-injection", "rce") como
+# el mismo mecanismo -- "rce" es el alias que classify_cve() (cveplan.py linea ~105) devuelve
+# cuando el aviso describe "remote code execution"/"arbitrary code execution" de forma generica
+# en vez de nombrar explicitamente la inyeccion de comandos del sistema. Pero varios puntos
+# (scaffolding de lab pip/npm en _gen_pip_app/_scaffold_pip_lab/_scaffold_npm_lab, y 3 gates de
+# verificacion dinamica -- CLI filename/argv y el fallback generico HTTP -- dentro de
+# _run_web_investigation) comparaban solo con ("command-injection", "os-command-injection"),
+# sin "rce": un CVE clasificado como "rce" saltaba el lab/verificador dedicado y caia al
+# fallback mas debil (o a ninguno), nunca llegando al punto que fija dynamic_verify.verified.
+_COMMAND_INJECTION_CLASSES = ("command-injection", "os-command-injection", "rce")
+
 # version de _GENERIC_RETRY_SYS CONSCIENTE de que el objetivo es WordPress -- para las tecnicas
 # WordPress que todavia usan el prompt generico (sin mencion de nonce/wp-admin, que no tendria
 # sentido para Drupal/Node/un contenedor Docker cualquiera, los otros objetivos que ese mismo
@@ -12591,7 +12604,7 @@ def _gen_pip_app(pkg: str, vuln_class: str, endpoint: str, param: str, pkg_versi
             "if __name__ == '__main__':\n"
             "    app.run(host='0.0.0.0', port=5000)\n"
         )
-    if vuln_class in ("command-injection", "os-command-injection"):
+    if vuln_class in _COMMAND_INJECTION_CLASSES:
         # Lab generico de command injection: endpoint HTTP que pasa la entrada del usuario
         # directamente a subprocess (sin sanitizar). Funciona para cualquier paquete Flask/web
         # o proyecto que ejecute comandos del sistema con entrada del usuario.
@@ -12757,7 +12770,7 @@ def _scaffold_pip_lab(target: str, version: str, vuln_class: str,
         _needs_flask = True
     elif "jinja" in pkg:
         _needs_flask = True
-    elif vuln_class in ("command-injection", "os-command-injection"):
+    elif vuln_class in _COMMAND_INJECTION_CLASSES:
         _needs_flask = True
     elif vuln_class in ("sqli", "sql-injection", "xss", "path-traversal", "ssrf"):
         _needs_flask = True
@@ -12775,8 +12788,8 @@ def _scaffold_pip_lab(target: str, version: str, vuln_class: str,
     # Reemplazamos req_lines por solo Flask si el paquete principal no es un paquete web conocido.
     _KNOWN_PIP_WEB = {"aiohttp", "flask", "jinja2", "jinja", "django", "bottle", "tornado",
                       "fastapi", "starlette", "werkzeug", "flask-reuploaded", "gradio"}
-    if (vuln_class in ("command-injection", "os-command-injection",
-                       "sqli", "sql-injection", "xss", "path-traversal", "ssrf")
+    if (vuln_class in (_COMMAND_INJECTION_CLASSES +
+                       ("sqli", "sql-injection", "xss", "path-traversal", "ssrf"))
             and pin_name.lower() not in _KNOWN_PIP_WEB):
         req_lines = ["flask>=2.0"]
     # aiohttp y django ya incluyen todo lo necesario sin extras
@@ -13222,7 +13235,7 @@ def _scaffold_npm_lab(target: str, version: str, vuln_class: str,
         notes.setdefault("endpoint", "/@fs")
         notes.setdefault("parameters", ["URL_PATH"])
         notes.setdefault("query_suffix", "raw&")
-    elif vuln_class in ("command-injection", "os-command-injection"):
+    elif vuln_class in _COMMAND_INJECTION_CLASSES:
         # Lab de command injection para paquetes npm: servidor HTTP Node.js que pasa
         # el parametro 'cmd' a child_process.exec directamente (sin sanitizar).
         # Funciona para CVEs de paquetes que ejecutan comandos del sistema con entrada
@@ -15581,7 +15594,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
     # funciones citadas, PoC HTTP...) no aplica a una herramienta sin endpoint ni codigo de
     # plugin que descargar -- el "source" aqui es el propio setup_cmd (p.ej. "npm install
     # glob@11.0.0"), no un repo/zip que fetch_source entienda.
-    if (inv.vuln_class in ("command-injection", "os-command-injection")
+    if (inv.vuln_class in _COMMAND_INJECTION_CLASSES
             and notes.get("cli_setup_cmd") and notes.get("cli_run_cmd")):
         from .cliverify import verify_cli_filename_command_injection
         step(("intentando verificacion DINAMICA de una herramienta CLI local (sin endpoint "
@@ -15599,7 +15612,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
     # confirmado en vivo con CVE-2026-55849 (@cyclonedx/cyclonedx-npm). Gate explicito propio
     # (cli_argv_image/cli_argv/cli_payload_index), nunca adivinado de la forma de --params: un
     # analista que conoce el aviso es quien sabe que el vector es un argumento, no un fichero.
-    if (inv.vuln_class in ("command-injection", "os-command-injection")
+    if (inv.vuln_class in _COMMAND_INJECTION_CLASSES
             and notes.get("cli_argv_image") and notes.get("cli_argv_setup")
             and notes.get("cli_argv") and notes.get("cli_payload_index") is not None):
         from .cliverify import verify_cli_argv_command_injection
@@ -20049,7 +20062,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             docker_image=_gen_di,
                             ssrf_header=notes.get("ssrf_header") or "")
                         _apply_wpverify_result(inv, wr, es, llm, fast_llm)
-                    elif inv.vuln_class in ("command-injection", "os-command-injection") and not notes.get("confirm_string"):
+                    elif inv.vuln_class in _COMMAND_INJECTION_CLASSES and not notes.get("confirm_string"):
                         from .genericverify import verify_generic_command_injection
                         _cmdi_p_gen = (notes.get("cmd_param") or notes.get("injection_param") or
                                        notes.get("sqli_param") or "")
