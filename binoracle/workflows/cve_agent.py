@@ -13964,6 +13964,33 @@ def _find_nested_stack_marker(root, max_depth: int = 3) -> str:
     return ""
 
 
+# Nombre de fichero por defecto para el servidor del lab generado por Qwen, por stack --
+# UNA sola fuente para los scaffolds genericos (SQLi y el generico multi-clase), para que
+# nunca se desincronicen entre si ni queden atras cuando se anade un stack nuevo a
+# _LAB_STACK_MARKERS (p.ej. "dotnet"/"rust" faltaban aqui aunque ya eran stacks de
+# primera clase -- el extra_files se escribia como "server.js" mientras el Dockerfile que
+# Qwen genera para esos stacks compila/copia Program.cs o src/main.rs, asi que el build
+# del lab fallaba SIEMPRE para cualquier CVE .NET/Rust que llegara a estos scaffolds,
+# sin verificacion dinamica posible. Aplica a TODOS los stacks conocidos por igual.
+_LAB_SRV_DEFAULT_FILENAME = {
+    "nodejs":    "server.js",
+    "python":    "app.py",
+    "go":        "main.go",
+    "rust":      "src/main.rs",
+    "ruby":      "app.rb",
+    "java":      "Main.java",
+    "dotnet":    "Program.cs",
+    "php":       "index.php",
+    "wordpress": "index.php",
+}
+
+
+def _lab_srv_filename(tech: str) -> str:
+    """Nombre de fichero por defecto del servidor del lab para `tech`, con fallback a
+    'server.js' para cualquier stack no listado (mismo default historico)."""
+    return _LAB_SRV_DEFAULT_FILENAME.get(tech, "server.js")
+
+
 _LAB_STACK_DIR_CACHE: dict = {}
 
 
@@ -14234,8 +14261,7 @@ def _scaffold_llm_lab(llm, source_dir: str, notes: dict, cve_id: str,
     gen_confirm = data.get("confirm_string") or confirm
     gen_port    = int(data.get("server_port") or 3000)
     gen_params  = data.get("parameters") or {gen_param: "public"}
-    srv_file    = {"nodejs": "server.js", "python": "app.py", "go": "main.go",
-                   "ruby": "app.rb", "java": "Main.java"}.get(tech, "server.js")
+    srv_file    = _lab_srv_filename(tech)
 
     reasoning = (data.get("reasoning") or "")[:200]
     if reasoning:
@@ -15059,9 +15085,7 @@ def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
     if not server_code or not dockerfile:
         return None
 
-    srv_file = {"nodejs": "server.js", "python": "app.py", "go": "main.go",
-                "ruby": "app.rb", "php": "index.php", "java": "Main.java",
-                "wordpress": "index.php"}.get(tech, "server.js")
+    srv_file = _lab_srv_filename(tech)
 
     reasoning = (data.get("reasoning") or "")[:200]
     if reasoning:
