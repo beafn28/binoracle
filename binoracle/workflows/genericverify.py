@@ -48,6 +48,25 @@ _COMPOSE_NAMES = ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "c
 _CI_HINTS = ("cmd", "command", "exec", "run", "host", "ip", "address", "target", "ping",
              "domain", "url", "path", "file", "name", "query", "search", "input")
 
+# Mismo problema ya corregido repetidamente en cve_agent.py (ver sus tuplas _INFO_DISCLOSURE_
+# CLASSES/_GENERIC_IDOR_CLASSES, lineas ~5697/5730 ahi): el gate de "missing-auth" generico
+# (_is_missing_auth, mas abajo) y los dos _ESCALATE_CLASSES duplicados comparaban vuln_class
+# contra un subconjunto parcial ("missing-authorization", "auth-bypass", "broken-access-
+# control", "idor") que no incluia ni los alias de information-disclosure que classify_cve()
+# (cveplan.py) puede devolver para el mismo mecanismo de "endpoint sin auth que filtra datos"
+# ("information-disclosure", "sensitive-info-exposure", "data-exposure", "unauthorized-read",
+# "sensitive-data-exposure") ni "broken-object-level-authorization"/"bola" (alias real de IDOR,
+# ver _GENERIC_IDOR_CLASSES en cve_agent.py). Un CVE clasificado con cualquiera de esos alias
+# nunca disparaba la verificacion dinamica de "200 sin auth = vulnerable" (perdiendo un
+# verified=True legitimo) ni la escalada de impacto tras un bypass confirmado. Una sola tupla
+# compartida evita que las 3 copias queden desincronizadas entre si (como ya ocurria).
+_MISSING_AUTH_CLASSES = (
+    "missing-authorization", "auth-bypass", "broken-access-control", "idor",
+    "broken-object-level-authorization", "bola",
+    "information-disclosure", "sensitive-info-exposure", "data-exposure",
+    "unauthorized-read", "sensitive-data-exposure",
+)
+
 
 _AUTO_DOCKERFILE_NAME = ".binoracle_auto_Dockerfile"
 
@@ -9056,9 +9075,8 @@ def verify_generic_header_bypass(
                 )
             # Impact escalation: probe what this unprotected access can actually do
             # Only escalate when we have a confirmed bypass (not plausible redirect-based one)
-            _ESCALATE_CLASSES = {"missing-authorization", "auth-bypass",
-                                  "broken-access-control", "idor"}
-            if res.verified and vuln_class and vuln_class.lower().replace(" ", "-") in _ESCALATE_CLASSES:
+            if (res.verified and vuln_class
+                    and vuln_class.lower().replace(" ", "-") in _MISSING_AUTH_CLASSES):
                 _bypass_hdrs = {}
                 if bypass_header and bypass_value:
                     _bypass_hdrs[bypass_header] = bypass_value
@@ -10078,10 +10096,7 @@ def verify_generic_header_bypass_candidates(
 
         # For missing-authorization: if endpoint already responds 2xx without any
         # auth or special header, that IS the vulnerability — no bypass header needed.
-        _is_missing_auth = vuln_class.lower().replace(" ", "-") in (
-            "missing-authorization", "broken-access-control",
-            "idor", "auth-bypass",
-        )
+        _is_missing_auth = vuln_class.lower().replace(" ", "-") in _MISSING_AUTH_CLASSES
         if _is_missing_auth and status_normal in range(200, 300):
             # Require confirm_string OR body contains non-trivial sensitive content.
             # Without this gate, any publicly-accessible endpoint returns 200 and
@@ -10173,9 +10188,8 @@ def verify_generic_header_bypass_candidates(
                 if cand_res.verified:
                     step(f"  BYPASS CONFIRMADO con {hdr}: {val[:60]!r}")
                     # Escalate impact for missing-auth/bypass vuln classes
-                    _ESCALATE_CLASSES = {"missing-authorization", "auth-bypass",
-                                          "broken-access-control", "idor"}
-                    if vuln_class and vuln_class.lower().replace(" ", "-") in _ESCALATE_CLASSES:
+                    if (vuln_class
+                            and vuln_class.lower().replace(" ", "-") in _MISSING_AUTH_CLASSES):
                         _esc = _escalate_missing_auth_impact(
                             base_url, endpoint, {hdr: val}, step, budget_s=60.0)
                         if _esc:
