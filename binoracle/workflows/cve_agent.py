@@ -5759,6 +5759,25 @@ _DESERIALIZATION_CLASSES = ("deserialization", "php-object-injection",
 # fallback mas debil (o a ninguno), nunca llegando al punto que fija dynamic_verify.verified.
 _COMMAND_INJECTION_CLASSES = ("command-injection", "os-command-injection", "rce")
 
+# Mismo problema que los tuples anteriores pero para "JWT weakness/bypass": el gate de
+# verificacion DINAMICA generica (linea ~23681, verify_generic_jwt_bypass via
+# _run_web_investigation) ya trata las 11 variantes de abajo como el mismo mecanismo --
+# "jwt-attack" es la clave canonica del esquema de clasificacion LLM (_CLASS_SPECS, linea
+# ~7645) y "broken-jwt"/"weak-jwt" son sus alias segun _vc_normalized (linea ~8353-8355);
+# "jwt-none-algorithm"/"jwt-weak-secret" son las claves usadas por _SCAFFOLD_SYS_FOR_CLASS
+# (linea ~14451-14454) para el mismo lab JWT. Pero el escaner ESTATICO (HUECO) de JWT weakness
+# (find_jwt_weakness_sinks, dentro de _run_static_hueco_scan) seguia comparando solo con un
+# subconjunto parcial de 6 alias ("jwt-weakness", "jwt-bypass", "jwt", "jwt-vulnerability",
+# "token-forgery", "authentication-bypass-via-jwt") que no incluia "jwt-none-algorithm",
+# "jwt-weak-secret", "jwt-attack", "broken-jwt" ni "weak-jwt": un CVE clasificado con
+# cualquiera de esos 5 alias nunca disparaba el escaner estatico que alimenta endpoint/
+# weakness_type/payload_to_forge para el verificador dinamico posterior, cayendo con mas
+# frecuencia al veredicto del LLM sin verificar. Un solo tuple compartido evita que los 2
+# puntos de despacho queden desincronizados entre si (como ya ocurria).
+_JWT_CLASSES = ("jwt-weakness", "jwt-bypass", "jwt", "jwt-vulnerability",
+                "jwt-none-algorithm", "jwt-weak-secret", "token-forgery",
+                "authentication-bypass-via-jwt", "jwt-attack", "broken-jwt", "weak-jwt")
+
 # version de _GENERIC_RETRY_SYS CONSCIENTE de que el objetivo es WordPress -- para las tecnicas
 # WordPress que todavia usan el prompt generico (sin mencion de nonce/wp-admin, que no tendria
 # sentido para Drupal/Node/un contenedor Docker cualquiera, los otros objetivos que ese mismo
@@ -10600,8 +10619,7 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                     step(f"[HUECO] LDAP injection: endpoint={hint.get('endpoint','?')}")
 
     # ------------------------------------------------------------------ JWT Weakness
-    elif vc in ("jwt-weakness", "jwt-bypass", "jwt", "jwt-vulnerability",
-                "token-forgery", "authentication-bypass-via-jwt") and not notes.get("endpoint"):
+    elif vc in _JWT_CLASSES and not notes.get("endpoint"):
         jwt_hits = find_jwt_weakness_sinks(lpath, tech)
         if jwt_hits:
             _apply_generic_sink(jwt_hits, param_key="verify_function")
@@ -23678,14 +23696,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # Mismo patron que CORS: fr.local_path puede ser None si el repo no se descargo,
             # pero con dockerfile_body en el JSON podemos arrancar el lab sin el source dir.
             elif (not plugin_dir and
-                  inv.vuln_class in ("jwt-bypass", "jwt", "jwt-weakness", "jwt-vulnerability",
-                                     "jwt-none-algorithm", "jwt-weak-secret",
-                                     "token-forgery", "authentication-bypass-via-jwt",
-                                     # "jwt-attack" es la clave canonica usada por el esquema LLM
-                                     # (_CLASS_SPECS); "broken-jwt"/"weak-jwt" son sus alias segun
-                                     # la normalizacion de _vc_normalized mas arriba -- sin esto
-                                     # caian al veredicto del LLM sin verificacion dinamica.
-                                     "jwt-attack", "broken-jwt", "weak-jwt") and
+                  inv.vuln_class in _JWT_CLASSES and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image"))):
                 from .genericverify import verify_generic_jwt_bypass
                 _jwt_src    = str(fr.local_path) if fr.local_path else ""
