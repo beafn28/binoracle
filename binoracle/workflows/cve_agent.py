@@ -3902,33 +3902,11 @@ def _cheerleader_analysis(llm, inv, wr, es: bool) -> dict:
         return {}
 
 
-# Vuln classes for which this engine's OWN generic ("cualquier entorno") dispatch fallback,
-# further down in _run_web_investigation, already tolerates a hypothesis with NO endpoint and
-# reasons one out from the real downloaded source/dockerfile via _scaffold_llm_lab_for_class (the
-# deserialization/graphql branches go further still and hardcode a class-level default endpoint
-# outright, e.g. "/api/deserialize"/"/graphql"). This is a class-level, codebase-wide convention,
-# not a per-CVE guess -- confirmed by reading each "cualquier entorno" branch in cve_agent.py and
-# its genericverify.py counterpart. Used in two places: (1) _pre_attempt_validate below, so it
-# doesn't auto-reject a hypothesis at confidence=0.00 purely for missing endpoint/method/params
-# when a real verifier can still run afterwards for that class; (2) _endpoint_or_scaffoldable,
-# which relaxes the matching dispatch gates themselves so they're actually reachable without an
-# endpoint, for the same classes. Classes NOT in this set get no such leniency anywhere: if the
-# engine has no generic fallback for them, a detail-free hypothesis really does risk spending
-# budget on a pure guess, and the original hard rejection/gate stays exactly as conservative as
-# before this change.
-_CLASSES_WITH_GENERIC_ENDPOINT_FALLBACK = frozenset({
-    "xss", "stored-xss", "reflected-xss", "dom-xss",
-    "sqli", "sql-injection", "blind-sqli",
-    "ssrf", "k8s-ssrf", "kubernetes-ssrf", "imds-ssrf", "cloud-ssrf",
-    "ssti", "code-injection", "format-string",
-    "xxe",
-    "open-redirect", "oauth-open-redirect",
-    "file-upload", "arbitrary-file-upload",
-    "path-traversal", "lfi",
-    "command-injection", "os-command-injection", "rce",
-    "deserialization", "insecure-deserialization", "unsafe-deserialization", "object-injection",
-    "graphql", "graphql-bypass", "graphql-injection", "graphql-auth", "graphql-authorization",
-})
+# NOTE: _CLASSES_WITH_GENERIC_ENDPOINT_FALLBACK is defined further below (after
+# _OPEN_REDIRECT_CLASSES/_XXE_CLASSES/_FILE_UPLOAD_CLASSES/_DESERIALIZATION_CLASSES/
+# _COMMAND_INJECTION_CLASSES/_SSRF_CLASSES, which it is built from) -- see that definition for
+# the full rationale. Kept out of this spot only because Python needs those tuples to already
+# exist when this frozenset's literal `{...}` executes at import time.
 
 
 def _endpoint_or_scaffoldable(notes: dict, llm, local_path=None) -> bool:
@@ -5758,6 +5736,49 @@ _DESERIALIZATION_CLASSES = ("deserialization", "php-object-injection",
 # sin "rce": un CVE clasificado como "rce" saltaba el lab/verificador dedicado y caia al
 # fallback mas debil (o a ninguno), nunca llegando al punto que fija dynamic_verify.verified.
 _COMMAND_INJECTION_CLASSES = ("command-injection", "os-command-injection", "rce")
+
+# Vuln classes for which this engine's OWN generic ("cualquier entorno") dispatch fallback,
+# further up in _run_web_investigation, already tolerates a hypothesis with NO endpoint and
+# reasons one out from the real downloaded source/dockerfile via _scaffold_llm_lab_for_class (the
+# deserialization/graphql branches go further still and hardcode a class-level default endpoint
+# outright, e.g. "/api/deserialize"/"/graphql"). This is a class-level, codebase-wide convention,
+# not a per-CVE guess -- confirmed by reading each "cualquier entorno" branch in cve_agent.py and
+# its genericverify.py counterpart. Used in two places: (1) _pre_attempt_validate, so it doesn't
+# auto-reject a hypothesis at confidence=0.00 purely for missing endpoint/method/params when a
+# real verifier can still run afterwards for that class; (2) _endpoint_or_scaffoldable, which
+# relaxes the matching dispatch gates themselves so they're actually reachable without an
+# endpoint, for the same classes. Classes NOT in this set get no such leniency anywhere: if the
+# engine has no generic fallback for them, a detail-free hypothesis really does risk spending
+# budget on a pure guess, and the original hard rejection/gate stays exactly as conservative as
+# before this change.
+#
+# Built by UNIONING the shared alias tuples already defined above (_SSRF_CLASSES/_XXE_CLASSES/
+# _OPEN_REDIRECT_CLASSES/_FILE_UPLOAD_CLASSES/_DESERIALIZATION_CLASSES/_COMMAND_INJECTION_CLASSES)
+# rather than a hand-maintained literal copy of their contents. Confirmed live: the old literal
+# copy had drifted out of sync with every one of those tuples -- "xxe" without
+# "xml-external-entity"/"xml_injection"/"xml-injection", "open-redirect" without "open_redirect"/
+# "redirect"/"unvalidated-redirect"/"open-redirection"/"url-redirect", "file-upload"/
+# "arbitrary-file-upload" without "unrestricted-file-upload", and the deserialization aliases
+# without "php-object-injection" -- so a CVE classified with any of those missing aliases but
+# genuinely still reachable via the generic dispatch fallback got auto-rejected at
+# confidence=0.00 by _pre_attempt_validate purely for a missing endpoint, and never relaxed by
+# _endpoint_or_scaffoldable either -- exactly the same failure mode each of those tuples' own
+# history comment above already documents for their respective dispatch gates. Deriving from the
+# tuples instead of copying them means a future alias added to any one of them is automatically
+# reflected here too.
+_CLASSES_WITH_GENERIC_ENDPOINT_FALLBACK = frozenset({
+    "xss", "stored-xss", "reflected-xss", "dom-xss",
+    "sqli", "sql-injection", "blind-sqli",
+    *_SSRF_CLASSES, "imds-ssrf", "cloud-ssrf",
+    "ssti", "code-injection", "format-string",
+    *_XXE_CLASSES,
+    *_OPEN_REDIRECT_CLASSES, "oauth-open-redirect",
+    *_FILE_UPLOAD_CLASSES,
+    "path-traversal", "lfi",
+    *_COMMAND_INJECTION_CLASSES,
+    *_DESERIALIZATION_CLASSES,
+    "graphql", "graphql-bypass", "graphql-injection", "graphql-auth", "graphql-authorization",
+})
 
 # Mismo problema que los tuples anteriores pero para "JWT weakness/bypass": el gate de
 # verificacion DINAMICA generica (linea ~23681, verify_generic_jwt_bypass via
