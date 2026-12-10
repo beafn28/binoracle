@@ -5657,6 +5657,15 @@ _SSRF_CLASSES = ("ssrf", "server-side-request-forgery")
 # nunca llegaba a _endpoint_or_scaffoldable), aunque el verificador dinamico SI lo trata como
 # SSRF generico. Un solo tuple derivado de _SSRF_CLASSES evita que los puntos de despacho
 # dinamico y los gates de confianza/deteccion estatica vuelvan a desincronizarse entre si.
+#
+# El mismo tuple se usa tambien en los despachos de verificacion DINAMICA especificos de CMS
+# (verify_drupal_ssrf/verify_joomla_ssrf, el escaner AJAX determinista de SSRF en WordPress, el
+# auto-detect de ssrf_header por nombre de cabecera, y el gate de Ghost CMS): esos mecanismos no
+# dependen de que subclase concreta de SSRF sea (el listener interno/escaner de acciones AJAX
+# funciona igual para "ssrf" que para "k8s-ssrf"/"imds-ssrf"/"cloud-ssrf"), pero antes solo
+# comprobaban el _SSRF_CLASSES estrecho -- un CVE "k8s-ssrf"/"kubernetes-ssrf"/"imds-ssrf"/
+# "cloud-ssrf" en Drupal/Joomla/WordPress/Ghost nunca llegaba al verificador dinamico real y
+# caia sin verificar al veredicto del LLM pese a existir un verificador para su mecanismo.
 _SSRF_ALL_CLASSES = _SSRF_CLASSES + ("k8s-ssrf", "kubernetes-ssrf", "imds-ssrf", "cloud-ssrf")
 
 # Mismo problema para "XXE": este fichero ya trata esta clase (linea ~3003) como ("xxe",
@@ -16965,7 +16974,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # populates ssrf_param with a header name instead of ssrf_header.
             # Also promote ssrf_param → ssrf_header when the param looks like a header name.
             if (not notes.get("ssrf_header") and
-                    (inv.vuln_class or "").lower() in _SSRF_CLASSES):
+                    (inv.vuln_class or "").lower() in _SSRF_ALL_CLASSES):
                 # If ssrf_param is an HTTP header name (x-*), move it to ssrf_header
                 _sp = (notes.get("ssrf_param") or "").strip()
                 if (_sp and (_sp.lower().startswith("x-") or
@@ -17350,7 +17359,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         # en WordPress, escanear el plugin en busca de acciones AJAX que usen
                         # parametros DataTables comunes (order, start, etc.) y construir el
                         # endpoint determinista. Cubre el caso 'error-log-viewer-wp' sin Ollama.
-                        if inv.vuln_class in _SSRF_CLASSES:
+                        if inv.vuln_class in _SSRF_ALL_CLASSES:
                             from .websource import find_ajax_action_for_ssrf
                             _ssrf_det = find_ajax_action_for_ssrf(fr.local_path)
                             if _ssrf_det:
@@ -20390,7 +20399,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                       "missing-authorization", "auth-bypass",
                                       "broken-access-control", "rce",
                                       "path-traversal", "information-disclosure")
-                                     + _SSRF_CLASSES + _SSTI_CLASSES) and
+                                     + _SSRF_ALL_CLASSES + _SSTI_CLASSES) and
                   notes.get("endpoint")):
                 step(("  ghostverify: Ghost detectado — iniciando lab" if es else
                       "  ghostverify: Ghost detected — starting lab"))
@@ -21473,7 +21482,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # por 'not is_drupal' justo despues, mismo patron que el resto del dispatch.
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
                    or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
-                  and inv.vuln_class in _SSRF_CLASSES and notes.get("endpoint")):
+                  and inv.vuln_class in _SSRF_ALL_CLASSES and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_ssrf, _pick_param
                 from .wpverify import _URL_HINTS
                 params = notes.get("parameters") or []
@@ -21497,7 +21506,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # mismo laboratorio efimero, para SSRF en Joomla (equivalente Joomla de
             # verify_drupal_ssrf -- ver joomlaverify.py).
             elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class in _SSRF_CLASSES and notes.get("endpoint")):
+                  and inv.vuln_class in _SSRF_ALL_CLASSES and notes.get("endpoint")):
                 from .joomlaverify import verify_joomla_ssrf, _pick_param
                 from .wpverify import _URL_HINTS
                 params = notes.get("parameters") or []
@@ -21519,7 +21528,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     technique_label="SSRF Joomla", inv=inv)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class in _SSRF_CLASSES and notes.get("endpoint")):
+                  and inv.vuln_class in _SSRF_ALL_CLASSES and notes.get("endpoint")):
                 # SSRF hook: escaner deterministico para encontrar la accion AJAX correcta
                 # (el LLM frecuentemente propone una accion erronea para SSRF porque la
                 # descripcion de la CVE no menciona el nombre exacto del action). Este escaner
