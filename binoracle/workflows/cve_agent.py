@@ -5761,19 +5761,21 @@ _COMMAND_INJECTION_CLASSES = ("command-injection", "os-command-injection", "rce"
 
 # Mismo problema para el despacho de account-takeover (~linea 18230 en adelante): la rama
 # WordPress (~linea 18318, bug real confirmado en vivo con CVE-2026-2991/KiviCare -- ver su
-# comentario) ya trata esta familia como ("missing-authorization", "idor", "auth-bypass",
-# "information-disclosure", "sensitive-info-exposure", "data-exposure", "unauthorized-read"),
-# porque classify_cve() (cveplan.py) puede devolver "auth-bypass" o cualquiera de los alias de
-# information-disclosure para el mismo mecanismo (login bypass / lectura no autenticada de
-# datos ajenos), incluso cuando --vuln-class missing-authorization se pasa a mano. Pero las
-# ramas gemelas de Joomla y Drupal (mismo elif-chain, mismo mecanismo de account-takeover, solo
-# cambia el CMS) y el blocker de "no se pudo detectar plugin_dir en el .zip" seguian comparando
-# con el tuple viejo y estrecho ("missing-authorization", "idor") -- un CVE de Joomla/Drupal
-# clasificado como "auth-bypass" (o cualquier alias de information-disclosure) saltaba el
-# verificador fuerte de account-takeover entero y no se verificaba dinamicamente.
-_ACCOUNT_TAKEOVER_CLASSES = ("missing-authorization", "idor", "auth-bypass",
-                             "information-disclosure", "sensitive-info-exposure",
-                             "data-exposure", "unauthorized-read")
+# comentario) ya trata esta familia como ("missing-authorization", "idor", "auth-bypass") union
+# _INFO_DISCLOSURE_CLASSES, porque classify_cve() (cveplan.py) puede devolver "auth-bypass" o
+# cualquiera de los alias de information-disclosure para el mismo mecanismo (login bypass /
+# lectura no autenticada de datos ajenos), incluso cuando --vuln-class missing-authorization se
+# pasa a mano (ver lineas ~9978/~10328, que ya usan esta misma union). Pero este tuple seguia
+# siendo una copia literal de _INFO_DISCLOSURE_CLASSES tomada ANTES de que se le agregara el
+# alias "sensitive-data-exposure" (CWE-312/313/315/316) -- se le habia quedado desincronizado
+# igual que el resto de estas familias de alias. Las ramas gemelas de Joomla y Drupal (mismo
+# elif-chain, mismo mecanismo de account-takeover, solo cambia el CMS) y el blocker de "no se
+# pudo detectar plugin_dir en el .zip" comparan con este tuple -- un CVE de Joomla/Drupal
+# clasificado como "sensitive-data-exposure" saltaba el verificador fuerte de account-takeover
+# entero y no se verificaba dinamicamente. Fix: derivar por union en vez de copiar literales,
+# igual que _CLASSES_WITH_GENERIC_ENDPOINT_FALLBACK mas abajo, para que un alias futuro agregado
+# a _INFO_DISCLOSURE_CLASSES se refleje aqui automaticamente.
+_ACCOUNT_TAKEOVER_CLASSES = ("missing-authorization", "idor", "auth-bypass") + _INFO_DISCLOSURE_CLASSES
 
 # Vuln classes for which this engine's OWN generic ("cualquier entorno") dispatch fallback,
 # further up in _run_web_investigation, already tolerates a hypothesis with NO endpoint and
