@@ -856,22 +856,44 @@ def _auto_learn_web_signal(cve_info, llm_notes: dict, llm, step) -> bool:
     _WEB_SIGNALS.append(signal)
 
     # 2) Patch auto_chain.py on disk (affects all future runs)
+    #
+    # ROOT CAUSE (diagnosed, fixed 2026-12-11): this used to anchor the insertion point
+    # on a hardcoded string equal to whatever the LAST few entries of _WEB_SIGNALS were
+    # at the time this code was written ('"astro",\n]'). Every time the list grows (and
+    # it has, repeatedly — see the "Node.js ecosystem" section above), that anchor no
+    # longer matches the current tail, so `old_tail in src` (and the fallback `old_last
+    # in src`) is False, `src` is never modified, and the file gets rewritten byte-for-
+    # byte identical to itself — a pure no-op — while the code below unconditionally
+    # logged "actualizado en disco" as if the patch had landed. No exception, no warning:
+    # a silently failing self-patch.
+    #
+    # FIX: locate the _WEB_SIGNALS list literal STRUCTURALLY — by matching its own
+    # `_WEB_SIGNALS = [` opener through to ITS closing `]` — instead of pattern-matching
+    # specific current contents. This can never go stale as the list grows, because it
+    # doesn't care what the list contains, only where it ends. We then verify the write
+    # actually changed the file (and that the new signal is present on a read-back)
+    # before logging success; if the list literal can't be found, or the content on disk
+    # doesn't change, we raise so the except branch logs a clear failure instead of a
+    # false "success" message.
     try:
         _this_file = os.path.abspath(__file__)
         with open(_this_file, "r", encoding="utf-8") as fh:
             src = fh.read()
-        # Find the last signal in _WEB_SIGNALS list and append after it
-        old_tail = '"express", "fastify", "nextjs", "nuxt", "svelte", "astro",\n]'
-        new_tail = f'"express", "fastify", "nextjs", "nuxt", "svelte", "astro",\n    "{signal}",\n]'
-        if old_tail in src:
-            src = src.replace(old_tail, new_tail, 1)
-        else:
-            # Fallback: append before the closing bracket of _WEB_SIGNALS
-            old_last = '"astro",\n]'
-            if old_last in src:
-                src = src.replace(old_last, f'"astro",\n    "{signal}",\n]', 1)
+        _web_signals_list_re = re.compile(r'(_WEB_SIGNALS = \[\n.*?\n)(\])', re.DOTALL)
+        match = _web_signals_list_re.search(src)
+        if not match:
+            raise RuntimeError("_WEB_SIGNALS list literal not found in source")
+        insertion = f'    "{signal}",\n'
+        new_src = src[:match.end(1)] + insertion + src[match.end(1):]
+        if new_src == src:
+            raise RuntimeError("patch produced no change to source")
         with open(_this_file, "w", encoding="utf-8") as fh:
-            fh.write(src)
+            fh.write(new_src)
+        # Verify the write actually landed on disk before claiming success.
+        with open(_this_file, "r", encoding="utf-8") as fh:
+            verify_src = fh.read()
+        if f'"{signal}"' not in verify_src:
+            raise RuntimeError("read-back after write did not contain new signal")
         step(f"  AUTO-LEARN: auto_chain.py actualizado en disco con '{signal}'")
     except Exception as exc:
         step(f"  AUTO-LEARN: fallo al parchear disco ({exc}) — solo en memoria")
