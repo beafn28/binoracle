@@ -426,7 +426,18 @@ def verify_python_web_cve(source_path: str, endpoint: str,
         # URL/recurso por la URL de ese listener con un token aleatorio; solo se marca
         # verified=True si el listener recibe el callback. Aplica a CUALQUIER CVE SSRF en
         # Django/FastAPI/Flask detectado, sin hardcodear ningun caso particular.
-        if vuln_class == "ssrf":
+        #
+        # Fix real: este check comparaba con `vuln_class == "ssrf"` exacto, pero
+        # classify_cve()/_vc_normalized (cve_agent.py) puede devolver "server-side-request-
+        # forgery", "k8s-ssrf", "kubernetes-ssrf", "imds-ssrf" o "cloud-ssrf" para el mismo
+        # mecanismo (_SSRF_ALL_CLASSES, cve_agent.py) -- un CVE clasificado con cualquiera de
+        # esos alias se saltaba el listener real y caia al fallback HTTP generico de
+        # confirm_string mas abajo en esta misma funcion (sin OOB real), pese a ser el mismo
+        # verificador SSRF con callback que ya maneja el caso "ssrf" bare. Import local (no al
+        # tope del modulo) para evitar un ciclo con cve_agent.py, que ya importa esta funcion
+        # de forma diferida dentro de una funcion, nunca a nivel de modulo.
+        from .cve_agent import _SSRF_ALL_CLASSES
+        if vuln_class in _SSRF_ALL_CLASSES:
             import secrets as _ssrf_sec
             from .genericverify import _pick_param
             from .wpverify import _URL_HINTS

@@ -20035,10 +20035,22 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   # abajo, en el "elif _py_fw == 'generic'": este gate EXTERIOR tambien tenia que
                   # excluirlas, si no la rama entera se "ganaba" el despacho de todos modos sin
                   # que el fix anidado llegara siquiera a evaluarse).
-                  inv.vuln_class in ("ssrf", "idor",
+                  #
+                  # Fix real: este gate solo reconocia "ssrf" exacto, pero el dispatch INTERNO
+                  # de verify_python_web_cve (pythonverify.py, la rama que levanta un listener
+                  # real en la red Docker del contenedor y solo marca verified=True si recibe el
+                  # callback) tambien comparaba con `vuln_class == "ssrf"` exacto -- un CVE
+                  # clasificado con cualquiera de los otros alias de _SSRF_ALL_CLASSES
+                  # ("server-side-request-forgery", "k8s-ssrf", "kubernetes-ssrf", "imds-ssrf",
+                  # "cloud-ssrf") nunca llegaba al verificador fuerte con callback real y caia al
+                  # fallback HTTP generico de confirm_string (mas debil, sin OOB), igual que el
+                  # bug ya corregido para SSRF/XXE/SSTI/... en los despachos de CMS. Se usa
+                  # _SSRF_ALL_CLASSES (definido arriba) en vez de repetir el literal para que un
+                  # alias futuro agregado ahi se refleje aqui automaticamente.
+                  inv.vuln_class in (_SSRF_ALL_CLASSES + ("idor",
                                      "missing-authorization", "auth-bypass",
                                      "broken-access-control", "command-injection",
-                                     "os-command-injection", "rce", "code-injection")
+                                     "os-command-injection", "rce", "code-injection"))
                   and notes.get("endpoint")
                   # Ghost/Directus/Strapi have dedicated verifiers later in the chain —
                   # don't consume this branch when their docker_image is set.
