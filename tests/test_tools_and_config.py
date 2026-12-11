@@ -19888,3 +19888,157 @@ def test_autonomous_exploit_dev_plan_next_parses_fenced_json_reply():
         "_strip_json_fences before json.loads")
     assert plan.get("action") == "retry"
     assert plan.get("endpoint") == "/api/other"
+
+
+# ── _llm_json.parse_llm_json: bounded self-repair for GENUINELY malformed JSON ──────────
+#
+# Added 2026-12-11 alongside the fence-stripping audit above: strip_json_fences() only fixes
+# WRAPPING (markdown fences / surrounding prose); it does nothing for JSON that is malformed
+# even once unwrapped (trailing comma, unescaped quote, truncated response). parse_llm_json()
+# is the opt-in upgrade -- these tests use a mocked backend (deterministic, no network) to
+# prove the recovery path and, separately, prove it never loops more than once.
+
+def test_parse_llm_json_recovers_after_one_repair_round_trip():
+    from binoracle.workflows._llm_json import parse_llm_json
+    from binoracle.llm.base import Message
+
+    calls = []
+
+    class _FakeLLM:
+        def available(self):
+            return True
+        def chat(self, messages, **kwargs):
+            # Only ever invoked for the ONE repair follow-up (the original malformed reply
+            # below is passed to parse_llm_json directly, not fetched via chat()) -- this
+            # simulates the model correcting itself once told what json.loads() complained
+            # about.
+            calls.append(messages)
+            return '{"endpoint": "/api/items", "param": "id"}'
+
+    original_messages = [Message("system", "sys"), Message("user", "find the endpoint")]
+    result = parse_llm_json(
+        # Genuinely malformed: trailing comma after the last member -- not a fence/prose-
+        # wrapping problem, strip_json_fences() can't fix this, only the repair round-trip can.
+        '{"endpoint": "/api/items", "param": "id",}',
+        llm=_FakeLLM(), original_messages=original_messages,
+    )
+    assert result == {"endpoint": "/api/items", "param": "id"}, (
+        "parse_llm_json did not recover the second, corrected reply")
+    assert len(calls) == 1, (
+        "parse_llm_json must not re-send the ORIGINAL raw reply through llm.chat() -- only "
+        "the repair follow-up should go through chat(), driven directly from the raw string")
+    # The one repair call must be the original conversation plus exactly one new message
+    # (the repair instruction), and must reference the real JSONDecodeError.
+    repair_messages = calls[0]
+    assert len(repair_messages) == len(original_messages) + 1
+    assert repair_messages[:len(original_messages)] == original_messages
+    repair_text = repair_messages[-1].content
+    assert "not valid JSON" in repair_text
+    assert "Return ONLY the corrected, valid JSON" in repair_text
+
+
+def test_parse_llm_json_gives_up_after_exactly_one_repair_attempt():
+    from binoracle.workflows._llm_json import parse_llm_json
+    from binoracle.llm.base import Message
+
+    calls = []
+
+    class _AlwaysMalformedLLM:
+        def available(self):
+            return True
+        def chat(self, messages, **kwargs):
+            calls.append(messages)
+            return '{"endpoint": "/api/items",}'  # malformed every single time
+
+    result = parse_llm_json(
+        '{"endpoint": "/api/items",}',
+        llm=_AlwaysMalformedLLM(),
+        original_messages=[Message("system", "sys"), Message("user", "u")],
+    )
+    assert result is None, (
+        "a model that never produces valid JSON must fall back to None, same as before "
+        "this feature existed -- never fabricate a value")
+    assert len(calls) == 1, (
+        f"expected exactly ONE repair call (bounded to max_repairs=1), got {len(calls)} -- "
+        "this must never become an unbounded retry loop")
+
+    # Passing a larger max_repairs must NOT raise the bound -- it is hardcoded, not
+    # configurable to more than 1, to protect the local-Ollama time/token budget.
+    calls.clear()
+    result2 = parse_llm_json(
+        '{"endpoint": "/api/items",}',
+        llm=_AlwaysMalformedLLM(),
+        original_messages=[Message("system", "sys"), Message("user", "u")],
+        max_repairs=5,
+    )
+    assert result2 is None
+    assert len(calls) == 1, (
+        f"max_repairs=5 was passed but {len(calls)} repair calls were made -- the bound must "
+        "be hardcoded to at most 1 regardless of what a caller passes")
+
+
+def test_parse_llm_json_without_llm_or_context_behaves_exactly_like_before():
+    # No llm/original_messages supplied: this must be a pure drop-in for
+    # json.loads(strip_json_fences(raw)) wrapped in try/except -- no new round-trip, no
+    # behavior change for the ~20 call sites that were deliberately left untouched.
+    from binoracle.workflows._llm_json import parse_llm_json
+
+    assert parse_llm_json('{"a": 1,}') is None  # malformed, no llm given -> None, no crash
+    assert parse_llm_json('{"a": 1}') == {"a": 1}  # valid JSON still parses normally
+    assert parse_llm_json('```json\n{"a": 1}\n```') == {"a": 1}  # fence-stripping still applies
+
+    # llm given but no original_messages (or vice versa): still no repair attempted.
+    class _ShouldNeverBeCalled:
+        def available(self):
+            return True
+        def chat(self, messages, **kwargs):
+            raise AssertionError("chat() must not be called without original_messages")
+
+    assert parse_llm_json('{"a": 1,}', llm=_ShouldNeverBeCalled()) is None
+
+
+def test_parse_llm_json_does_not_repair_a_backend_error_only_a_parse_error():
+    # If llm.available() is False, or chat() itself raises on the ORIGINAL call (handled by
+    # the caller before ever reaching parse_llm_json), no repair call should be attempted --
+    # repair is only for a genuine json.JSONDecodeError, not for backend/network failures.
+    from binoracle.workflows._llm_json import parse_llm_json
+    from binoracle.llm.base import Message
+
+    class _UnavailableLLM:
+        def available(self):
+            return False
+        def chat(self, messages, **kwargs):
+            raise AssertionError("chat() must not be called when available() is False")
+
+    result = parse_llm_json(
+        '{"a": 1,}', llm=_UnavailableLLM(),
+        original_messages=[Message("system", "s"), Message("user", "u")],
+    )
+    assert result is None
+
+
+# ── Real call-site regression: genuinely malformed JSON (not just fence-wrapped) ────────
+
+def test_llm_research_recovers_from_genuinely_malformed_reply_via_repair():
+    # cve_agent.py::_llm_research was wired into parse_llm_json's repair path (2026-12-11)
+    # because it IS the primary vulnerability hypothesis the rest of the investigation gets
+    # seeded from. Unlike the fence-wrapping regression test above (already fixed by
+    # strip_json_fences alone), this reply is genuinely malformed JSON even once unwrapped --
+    # only the repair round-trip can recover it.
+    from binoracle.workflows.cve_agent import _llm_research
+
+    calls = []
+
+    class _FakeLLM:
+        def available(self):
+            return True
+        def chat(self, messages, **kwargs):
+            calls.append(messages)
+            if len(calls) == 1:
+                return '{"vuln_class": "sqli", "endpoint": "/api/items", "param": "id",}'
+            return '{"vuln_class": "sqli", "endpoint": "/api/items", "param": "id"}'
+
+    data = _llm_research(_FakeLLM(), "CVE-2026-0003", "a sql injection in /api/items")
+    assert data == {"vuln_class": "sqli", "endpoint": "/api/items", "param": "id"}, (
+        "a genuinely malformed-but-mostly-correct reply was discarded instead of repaired")
+    assert len(calls) == 2, "expected exactly one repair call on top of the original chat()"

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Optional
+from typing import Any, Optional
 
 # Matches a single markdown code fence ```<optional lang tag>\n ... ``` and captures its
 # body. Non-greedy so a reply with multiple fences (rare, but seen) only captures up to the
@@ -123,3 +123,105 @@ def strip_json_fences(raw: str) -> str:
     if extracted is not None:
         return extracted
     return s  # nothing recognizable -- leave as-is so json.loads fails and callers degrade honestly
+
+
+# ── Bounded repair round-trip for GENUINELY malformed JSON ──────────────────────────────
+#
+# strip_json_fences() (above) only fixes WRAPPING problems: markdown fences and surrounding
+# prose around an otherwise well-formed JSON value. It does nothing for a reply that is
+# malformed JSON even once unwrapped -- a trailing comma, an unescaped quote inside a string
+# value, a response truncated mid-object by a token/timeout limit, duplicate keys from a
+# confused model. Audited on 2026-12-11: every json.loads(strip_json_fences(raw)) call site in
+# cve_agent.py/auto_chain.py/autofuzz.py/exploit_dev.py catches that failure with a broad
+# `except Exception` and falls back to None/{} -- discarding a reply that, in practice, usually
+# got the CONTENT right and only the JSON syntax wrong. A 7B/14B local model is good at fixing
+# its own syntax mistake when told exactly what json.loads() complained about (this is the same
+# "ask the model to repair its own malformed output" technique used by structured-output
+# libraries like `instructor`/`outlines`), so discarding the reply outright wastes a real,
+# mostly-correct answer instead of spending one more cheap local call to recover it.
+#
+# parse_llm_json() is the opt-in upgrade: callers that pass nothing but `raw` get EXACTLY
+# today's behavior (strip fences, parse, return None on failure -- no new round-trip, no
+# behavior change). Callers that also pass `llm` and `original_messages` get one extra,
+# strictly bounded repair attempt before giving up. Not wired into every call site that uses
+# strip_json_fences() -- see the campaign report dated 2026-12-11 for which ones were judged
+# high-value enough (a malformed-but-mostly-correct reply there actually hurts investigation
+# outcomes: the main vulnerability hypothesis, the pre-attempt approval gate that decides
+# whether a Docker lab even launches, grounded endpoint/parameter extraction from real source,
+# and the post-failure re-hypothesis that feeds the next retry) versus low-stakes/best-effort
+# enrichment where a silent None is already fine and a repair round-trip would just spend local
+# model time for no real benefit.
+def parse_llm_json(
+    raw: str,
+    *,
+    llm: Any = None,
+    original_messages: Any = None,
+    max_repairs: int = 1,
+    chat_kwargs: Optional[dict] = None,
+) -> Any:
+    """Parses a local LLM's chat() reply as JSON, same as
+    `json.loads(strip_json_fences(raw))`, but with ONE bounded, OPT-IN repair round-trip when
+    the reply is genuinely malformed (not just fence-wrapped) and the caller supplied enough
+    context to ask the model to fix it.
+
+    Without `llm`/`original_messages`, this is a drop-in, behavior-identical replacement for
+    `json.loads(strip_json_fences(raw))` wrapped in a try/except: never raises, returns None
+    on any parse failure exactly like the callers' own `except Exception: return None/{}` do
+    today.
+
+    With `llm` (an `..llm.base.LLMBackend`-shaped object with `.available()`/`.chat()`) AND
+    `original_messages` (the exact `List[Message]` already sent to get `raw`) also supplied:
+    on a genuine `json.JSONDecodeError` (never on a network/backend error -- that's a different
+    failure and retrying it wastes a call for no reason), sends exactly ONE follow-up message
+    appended to `original_messages` -- "Your previous response was not valid JSON (error:
+    <the real JSONDecodeError message>). Return ONLY the corrected, valid JSON object/array,
+    nothing else." -- and tries parsing THAT reply (also through `strip_json_fences()`). If
+    that also fails, or the backend isn't available, or anything else goes wrong building/
+    sending the repair request, returns None exactly as the no-repair path would.
+
+    `max_repairs` exists only so a call site can opt OUT (pass 0) while still passing `llm`/
+    `original_messages` for some other reason; it is clamped to at most 1 regardless of what's
+    passed in -- this is NOT a configurable retry budget. Never loop more than once: a local
+    Ollama call is not free, and an unbounded "ask it to fix itself" loop against a model that
+    keeps getting it wrong would quietly burn the investigation's time/token budget for no
+    guaranteed gain.
+    """
+    cleaned = strip_json_fences(raw)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        parse_error = exc
+    except Exception:
+        return None
+
+    repairs_allowed = 1 if (max_repairs and max_repairs >= 1) else 0
+    if repairs_allowed < 1 or llm is None or not original_messages:
+        return None
+    try:
+        if not getattr(llm, "available", lambda: False)():
+            return None
+    except Exception:
+        return None
+
+    try:
+        from ..llm.base import Message  # leaf import, no cycle (see module docstring)
+    except Exception:
+        return None
+
+    repair_prompt = (
+        "Your previous response was not valid JSON (error: "
+        f"{parse_error}). Return ONLY the corrected, valid JSON object/array, "
+        "nothing else -- no markdown fences, no prose before or after."
+    )
+    try:
+        repair_messages = list(original_messages) + [Message("user", repair_prompt)]
+        kwargs = dict(chat_kwargs or {})
+        kwargs.setdefault("json_mode", True)
+        repaired_raw = llm.chat(repair_messages, **kwargs)
+    except Exception:
+        return None
+
+    try:
+        return json.loads(strip_json_fences(repaired_raw))
+    except Exception:
+        return None

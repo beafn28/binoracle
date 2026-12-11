@@ -797,13 +797,20 @@ def _llm_research(llm, cve_id: str, description: str,
     if llm is None or not getattr(llm, "available", lambda: False)():
         return None
     from ..llm.base import Message
+    from ._llm_json import parse_llm_json
     _ctx_prefix = (f"{extra_context}\n\n" if extra_context else "")
     prompt = (_ctx_prefix +
               f"CVE: {cve_id}\nDescripcion: {description}\n\n"
               "Analiza la vulnerabilidad y da el plan en JSON con las claves indicadas.")
     try:
-        raw = llm.chat([Message("system", _RESEARCH_SYS), Message("user", prompt)], json_mode=True)
-        data = json.loads(_strip_json_fences(raw))
+        _messages = [Message("system", _RESEARCH_SYS), Message("user", prompt)]
+        raw = llm.chat(_messages, json_mode=True)
+        # High-value repair target: this IS the primary vulnerability hypothesis the rest of
+        # the investigation is seeded from. A malformed-but-mostly-correct reply discarded
+        # here means the whole run falls back to a generic/absent hypothesis instead of the
+        # specific endpoint/method/payload the model actually reasoned out -- worth one bounded
+        # repair round-trip (see binoracle/workflows/_llm_json.py:parse_llm_json).
+        data = parse_llm_json(raw, llm=llm, original_messages=_messages)
         if isinstance(data, dict):
             return data
     except Exception:
@@ -4007,9 +4014,15 @@ def _pre_attempt_validate(fast_llm, inv, es: bool) -> dict:
             ],
         }
         prompt = json.dumps(context, ensure_ascii=False)[:3000]
-        raw = fast_llm.chat([Message("system", _PRE_ATTEMPT_VALIDATE_SYS),
-                             Message("user", prompt)], json_mode=True)
-        data = json.loads(_strip_json_fences(raw))
+        _messages = [Message("system", _PRE_ATTEMPT_VALIDATE_SYS), Message("user", prompt)]
+        raw = fast_llm.chat(_messages, json_mode=True)
+        # High-value repair target: this review directly GATES whether the Docker lab even
+        # launches (approved=False short-circuits the attempt). A malformed reply here is
+        # indistinguishable from "{}" to the caller and defaults toward not blocking the
+        # attempt either way, but discarding it also throws away real concerns/confidence the
+        # fast model may have raised -- worth one bounded repair (see _llm_json.parse_llm_json).
+        from ._llm_json import parse_llm_json
+        data = parse_llm_json(raw, llm=fast_llm, original_messages=_messages)
         if not isinstance(data, dict):
             return {}
         # Defense-in-depth floor (the prompt above asks the reviewer model itself to be
@@ -9123,10 +9136,17 @@ def _refine_web_hints_from_source(llm, local_path: str, found: dict, context_lin
 
     code = "\n\n".join(snippets)[:6000]     # tope generoso pero acotado para el contexto del LLM
     from ..llm.base import Message
+    from ._llm_json import parse_llm_json
     try:
-        raw = llm.chat([Message("system", _REFINE_SYS),
-                        Message("user", f"Codigo real:\n```php\n{code}\n```")], json_mode=True)
-        data = json.loads(_strip_json_fences(raw))
+        _messages = [Message("system", _REFINE_SYS),
+                     Message("user", f"Codigo real:\n```php\n{code}\n```")]
+        raw = llm.chat(_messages, json_mode=True)
+        # High-value repair target: extracts the EXACT endpoint/param from real source code
+        # (see this function's docstring -- CVE-2025-3605's initial LLM-guessed hypothesis was
+        # wrong until this grounded-refine step corrected it from the real code). Discarding a
+        # malformed-but-mostly-right reply here means falling back to the earlier, less
+        # accurate guess instead of the code-grounded correction -- worth one bounded repair.
+        data = parse_llm_json(raw, llm=llm, original_messages=_messages)
     except Exception:
         return None
     if not isinstance(data, dict):

@@ -3550,13 +3550,19 @@ def _llm_rehypothesis(
     try:
         _chat_timeout = (max(20.0, remaining_budget_s - 5.0)
                          if remaining_budget_s is not None else None)
-        raw = llm.chat(
-            [Message("system", sys_prompt), Message("user", user_msg)],
-            json_mode=True, timeout=_chat_timeout,
+        _messages = [Message("system", sys_prompt), Message("user", user_msg)]
+        raw = llm.chat(_messages, json_mode=True, timeout=_chat_timeout)
+        # High-value repair target: this IS the next hypothesis the retry loop will act on
+        # after the first attempt already failed -- discarding a malformed-but-mostly-correct
+        # reply here means falling all the way back to "no revised hypothesis" (giving up the
+        # retry entirely) instead of recovering the endpoint/payload the model actually worked
+        # out. Bounded to one extra local call (see _llm_json.parse_llm_json); reuses the same
+        # timeout budget already computed above so the repair can't blow past it on its own.
+        from ._llm_json import parse_llm_json
+        data = parse_llm_json(
+            raw, llm=llm, original_messages=_messages,
+            chat_kwargs={"json_mode": True, "timeout": _chat_timeout},
         )
-        import json as _json
-        from ._llm_json import strip_json_fences as _strip_json_fences
-        data = _json.loads(_strip_json_fences(raw))
         if isinstance(data, dict) and data.get("endpoint"):
             return data
     except Exception as exc:
