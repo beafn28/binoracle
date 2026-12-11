@@ -7,15 +7,20 @@ o para los hechos verificados de un binario.
 Retrieval hibrido en capas (el nucleo es stdlib puro y determinista; el resto opt-in, todas
 con fallback si el modelo local no responde):
   - TF-IDF + coseno (siempre) + boost por coincidencia con el nombre del cheat sheet.
-  - Embeddings semanticos del modelo local (Ollama), cacheados en disco. Env BINORACLE_RAG_EMBED=1
-    (modelo BINORACLE_EMBED_MODEL, def. nomic-embed-text; sirve tambien un LLM que soporte /api/embed).
-    Varios de estos modelos son ASIMETRICOS y requieren un prefijo de tarea distinto para la
-    consulta que para el documento (p.ej. nomic-embed-text documenta "search_query: " vs
-    "search_document: "; mxbai-embed-large y snowflake-arctic-embed2 solo prefijan la query;
-    bge-m3 no requiere ninguno). `_embed_prefixes()` aplica el prefijo correcto segun la
-    familia del modelo (por substring, no por nombre exacto) ANTES de llamar a /api/embed en
-    ambos sitios (_init_embeddings para los chunks, retrieve() para la consulta) -- nunca al
-    texto que usa la capa lexica TF-IDF.
+  - Embeddings semanticos del modelo local (Ollama), cacheados en disco DE FORMA INCREMENTAL
+    (un vector por chunk, clave = sha256(modelo + payload-de-ESE-chunk) -- ver docstring de
+    `_init_embeddings`). Env BINORACLE_RAG_EMBED=1 (modelo BINORACLE_EMBED_MODEL, def.
+    nomic-embed-text; sirve tambien un LLM que soporte /api/embed). Varios de estos modelos son
+    ASIMETRICOS y requieren un prefijo de tarea distinto para la consulta que para el documento
+    (p.ej. nomic-embed-text documenta "search_query: " vs "search_document: "; mxbai-embed-large
+    y snowflake-arctic-embed2 solo prefijan la query; bge-m3 no requiere ninguno).
+    `_embed_prefixes()` aplica el prefijo correcto segun la familia del modelo (por substring,
+    no por nombre exacto) ANTES de llamar a /api/embed en ambos sitios (_init_embeddings para
+    los chunks, retrieve() para la consulta) -- nunca al texto que usa la capa lexica TF-IDF.
+    Al blendear con el lexico en retrieve(), AMBAS senales se normalizan (min-max sobre el pool
+    de la consulta, ver `_minmax_norm`) antes del 50/50: lexico y coseno de embeddings viven en
+    escalas numericas muy distintas en la practica, y blendear coseno crudo dejaria que domine
+    el de mayor escala absoluta casi sin condicion, pese al peso nominal 50/50.
   - Expansion de consulta con el LLM (terminos relacionados). Env BINORACLE_RAG_EXPAND=1.
   - Rerank de candidatos con el LLM. Env BINORACLE_RAG_RERANK=1.
   - BINORACLE_RAG_FULL=1 activa las tres.
@@ -97,6 +102,29 @@ def _cos_list(a, b) -> float:
     na = math.sqrt(sum(x * x for x in a))
     nb = math.sqrt(sum(y * y for y in b))
     return num / (na * nb) if na and nb else 0.0
+
+
+def _minmax_norm(values: list) -> list:
+    """Normaliza una lista de scores crudos (coseno) a [0,1] por min-max SOBRE EL POOL de
+    candidatos de esta consulta. Hace falta antes de blendear dos senales de similitud
+    distintas (lexico TF-IDF vs embeddings): en la practica tienen escalas muy distintas
+    (lexico sobre una query corta vs un chunk suele vivir en 0.0-0.3 incluso para un match
+    relevante, porque el solape EXACTO de terminos es raro; el coseno de embeddings de un
+    modelo de sentence-embeddings decente suele vivir mucho mas alto y mas estrecho, 0.3-0.8+,
+    porque el espacio de embeddings tiende a estar "apelmazado" incluso para texto poco
+    relacionado). Blendear 50/50 esos valores CRUDOS deja que domine el que tenga mayor escala
+    absoluta, casi sin condicion -- el "50/50" deja de ser 50/50 en INFLUENCIA real sobre el
+    ranking. Normalizar cada senal a su propio rango dentro del pool actual (no a un rango
+    global fijo, que no tiene sentido con coseno) hace que cada una contribuya su mitad real.
+    Si el pool es degenerado (todos los valores iguales -- p.ej. ninguna de las dos aporta
+    senal discriminante para esta consulta en este pool), devuelve 0.0 para todos: esa senal
+    no debe desempatar arbitrariamente a favor de ningun candidato."""
+    if not values:
+        return []
+    lo, hi = min(values), max(values)
+    if hi <= lo:
+        return [0.0] * len(values)
+    return [(v - lo) / (hi - lo) for v in values]
 
 
 def _embed_prefixes(model_name: str) -> tuple[str, str]:
@@ -405,7 +433,21 @@ class KnowledgeBase:
 
     def _init_embeddings(self) -> None:
         """Calcula (o carga de cache) el embedding de cada chunk. Best-effort; si el modelo
-        de embeddings no esta disponible, queda en TF-IDF puro sin romper nada."""
+        de embeddings no esta disponible, queda en TF-IDF puro sin romper nada.
+
+        Cache INCREMENTAL por chunk (no por el KB entero): la clave de cada vector es
+        sha256(modelo + payload-de-ESE-chunk), guardada en un unico dict en disco
+        (`emb_cache.json`, {hash: vector}). `learn` (ver `reload_kb()`) reindexa el KB desde
+        disco tras anadir material nuevo; con una clave sobre el KB entero (el diseno viejo),
+        anadir/editar/quitar UN SOLO fichero .md invalidaba la cache completa y forzaba
+        reembeber TODO el KB de cero via Ollama -- lento y, en una maquina cargada, hacia que
+        `learn` pareciera colgado. Con clave por chunk, los chunks sin cambios reusan su vector
+        cacheado y solo se llama a `_ollama_embed` para los chunks NUEVOS o con contenido
+        distinto (el hash incluye el payload completo, asi que cualquier edicion de contenido
+        cambia la clave y fuerza recalculo de ESE chunk, nunca sirve un vector obsoleto).
+        El cache final que se persiste se reconstruye SOLO con las claves de los chunks
+        actuales (no se parte de la cache vieja completa): un chunk borrado/editado en disco no
+        deja un vector huerfano acumulandose para siempre -- se autolimpia en cada reload."""
         try:
             if not self.chunks:
                 return
@@ -419,27 +461,51 @@ class KnowledgeBase:
             # insignificante.
             _, doc_prefix = _embed_prefixes(self._embed_model)
             payloads = [(doc_prefix + f"{c.doc} :: {c.title}\n{c.text}")[:_cap] for c in self.chunks]
-            key = hashlib.sha256(
-                (self._embed_model + "\x00" + "\x00".join(payloads)).encode()
-            ).hexdigest()[:16]
-            cache = _cache_dir() / f"emb_{key}.json"
-            if cache.exists():
-                vecs = json.loads(cache.read_text())
-                if isinstance(vecs, list) and len(vecs) == len(self.chunks):
-                    self.embeds = vecs
-                    self.embed_mode = "hybrid (cache)"
-                    return
-            vecs = self._ollama_embed(payloads)
-            if vecs and len(vecs) == len(self.chunks):
-                self.embeds = vecs
-                self.embed_mode = "hybrid"
+            keys = [hashlib.sha256((self._embed_model + "\x00" + p).encode()).hexdigest()
+                    for p in payloads]
+
+            cache_path = _cache_dir() / "emb_cache.json"
+            old_cache: dict = {}
+            if cache_path.exists():
                 try:
-                    cache.parent.mkdir(parents=True, exist_ok=True)
-                    cache.write_text(json.dumps(vecs))
+                    loaded = json.loads(cache_path.read_text())
+                    if isinstance(loaded, dict):
+                        old_cache = loaded
                 except Exception:
-                    pass
-            else:
-                self.embed_mode = "off (sin modelo de embeddings; TF-IDF)"
+                    old_cache = {}
+
+            vecs: list = [None] * len(self.chunks)
+            missing_idx = []
+            for i, k in enumerate(keys):
+                v = old_cache.get(k)
+                if isinstance(v, list) and v:
+                    vecs[i] = v
+                else:
+                    missing_idx.append(i)
+
+            if missing_idx:
+                new_vecs = self._ollama_embed([payloads[i] for i in missing_idx])
+                if not (new_vecs and len(new_vecs) == len(missing_idx)):
+                    # El modelo no respondio para los que faltaban (ni siquiera vino de cache):
+                    # si faltaban TODOS (cache vacia / primera vez), no hay hibrido disponible;
+                    # si solo faltaban algunos (cache parcial, p.ej. ollama caido a mitad de un
+                    # `learn`), tambien abortamos el hibrido completo en vez de dejar huecos --
+                    # `retrieve()` asume self.embeds alineado 1:1 con self.chunks y sin None.
+                    if len(missing_idx) == len(self.chunks):
+                        self.embed_mode = "off (sin modelo de embeddings; TF-IDF)"
+                    else:
+                        self.embed_mode = "off (error cache parcial; TF-IDF)"
+                    return
+                for idx, vec in zip(missing_idx, new_vecs):
+                    vecs[idx] = vec
+
+            self.embeds = vecs
+            self.embed_mode = "hybrid (cache)" if not missing_idx else "hybrid"
+            try:
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
+                cache_path.write_text(json.dumps(dict(zip(keys, vecs))))
+            except Exception:
+                pass
         except Exception:
             self.embeds = None
             self.embed_mode = "off (error; TF-IDF)"
@@ -562,8 +628,12 @@ class KnowledgeBase:
         (todas opt-in; el nucleo es TF-IDF puro y determinista):
 
         1. TF-IDF lexico + boost por coincidencia con el NOMBRE del cheat sheet.
-        2. Embeddings (semantico): si estan activos, se mezcla el coseno de embeddings 50/50
-           con el lexico -> capta parafrasis que las palabras exactas no matchean.
+        2. Embeddings (semantico): si estan activos, se normaliza (min-max sobre el pool de
+           ESTA consulta) cada senal -- lexico y coseno de embeddings -- y se mezclan 50/50
+           YA normalizadas -> capta parafrasis que las palabras exactas no matchean, con un
+           50/50 que es realmente 50/50 en influencia (ver `_minmax_norm`: blendear coseno
+           crudo es incorrecto porque lexico y embeddings viven en escalas muy distintas en la
+           practica, y el de escala mayor dominaria el ranking casi sin condicion).
         3. Expansion de consulta con el LLM: anade terminos tecnicos relacionados (env
            BINORACLE_RAG_EXPAND) ademas del mapa de sinonimos estatico.
         4. Rerank con el LLM: reordena un pool mayor de candidatos por relevancia
@@ -586,13 +656,23 @@ class KnowledgeBase:
             if qe:
                 q_emb = qe[0]
 
+        # Lexico SIEMPRE se calcula igual (nucleo TF-IDF puro, sin cambios de comportamiento
+        # cuando los embeddings estan apagados). Solo cuando q_emb existe se calcula tambien el
+        # coseno de embeddings por chunk y se normaliza CADA senal sobre este mismo pool (todos
+        # los chunks de esta consulta) antes de blendear -- normalizar sobre un subconjunto ya
+        # filtrado por min_score sesgaria el rango; se hace sobre el pool completo.
+        s_lex_all = [self._cos(qvec, self._vec(c.tf)) for c in self.chunks]
+        if q_emb is not None:
+            s_emb_all = [_cos_list(q_emb, self.embeds[i]) for i in range(len(self.chunks))]
+            n_lex = _minmax_norm(s_lex_all)
+            n_emb = _minmax_norm(s_emb_all)
+
         scored = []
         for i, c in enumerate(self.chunks):
-            s_lex = self._cos(qvec, self._vec(c.tf))
             if q_emb is not None:
-                s = 0.5 * _cos_list(q_emb, self.embeds[i]) + 0.5 * s_lex
+                s = 0.5 * n_emb[i] + 0.5 * n_lex[i]
             else:
-                s = s_lex
+                s = s_lex_all[i]
             name_tokens = set(re.split(r"[-_/]", c.doc))
             hit = q_raw & name_tokens
             if hit:
@@ -639,8 +719,9 @@ def get_kb() -> KnowledgeBase:
 def reload_kb() -> KnowledgeBase:
     """Reconstruye la base de conocimiento desde disco tras aprender material nuevo (comando
     learn). Reindexa y, si las capas semanticas estaban activas (env/pref/auto), el nuevo
-    __init__ las vuelve a levantar solo; los embeddings se recalculan solo si el contenido
-    cambio (la cache va por hash de contenido)."""
+    __init__ las vuelve a levantar solo; los embeddings se recalculan SOLO para los chunks
+    nuevos o cuyo contenido cambio (cache incremental por chunk, no por el KB entero -- ver
+    `_init_embeddings`), asi que anadir/editar un unico .md no fuerza reembeber todo el KB."""
     global _CACHE
     _CACHE = KnowledgeBase()
     return _CACHE
