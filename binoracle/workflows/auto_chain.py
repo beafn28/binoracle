@@ -827,7 +827,8 @@ def _auto_learn_web_signal(cve_info, llm_notes: dict, llm, step) -> bool:
     try:
         raw = llm.chat([Message("user", prompt)], json_mode=True)
         import json as _json
-        data = _json.loads(raw)
+        from ._llm_json import strip_json_fences as _strip_json_fences
+        data = _json.loads(_strip_json_fences(raw))
         signal = (data.get("signal") or "").strip().lower()
     except Exception:
         return False
@@ -1267,7 +1268,8 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                 Message("user", str(cve_info)[:2000])],
                 json_mode=True)
             import json as _j
-            data = _j.loads(resp)
+            from ._llm_json import strip_json_fences as _strip_json_fences
+            data = _j.loads(_strip_json_fences(resp))
             pkg_name = data.get("package") or ""
             pkg_version = data.get("version") or pkg_version
             poc_cmd = data.get("poc_cmd") or ""
@@ -3553,7 +3555,8 @@ def _llm_rehypothesis(
             json_mode=True, timeout=_chat_timeout,
         )
         import json as _json
-        data = _json.loads(raw)
+        from ._llm_json import strip_json_fences as _strip_json_fences
+        data = _json.loads(_strip_json_fences(raw))
         if isinstance(data, dict) and data.get("endpoint"):
             return data
     except Exception as exc:
@@ -6479,7 +6482,8 @@ def reanalyze_failed_cves(
                         json_mode=True,
                     )
                     import json as _jj
-                    _parsed = _jj.loads(raw)
+                    from ._llm_json import strip_json_fences as _strip_json_fences
+                    _parsed = _jj.loads(_strip_json_fences(raw))
                     if isinstance(_parsed, dict):
                         corrected = {k: v for k, v in _parsed.items()
                                      if k in _REPAIR_SAFE_KEYS}

@@ -803,7 +803,7 @@ def _llm_research(llm, cve_id: str, description: str,
               "Analiza la vulnerabilidad y da el plan en JSON con las claves indicadas.")
     try:
         raw = llm.chat([Message("system", _RESEARCH_SYS), Message("user", prompt)], json_mode=True)
-        data = json.loads(raw)
+        data = json.loads(_strip_json_fences(raw))
         if isinstance(data, dict):
             return data
     except Exception:
@@ -3892,7 +3892,7 @@ def _cheerleader_analysis(llm, inv, wr, es: bool) -> dict:
         import json
         prompt = f"Evidencia real del intento fallido:\n{json.dumps(context, ensure_ascii=False)[:4000]}"
         raw = llm.chat([Message("system", _CHEERLEADER_SYS), Message("user", prompt)], json_mode=True)
-        data = json.loads(raw)
+        data = json.loads(_strip_json_fences(raw))
         if not isinstance(data, dict):
             return {}
         if data.get("confidence", 0) < 0.1 and not data.get("failure_reason"):
@@ -4009,7 +4009,7 @@ def _pre_attempt_validate(fast_llm, inv, es: bool) -> dict:
         prompt = json.dumps(context, ensure_ascii=False)[:3000]
         raw = fast_llm.chat([Message("system", _PRE_ATTEMPT_VALIDATE_SYS),
                              Message("user", prompt)], json_mode=True)
-        data = json.loads(raw)
+        data = json.loads(_strip_json_fences(raw))
         if not isinstance(data, dict):
             return {}
         # Defense-in-depth floor (the prompt above asks the reviewer model itself to be
@@ -5908,7 +5908,7 @@ def _llm_suggest_retry_from_evidence(llm, system_prompt: str, wr: Any,
     prompt = f"Evidencia real observada:\n{json.dumps(evidence, ensure_ascii=False)[:3000]}"
     try:
         raw = llm.chat([Message("system", system_prompt), Message("user", prompt)], json_mode=True)
-        data = json.loads(raw)
+        data = json.loads(_strip_json_fences(raw))
     except Exception:
         return None
     if not isinstance(data, dict) or not data.get("tiene_sugerencia"):
@@ -6750,7 +6750,7 @@ def _sanity_guy_check(wr, llm, cve_id: str = "", es: bool = True) -> dict:
         raw = llm.chat(
             [Message("system", _SANITY_GUY_SYS), Message("user", prompt)],
             json_mode=True, temperature=0.0)
-        data = _json.loads(raw)
+        data = _json.loads(_strip_json_fences(raw))
         if not isinstance(data, dict):
             return {}
         return data
@@ -6827,7 +6827,7 @@ def _summarize_maxiter(llm, inv, wr, all_failure_traces: list, es: bool = True) 
         raw = llm.chat(
             [Message("system", _MAXITER_SUMMARY_SYS), Message("user", prompt)],
             json_mode=True, temperature=0.1, max_tokens=800)
-        data = _json.loads(raw)
+        data = _json.loads(_strip_json_fences(raw))
         if not isinstance(data, dict):
             return {}
         return data
@@ -9126,7 +9126,7 @@ def _refine_web_hints_from_source(llm, local_path: str, found: dict, context_lin
     try:
         raw = llm.chat([Message("system", _REFINE_SYS),
                         Message("user", f"Codigo real:\n```php\n{code}\n```")], json_mode=True)
-        data = json.loads(raw)
+        data = json.loads(_strip_json_fences(raw))
     except Exception:
         return None
     if not isinstance(data, dict):
@@ -9878,7 +9878,7 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                     f"Extrae los datos exactos del exploit en JSON."
                 )),
             ], json_mode=True)
-            hint = json.loads(raw)
+            hint = json.loads(_strip_json_fences(raw))
         except Exception as _exc:
             step((f"[HUECO] analisis LLM SQLi: {_exc}") if es else
                  (f"[HUECO] LLM SQLi analysis: {_exc}"))
@@ -10020,7 +10020,7 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                         f"Analiza usando el checklist del sistema. Extrae datos del exploit en JSON."
                     )),
                 ], json_mode=True)
-                hint = json.loads(raw)
+                hint = json.loads(_strip_json_fences(raw))
                 if not isinstance(hint, dict):
                     continue
             except Exception:
@@ -10108,7 +10108,7 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                             f"Extrae datos exactos del exploit en JSON."
                         )),
                     ], json_mode=True)
-                    _result[0] = json.loads(raw)
+                    _result[0] = json.loads(_strip_json_fences(raw))
                 except Exception as _e:
                     _exc[0] = _e
 
@@ -10841,7 +10841,7 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                         "Genera dockerfile_body y poc.py para verificar la inyeccion de codigo."
                     )),
                 ], json_mode=True)
-                hint = json.loads(raw)
+                hint = json.loads(_strip_json_fences(raw))
                 if not isinstance(hint, dict):
                     raise ValueError("LLM returned non-dict JSON")
                 if hint.get("dockerfile_body") and hint.get("poc_cmd"):
@@ -11492,7 +11492,7 @@ def _extract_hints_from_real_poc(llm, poc_text: str) -> Optional[dict]:
         raw = llm.chat([Message("system", _EXTRACT_POC_SYS),
                         Message("user", f"Contenido del PoC publico:\n```\n{poc_text[:8000]}\n```")],
                        json_mode=True)
-        data = json.loads(raw)
+        data = json.loads(_strip_json_fences(raw))
     except Exception:
         return None
     if not isinstance(data, dict):
@@ -11602,52 +11602,16 @@ _PAYLOAD_VALUE_FROM_PROSE_SYS = (
 )
 
 
-def _strip_json_fences(raw: str) -> str:
-    """Robustece el parseo del JSON que devuelve el LLM contra lo que un modelo local REAL
-    produce en la practica -- confirmado en vivo contra Ollama/qwen2.5-coder:7b: aun con
-    json_mode=True (format=json), algunos modelos pequenos todavia envuelven la respuesta en
-    code fences markdown (```json ... ```) o agregan una frase de preambulo/cierre antes o
-    despues del objeto JSON. `json.loads` estricto falla con cualquiera de esas dos cosas, lo
-    que antes degradaba silenciosamente a None (correcto para 'no hay nada que transcribir',
-    pero incorrecto cuando el modelo SI dio una respuesta valida envuelta en ruido). Intenta,
-    en orden: (1) el texto tal cual, (2) el contenido de un code fence si hay uno, (3) el
-    primer objeto {..} con llaves balanceadas en el texto."""
-    s = (raw or "").strip()
-    if not s:
-        return s
-    try:
-        json.loads(s)
-        return s  # ya es JSON valido tal cual -- no tocar
-    except Exception:
-        pass
-    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", s, re.DOTALL)
-    if m:
-        return m.group(1)
-    depth = 0
-    start = None
-    in_str = False
-    esc = False
-    for i, ch in enumerate(s):
-        if in_str:
-            if esc:
-                esc = False
-            elif ch == "\\":
-                esc = True
-            elif ch == '"':
-                in_str = False
-            continue
-        if ch == '"':
-            in_str = True
-        elif ch == "{":
-            if depth == 0:
-                start = i
-            depth += 1
-        elif ch == "}":
-            if depth > 0:
-                depth -= 1
-                if depth == 0 and start is not None:
-                    return s[start:i + 1]
-    return s  # nada reconocible -- se deja tal cual para que json.loads falle y se degrade a None
+# _strip_json_fences / _extract_balanced_json ahora viven en ._llm_json (modulo hoja
+# compartido, sin imports de otros modulos de workflows -- mismo patron que _sandbox.py /
+# _binfacts.py / _artifact.py). Se promovio ahi (2026-12-11) porque exploit_dev.py y
+# autofuzz.py tambien lo necesitan y YA son importados LAZILY desde este mismo archivo mas
+# abajo (ver `from .exploit_dev import ...` / `from .autofuzz import ...` dentro de
+# funciones) -- si esos dos importaran `_strip_json_fences` de vuelta desde cve_agent.py a
+# nivel de modulo, cve_agent.py -> exploit_dev.py/autofuzz.py -> cve_agent.py seria un ciclo
+# real. El alias de abajo deja el nombre `_strip_json_fences` intacto para los ~20 call
+# sites existentes en este archivo; es solo una referencia, no una segunda implementacion.
+from ._llm_json import strip_json_fences as _strip_json_fences
 
 
 def _value_grounded_in_text(value: str, text: str) -> bool:
@@ -14313,7 +14277,7 @@ def _scaffold_llm_lab(llm, source_dir: str, notes: dict, cve_id: str,
         try:
             raw = llm.chat([Message("system", _CODE_TRACE_SYS),
                             Message("user", trace_prompt)], json_mode=True)
-            trace = json.loads(raw) if isinstance(raw, str) else {}
+            trace = json.loads(_strip_json_fences(raw)) if isinstance(raw, str) else {}
         except Exception:
             trace = {}
         if isinstance(trace, dict):
@@ -14336,7 +14300,7 @@ def _scaffold_llm_lab(llm, source_dir: str, notes: dict, cve_id: str,
     try:
         raw  = llm.chat([Message("system", _LAB_SCAFFOLD_SYS),
                          Message("user", scaffold_prompt)], json_mode=True)
-        data = json.loads(raw) if isinstance(raw, str) else {}
+        data = json.loads(_strip_json_fences(raw)) if isinstance(raw, str) else {}
     except Exception:
         return None
 
@@ -14409,7 +14373,7 @@ def _lab_debug_feedback(llm, fail_reason: str, lab_config: dict,
     try:
         raw  = llm.chat([Message("system", _LAB_FEEDBACK_SYS),
                          Message("user", user_prompt)], json_mode=True)
-        data = json.loads(raw) if isinstance(raw, str) else {}
+        data = json.loads(_strip_json_fences(raw)) if isinstance(raw, str) else {}
     except Exception:
         return None
 
@@ -15165,7 +15129,7 @@ def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
     try:
         raw  = llm.chat([Message("system", sys_prompt),
                          Message("user", prompt)], json_mode=True)
-        data = json.loads(raw) if isinstance(raw, str) else {}
+        data = json.loads(_strip_json_fences(raw)) if isinstance(raw, str) else {}
     except Exception:
         return None
 
@@ -15410,7 +15374,7 @@ def _lab_feedback_for_class(llm, fail_reason: str, lab_config: dict,
     try:
         raw  = llm.chat([Message("system", _LAB_FEEDBACK_GENERIC_SYS),
                          Message("user", user_prompt)], json_mode=True)
-        data = json.loads(raw) if isinstance(raw, str) else {}
+        data = json.loads(_strip_json_fences(raw)) if isinstance(raw, str) else {}
     except Exception:
         return None
 
@@ -26019,7 +25983,7 @@ def investigate_cve(cve_id: str, binary: str = "", config=None, llm=None, fast_l
                         [Message("system", _RESEARCH_SYS),
                          Message("user", _dockerfile_retry_prompt)],
                         json_mode=True)
-                    _df_data = json.loads(_raw_df)
+                    _df_data = json.loads(_strip_json_fences(_raw_df))
                     _new_dockerfile = (_df_data.get("dockerfile_body") or "").strip()
                     if _new_dockerfile and _new_dockerfile.lower().startswith("from"):
                         step(("Dockerfile generado por el LLM -- reintentando verificacion..." if es

@@ -605,7 +605,8 @@ def directed_fuzz(binary: str, trigger_hint: str, llm, on_step=None, lang: str =
                                         f"hipotesis del disparador: {trigger_hint}\n"
                                         "Propon los casos en JSON.")], json_mode=True)
         import json as _json
-        data = _json.loads(raw)
+        from ._llm_json import strip_json_fences as _strip_json_fences
+        data = _json.loads(_strip_json_fences(raw))
         cases = data.get("cases") if isinstance(data, dict) else None
     except Exception as e:
         res.note = f"no se pudo obtener casos del LLM: {e}"

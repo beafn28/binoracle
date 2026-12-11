@@ -19693,3 +19693,198 @@ def test_detect_cms_hint_from_text_recognizes_cockpit_cms_specifically():
     assert _detect_cms_hint_from_text(
         "cockpit, the linux system administration web console, has a privilege escalation", ""
     ) == ""
+
+
+# ── _llm_json.strip_json_fences: robustness against real local-model JSON wrapping ──
+#
+# binoracle/workflows/_llm_json.py is the shared fence-stripper (promoted out of
+# cve_agent.py's formerly-private _strip_json_fences during the 2026-12-11 AI-facing
+# hardening pass). Confirmed live against Ollama/qwen2.5-coder (7b/14b): even with
+# json_mode=True, a small local model still sometimes wraps its JSON answer in a markdown
+# code fence or adds a sentence of prose before/after it. A bare json.loads(raw) raises
+# JSONDecodeError on all of that, which call sites typically catch with a broad
+# `except Exception: return None/{}` -- so a real, useful LLM answer gets silently thrown
+# away and degrades to "the model said nothing useful", which is wrong.
+
+def test_strip_json_fences_passthrough_when_already_valid_json():
+    from binoracle.workflows._llm_json import strip_json_fences
+    import json
+    raw = '{"endpoint": "/api/x", "param": "id"}'
+    assert strip_json_fences(raw) == raw
+    assert json.loads(strip_json_fences(raw)) == {"endpoint": "/api/x", "param": "id"}
+
+
+def test_strip_json_fences_handles_json_tagged_markdown_fence():
+    from binoracle.workflows._llm_json import strip_json_fences
+    import json
+    raw = '```json\n{"endpoint": "/api/x", "param": "id"}\n```'
+    assert json.loads(strip_json_fences(raw)) == {"endpoint": "/api/x", "param": "id"}
+
+
+def test_strip_json_fences_handles_bare_fence_without_language_tag():
+    from binoracle.workflows._llm_json import strip_json_fences
+    import json
+    raw = '```\n{"endpoint": "/api/x", "param": "id"}\n```'
+    assert json.loads(strip_json_fences(raw)) == {"endpoint": "/api/x", "param": "id"}
+
+
+def test_strip_json_fences_handles_leading_prose_before_the_json():
+    from binoracle.workflows._llm_json import strip_json_fences
+    import json
+    raw = 'Here is the JSON you asked for:\n{"endpoint": "/api/x", "param": "id"}'
+    assert json.loads(strip_json_fences(raw)) == {"endpoint": "/api/x", "param": "id"}
+
+
+def test_strip_json_fences_handles_trailing_prose_after_the_json():
+    from binoracle.workflows._llm_json import strip_json_fences
+    import json
+    raw = '{"endpoint": "/api/x", "param": "id"}\nLet me know if you need anything else!'
+    assert json.loads(strip_json_fences(raw)) == {"endpoint": "/api/x", "param": "id"}
+
+
+def test_strip_json_fences_handles_combined_fence_and_surrounding_prose():
+    from binoracle.workflows._llm_json import strip_json_fences
+    import json
+    raw = ('Sure, here you go:\n```json\n'
+           '{"endpoint": "/api/x", "param": "id"}\n```\nHope that helps!')
+    assert json.loads(strip_json_fences(raw)) == {"endpoint": "/api/x", "param": "id"}
+
+
+def test_strip_json_fences_handles_top_level_json_array_not_just_object():
+    from binoracle.workflows._llm_json import strip_json_fences
+    import json
+    raw = 'The candidates are:\n```json\n[{"endpoint": "/a"}, {"endpoint": "/b"}]\n```\nDone.'
+    assert json.loads(strip_json_fences(raw)) == [{"endpoint": "/a"}, {"endpoint": "/b"}]
+
+
+def test_strip_json_fences_does_not_truncate_on_braces_inside_string_values():
+    from binoracle.workflows._llm_json import strip_json_fences
+    import json
+    raw = 'Answer:\n{"payload": "{{7*7}}", "note": "uses {curly} in the value"}\ndone'
+    assert json.loads(strip_json_fences(raw)) == {
+        "payload": "{{7*7}}", "note": "uses {curly} in the value"}
+
+
+def test_strip_json_fences_degrades_honestly_on_unrecognizable_input():
+    # No JSON anywhere in the text -- must NOT fabricate anything; the caller's own
+    # json.loads(...) should still raise, exactly as it would have before this helper
+    # existed, so a truly empty/garbage LLM answer still degrades to None/{} upstream.
+    from binoracle.workflows._llm_json import strip_json_fences
+    import json
+    import pytest as _pytest
+    assert strip_json_fences("") == ""
+    with _pytest.raises(json.JSONDecodeError):
+        json.loads(strip_json_fences("the model refused to answer"))
+
+
+def test_cve_agent_exposes_strip_json_fences_as_the_one_shared_implementation():
+    # Regression guard: cve_agent.py must NOT grow a second, slightly-different
+    # fence-stripping implementation of its own -- _strip_json_fences there has to stay a
+    # plain alias of the shared binoracle.workflows._llm_json.strip_json_fences.
+    from binoracle.workflows.cve_agent import _strip_json_fences
+    from binoracle.workflows._llm_json import strip_json_fences
+    assert _strip_json_fences is strip_json_fences
+
+
+# ── Real call-site regressions: a fenced LLM reply must not be silently discarded ──
+
+def test_llm_research_parses_fenced_json_reply_instead_of_discarding_it():
+    # cve_agent.py::_llm_research (the agent's primary research call) used to do a bare
+    # json.loads(raw) on the model's reply -- a model that wraps its JSON answer in a
+    # ```json fence (common for local Qwen models even with json_mode=True) made this
+    # raise JSONDecodeError, caught by the broad except and silently returning None.
+    from binoracle.workflows.cve_agent import _llm_research
+
+    class _FakeLLM:
+        def available(self):
+            return True
+        def chat(self, messages, json_mode=True):
+            return ('```json\n'
+                    '{"vuln_class": "sqli", "endpoint": "/api/items", "param": "id"}\n'
+                    '```')
+
+    data = _llm_research(_FakeLLM(), "CVE-2026-0001", "a sql injection in /api/items")
+    assert data is not None, (
+        "fenced JSON reply was discarded -- _llm_research is not routing through "
+        "_strip_json_fences before json.loads")
+    assert data == {"vuln_class": "sqli", "endpoint": "/api/items", "param": "id"}
+
+
+def test_auto_chain_auto_learn_web_signal_parses_fenced_json_reply(tmp_path, monkeypatch):
+    # auto_chain.py::_auto_learn_web_signal had the same bare json.loads(raw) bug. On success
+    # this function patches ITS OWN source file on disk (os.path.abspath(__file__)) -- so the
+    # test redirects that to a throwaway tmp copy via monkeypatching the module's __file__
+    # (a bare `__file__` inside a function resolves through the module globals at call time,
+    # so this is enough; the real auto_chain.py is never touched). Using a signal that DOES
+    # appear in the description lets the real "True" / disk-write path run end-to-end, which
+    # only happens if the fenced JSON reply was actually parsed -- a JSONDecodeError on the
+    # fence would be swallowed by the function's own except and return False before ever
+    # reaching this point, giving a clean, unambiguous pass/fail signal for the fix.
+    from binoracle.workflows import auto_chain
+
+    tmp_copy = tmp_path / "auto_chain_copy.py"
+    tmp_copy.write_text(open(auto_chain.__file__, encoding="utf-8").read(), encoding="utf-8")
+    monkeypatch.setattr(auto_chain, "__file__", str(tmp_copy))
+    monkeypatch.setattr(auto_chain, "_WEB_SIGNALS", list(auto_chain._WEB_SIGNALS))
+
+    class _CveInfo:
+        description = "a web vulnerability affecting an internal gizmocloud admin dashboard"
+
+    class _FakeLLM:
+        def available(self):
+            return True
+        def chat(self, messages, json_mode=True):
+            return '```json\n{"signal": "gizmocloud"}\n```'
+
+    result = auto_chain._auto_learn_web_signal(_CveInfo(), {}, _FakeLLM(), lambda m: None)
+    assert result is True, (
+        "fenced JSON reply was discarded -- _auto_learn_web_signal is not routing through "
+        "_strip_json_fences before json.loads")
+    # Note: whether the disk-patch step itself actually finds its hardcoded anchor string in
+    # the (possibly since-grown) _WEB_SIGNALS list is a separate, pre-existing concern this
+    # test does not assert on -- only that the fenced JSON reply was successfully parsed and
+    # accepted (reaching the in-memory append, which happens strictly after json.loads).
+    assert "gizmocloud" in auto_chain._WEB_SIGNALS
+
+
+def test_autofuzz_directed_fuzz_parses_fenced_json_cases_reply(tmp_path):
+    # autofuzz.py::directed_fuzz had the same bare json.loads(raw) bug. Reply on purpose
+    # with an empty 'cases' list so the function returns right after parsing (via its own
+    # "the LLM proposed no cases" branch) instead of actually running any fuzz case --
+    # this isolates the fence-stripping fix without executing a real binary.
+    from binoracle.workflows.autofuzz import directed_fuzz
+
+    binary = tmp_path / "dummy_bin"
+    binary.write_bytes(b"\x7fELF")
+
+    class _FakeLLM:
+        def available(self):
+            return True
+        def chat(self, messages, json_mode=True):
+            return '```json\n{"cases": []}\n```'
+
+    res = directed_fuzz(str(binary), "stdin overflow", _FakeLLM(), on_step=lambda m: None)
+    assert res.note == "el LLM no propuso casos", (
+        f"expected the 'no cases proposed' branch after a successful parse, got: {res.note!r} "
+        "-- a JSONDecodeError on the fenced reply would produce a different note "
+        "('no se pudo obtener casos del LLM: ...')")
+
+
+def test_autonomous_exploit_dev_plan_next_parses_fenced_json_reply():
+    # exploit_dev.py::AutonomousExploitDev._plan_next had the same bare json.loads(raw) bug.
+    from binoracle.workflows.exploit_dev import AutonomousExploitDev, ExploitParams
+
+    class _FakeLLM:
+        def available(self):
+            return True
+        def chat(self, messages, json_mode=True):
+            return ('Here is my suggestion:\n```json\n'
+                    '{"action": "retry", "endpoint": "/api/other", "param": "q"}\n```')
+
+    dev = AutonomousExploitDev(_FakeLLM(), vuln_class="sqli", cve_id="CVE-2026-0002")
+    plan = dev._plan_next(history=[], current=ExploitParams())
+    assert plan is not None, (
+        "fenced JSON reply was discarded -- _plan_next is not routing through "
+        "_strip_json_fences before json.loads")
+    assert plan.get("action") == "retry"
+    assert plan.get("endpoint") == "/api/other"
