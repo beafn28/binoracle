@@ -4790,14 +4790,22 @@ def _docker_self_repair(container: str, step, max_attempts: int = 3) -> bool:
     """
     import subprocess as _sp
 
+    def _safe_run(args, timeout):
+        # Daemon Docker caido/colgado (TimeoutExpired) o binario docker ausente/exec fallido
+        # (OSError) -- mismo patron ya arreglado en fmtstring.py/controller.py/dockerfetch.py/
+        # binaryverify.py: degradar a un CompletedProcess sintetico sin salida en vez de
+        # propagar y tirar abajo el bucle de auto-repair entero.
+        try:
+            return _sp.run(args, capture_output=True, text=True, timeout=timeout)
+        except (_sp.SubprocessError, OSError):
+            return _sp.CompletedProcess(args=args, returncode=1, stdout="", stderr="")
+
     def _inspect(fmt: str) -> str:
-        r = _sp.run(["docker", "inspect", "--format", fmt, container],
-                    capture_output=True, text=True, timeout=10)
+        r = _safe_run(["docker", "inspect", "--format", fmt, container], timeout=10)
         return (r.stdout or "").strip()
 
     def _logs_tail() -> str:
-        r = _sp.run(["docker", "logs", "--tail", "30", container],
-                    capture_output=True, text=True, timeout=10)
+        r = _safe_run(["docker", "logs", "--tail", "30", container], timeout=10)
         return ((r.stdout or "") + (r.stderr or ""))[-2000:]
 
     for attempt in range(1, max_attempts + 1):
@@ -4808,7 +4816,7 @@ def _docker_self_repair(container: str, step, max_attempts: int = 3) -> bool:
 
         if status == "running":
             # Already running — verify it's actually serving (port bound)
-            port_r = _sp.run(["docker", "port", container], capture_output=True, text=True, timeout=10)
+            port_r = _safe_run(["docker", "port", container], timeout=10)
             if port_r.stdout.strip():
                 step("[self-repair] container is running and has bound ports — healthy")
                 return True
@@ -4818,7 +4826,7 @@ def _docker_self_repair(container: str, step, max_attempts: int = 3) -> bool:
 
         if oom == "true" or exit_code == "137":
             step("[self-repair] OOMKilled (exit 137) — restarting (memory pressure)")
-            _sp.run(["docker", "start", container], capture_output=True, text=True, timeout=30)
+            _safe_run(["docker", "start", container], timeout=30)
             import time as _t; _t.sleep(5)
             continue
 
@@ -4848,7 +4856,7 @@ def _docker_self_repair(container: str, step, max_attempts: int = 3) -> bool:
                     )
                     if _rep_ok:
                         step(f"[self-repair:auto] repair succeeded: {_rep_msg} — retrying container")
-                        _sp.run(["docker", "start", container], capture_output=True, text=True, timeout=30)
+                        _safe_run(["docker", "start", container], timeout=30)
                         import time as _t; _t.sleep(8)
                         continue
                 except Exception:
@@ -4858,13 +4866,13 @@ def _docker_self_repair(container: str, step, max_attempts: int = 3) -> bool:
                 step(f"[self-repair] fatal category={cls['category']} — cannot fix without rebuild")
                 return False
             # Transient failure: try restart
-            _sp.run(["docker", "start", container], capture_output=True, text=True, timeout=30)
+            _safe_run(["docker", "start", container], timeout=30)
             import time as _t; _t.sleep(8)
             continue
 
         if status == "created":
             # Container created but not started
-            _sp.run(["docker", "start", container], capture_output=True, text=True, timeout=30)
+            _safe_run(["docker", "start", container], timeout=30)
             import time as _t; _t.sleep(5)
             continue
 

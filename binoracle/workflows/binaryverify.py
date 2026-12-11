@@ -128,7 +128,15 @@ def verify_binary_crash_in_docker(
     ] + flags + [docker_image, "sleep", str(int(budget_s + 60))]
 
     step(f"levantando contenedor efimero ({docker_image})...")
-    r_launch = _run(launch_cmd, timeout=30)
+    try:
+        r_launch = _run(launch_cmd, timeout=30)
+    except (subprocess.SubprocessError, OSError) as e:
+        # daemon Docker caido/colgado (TimeoutExpired) o binario docker ausente/exec fallido
+        # entre _docker_daemon_ok() y esta llamada (TOCTOU) -- degradar a res.detail en vez de
+        # propagar, igual que el resto de los call sites de docker ya arreglados en este modulo.
+        step(f"error arrancando contenedor: {type(e).__name__}: {e}")
+        res.detail = f"no se pudo arrancar el contenedor ({docker_image}): {type(e).__name__}: {e}"
+        return res
     if r_launch.returncode != 0:
         # El pull puede fallar si la imagen no existe o no hay red
         step(f"error arrancando contenedor: {(r_launch.stderr or '').strip()[:200]}")
@@ -142,9 +150,16 @@ def verify_binary_crash_in_docker(
         # -- Comandos de setup opcionales (instalar deps, crear ficheros de entrada) --
         for i, cmd in enumerate(setup_cmds or []):
             step(f"setup [{i+1}/{len(setup_cmds or [])}]: {cmd[:80]}")
-            r_setup = _run(
-                ["docker", "exec", container_id, "sh", "-c", cmd],
-                timeout=min(60, budget_s - (time.time() - t0)))
+            try:
+                r_setup = _run(
+                    ["docker", "exec", container_id, "sh", "-c", cmd],
+                    timeout=min(60, budget_s - (time.time() - t0)))
+            except (subprocess.SubprocessError, OSError) as e:
+                # mismo TOCTOU que el lanzamiento del contenedor arriba: el daemon puede
+                # morir/colgarse entre comandos de setup -- degradar en vez de propagar y
+                # perder toda la verificacion (el finally de abajo sigue limpiando el contenedor).
+                res.detail = f"comando de setup [{i+1}] no pudo ejecutarse: {type(e).__name__}: {e}"
+                return res
             if r_setup.returncode != 0:
                 res.detail = f"comando de setup [{i+1}] fallo (codigo {r_setup.returncode})"
                 res.evidence["setup_stderr"] = (r_setup.stderr or "")[:500]
@@ -170,6 +185,12 @@ def verify_binary_crash_in_docker(
             poc_elapsed = poc_timeout
             r_poc = None
             step(f"PoC supero el timeout de {poc_timeout}s")
+        except OSError as e:
+            # daemon Docker murio/colgo a mitad del PoC (o el binario docker desaparecio
+            # entre llamadas) -- degradar a res.detail en vez de propagar sin capturar hasta
+            # investigate_cve(), que no tiene ningun try/except alrededor de esta funcion.
+            res.detail = f"docker exec fallo ejecutando el PoC: {type(e).__name__}: {e}"
+            return res
 
         combined_out = ""
         if r_poc is not None:

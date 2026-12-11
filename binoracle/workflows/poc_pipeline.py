@@ -312,6 +312,14 @@ def run_poc_in_sandbox(staged: StagedPoc, lab_target_container: str,
                     except subprocess.TimeoutExpired:
                         out = "[timeout]"
                         returncode = None
+                    except OSError as e:
+                        # El daemon puede morir/colgarse entre el _docker_image_ok() de arriba
+                        # y este "docker run" (TOCTOU) -- el try/finally de develop_cve_exploit()
+                        # que llama a esta funcion no tiene ningun except, asi que antes esto
+                        # se propagaba sin capturar fuera de todo el pipeline en vez de
+                        # degradar como el resto de los fallos de infraestructura de este modulo.
+                        out = f"[docker error: {e}]"
+                        returncode = None
                     engine = "docker"
                     # El daemon puede estar inalcanzable aunque `docker` y la imagen existan
                     # (socket caido, VM de Docker Desktop parada a medias) -- eso NO es un

@@ -95,6 +95,10 @@ def try_credential_bypass(binary: str, credential: str, timeout: int = 8) -> Byp
             return BypassAttempt(credential=credential, note=f"imagen {_IMG} no construida")
     except subprocess.TimeoutExpired:
         return BypassAttempt(credential=credential, note="docker image inspect colgado (timeout)")
+    except OSError as e:
+        # docker desapareció/exec falló entre el shutil.which() de arriba y esta llamada
+        # (TOCTOU) o el daemon murió a mitad -- degrada igual que el timeout, sin propagar.
+        return BypassAttempt(credential=credential, note=f"docker image inspect fallo: {e}")
     cand_code, cand_out = _run_once(binary, credential.encode("utf-8", errors="replace") + b"\n", timeout)
     ctrl_code, ctrl_out = _run_once(binary, _CONTROL_VALUE, timeout)
     if cand_code is None or ctrl_code is None:

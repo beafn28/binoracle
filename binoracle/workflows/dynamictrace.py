@@ -155,6 +155,10 @@ def dynamic_trace(binary: str, stdin: bytes = b"", timeout: int = 8) -> DynTrace
             return DynTrace(note=f"imagen {_IMG} no construida")
     except subprocess.TimeoutExpired:
         return DynTrace(note="docker image inspect colgado (timeout)")
+    except OSError as e:
+        # docker desapareció/exec falló entre el shutil.which() de arriba y esta llamada
+        # (TOCTOU) o el daemon murió a mitad -- degrada igual que el timeout, sin propagar.
+        return DynTrace(note=f"docker image inspect fallo: {e}")
     work = tempfile.mkdtemp(prefix="bo_dyn_")
     try:
         import shutil as _sh

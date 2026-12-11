@@ -192,6 +192,12 @@ def run_bash(binary: str, bash_cmd: str, timeout: int = 120, mem_mb: int = 512) 
             return "docker", (r.stdout or "") + (r.stderr or "")
         except subprocess.TimeoutExpired:
             return "docker", "[timed out]"
+        except OSError as e:
+            # Daemon muerto/colgado entre el _docker_image_ok() de arriba y este "docker run"
+            # (TOCTOU) -- mismo patron que TimeoutExpired: se reporta como fallo del motor
+            # docker, no se propaga ni se cae al nativo (ese fallback es solo para "no hay
+            # imagen", no para "el daemon murio a mitad de un run").
+            return "docker", f"[docker error: {e}]"
     ok, reason = _host_target_ok(binary)
     if not ok:
         return None, reason
@@ -230,6 +236,10 @@ def run_bash_generic(workdir: str, bash_cmd: str, timeout: int = 120,
             return "docker", (r.stdout or "") + (r.stderr or "")
         except subprocess.TimeoutExpired:
             return "docker", "[timed out]"
+        except OSError as e:
+            # Mismo patron que run_bash(): daemon muerto/colgado entre _docker_image_ok() y
+            # este "docker run" (TOCTOU) se reporta como fallo del motor docker, sin propagar.
+            return "docker", f"[docker error: {e}]"
     if not shutil.which("bash"):
         return None, "falta 'bash' en el host y no hay imagen binoracle-pwn"
     if not os.path.isdir(workdir):
@@ -249,7 +259,10 @@ def _docker_image_ok(timeout: int = 15) -> bool:
     try:
         return subprocess.run(["docker", "image", "inspect", "binoracle-pwn"],
                               capture_output=True, timeout=timeout).returncode == 0
-    except subprocess.TimeoutExpired:
+    except (subprocess.SubprocessError, OSError):
+        # daemon colgado (TimeoutExpired) o binario docker ausente/exec fallido entre el
+        # shutil.which() de arriba y esta llamada (TOCTOU) -- en ambos casos degrada a "no
+        # disponible" en vez de propagar, igual que el resto de los call sites de este modulo.
         return False
 
 
@@ -299,6 +312,11 @@ def run_driver(binary: str, driver_src: str, tmpname: str, args=None,
                 out = (r.stdout or "") + (r.stderr or "")
             except subprocess.TimeoutExpired:
                 out = "[timeout]"
+            except OSError as e:
+                # Mismo patron que run_bash()/run_bash_generic(): daemon muerto/colgado entre
+                # el chequeo de _docker_image_ok() (arriba, al elegir engine) y este "docker
+                # run" (TOCTOU) -- se reporta en `out` igual que un timeout, sin propagar.
+                out = f"[docker error: {e}]"
         else:
             out = run_native(binary, drv, args=args, timeout=timeout_native)
     finally:

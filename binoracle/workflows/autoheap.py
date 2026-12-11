@@ -40,6 +40,11 @@ def autoheap(binary: str) -> dict:
             out = (r.stdout + r.stderr)
         except subprocess.TimeoutExpired:
             out = ""
+        except OSError:
+            # daemon Docker caido/colgado a mitad de la verificacion (o el binario desaparecio
+            # entre el shutil.which() de arriba y esta llamada) -- degrada a "sin salida" para
+            # esta probe en vez de propagar y perder el resto del bucle/la llamada del caller.
+            out = ""
         finally:
             try: os.unlink(pf)
             except OSError: pass
