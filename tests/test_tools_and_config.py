@@ -18360,6 +18360,149 @@ def test_fetch_drupal_module_works_for_drupal_core_slug():
     assert "drupal-" in xml or "ftp.drupal.org" in xml
 
 
+def test_fetch_source_without_cms_hint_tries_drupal_before_wordpress_for_a_drupal_named_slug(
+        monkeypatch):
+    # Bug real confirmado en vivo (CVE-2026-9082, Drupal core): sin cms_hint, fetch_source()
+    # decidia SOLO por la FORMA generica del slug (guion vs guion_bajo) -- un target alucinado
+    # por el LLM como 'drupal-sa-core-2026-004-lab' (el ID del propio aviso de seguridad de
+    # Drupal, no el machine name de ningun modulo real) tiene forma valida de slug de
+    # WordPress (minusculas+guiones, sin guion bajo) y se probaba contra downloads.wordpress.org
+    # ANTES que contra Drupal.org, pese a llevar escrito literalmente 'drupal' encima --
+    # arquitectonicamente al reves para CUALQUIER CVE no-WP cuyo slug/URL alucinado nombre su
+    # propio CMS, no solo este caso. Este test fuerza TODOS los intentos de Drupal (modulo +
+    # core + GitHub) a fallar para ejercitar el caso mas duro: incluso ahi, el intento de
+    # WordPress.org debe quedar relegado a ULTIMO recurso (nunca el primero) -- la red de
+    # seguridad que evita regresiones en el camino WP (ver el test de "falls_back_to_shape_guess"
+    # mas abajo) permite que WP se intente al final si de verdad nada mas resolvio, pero jamas
+    # ANTES de agotar la senal mas fuerte (el propio nombre del CMS escrito en el slug).
+    from binoracle.workflows import websource as ws
+    calls = []
+
+    def fake_wp(target, version="", on_step=None, timeout=60.0, exclusive_upper_bound=False):
+        calls.append(("wp", target))
+        return ws.SourceFetchResult(ok=False, note="no encontrado en WordPress.org")
+
+    def fake_drupal(target, version="", on_step=None, timeout=60.0, exclusive_upper_bound=False):
+        calls.append(("drupal", target))
+        return ws.SourceFetchResult(ok=False, note="no encontrado en Drupal.org")
+
+    monkeypatch.setattr(ws, "fetch_wordpress_plugin", fake_wp)
+    monkeypatch.setattr(ws, "fetch_drupal_module", fake_drupal)
+    monkeypatch.setattr(ws, "_github_repo_fallback", lambda *a, **k: None)
+
+    ws.fetch_source("drupal-sa-core-2026-004-lab", cms_hint="")
+
+    # Las dos PRIMERAS llamadas deben ser los dos intentos de Drupal.org generados por la
+    # deteccion implicita (el slug dado, y luego el proyecto CORE 'drupal' como fallback) --
+    # WordPress.org no debe aparecer entre ellas en absoluto.
+    assert calls[0] == ("drupal", "drupal-sa-core-2026-004-lab"), (
+        f"se esperaba que Drupal.org fuera el PRIMER intento para un slug con 'drupal' "
+        f"en el nombre, pero la primera llamada fue {calls[0]!r} (llamadas: {calls!r})")
+    assert calls[1] == ("drupal", "drupal"), (
+        f"se esperaba que el proyecto CORE ('drupal') fuera el SEGUNDO intento tras fallar "
+        f"el slug dado, pero la segunda llamada fue {calls[1]!r} (llamadas: {calls!r})")
+    wp_indexes = [i for i, c in enumerate(calls) if c[0] == "wp"]
+    if wp_indexes:
+        assert min(wp_indexes) > 1, (
+            f"WordPress.org se probo ANTES de agotar los dos intentos de Drupal.org (slug + "
+            f"core) que la deteccion implicita ya dispara primero -- llamadas: {calls!r}")
+
+
+def test_fetch_source_drupal_hint_falls_back_to_core_project_when_module_slug_unknown(monkeypatch):
+    # Parte 2 del fix para CVE-2026-9082: Drupal CORE se publica en Drupal.org bajo el MISMO
+    # API de actualizaciones XML que los modulos contrib (verificado en vivo contra la red
+    # real por test_fetch_drupal_module_works_for_drupal_core_slug), con el machine name
+    # LITERAL 'drupal' -- pero el slug que trae un CVE de core alucinado por el LLM casi nunca
+    # es ese nombre exacto (p.ej. 'drupal-sa-core-2026-004-lab'). Cuando cms_hint='drupal' y el
+    # slug dado no resuelve como modulo contrib, fetch_source() debe reintentar explicitamente
+    # con el nombre desnudo 'drupal' antes de rendirse a GitHub.
+    from binoracle.workflows import websource as ws
+    calls = []
+
+    def fake_drupal(target, version="", on_step=None, timeout=60.0, exclusive_upper_bound=False):
+        calls.append(target)
+        if target == "drupal":
+            return ws.SourceFetchResult(ok=True, kind="drupal-module", source="drupal",
+                                        resolved_version="10.5.1", local_path="/tmp/fake-core")
+        return ws.SourceFetchResult(ok=False, note=f"'{target}' no encontrado en Drupal.org")
+
+    monkeypatch.setattr(ws, "fetch_drupal_module", fake_drupal)
+    monkeypatch.setattr(ws, "_github_repo_fallback",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            AssertionError("no deberia llegar a GitHub: el fallback a core "
+                                           "'drupal' deberia haber resuelto antes")))
+
+    res = ws.fetch_source("drupal-sa-core-2026-004-lab", cms_hint="drupal")
+
+    assert calls == ["drupal-sa-core-2026-004-lab", "drupal"], (
+        f"se esperaba probar primero el slug dado y luego el proyecto CORE 'drupal' como "
+        f"fallback, pero las llamadas fueron {calls!r}")
+    assert res.ok is True
+    assert res.source == "drupal"
+    assert res.resolved_version == "10.5.1"
+
+
+def test_fetch_source_implicit_cms_detection_falls_back_to_shape_guess_when_it_fails(monkeypatch):
+    # Red de seguridad: si la deteccion implicita de CMS por texto encuentra un nombre (p.ej.
+    # un falso positivo con una palabra generica compartida con un nombre de CMS) pero ESE
+    # intento falla, fetch_source() debe seguir cayendo al despacho normal por forma de slug
+    # en vez de rendirse de inmediato -- cero riesgo de bloquear un caso que ya funcionaba.
+    from binoracle.workflows import websource as ws
+    calls = []
+
+    def fake_drupal(target, version="", on_step=None, timeout=60.0, exclusive_upper_bound=False):
+        calls.append(("drupal", target))
+        return ws.SourceFetchResult(ok=False, note="no encontrado en Drupal.org")
+
+    def fake_wp(target, version="", on_step=None, timeout=60.0, exclusive_upper_bound=False):
+        calls.append(("wp", target))
+        return ws.SourceFetchResult(ok=True, kind="wordpress-plugin", source=target,
+                                    resolved_version="2.0.0")
+
+    monkeypatch.setattr(ws, "fetch_drupal_module", fake_drupal)
+    monkeypatch.setattr(ws, "fetch_wordpress_plugin", fake_wp)
+
+    # 'drupal-lookalike-plugin' autonombra 'drupal' (falso positivo: es en realidad un plugin
+    # de WordPress que compara su funcionamiento con Drupal en el propio slug) -- el intento
+    # implicito a Drupal.org falla, pero el fetch real de WordPress.org debe seguir
+    # ejecutandose y tener exito, exactamente como si la deteccion implicita no existiera.
+    res = ws.fetch_source("drupal-lookalike-plugin", cms_hint="")
+    assert res.ok is True
+    assert res.kind == "wordpress-plugin"
+    assert ("drupal", "drupal-lookalike-plugin") in calls
+    assert ("wp", "drupal-lookalike-plugin") in calls
+
+
+def test_fetch_source_without_cms_hint_still_tries_wordpress_first_for_ordinary_plugin_slug(
+        monkeypatch):
+    # Cero regresion para el camino MAS USADO en el uso real de binoracle: un slug de plugin WP
+    # ordinario, sin ningun nombre de CMS como substring, debe seguir yendo directo a
+    # WordPress.org exactamente igual que antes de este fix -- la deteccion implicita de CMS
+    # no debe interponerse ni anadir ninguna llamada de mas en el caso comun.
+    from binoracle.workflows import websource as ws
+    calls = []
+
+    def fake_wp(target, version="", on_step=None, timeout=60.0, exclusive_upper_bound=False):
+        calls.append(("wp", target))
+        return ws.SourceFetchResult(ok=True, kind="wordpress-plugin", source=target,
+                                    resolved_version="1.2.3")
+
+    def fake_drupal(target, version="", on_step=None, timeout=60.0, exclusive_upper_bound=False):
+        calls.append(("drupal", target))
+        return ws.SourceFetchResult(ok=False, note="no deberia llamarse")
+
+    monkeypatch.setattr(ws, "fetch_wordpress_plugin", fake_wp)
+    monkeypatch.setattr(ws, "fetch_drupal_module", fake_drupal)
+
+    res = ws.fetch_source("serbian-transliteration", cms_hint="")
+
+    assert res.ok is True
+    assert res.kind == "wordpress-plugin"
+    assert calls == [("wp", "serbian-transliteration")], (
+        f"un slug de WordPress ordinario sin coincidencia con ningun nombre de CMS no deberia "
+        f"disparar ninguna llamada extra -- llamadas: {calls!r}")
+
+
 def test_resolve_param_placeholder_replaces_template_tokens():
     # Bug real (CVE-2026-9082, Drupal core JSON:API SQLi): el parametro real extraido del
     # aviso GHSA era 'filter[name][condition][value][<key>]' -- '<key>' es notacion de

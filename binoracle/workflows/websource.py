@@ -1770,6 +1770,44 @@ _GITHUB_CMS_REPOS: dict = {
 }
 
 
+def _implicit_cms_from_target_text(target: str) -> str:
+    """Si `target` (el slug/source_url que el LLM propuso) CONTIENE el nombre de un CMS/
+    tecnologia ya conocido por este modulo como substring -- p.ej. 'drupal-sa-core-2026-004-lab'
+    contiene literalmente 'drupal' -- devuelve ese nombre; "" si ninguno coincide.
+
+    Reutiliza las claves YA centralizadas de `_GITHUB_CMS_REPOS` (mas 'drupal', que tambien es
+    clave ahi aunque tenga su propio despacho dedicado) -- ninguna lista nueva, nada especifico
+    de un CVE concreto: cubre Drupal/Joomla/Ghost/Strapi/Directus/Craft/Cockpit/... por igual,
+    la misma tabla que el resto de fetch_source() ya usa para el despacho con cms_hint explicito.
+
+    Confirmado en vivo (CVE-2026-9082, Drupal core): sin cms_hint, la rama ambigua de
+    fetch_source() (ver mas abajo) decide SOLO por la FORMA generica del slug (guion vs
+    guion_bajo) y 'drupal-sa-core-2026-004-lab' (el ID del aviso de seguridad, alucinado por el
+    LLM como source_url -- NO el machine name de ningun modulo real) tiene forma valida de slug
+    de WordPress (minusculas+guiones, sin guion bajo), asi que se intentaba contra
+    downloads.wordpress.org ANTES que contra Drupal.org, pese a llevar escrito literalmente
+    'drupal' encima. Esta funcion es la senal que faltaba: mas fuerte y mas general que la
+    forma, porque no depende de que el LLM haya puesto el separador "correcto".
+
+    Requiere al menos 4 caracteres (evita falsos positivos con nombres cortos tipo 'h3') y un
+    limite de palabra real (no coincide dentro de otra palabra, p.ej. 'craft' en 'aircraft') --
+    elegido para que el uso de esta funcion en fetch_source() sea solo un intento ADICIONAL,
+    probado antes de la heuristica de forma pero sin impedir que esta se siga ejecutando si
+    el intento implicito falla (ver el uso mas abajo): un falso positivo aqui como mucho
+    desperdicia un intento, nunca bloquea el camino de WordPress que ya funciona hoy."""
+    t = (target or "").lower()
+    if not t:
+        return ""
+    best = ""
+    for name in _GITHUB_CMS_REPOS:
+        if len(name) < 4:
+            continue
+        if re.search(r"(?<![a-z0-9])" + re.escape(name) + r"(?![a-z0-9])", t):
+            if len(name) > len(best):
+                best = name
+    return best
+
+
 def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str], None]] = None,
                  timeout: float = 90.0, cms_hint: str = "",
                  exclusive_upper_bound: bool = False) -> SourceFetchResult:
@@ -2020,6 +2058,28 @@ def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str
                                 exclusive_upper_bound=exclusive_upper_bound)
         if r.ok:
             return r
+        # Drupal CORE se publica en Drupal.org bajo el MISMO API de actualizaciones XML que
+        # los modulos contrib (ver fetch_drupal_module/_DRUPAL_UPDATE_XML), con el machine
+        # name LITERAL 'drupal' -- verificado en vivo (no asumido): GET
+        # https://updates.drupal.org/release-history/drupal/current responde una lista real
+        # de releases con <download_link>https://ftp.drupal.org/files/projects/drupal-
+        # <version>.tar.gz</download_link> (ver test_fetch_drupal_module_works_for_drupal_core_slug).
+        # `target` no siempre es ese nombre literal -- puede ser un ID de aviso de seguridad
+        # alucinado por el LLM (p.ej. 'drupal-sa-core-2026-004-lab' en CVE-2026-9082), que no es
+        # el machine name de ningun modulo contrib real y por tanto nunca resuelve arriba.
+        # Reintentar explicitamente con 'drupal' le da a fetch_drupal_module() la oportunidad
+        # real de resolver cualquier CVE de Drupal CORE (no solo este caso concreto) en vez de
+        # rendirse directo a GitHub, que no tiene ningun mecanismo de descarga por version
+        # analogo para el propio nucleo de Drupal.
+        if target != "drupal":
+            step = on_step or (lambda _m: None)
+            step(f"'{target}' no resolvio como modulo contrib de Drupal.org -- probando el "
+                 f"proyecto CORE ('drupal') directamente...")
+            r_core = fetch_drupal_module("drupal", version=version, on_step=on_step,
+                                         timeout=timeout,
+                                         exclusive_upper_bound=exclusive_upper_bound)
+            if r_core.ok:
+                return r_core
         _gh = _github_repo_fallback(target, version=version, on_step=on_step, timeout=timeout)
         return _gh if _gh is not None else r
     if cms_hint == "wordpress":
@@ -2029,6 +2089,31 @@ def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str
             return r
         _gh = _github_repo_fallback(target, version=version, on_step=on_step, timeout=timeout)
         return _gh if _gh is not None else r
+
+    # Antes de adivinar por la FORMA generica del slug (guion vs guion_bajo, justo debajo),
+    # comprobar si el propio `target` ya AUTONOMBRA un CMS conocido distinto -- senal mas
+    # fuerte y mas general que la forma, y la que realmente faltaba aqui (ver docstring de
+    # _implicit_cms_from_target_text para el caso real, CVE-2026-9082, Drupal core). Solo se
+    # aplica cuando el llamador NO dio ningun cms_hint (si lo dio, manda el hint explicito --
+    # no se pisa aqui, para no romper el contrato ya existente de cms_hint="wordpress"/
+    # "drupal" explicito, ver los dos bloques justo arriba). Es un intento ADICIONAL antes del
+    # resto del despacho: si resuelve, se devuelve ya (evita el intento equivocado contra
+    # WordPress.org); si falla (incluido un falso positivo por una palabra generica
+    # compartida), se CONTINUA con la heuristica de forma de siempre -- cero riesgo de romper
+    # el camino WordPress, que sigue siendo el caso mas comun en el uso real de binoracle.
+    if not cms_hint:
+        _implicit_cms = _implicit_cms_from_target_text(target)
+        if _implicit_cms:
+            step = on_step or (lambda _m: None)
+            step(f"'{target}' contiene el nombre de '{_implicit_cms}' -- probando ese CMS "
+                 f"primero (en vez de adivinar solo por la forma generica del slug)...")
+            r_implicit = fetch_source(target, version=version, on_step=on_step, timeout=timeout,
+                                      cms_hint=_implicit_cms,
+                                      exclusive_upper_bound=exclusive_upper_bound)
+            if r_implicit.ok:
+                return r_implicit
+            step(f"'{_implicit_cms}' no resolvio ({r_implicit.note}) -- continuando con el "
+                 f"despacho generico por forma de slug...")
 
     is_wp_shaped = looks_like_wp_slug(target)
     is_drupal_shaped = looks_like_drupal_slug(target)
