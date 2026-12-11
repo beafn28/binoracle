@@ -6,13 +6,20 @@ webexploit.py builds and the source grounding websource.py does: everything up t
 fetch, grep, build PoC) is static; this module is the one piece that RUNS something, so it is kept
 separate, Docker-gated, and torn down unconditionally.
 
-Scope (deliberately narrow, matching binoracle's "no false positives" rule — broaden per-class over
-time rather than claim more than this can prove): this verifies ONE concrete shape — a WordPress
-plugin where an authenticated low-privilege user can change ANOTHER user's email/password because
-the handler trusts a user-id parameter from the request instead of checking it against the session.
-That is exactly the CVE-2026-5523 shape this was built against. It does not attempt SQLi/XSS/RCE/...
-dynamically; those need different confirmation harnesses (see the module docstring's TODO list) and
-are future work, not simulated here.
+Scope: started as ONE concrete shape (a WordPress plugin where an authenticated low-privilege user
+can change ANOTHER user's email/password because the handler trusts a user-id parameter from the
+request instead of checking it against the session — the CVE-2026-5523 shape this was built
+against) and has grown a dedicated dynamic harness per vulnerability class since, broadened
+one class at a time rather than ever claiming more than a given harness can prove (binoracle's "no
+false positives" rule). As of this writing the `verify_wordpress_*` functions in this module cover
+account takeover, direct/forced login, unauthenticated login bypass, header/URL-param auth bypass,
+missing-authorization probes, IDOR, CSRF, path traversal, LFI, PHP code injection, OS command
+injection, SQLi, SSRF, SSTI, XXE, XSS (incl. a page-builder-specific variant), open redirect, file
+upload, (de)serialization (incl. a custom-DB-table variant), plugin-install RCE, a generic
+fetch-and-write RCE, and multi-request exploit chains — each gated on the SAME real Docker
+WordPress+MySQL lab and the SAME honesty rule below, never a shared one-size-fits-all check. A
+vulnerability class with no matching function here still falls through to the LLM's static
+hypothesis, unverified, until a harness for it is added.
 
 Honesty: `verified` is set to True ONLY when a SECOND, independent login — as the admin account,
 with the password THIS run's crafted request set — succeeds against the live WordPress instance.
