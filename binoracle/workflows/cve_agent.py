@@ -9946,6 +9946,24 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
         changed: list = []
         _action = (hint.get("ajax_action") or "").strip()
         _route  = (hint.get("rest_route") or "").strip()
+        # Guardarraíl MECANICO (ver _endpoint_grounded_in_source): el LLM dice haber LEIDO
+        # este action/route en `snippet` (el codigo real pasado en el prompt), asi que debe
+        # aparecer ahi -- si no, descartar en vez de dejar que un endpoint inventado se cuele
+        # como si viniera del codigo (mismo root cause que la alucinacion de
+        # _llm_suggest_retry_from_evidence documentada en el A/B de 2026-12-11, aplicado aqui
+        # a extraccion desde codigo fuente en vez de evidencia HTTP).
+        if _action and not _value_grounded_in_text(_action, snippet):
+            step((f"[HUECO] action '{_action}' propuesto por el LLM NO aparece en el codigo "
+                  f"leido -- descartado (posible alucinacion)") if es else
+                 (f"[HUECO] LLM-proposed action '{_action}' not found in the code read -- "
+                  f"discarded (likely hallucination)"))
+            _action = ""
+        if _route and not _endpoint_grounded_in_source(_route, snippet):
+            step((f"[HUECO] rest_route '{_route}' propuesto por el LLM NO aparece en el codigo "
+                  f"leido -- descartado (posible alucinacion)") if es else
+                 (f"[HUECO] LLM-proposed rest_route '{_route}' not found in the code read -- "
+                  f"discarded (likely hallucination)"))
+            _route = ""
         if _action and not notes.get("ajax_action"):
             _ep = f"/wp-admin/admin-ajax.php?action={_action}"
             _set_endpoint_with_confidence(notes, _ep, "hueco_llm_code", step=step)
@@ -9960,6 +9978,12 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
             inv.llm_notes["http_method"] = str(hint["http_method"]).upper()
             changed.append(f"method={inv.llm_notes['http_method']}")
         _sp = (hint.get("sqli_param") or "").strip()
+        if _sp and not _value_grounded_in_text(_sp, snippet):
+            step((f"[HUECO] sqli_param '{_sp}' propuesto por el LLM NO aparece en el codigo "
+                  f"leido -- descartado (posible alucinacion)") if es else
+                 (f"[HUECO] LLM-proposed sqli_param '{_sp}' not found in the code read -- "
+                  f"discarded (likely hallucination)"))
+            _sp = ""
         if _sp and not notes.get("sqli_param"):
             inv.llm_notes["sqli_param"] = _sp
             changed.append(f"sqli_param={_sp}")
@@ -10084,7 +10108,19 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
             except Exception:
                 continue
 
-            _a2 = (hint.get("ajax_action") or _cand).strip()
+            _a2_raw = (hint.get("ajax_action") or "").strip()
+            # Guardarraíl MECANICO (ver _endpoint_grounded_in_source): `_cand` ya es confiable
+            # por construccion (viene del escaner estatico find_missing_auth_handlers, no del
+            # LLM) -- solo el caso en que el LLM propone un ajax_action DISTINTO necesita el
+            # chequeo, porque ahi si puede estar inventando una accion que no esta en
+            # `_snippet` (el codigo real que se le paso en el prompt).
+            if _a2_raw and _a2_raw != _cand and not _value_grounded_in_text(_a2_raw, _snippet):
+                step((f"[HUECO] ajax_action '{_a2_raw}' propuesto por el LLM NO aparece en el "
+                      f"codigo del handler leido -- se usa '{_cand}' (escaner) en su lugar") if es
+                     else (f"[HUECO] LLM-proposed ajax_action '{_a2_raw}' not found in the "
+                           f"handler code read -- using '{_cand}' (scanner) instead"))
+                _a2_raw = ""
+            _a2 = _a2_raw or _cand
             if _a2:
                 _ep2 = f"/wp-admin/admin-ajax.php?action={_a2}"
                 inv.llm_notes["endpoint"]    = _ep2
@@ -10092,8 +10128,14 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                 inv.llm_notes["http_method"] = str(hint.get("http_method", "POST")).upper()
                 if hint.get("parameters"):
                     inv.llm_notes["parameters"] = hint["parameters"]
-                if hint.get("idor_id_param"):
-                    inv.llm_notes["idor_id_param"] = hint["idor_id_param"]
+                _idor_p = hint.get("idor_id_param")
+                if (isinstance(_idor_p, str) and _idor_p.strip()
+                        and _value_grounded_in_text(_idor_p.strip(), _snippet)):
+                    inv.llm_notes["idor_id_param"] = _idor_p.strip()
+                elif _idor_p and not isinstance(_idor_p, str):
+                    # non-string idor_id_param shape from the LLM -- keep prior behavior
+                    # (no literal grounding possible on a non-string value).
+                    inv.llm_notes["idor_id_param"] = _idor_p
                 if hint.get("capability_missing"):
                     inv.llm_notes["hueco_capability_missing"] = hint["capability_missing"]
                 if hint.get("reasoning"):
@@ -10179,7 +10221,29 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
             if _exc[0] is not None:
                 step(f"[HUECO] LLM {vc} analysis error: {_exc[0]}")
                 return None
-            return _result[0]
+            _res = _result[0]
+            # Guardarraíl MECANICO (ver _endpoint_grounded_in_source), aplicado AQUI una sola
+            # vez porque este helper es el call site compartido por las ~17 ramas genericas
+            # (XSS/LFI/SSRF/RCE/deserializacion/XXE/open-redirect/SSTI/prototype-pollution/
+            # nosql/mass-assignment/CRLF/LDAP/JWT/GraphQL/ReDoS/smuggling de abajo) -- todas
+            # llaman a este mismo _llm_generic y todas confian ciegamente en
+            # hint.get("endpoint") sin chequeo alguno antes de este fix (mismo root cause que
+            # la alucinacion de endpoints documentada en vivo para
+            # _llm_suggest_retry_from_evidence, 2026-12-11, aqui aplicado a extraccion desde
+            # codigo fuente en vez de evidencia HTTP). Si el endpoint propuesto no tiene
+            # respaldo alguno en `_snip` (el codigo real que el LLM efectivamente recibio en
+            # el prompt), se descarta esa UNA clave y se deja el resto del dict intacto --
+            # degradacion honesta, no todo-o-nada, igual que _extract_payload_value_from_prose.
+            if isinstance(_res, dict) and _res.get("endpoint"):
+                _cand_ep = str(_res["endpoint"]).strip()
+                if _cand_ep and not _endpoint_grounded_in_source(_cand_ep, _snip):
+                    step((f"[HUECO] endpoint '{_cand_ep}' propuesto por el LLM ({vc}) NO tiene "
+                          f"respaldo en el codigo leido -- descartado (posible alucinacion)") if es
+                         else (f"[HUECO] LLM-proposed endpoint '{_cand_ep}' ({vc}) has no "
+                               f"support in the code read -- discarded (likely hallucination)"))
+                    _res = dict(_res)
+                    _res.pop("endpoint", None)
+            return _res
         except Exception as _e:
             step(f"[HUECO] LLM {vc} analysis error: {_e}")
             return None
@@ -11711,6 +11775,58 @@ def _value_grounded_in_text(value: str, text: str) -> bool:
     if not v:
         return False
     return v in _norm(text or "")
+
+
+def _endpoint_grounded_in_source(endpoint: str, source_text: str) -> bool:
+    """Guardarraíl MECANICO para extraccion de endpoint/parametro desde CODIGO FUENTE real
+    (no prosa de advisory) -- usado por las 3 llamadas LLM de _hueco_code_analysis (SQLi PHP,
+    missing-auth PHP, y el helper generico _llm_generic compartido por ~17 clases de vuln no-PHP).
+
+    Mismo root cause que _value_grounded_in_text (ver su docstring: un LLM local de 7B
+    confiadamente alucina un valor "tipico" de la clase de vuln cuando el prompt le pide
+    extraer algo que, en realidad, no esta en el texto dado -- confirmado en vivo tanto para
+    _extract_payload_value_from_prose (texto=advisory NVD) como, en la auditoria adversarial
+    A/B de 2026-12-11 de _llm_suggest_retry_from_evidence (texto=evidencia HTTP), para
+    endpoints/parametros inventados que ni el modelo principal ni el modelo rapido respetan
+    la instruccion de "decir honestamente cuando no hay pista real". Esta funcion generaliza
+    el MISMO patron de chequeo para la tercera superficie de extraccion del repo: codigo
+    fuente/diff de parche en vez de prosa o evidencia HTTP.
+
+    A diferencia de _value_grounded_in_text (substring literal estricto, apropiado cuando el
+    valor es un token que DEBE estar transcrito tal cual, p.ej. un action name de WordPress en
+    add_action('wp_ajax_X', ...)), un 'endpoint' derivado de codigo fuente con frecuencia es una
+    reconstruccion legitima y no un calco literal: el LLM puede anteponer el metodo HTTP ("GET
+    /foo"), normalizar la sintaxis de un placeholder de ruta (':id' en vez de '<id>') o ensamblar
+    un namespace+ruta que en el codigo aparecen como dos literales separados. Rechazar TODO lo
+    que no sea substring exacto rompería la extraccion correcta con la misma frecuencia que
+    atraparía la alucinada -- por eso, cuando el string completo no calza literal, se degrada a
+    aceptar el endpoint si AL MENOS UN segmento de ruta real (no un placeholder tipo ':id'/'<id>',
+    minimo 3 caracteres alfanumericos) aparece literalmente en el codigo que el LLM recibio. Solo
+    se rechaza cuando NINGUN segmento del endpoint propuesto tiene respaldo alguno en el codigo --
+    es decir, cuando el LLM inventa un endpoint de la nada en vez de leerlo del codigo real."""
+    ep = (endpoint or "").strip()
+    if not ep or not (source_text or "").strip():
+        return False
+    # Strip a leading HTTP method the LLM sometimes prepends ("GET /foo" -> "/foo")
+    m = re.match(r"^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s+(.+)$", ep, re.IGNORECASE)
+    if m:
+        ep = m.group(2).strip()
+    # Best case: the (method-stripped) endpoint is a literal substring of the source.
+    if _value_grounded_in_text(ep, source_text):
+        return True
+    # Fallback: at least one real path segment (not a route-param placeholder) must be a
+    # literal substring of the source -- catches wholesale invention while tolerating
+    # cosmetic reformatting of a route that genuinely IS derived from the code given.
+    norm_source = re.sub(r"\s+", " ", source_text or "")
+    segments = [s for s in re.split(r"[/?&=]", ep) if s]
+    real_segments = [
+        s for s in segments
+        if len(re.sub(r"[:<>{}\[\]]", "", s)) >= 3
+        and not re.fullmatch(r"[:<{].*[:>}]", s)
+    ]
+    if not real_segments:
+        return False
+    return any(seg in norm_source for seg in real_segments)
 
 
 def _extract_payload_value_from_prose(llm, cve_id: str, prose_text: str,
