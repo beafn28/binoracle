@@ -132,9 +132,12 @@ def sandbox_verify(
     For AUTHORIZED targets / Docker lab only.
     """
     t0 = time.time()
-    docker_ok = subprocess.run(
-        ["docker", "info"], capture_output=True, timeout=5
-    ).returncode == 0
+    try:
+        docker_ok = subprocess.run(
+            ["docker", "info"], capture_output=True, timeout=5
+        ).returncode == 0
+    except (subprocess.SubprocessError, OSError):
+        docker_ok = False
 
     if docker_ok:
         try:

@@ -242,8 +242,11 @@ def verify_binary_crash_in_docker(
 
     finally:
         # Matar y limpiar el contenedor siempre
-        subprocess.run(["docker", "rm", "-f", container_id],
-                       capture_output=True, timeout=15)
+        try:
+            subprocess.run(["docker", "rm", "-f", container_id],
+                           capture_output=True, timeout=15)
+        except (subprocess.SubprocessError, OSError):
+            pass
         step("contenedor efimero eliminado")
 
 
@@ -309,8 +312,11 @@ def verify_binary_crash_via_dockerfile(
         )
     finally:
         # Limpiar imagen construida
-        subprocess.run(["docker", "rmi", "-f", image_tag],
-                       capture_output=True, timeout=15)
+        try:
+            subprocess.run(["docker", "rmi", "-f", image_tag],
+                           capture_output=True, timeout=15)
+        except (subprocess.SubprocessError, OSError):
+            pass
         import shutil
         shutil.rmtree(build_dir, ignore_errors=True)
         step("imagen temporal eliminada")

@@ -289,8 +289,11 @@ def _ghost_run_request_chain(base_url: str, chain: list,
                             break
                     except Exception:
                         break
-                subprocess.run(["docker", "rm", "-f", _ssrf_listener_name],
-                               capture_output=True, timeout=10)
+                try:
+                    subprocess.run(["docker", "rm", "-f", _ssrf_listener_name],
+                                   capture_output=True, timeout=10)
+                except (subprocess.SubprocessError, OSError):
+                    pass
                 if _got_cb:
                     return True, f"SSRF VERIFICADO: callback recibido (token={_ssrf_token[:8]}…)", final_evidence
                 return False, f"SSRF no verificado: callback no recibido — HTTP {status}", final_evidence
@@ -302,8 +305,11 @@ def _ghost_run_request_chain(base_url: str, chain: list,
 
     # Cleanup SSRF listener if still running
     if _ssrf_listener_name:
-        subprocess.run(["docker", "rm", "-f", _ssrf_listener_name],
-                       capture_output=True, timeout=10)
+        try:
+            subprocess.run(["docker", "rm", "-f", _ssrf_listener_name],
+                           capture_output=True, timeout=10)
+        except (subprocess.SubprocessError, OSError):
+            pass
     return False, "request_chain vacío", {}
 
 

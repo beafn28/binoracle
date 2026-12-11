@@ -117,7 +117,10 @@ def fetch_from_image(image: str, path_or_name: str, dest_dir: str = "",
             res.note = f"docker cp fallo: {cp.stderr.strip()[:160]}"
             return res
     finally:
-        subprocess.run([docker, "rm", "-f", cid], capture_output=True, text=True, timeout=60)
+        try:
+            subprocess.run([docker, "rm", "-f", cid], capture_output=True, text=True, timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            pass
 
     if not os.path.exists(local):
         res.note = "la copia no produjo el fichero"
