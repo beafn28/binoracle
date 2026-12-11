@@ -6726,12 +6726,27 @@ _SANITY_GUY_SYS = (
 )
 
 
-def _sanity_guy_check(wr, llm, cve_id: str = "", es: bool = True) -> dict:
+def _sanity_guy_check(wr, llm, cve_id: str = "", es: bool = True, fast_llm=None) -> dict:
     """Second-LLM sanity pass on a confirmed result. Returns:
       {'genuine': bool, 'confidence': str, 'concerns': list, 'verdict': str}
     or {} on error/unavailable.
     Only called when wr.verified=True and evidence looks hard (sentinel/canary).
-    """
+
+    `fast_llm` aceptado por consistencia de firma, pero DELIBERADAMENTE NO USADO (auditoria de
+    uso del LLM, 2026-12-11, ver CAMPAIGN_2026-12-05.md). SanityGuy PARECE grading contra una
+    rubrica fija (candidato b) pero una comparacion en vivo qwen2.5-coder:7b vs qwen2.5:3b
+    sobre el caso que de verdad importa -- evidencia con `inject_not_exploit_warning` presente
+    (el verificador modifico wp-config.php para desactivar auth antes de probar, un artefacto
+    de lab clasico) -- muestra una discrepancia real y de alto riesgo: 7b devuelve
+    genuine=False (correcto: cazo el artefacto), 3b devuelve genuine=True (incorrecto: lo deja
+    pasar como exploit genuino). Como genuine=False es exactamente el campo que
+    _apply_wpverify_result usa para revertir wr.verified a False, un falso genuine=True aqui
+    deja pasar un resultado fabricado como "confirmed" en el dashboard -- el peor tipo de
+    degradacion posible para este gate especifico. Un intento previo de esta misma conversion
+    (otro agente en paralelo durante esta misma auditoria) reporto "mismo veredicto efectivo"
+    basandose en una comparacion que NO incluyo este caso de inject-not-exploit; se revierte
+    aqui tras confirmar en vivo que la paridad no se sostiene para el caso de mayor riesgo.
+    Por eso esta funcion se queda intencionalmente en `llm` (el modelo principal)."""
     if llm is None or not getattr(llm, "available", lambda: False)():
         return {}
     try:
@@ -7072,7 +7087,8 @@ def _apply_wpverify_result(inv, wr, es: bool, llm=None, fast_llm=None) -> None:
                 "not_applicable", "error", None, ""),
         ])
         if _has_hard:
-            _sg = _sanity_guy_check(wr, llm, cve_id=getattr(inv, "cve_id", ""), es=es)
+            _sg = _sanity_guy_check(wr, llm, cve_id=getattr(inv, "cve_id", ""), es=es,
+                                    fast_llm=fast_llm)
             if _sg:
                 wr.evidence["sanity_guy"] = _sg
                 _sg_concerns = _sg.get("concerns") or []
@@ -9036,7 +9052,8 @@ def _deterministic_joomla_hints_from_source(local_path: str, found: dict, slug: 
     return out
 
 
-def _refine_web_hints_from_source(llm, local_path: str, found: dict, context_lines: int = 50) -> Optional[dict]:
+def _refine_web_hints_from_source(llm, local_path: str, found: dict, context_lines: int = 50,
+                                  fast_llm=None) -> Optional[dict]:
     """Tras el grounding (confirmar que la funcion citada existe de verdad), lee el codigo REAL
     alrededor de cada ubicacion encontrada y le pide al LLM que extraiga el endpoint/parametros
     EXACTOS de ahi -- en vez de quedarse con la primera suposicion que hizo solo a partir de la
@@ -9044,9 +9061,27 @@ def _refine_web_hints_from_source(llm, local_path: str, found: dict, context_lin
     como se confirmo en vivo con CVE-2025-3605: la hipotesis inicial decia action=flr_blocks_user_
     settings y parameters=[email,password], pero el codigo real registra flrblocksusersettings
     updatehandle y lee flr-blocks-email-update). Devuelve el dict de overrides, o None si no hay
-    LLM disponible o no se pudo leer/parsear nada util."""
+    LLM disponible o no se pudo leer/parsear nada util.
+
+    `fast_llm`: aceptado por consistencia de firma con el resto de helpers de esta auditoria
+    (2026-12-11, ver CAMPAIGN_2026-12-05.md) pero DELIBERADAMENTE NO USADO -- este helper parece
+    extraccion pura pero no lo es del todo: el campo setup_options.name a veces requiere que el
+    modelo reconozca el nombre REAL de la opcion raiz de WordPress de un plugin especifico
+    (p.ej. 'learnpress' para LP_Settings::get_option(...)), que NO aparece literal en el
+    fragmento de codigo dado -- es conocimiento del plugin, no transcripcion. Comparacion en
+    vivo qwen2.5-coder:7b vs qwen2.5:3b (2026-12-11) sobre un caso con esa forma: el modelo
+    grande identifico correctamente {name: 'learnpress', patch_key: 'get_courses_of_subcategory'}
+    mientras el chico aplano la estructura a {name: 'get_courses_of_subcategory'} (opcion raiz
+    equivocada) -- ese valor alimenta directamente setup_wp_options en el lab (ver linea ~21092
+    mas abajo), asi que un nombre de opcion raiz equivocado hace que el `wp option update` real
+    nunca llegue a activar la rama vulnerable, silenciosamente. Tambien hubo inconsistencia en el
+    formato de ajax_action (prefijo wp_ajax_ incluido vs omitido) entre ambos modelos. Conclusion:
+    NO es un candidato (b) seguro pese a la forma superficial de "extraccion" -- se queda en el
+    modelo principal (`llm`) hasta que esto se pueda reforzar con un chequeo mecanico equivalente
+    a _value_grounded_in_text."""
     if llm is None or not getattr(llm, "available", lambda: False)():
         return None
+    _chat_llm = llm
     import os as _os
     snippets = []
     for name, locs in (found or {}).items():
@@ -9138,15 +9173,18 @@ def _refine_web_hints_from_source(llm, local_path: str, found: dict, context_lin
     from ..llm.base import Message
     from ._llm_json import parse_llm_json
     try:
+        # _chat_llm: ver auditoria de uso del LLM (2026-12-11) en el docstring de esta funcion --
+        # se queda deliberadamente igual a `llm` (fast_llm aceptado pero no usado, candidato (b)
+        # rechazado tras comparacion en vivo), asi que esto es equivalente a usar `llm` tal cual.
         _messages = [Message("system", _REFINE_SYS),
                      Message("user", f"Codigo real:\n```php\n{code}\n```")]
-        raw = llm.chat(_messages, json_mode=True)
+        raw = _chat_llm.chat(_messages, json_mode=True)
         # High-value repair target: extracts the EXACT endpoint/param from real source code
         # (see this function's docstring -- CVE-2025-3605's initial LLM-guessed hypothesis was
         # wrong until this grounded-refine step corrected it from the real code). Discarding a
         # malformed-but-mostly-right reply here means falling back to the earlier, less
         # accurate guess instead of the code-grounded correction -- worth one bounded repair.
-        data = parse_llm_json(raw, llm=llm, original_messages=_messages)
+        data = parse_llm_json(raw, llm=_chat_llm, original_messages=_messages)
     except Exception:
         return None
     if not isinstance(data, dict):
@@ -11502,7 +11540,21 @@ def _extract_hints_from_real_poc(llm, poc_text: str) -> Optional[dict]:
     del PoC ya resolvio como dispararla de verdad, asi que sus datos (endpoint, parametros, el
     payload EXACTO, y cualquier precondicion que documente) pesan mas que una hipotesis generada
     solo desde el resumen de la CVE. Devuelve el dict de overrides, o None si no hay LLM disponible
-    o no se pudo extraer nada util."""
+    o no se pudo extraer nada util.
+
+    NOTA (auditoria de uso del LLM, 2026-12-11, ver CAMPAIGN_2026-12-05.md): esta funcion
+    PARECE un candidato (b) para fast_llm (extraccion pura, no sintesis) pero una comparacion
+    en vivo contra Ollama real (qwen2.5-coder:7b principal vs qwen2.5:3b como candidato rapido,
+    mismo PoC de entrada) mostro degradacion reproducible en el campo que mas importa aqui:
+    7b extrajo correctamente payload_example="test' UNION SELECT ...-- -" (solo el VALOR del
+    parametro vulnerable), mientras 3b devolvio
+    payload_example="search_term=test' UNION SELECT ...-- -&sort_by=price" (el querystring
+    COMPLETO, no el valor aislado) -- ese payload_example se usa mas abajo tal cual como el
+    valor literal a enviar en el parametro (ver usos en investigate_cve), asi que la version
+    de 3b rompe la peticion de explotacion real (un parametro con '=' y '&' embebidos dentro
+    de su propio valor). Reproducido 2/2 veces (determinista con temperature=0.1). Por eso
+    esta funcion se deja intencionalmente en `llm` (el modelo principal) y NO se convierte --
+    ver el informe de la campana para el detalle completo de la comparacion."""
     if llm is None or not getattr(llm, "available", lambda: False)():
         return None
     if not (poc_text or "").strip():
@@ -11662,18 +11714,30 @@ def _value_grounded_in_text(value: str, text: str) -> bool:
 
 
 def _extract_payload_value_from_prose(llm, cve_id: str, prose_text: str,
-                                       endpoint: str, param_names: list) -> Optional[dict]:
+                                       endpoint: str, param_names: list,
+                                       fast_llm=None) -> Optional[dict]:
     """Ultimo recurso para rellenar el VALOR concreto de uno o mas parametros ya identificados
     (por nombre), cuando el unico material disponible es texto en prosa (descripcion NVD +
     advisory_notes agregados de OSV/WPScan/Vulners/MITRE) -- no un PoC descargable ni un bloque
     HTTP crudo. Ver el comentario sobre _PAYLOAD_VALUE_FROM_PROSE_SYS para el gap exacto que esto
     cierra y por que NUNCA debe generar un valor por su cuenta.
 
-    Devuelve un dict con alguna de las claves 'param_values' (dict nombre->valor), 'payload'
-    (valor central unico cuando no calza con un parametro nombrado) y 'evidence_quote'/'confidence',
-    o None si no hay LLM disponible, no hay texto, no hay parametros que buscar, o el LLM no
-    encontro nada que transcribir (degradacion honesta: nunca rellena con un valor inventado)."""
-    if llm is None or not getattr(llm, "available", lambda: False)():
+    `fast_llm` (opcional, ver binoracle/llm/__init__.py:make_fast_backend): esta es una
+    extraccion de un valor LITERAL (transcribir, no razonar), y encima ya va protegida por un
+    guardarraíl MECANICO (_value_grounded_in_text, justo arriba) que descarta cualquier valor
+    que no aparezca tal cual en el texto de entrada, sin importar la confianza que reporte el
+    modelo -- por eso un modelo mas chico es seguro aqui: si alucina, el guardarraíl ya lo
+    atrapaba incluso con el modelo principal (ver el caso XSS documentado en el docstring de
+    _value_grounded_in_text, reproducido con qwen2.5-coder:7b). Confirmado en vivo (2026-12-11)
+    comparando qwen2.5-coder:7b vs qwen2.5:3b en el caso documentado (ambos devuelven
+    param_values={} correctamente) y en un caso con valor literal presente (ambos extraen
+    'role: administrator' identico) -- mismo comportamiento, menor latencia. Si no se pasa
+    (o no esta disponible), cae en `llm` -- cero cambio de comportamiento respecto a antes.
+    """
+    _backend = (fast_llm if (fast_llm is not None
+                              and getattr(fast_llm, "available", lambda: False)())
+                else llm)
+    if _backend is None or not getattr(_backend, "available", lambda: False)():
         return None
     if not (prose_text or "").strip():
         return None
@@ -11694,7 +11758,7 @@ def _extract_payload_value_from_prose(llm, cve_id: str, prose_text: str,
         # except generico de abajo -- asi que esta funcion SIEMPRE devolvia None en
         # produccion, nunca llegaba a invocar al LLM. Confirmado en vivo contra Ollama real
         # (qwen2.5-coder:7b) durante la validacion end-to-end de este extractor.
-        raw = llm.chat([Message("system", _PAYLOAD_VALUE_FROM_PROSE_SYS),
+        raw = _backend.chat([Message("system", _PAYLOAD_VALUE_FROM_PROSE_SYS),
                         Message("user", user_prompt)],
                        json_mode=True)
         raw_str = raw.content if hasattr(raw, "content") else str(raw)
@@ -17035,7 +17099,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                           "EXPLICIT one (never inventing a generic one)..."))
                     _payload_hints = _extract_payload_value_from_prose(
                         llm, inv.cve_id, _prose_for_payload,
-                        notes.get("endpoint", ""), _param_names_for_payload)
+                        notes.get("endpoint", ""), _param_names_for_payload,
+                        fast_llm=fast_llm)
                     if _payload_hints:
                         _pv = _payload_hints.get("param_values") or {}
                         if _pv:
@@ -17484,7 +17549,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     step("leyendo el codigo real para refinar endpoint/parametros..." if es else
                          "reading the real source to refine endpoint/parameters...")
                     llm_refined = _refine_web_hints_from_source(llm, fr.local_path,
-                                                                inv.source_grounding["found"])
+                                                                inv.source_grounding["found"],
+                                                                fast_llm=fast_llm)
                     # grep deterministico del registro real del endpoint y de los parametros
                     # reales -- gana sobre la suposicion del LLM cuando ambos citan algo. Es
                     # exactamente la correccion que el analista tuvo que hacer a mano leyendo el
@@ -17672,7 +17738,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # Only run source scanner if still no endpoint from lessons
                 if (notes.get("endpoint") or "?") in ("?", "", "unknown", "n/a"):
                     llm_refined_ungrounded = _refine_web_hints_from_source(
-                        llm, fr.local_path, found={})
+                        llm, fr.local_path, found={}, fast_llm=fast_llm)
                     if llm_refined_ungrounded:
                         _ep_ungrounded = (llm_refined_ungrounded.get("endpoint") or "").strip()
                         if _ep_ungrounded and _ep_ungrounded not in ("?", "", "unknown"):

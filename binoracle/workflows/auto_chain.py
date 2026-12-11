@@ -803,7 +803,17 @@ def _auto_learn_web_signal(cve_info, llm_notes: dict, llm, step) -> bool:
     AND patch auto_chain.py on disk so future runs benefit immediately.
 
     Returns True if a new signal was added and reclassification should happen.
-    """
+
+    NOTA (auditoria de uso del LLM, 2026-12-11, ver CAMPAIGN_2026-12-05.md): esta funcion
+    PARECE un candidato (b) para fast_llm (extraer una sola keyword literal) pero una
+    comparacion en vivo contra Ollama real (qwen2.5-coder:7b principal vs qwen2.5:3b como
+    candidato rapido, mismo CVE de prueba sobre 'Immich') mostro degradacion reproducible:
+    7b extrajo correctamente 'immich' (la tecnologia especifica, nueva, que el objetivo de
+    esta funcion es encontrar); 3b devolvio 'web' -- generico, ya presente en _WEB_SIGNALS,
+    por lo que la funcion correctamente lo descarta pero el resultado neto es que 3b NUNCA
+    aprende la señal nueva que esta funcion existe para aprender. Por eso se deja
+    intencionalmente en `llm` (el modelo principal) y NO se convierte -- ver el informe de
+    la campana para el detalle completo de la comparacion."""
     if llm is None or not getattr(llm, "available", lambda: False)():
         return False
     desc = ((getattr(cve_info, "description", "") or "") + " " + str(llm_notes)).lower()
