@@ -496,14 +496,14 @@ class KnowledgeBase:
                     else:
                         self.embed_mode = "off (error cache parcial; TF-IDF)"
                     return
-                for idx, vec in zip(missing_idx, new_vecs):
+                for idx, vec in zip(missing_idx, new_vecs, strict=True):
                     vecs[idx] = vec
 
             self.embeds = vecs
             self.embed_mode = "hybrid (cache)" if not missing_idx else "hybrid"
             try:
                 cache_path.parent.mkdir(parents=True, exist_ok=True)
-                cache_path.write_text(json.dumps(dict(zip(keys, vecs))))
+                cache_path.write_text(json.dumps(dict(zip(keys, vecs, strict=True))))
             except Exception:
                 pass
         except Exception:
