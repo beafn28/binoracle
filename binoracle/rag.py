@@ -9,6 +9,13 @@ con fallback si el modelo local no responde):
   - TF-IDF + coseno (siempre) + boost por coincidencia con el nombre del cheat sheet.
   - Embeddings semanticos del modelo local (Ollama), cacheados en disco. Env BINORACLE_RAG_EMBED=1
     (modelo BINORACLE_EMBED_MODEL, def. nomic-embed-text; sirve tambien un LLM que soporte /api/embed).
+    Varios de estos modelos son ASIMETRICOS y requieren un prefijo de tarea distinto para la
+    consulta que para el documento (p.ej. nomic-embed-text documenta "search_query: " vs
+    "search_document: "; mxbai-embed-large y snowflake-arctic-embed2 solo prefijan la query;
+    bge-m3 no requiere ninguno). `_embed_prefixes()` aplica el prefijo correcto segun la
+    familia del modelo (por substring, no por nombre exacto) ANTES de llamar a /api/embed en
+    ambos sitios (_init_embeddings para los chunks, retrieve() para la consulta) -- nunca al
+    texto que usa la capa lexica TF-IDF.
   - Expansion de consulta con el LLM (terminos relacionados). Env BINORACLE_RAG_EXPAND=1.
   - Rerank de candidatos con el LLM. Env BINORACLE_RAG_RERANK=1.
   - BINORACLE_RAG_FULL=1 activa las tres.
@@ -90,6 +97,54 @@ def _cos_list(a, b) -> float:
     na = math.sqrt(sum(x * x for x in a))
     nb = math.sqrt(sum(y * y for y in b))
     return num / (na * nb) if na and nb else 0.0
+
+
+def _embed_prefixes(model_name: str) -> tuple[str, str]:
+    """Devuelve (prefijo_query, prefijo_documento) para el modelo de embeddings dado,
+    segun la convencion oficial documentada de cada familia de modelos. Varios embedders
+    son ASIMETRICOS: fueron entrenados con un prefijo de tarea distinto para la consulta
+    que para el pasaje/documento, y usarlos sin ese prefijo degrada la similitud de forma
+    documentada (no es un detalle cosmetico). El match es por SUBSTRING de familia (no por
+    nombre de modelo literal), para que siga funcionando con tags como "nomic-embed-text:v1.5"
+    o "nomic-embed-text:latest". Si la familia no tiene convencion confirmada, se devuelve
+    ("", "") -- preferimos no anadir nada antes que inventar un prefijo no documentado.
+
+    Fuentes (investigado 2026-12-11):
+      - nomic-embed-text: "search_query: " / "search_document: " (con espacio final).
+        Model card oficial huggingface.co/nomic-ai/nomic-embed-text-v1.5 ("the text prompt
+        *must* include a task instruction prefix"); mismo texto en ollama.com/library/nomic-embed-text.
+      - bge-m3: SIN prefijo en ninguno de los dos lados. El README oficial de BAAI/bge-m3
+        (huggingface.co/BAAI/bge-m3, FAQ "How to use BGE-M3 in other projects?") dice
+        explicitamente que "BGE-M3 no longer requires adding instructions to the queries" --
+        a diferencia de los modelos bge-*-v1.5 (ingles), que si usan un prefijo de query
+        ("Represent this sentence for searching relevant passages: "). No generalizamos ese
+        prefijo a "bge" en general porque bge-m3 es la excepcion documentada.
+      - mxbai-embed-large: prefijo de QUERY unicamente, "Represent this sentence for
+        searching relevant passages: "; el documento va sin prefijo. Model card
+        huggingface.co/mixedbread-ai/mxbai-embed-large-v1 (y su config de Sentence
+        Transformers, que expone ese texto como prompt nombrado "query").
+      - snowflake-arctic-embed2 (familia snowflake-arctic-embed-*-v2.0): prefijo de QUERY
+        unicamente, "query: " (minuscula, con espacio final; default_prompt_name=null, sin
+        prefijo de documento). Confirmado leyendo config_sentence_transformers.json del repo
+        huggingface.co/Snowflake/snowflake-arctic-embed-l-v2.0 directamente (campo
+        prompts.query = "query: ").
+      - all-minilm (sentence-transformers/all-MiniLM-L*): no se encontro ninguna convencion
+        de prefijo oficial/documentada (es un modelo simetrico de sentence-transformers sin
+        "prompts" configurados). Se deja sin prefijo.
+      - Cualquier otro modelo (p.ej. el LLM general usado como fallback de embeddings): sin
+        prefijo, por no tener convencion documentada que citar.
+    """
+    name = (model_name or "").lower()
+    if "nomic" in name:
+        return ("search_query: ", "search_document: ")
+    if "bge-m3" in name:
+        return ("", "")
+    if "mxbai" in name:
+        return ("Represent this sentence for searching relevant passages: ", "")
+    if "arctic-embed" in name:
+        return ("query: ", "")
+    return ("", "")
+
 
 _KB_DIR = Path(__file__).parent / "kb"
 
@@ -357,7 +412,13 @@ class KnowledgeBase:
             # Trunca cada chunk: los modelos de embeddings tienen limite de contexto y un
             # chunk enorme da HTTP 400. Titulo + inicio del cuerpo basta para la similitud.
             _cap = int(os.environ.get("BINORACLE_EMBED_MAXCHARS", "1800"))
-            payloads = [f"{c.doc} :: {c.title}\n{c.text}"[:_cap] for c in self.chunks]
+            # Prefijo de documento (asimetrico segun familia de modelo, ver _embed_prefixes):
+            # solo afecta al texto que se manda al embedder -- el TF-IDF lexico sigue indexando
+            # c.text tal cual. Se antepone antes del slice [:_cap]; el prefijo es corto (<=55
+            # chars) frente al cap (1800 por defecto), asi que el recorte del cuerpo util es
+            # insignificante.
+            _, doc_prefix = _embed_prefixes(self._embed_model)
+            payloads = [(doc_prefix + f"{c.doc} :: {c.title}\n{c.text}")[:_cap] for c in self.chunks]
             key = hashlib.sha256(
                 (self._embed_model + "\x00" + "\x00".join(payloads)).encode()
             ).hexdigest()[:16]
@@ -517,7 +578,11 @@ class KnowledgeBase:
 
         q_emb = None
         if self.embeds is not None:
-            qe = self._ollama_embed([query])
+            # Prefijo de query (asimetrico segun familia de modelo, ver _embed_prefixes).
+            # Solo se aplica al texto que se manda al embedder -- `query` (y por tanto q_raw/
+            # q_terms/qvec, el lado lexico TF-IDF) queda intacto.
+            query_prefix, _ = _embed_prefixes(self._embed_model)
+            qe = self._ollama_embed([query_prefix + query])
             if qe:
                 q_emb = qe[0]
 

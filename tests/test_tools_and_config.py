@@ -56,6 +56,85 @@ def test_rag_status_string():
     assert "TF-IDF" in s and "chunks" in s
 
 
+def test_rag_embed_prefixes_by_model_family():
+    # nomic-embed-text, bge-m3, mxbai-embed-large y snowflake-arctic-embed2 son ASIMETRICOS
+    # (o, en el caso de bge-m3, explicitamente NO lo son) segun sus fichas de modelo oficiales
+    # (ver cita completa en el docstring de _embed_prefixes en binoracle/rag.py). El match es
+    # por substring de familia, no por nombre exacto, para que siga funcionando con tags como
+    # "nomic-embed-text:v1.5" o "nomic-embed-text:latest".
+    from binoracle.rag import _embed_prefixes
+    assert _embed_prefixes("nomic-embed-text") == ("search_query: ", "search_document: ")
+    assert _embed_prefixes("nomic-embed-text:v1.5") == ("search_query: ", "search_document: ")
+    assert _embed_prefixes("NOMIC-EMBED-TEXT") == ("search_query: ", "search_document: ")
+    # bge-m3: el README oficial dice explicitamente que "no longer requires adding
+    # instructions to the queries" -- a diferencia de los bge-*-v1.5 (ingles), que si usan
+    # prefijo de query; no generalizamos ese prefijo a "bge" porque bge-m3 es la excepcion.
+    assert _embed_prefixes("bge-m3") == ("", "")
+    assert _embed_prefixes("bge-m3:latest") == ("", "")
+    assert _embed_prefixes("mxbai-embed-large") == (
+        "Represent this sentence for searching relevant passages: ", "")
+    assert _embed_prefixes("snowflake-arctic-embed2") == ("query: ", "")
+    # Familias sin convencion oficial confirmada (all-minilm) o modelo desconocido/LLM
+    # generico usado como fallback de embeddings: sin prefijo, por no tener nada que citar.
+    assert _embed_prefixes("all-minilm") == ("", "")
+    assert _embed_prefixes("qwen2.5-coder:7b") == ("", "")
+    assert _embed_prefixes("") == ("", "")
+    assert _embed_prefixes(None) == ("", "")
+
+
+def test_rag_init_embeddings_sends_document_prefix():
+    # Regresion: _init_embeddings() debe anteponer el prefijo de DOCUMENTO de la familia del
+    # modelo (p.ej. "search_document: " para nomic-embed-text) a cada payload que manda al
+    # embedder -- si no, nomic-embed-text (el modelo por defecto del proyecto) se usa sin la
+    # convencion que su propia ficha de modelo (huggingface.co/nomic-ai/nomic-embed-text-v1.5)
+    # documenta como obligatoria, degradando la calidad semantica sin que nada lo avise.
+    from unittest.mock import patch
+    kb = get_kb()
+    old_model = kb._embed_model
+    captured = {}
+
+    def fake_ollama_embed(texts):
+        captured["texts"] = list(texts)
+        return [[1.0, 0.0] for _ in texts]
+
+    try:
+        kb._embed_model = "nomic-embed-text"
+        with patch.object(kb, "_ollama_embed", fake_ollama_embed):
+            kb._init_embeddings()
+        assert "texts" in captured and captured["texts"], "no se llamo a _ollama_embed"
+        assert all(t.startswith("search_document: ") for t in captured["texts"]), (
+            "_init_embeddings no antepuso el prefijo 'search_document: ' de nomic-embed-text")
+    finally:
+        kb._embed_model = old_model
+        kb.embeds = None
+        kb.embed_mode = "off"
+
+
+def test_rag_retrieve_sends_query_prefix_to_embedder():
+    # Regresion equivalente del lado de la consulta: retrieve() debe anteponer el prefijo de
+    # QUERY (no el de documento) al texto que manda a _ollama_embed, y SOLO a ese texto -- la
+    # capa lexica TF-IDF (q_raw/q_terms/qvec) debe seguir usando la query sin prefijo, intacta.
+    from unittest.mock import patch
+    kb = get_kb()
+    old_model, old_embeds, old_mode = kb._embed_model, kb.embeds, kb.embed_mode
+    captured = {}
+
+    def fake_ollama_embed(texts):
+        captured["texts"] = list(texts)
+        return [[1.0, 0.0]]
+
+    try:
+        kb._embed_model = "nomic-embed-text"
+        kb.embeds = [[1.0, 0.0] for _ in kb.chunks]   # simula embeddings ya listos
+        kb.embed_mode = "hybrid"
+        with patch.object(kb, "_ollama_embed", fake_ollama_embed):
+            kb.retrieve("como hago bypass de ASLR", k=2, min_score=0.0)
+        assert captured.get("texts") == ["search_query: como hago bypass de ASLR"], (
+            f"retrieve() no antepuso 'search_query: ' a la query embebida: {captured.get('texts')}")
+    finally:
+        kb._embed_model, kb.embeds, kb.embed_mode = old_model, old_embeds, old_mode
+
+
 def test_secrets_scanner():
     # El scanner de credenciales detecta patrones reales y no dispara con placeholders.
     from binoracle.workflows.secrets import scan_secrets
