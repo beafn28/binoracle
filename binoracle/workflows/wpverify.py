@@ -1593,7 +1593,22 @@ class _Lab:
         self._last_run_error = ""   # stderr/stdout real del ultimo "docker run" fallido
 
     def sh(self, *args, timeout=60.0, input_text=None):
-        return _run(["docker"] + list(args), timeout=timeout, input_text=input_text)
+        # Bug real (mismo patron que genericverify.py/_GenericLab.sh): _run() es un
+        # subprocess.run() crudo -- un build/exec colgado (TimeoutExpired) o el daemon Docker
+        # cayendo a mitad de verificacion (OSError) se propagaba sin capturar hasta
+        # investigate_cve(), perdiendo la investigacion ENTERA (incluidos hallazgos ya
+        # confirmados por el LLM), no solo la verificacion dinamica.
+        try:
+            return _run(["docker"] + list(args), timeout=timeout, input_text=input_text)
+        except subprocess.TimeoutExpired as e:
+            return subprocess.CompletedProcess(
+                args=["docker"] + list(args), returncode=124,
+                stdout=(e.stdout or "") if isinstance(e.stdout, str) else "",
+                stderr=f"docker {' '.join(args)} timed out after {timeout}s")
+        except OSError as e:
+            return subprocess.CompletedProcess(
+                args=["docker"] + list(args), returncode=127,
+                stdout="", stderr=f"docker binary unavailable or exec failed: {e}")
 
     def setup_network_and_volume(self):
         # Retry up to 3× with 3s back-off for transient Docker daemon network races

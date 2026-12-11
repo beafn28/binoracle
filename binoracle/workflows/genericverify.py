@@ -2086,7 +2086,25 @@ class _GenericLab:
         self._auto_restarts = 0
 
     def sh(self, *args, timeout=60.0, input_text=None):
-        return _run(["docker"] + list(args), timeout=timeout, input_text=input_text)
+        # Bug real: _run() es un subprocess.run() crudo sin try/except propio -- un build/exec
+        # que se cuelga (subprocess.TimeoutExpired) o un daemon Docker que muere a mitad de la
+        # verificacion (OSError/FileNotFoundError) se propagaba sin capturar hasta
+        # investigate_cve(), perdiendo la investigacion ENTERA de esa CVE (no solo la
+        # verificacion dinamica: tambien los hallazgos del LLM que ya se habian confirmado).
+        # Devolver un CompletedProcess sintetico con returncode != 0 deja que el codigo
+        # existente (que ya solo mira r.returncode/r.stdout/r.stderr) siga su camino normal de
+        # "fallo no fatal" en vez de abortar toda la cadena.
+        try:
+            return _run(["docker"] + list(args), timeout=timeout, input_text=input_text)
+        except subprocess.TimeoutExpired as e:
+            return subprocess.CompletedProcess(
+                args=["docker"] + list(args), returncode=124,
+                stdout=(e.stdout or "") if isinstance(e.stdout, str) else "",
+                stderr=f"docker {' '.join(args)} timed out after {timeout}s")
+        except OSError as e:
+            return subprocess.CompletedProcess(
+                args=["docker"] + list(args), returncode=127,
+                stdout="", stderr=f"docker binary unavailable or exec failed: {e}")
 
     def container_healthy(self) -> bool:
         """True if the main container is running and passes a basic health check."""
@@ -2192,8 +2210,23 @@ class _GenericLab:
                             self.compose_project, "up", "-d", "--build"]
 
             def _run_compose_up():
-                return subprocess.run(_compose_cmd, cwd=target["context"], env=env,
-                                       capture_output=True, text=True, timeout=timeout_build)
+                # Mismo bug que self.sh() (ver su comentario): subprocess.run crudo aqui, sin
+                # pasar por _run()/sh(), asi que un `docker compose up --build` que se cuelga
+                # mas alla de timeout_build o un daemon caido a mitad de la verificacion
+                # propagaba TimeoutExpired/OSError sin capturar hasta investigate_cve(),
+                # perdiendo la investigacion ENTERA (incluidos hallazgos ya confirmados por el
+                # LLM) en vez de simplemente marcar el build como fallido.
+                try:
+                    return subprocess.run(_compose_cmd, cwd=target["context"], env=env,
+                                           capture_output=True, text=True, timeout=timeout_build)
+                except subprocess.TimeoutExpired:
+                    return subprocess.CompletedProcess(
+                        args=_compose_cmd, returncode=124, stdout="",
+                        stderr=f"docker compose up --build timed out after {timeout_build}s")
+                except OSError as e:
+                    return subprocess.CompletedProcess(
+                        args=_compose_cmd, returncode=127, stdout="",
+                        stderr=f"docker compose unavailable or exec failed: {e}")
 
             # Retry on Docker Hub rate-limit (HTTP 429) with exponential backoff -- the
             # Dockerfile build path above (self.kind == "dockerfile") already gets this
