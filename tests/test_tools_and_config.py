@@ -20042,3 +20042,60 @@ def test_llm_research_recovers_from_genuinely_malformed_reply_via_repair():
     assert data == {"vuln_class": "sqli", "endpoint": "/api/items", "param": "id"}, (
         "a genuinely malformed-but-mostly-correct reply was discarded instead of repaired")
     assert len(calls) == 2, "expected exactly one repair call on top of the original chat()"
+
+
+def test_find_nested_stack_marker_detects_wordpress_plugin_in_monorepo_subfolder(tmp_path):
+    # Bug real: _find_nested_stack_marker (usada cuando composer.json/*.php no estan en la
+    # raiz de local_path -- monorepo, o un CVE cuyo repo entero se descarga mientras el
+    # plugin vulnerable vive en una subcarpeta) solo reconocia los stacks de
+    # _LAB_STACK_MARKERS (nodejs/python/go/rust/ruby/java/dotnet) -- nunca PHP/WordPress,
+    # a diferencia de la deteccion en la raiz (_detect_lab_tech_stack), que SI los reconoce
+    # explicitamente antes que nada. Un monorepo con el plugin WP en "plugins/my-plugin/"
+    # caia siempre al default generico (nodejs) sin verificacion dinamica posible.
+    from binoracle.workflows.cve_agent import _find_nested_stack_marker
+    plugin_dir = tmp_path / "plugins" / "my-plugin"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "my-plugin.php").write_text(
+        "<?php\nadd_action('wp_ajax_nopriv_do_thing', 'do_thing');\n")
+    assert _find_nested_stack_marker(tmp_path) == "wordpress"
+
+
+def test_find_nested_stack_marker_detects_generic_php_in_monorepo_subfolder(tmp_path):
+    # Mismo gap que el test anterior pero para PHP generico (sin marcadores/contenido WP):
+    # un composer.json en una subcarpeta debe clasificarse como "php", no caer al default.
+    from binoracle.workflows.cve_agent import _find_nested_stack_marker
+    backend_dir = tmp_path / "backend"
+    backend_dir.mkdir()
+    (backend_dir / "composer.json").write_text('{"require": {"php": ">=8.0"}}')
+    (backend_dir / "index.php").write_text("<?php echo 'hello';\n")
+    assert _find_nested_stack_marker(tmp_path) == "php"
+
+
+def test_find_nested_stack_marker_php_wins_over_nodejs_in_same_subfolder(tmp_path):
+    # Misma prioridad que _detect_lab_tech_stack aplica en la raiz: un plugin WP moderno con
+    # bloques Gutenberg tiene un package.json de build JS junto al composer.json/backend PHP
+    # real en la MISMA subcarpeta -- composer.json/*.php debe ganar, no "nodejs".
+    from binoracle.workflows.cve_agent import _find_nested_stack_marker
+    plugin_dir = tmp_path / "plugins" / "my-plugin"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "package.json").write_text('{"name": "my-plugin-build-tools"}')
+    (plugin_dir / "wp-config.php").write_text("<?php // marker\n")
+    assert _find_nested_stack_marker(tmp_path) == "wordpress"
+
+
+def test_find_nested_stack_marker_still_detects_dotnet_without_php_present(tmp_path):
+    # Pass-through / cero regresion: sin ningun composer.json/*.php en el arbol, el stack
+    # existente (dotnet, via *.csproj glob) se sigue detectando exactamente igual que antes.
+    from binoracle.workflows.cve_agent import _find_nested_stack_marker
+    svc_dir = tmp_path / "src" / "Service"
+    svc_dir.mkdir(parents=True)
+    (svc_dir / "Service.csproj").write_text("<Project Sdk=\"Microsoft.NET.Sdk\"></Project>")
+    assert _find_nested_stack_marker(tmp_path) == "dotnet"
+
+
+def test_find_nested_stack_marker_returns_empty_when_nothing_matches(tmp_path):
+    # Pass-through / cero regresion: sin ningun marcador reconocido (ni PHP/WP ni
+    # _LAB_STACK_MARKERS), el default sigue siendo "" (el caller cae a su propio fallback).
+    from binoracle.workflows.cve_agent import _find_nested_stack_marker
+    (tmp_path / "README.md").write_text("no manifests here\n")
+    assert _find_nested_stack_marker(tmp_path) == ""

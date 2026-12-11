@@ -14302,13 +14302,51 @@ _LAB_STACK_PRUNE_DIRS = frozenset((
 ))
 
 
+def _php_or_wp_stack_for_dir(dirpath, filenames) -> str:
+    """Devuelve 'wordpress'/'php' si `filenames` (listado de UN solo directorio, sin
+    recursion) contiene composer.json o algun *.php, o '' si no aplica -- misma heuristica
+    que el bloque PHP/WordPress de _detect_lab_tech_stack (composer.json/*.php gana sobre
+    un package.json de tooling JS; wp-config.php/wp-login.php/functions.php o contenido tipo
+    add_action/register_rest_route en los primeros *.php marcan WordPress en vez de PHP
+    generico), factorizada aqui para que la deteccion anidada (monorepo, ver
+    _find_nested_stack_marker) aplique el MISMO criterio sin duplicar la logica ni
+    desincronizarse de ella."""
+    _php_names = [f for f in filenames if f.lower().endswith(".php")]
+    if "composer.json" not in filenames and not _php_names:
+        return ""
+    _wp_markers = ("functions.php", "wp-login.php", "wp-config.php")
+    _is_wp = any(m in filenames for m in _wp_markers)
+    if not _is_wp:
+        import pathlib as _pathlib_php
+        _dir = _pathlib_php.Path(dirpath)
+        for _pfname in _php_names[:3]:
+            try:
+                _pf_text = (_dir / _pfname).read_text(errors="replace")[:500].lower()
+                if any(kw in _pf_text for kw in
+                       ("register_rest_route", "add_action", "wp_", "plugin_name")):
+                    _is_wp = True
+                    break
+            except OSError:
+                pass
+    return "wordpress" if _is_wp else "php"
+
+
 def _find_nested_stack_marker(root, max_depth: int = 3) -> str:
-    """Busca manifiestos de dependencias (package.json, go.mod, Cargo.toml, ...) en
-    subdirectorios cuando no estan en la raiz -- caso tipico de monorepos o CVEs cuyo
-    local_path apunta al repo completo mientras el componente vulnerable vive en una
-    subcarpeta. Recorrido acotado (max_depth, podando directorios pesados) para no
+    """Busca manifiestos de dependencias (package.json, go.mod, Cargo.toml, composer.json/
+    *.php, ...) en subdirectorios cuando no estan en la raiz -- caso tipico de monorepos o
+    CVEs cuyo local_path apunta al repo completo mientras el componente vulnerable vive en
+    una subcarpeta. Recorrido acotado (max_depth, podando directorios pesados) para no
     penalizar el tiempo de cada investigacion; se detiene en el primer match, respetando
     la MISMA prioridad de stacks que la deteccion en raiz, sin fijar ningun proyecto.
+
+    PHP/WordPress (ver _php_or_wp_stack_for_dir) se comprueba ANTES de _LAB_STACK_MARKERS en
+    cada directorio -- misma razon que en la raiz: un plugin/tema WP con un package.json de
+    build JS (Gutenberg, webpack/vite) en la misma subcarpeta nunca debe clasificarse como
+    "nodejs". Hasta este fix, esta funcion solo reconocia los stacks de _LAB_STACK_MARKERS;
+    un monorepo cuyo composer.json/*.php vulnerable viviera en una subcarpeta (no en la raiz,
+    el unico sitio que SI comprobaba PHP/WordPress) nunca se detectaba como tal y caia al
+    default generico de _detect_lab_tech_stack -- sin verificacion dinamica posible para esa
+    clase de CVEs. Aplica a TODOS los stacks/repos por igual, no a un proyecto concreto.
     """
     import os as _os_walk
     for dirpath, dirnames, filenames in _os_walk.walk(str(root)):
@@ -14318,6 +14356,9 @@ def _find_nested_stack_marker(root, max_depth: int = 3) -> str:
             continue
         dirnames[:] = [d for d in dirnames if d not in _LAB_STACK_PRUNE_DIRS
                        and not d.startswith(".")]
+        _php_stack = _php_or_wp_stack_for_dir(dirpath, filenames)
+        if _php_stack:
+            return _php_stack
         for _stack, _markers in _LAB_STACK_MARKERS:
             if _stack_marker_hit(filenames, _markers):
                 return _stack
