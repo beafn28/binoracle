@@ -2174,7 +2174,10 @@ class _GenericLab:
                 if "address pools" in combined or "fully subnetted" in combined:
                     # Prune orphaned networks and retry once
                     import subprocess as _sp
-                    _sp.run(["docker", "network", "prune", "-f"], capture_output=True, timeout=30)
+                    try:
+                        _sp.run(["docker", "network", "prune", "-f"], capture_output=True, timeout=30)
+                    except (OSError, _sp.SubprocessError):
+                        pass  # best-effort: el reintento de abajo reporta el fallo real
                     net_r = self.sh("network", "create", self.net, timeout=30)
                 if net_r.returncode != 0:
                     return net_r
