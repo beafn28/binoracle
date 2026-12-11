@@ -66,6 +66,12 @@ class ChainResult:
     elapsed_s:      float           = 0.0
     engine_confidence: float        = 0.0   # 0–1: how confident the engine is in its own result
     evidence:       dict            = field(default_factory=dict)  # {endpoint, status, body_snippet, ...}
+    timed_out:      bool            = False  # F27: True if the global SIGALRM watchdog fired
+    #                                           before run_full_chain finished naturally. Set by
+    #                                           _f27_handler so the persisted history record is
+    #                                           honest even if the raised TimeoutError is later
+    #                                           swallowed by one of this function's many bare
+    #                                           `except Exception: pass` blocks.
 
     def add_step(self, name: str, status: str, detail: str = "", elapsed: float = 0.0):
         self.steps.append(ChainStep(name, status, detail, elapsed))
@@ -263,6 +269,7 @@ def _save_chain_to_history(result: "ChainResult") -> None:
         _dv = (getattr(_inv, "dynamic_verify", {}) or {}) if _inv else {}
         if not _dv and result.verified:
             _dv = {"verified": True, "attempted": True, "available": True}
+        _timed_out = bool(getattr(result, "timed_out", False))
         _rec = {
             "job_id":    f"chain_{_slug}",
             "cve_id":    result.cve_id,
@@ -271,6 +278,11 @@ def _save_chain_to_history(result: "ChainResult") -> None:
             "elapsed":   result.elapsed_s,
             "created":   _t.time(),
             "engine_confidence": result.engine_confidence,
+            # F27: honest record even if the TimeoutError raised by the watchdog gets
+            # swallowed downstream by a bare `except Exception: pass` -- this field is
+            # set directly on `result` by _f27_handler the moment the alarm fires, before
+            # any such swallow can happen, so it survives independently of control flow.
+            "timed_out": _timed_out,
             "result": {
                 "cve_id":        result.cve_id,
                 "verified":      result.verified,
@@ -286,6 +298,7 @@ def _save_chain_to_history(result: "ChainResult") -> None:
                                   if isinstance(v, (str, int, float, bool, list, dict, type(None)))},
                 "report_path":   result.report_path,
                 "error":         result.error,
+                "timed_out":     _timed_out,
                 "blockers":      list(getattr(_inv, "blockers", []) if _inv else []),
                 "poc_source":    getattr(_inv, "poc_source_used", "") if _inv else "",
                 "source_fetch":  (getattr(_inv, "source_fetch", {}) or {}) if _inv else {},
@@ -3752,6 +3765,25 @@ def run_full_chain(
                 _sig.alarm(0)
                 if _old_handler is not None:
                     _sig.signal(_sig.SIGALRM, _old_handler)
+            except Exception:
+                pass
+            # F27 fix (2026-12-11): dos problemas confirmados en vivo con el gap de arriba.
+            # (1) Si el TimeoutError se propaga limpio, salta _save_chain_to_history(result)
+            #     del final de la funcion -- todo el progreso/evidencia acumulado en `result`
+            #     (closure variable, visible aqui) se pierde sin persistirse nunca.
+            # (2) Peor: TimeoutError es subclase de Exception, y esta funcion tiene muchos
+            #     bloques `except Exception: pass` -- si la alarma salta dentro de uno de
+            #     esos, la excepcion se traga en silencio y la investigacion sigue corriendo
+            #     sin alarma rearmada (ya se hizo alarm(0) arriba), derrotando el presupuesto
+            #     de tiempo sin dejar rastro.
+            # Fix minimo: guardar `result` ahora mismo (best-effort, _save_chain_to_history ya
+            # es idempotente/overwrite por cve_id, así que el guardado normal del final -- si
+            # se alcanza -- simplemente sobreescribe con datos mas completos) y marcar
+            # result.timed_out=True ANTES de lanzar, para que el registro persistido diga la
+            # verdad sobre el timeout incluso si el TimeoutError se traga mas abajo.
+            try:
+                result.timed_out = True
+                _save_chain_to_history(result)
             except Exception:
                 pass
             raise TimeoutError(f"[F27] run_full_chain exceeded {_f27_max_s}s — aborting")
