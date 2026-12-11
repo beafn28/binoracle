@@ -18566,6 +18566,166 @@ def test_verify_generic_sqli_blind_resolves_param_placeholder_before_attacking(m
         f"se envio un placeholder sin resolver al servidor real: {seen_params}")
 
 
+def test_append_extra_query_params_appends_with_correct_separator():
+    # Mecanismo general nuevo (no especifico de Ghost): hornea un query param FIJO
+    # (credencial/contexto) en un path que puede o no tener ya un '?' propio.
+    import binoracle.workflows.genericverify as gv
+
+    assert gv._append_extra_query_params("/ghost/api/content/posts/", None) == (
+        "/ghost/api/content/posts/")
+    assert gv._append_extra_query_params("/ghost/api/content/posts/", {}) == (
+        "/ghost/api/content/posts/")
+    assert gv._append_extra_query_params(
+        "/ghost/api/content/posts/", {"key": "abc123"}
+    ) == "/ghost/api/content/posts/?key=abc123"
+    assert gv._append_extra_query_params(
+        "/ghost/api/content/posts/?filter=slug:x", {"key": "abc123"}
+    ) == "/ghost/api/content/posts/?filter=slug:x&key=abc123"
+
+
+def test_genericverify_sqli_blind_appends_extra_query_params_to_every_request(monkeypatch, tmp_path):
+    # Root cause (gap de arquitectura, CVE-2026-26980/Ghost Content API SQLi): la Content API
+    # de Ghost exige ?key=<secret> como QUERY PARAM en TODA peticion (nunca un header), y
+    # verify_generic_sqli_blind estripaba cualquier query string del endpoint ANTES de
+    # construir sus ~25 peticiones internas, sin ninguna forma de que un caller externo
+    # (verify_ghost_cve) le pasara esa credencial. Confirma que el nuevo parametro general
+    # extra_query_params llega a CADA peticion HTTP real que esta funcion dispara, no solo a
+    # la primera -- recorriendo error-based/boolean-blind/time-based.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    seen_urls: list = []
+
+    class _Resp:
+        status_code = 200
+        text = "ok"  # cuerpo constante y corto a proposito: ningun diferencial de
+                     # longitud dispara un falso "found=True" en boolean-blind, y sin
+                     # retraso real (mock instantaneo) el time-based tampoco dispara.
+
+    def fake_http_request(method, url, **kwargs):
+        seen_urls.append(url)
+        return _Resp()
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    res = gv.verify_generic_sqli_blind(
+        str(tmp_path), "/ghost/api/content/posts/", "GET",
+        parameters=["filter"],
+        sqli_param_hint="filter",
+        on_step=lambda m: None,
+        budget_s=30.0,
+        extra_query_params={"key": "SECRET_CONTENT_KEY"},
+    )
+
+    # Solo las peticiones contra el endpoint REAL bajo prueba deben llevar la credencial --
+    # el fallback de segundo-orden al final de la funcion prueba, a proposito, OTROS endpoints
+    # hardcodeados sin relacion (/api/users/me, /profile, etc.) que nunca necesitan esta
+    # credencial, asi que se excluyen explícitamente en vez de exigirsela a TODA peticion.
+    target_urls = [u for u in seen_urls if "/ghost/api/content/posts/" in u]
+    assert len(target_urls) > 10, "la bateria deberia haber disparado muchas peticiones reales"
+    missing = [u for u in target_urls if "key=SECRET_CONTENT_KEY" not in u]
+    assert not missing, (
+        f"{len(missing)}/{len(target_urls)} peticiones al endpoint real NO llevaban la "
+        f"credencial de query param -- extra_query_params no se propago a todos los call "
+        f"sites: {missing[:5]}")
+    assert res.verified is False  # ninguna señal real en las respuestas mockeadas
+
+
+def test_genericverify_sqli_blind_prebuilt_url_skips_docker_bootstrap(monkeypatch, tmp_path):
+    # Mecanismo general nuevo: un caller (p.ej. verify_ghost_cve) que YA tiene su propio
+    # laboratorio corriendo (con admin/API-key ya provisionados) debe poder reusarlo en vez
+    # de que esta funcion arranque un SEGUNDO contenedor, sin provisionar, del que no habria
+    # forma de sacar una API key propia. prebuilt_url debe llegar intacto a
+    # _bootstrap_generic_lab (mismo mecanismo que _bootstrap_generic_lab ya soporta para
+    # targets externos via --target-url).
+    import binoracle.workflows.genericverify as gv
+
+    captured_kwargs: dict = {}
+
+    def fake_bootstrap(source_dir, step, res, budget_s, **kwargs):
+        captured_kwargs.update(kwargs)
+        return (None, kwargs.get("prebuilt_url", "").rstrip("/"), "prebuilt")
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab", fake_bootstrap)
+    monkeypatch.setattr(gv, "_http_request",
+                        lambda method, url, **kw: type("R", (), {"status_code": 200, "text": "ok"})())
+
+    gv.verify_generic_sqli_blind(
+        str(tmp_path), "/ghost/api/content/posts/", "GET",
+        parameters=["filter"], sqli_param_hint="filter",
+        on_step=lambda m: None, budget_s=5.0,
+        prebuilt_url="http://already-running-ghost-lab:2368",
+    )
+
+    assert captured_kwargs.get("prebuilt_url") == "http://already-running-ghost-lab:2368"
+
+
+def test_verify_ghost_cve_sqli_wires_generic_battery_with_content_api_key(monkeypatch, tmp_path):
+    # Integracion (gap de arquitectura original): verify_ghost_cve no tenia NINGUNA rama para
+    # vuln_class == 'sqli' que no fuera el filtro NQL -- cualquier SQLi de Ghost cuyo parametro
+    # vulnerable NO fuera 'filter' caia directo al fallback generico de una sola peticion +
+    # confirm_string, sin pasar por la bateria multi-tecnica. Confirma que, cuando el filtro
+    # NQL no aplica (sin parametro 'filter'), verify_ghost_cve llama a la bateria generica
+    # pasandole la Content API key real (ya obtenida via el bootstrap de Ghost existente) como
+    # extra_query_params, y reutiliza el laboratorio YA arrancado via prebuilt_url en vez de
+    # arrancar uno nuevo sin provisionar.
+    import binoracle.workflows.ghostverify as ghostverify
+    import binoracle.workflows.genericverify as genericverify
+    from binoracle.workflows.wpverify import WpVerifyResult, _lab_host
+
+    monkeypatch.setattr(ghostverify, "_docker_daemon_ok", lambda timeout=8.0: True)
+
+    class _FakeProc:
+        returncode = 0
+        stdout = b""
+        stderr = b""
+
+    monkeypatch.setattr(ghostverify.subprocess, "run", lambda *a, **kw: _FakeProc())
+    monkeypatch.setattr(ghostverify, "_run", lambda *a, **kw: _FakeProc())
+    monkeypatch.setattr(ghostverify, "_ghost_wait_ready", lambda *a, **kw: True)
+    monkeypatch.setattr(ghostverify, "_ghost_setup", lambda *a, **kw: True)
+    monkeypatch.setattr(ghostverify, "_ghost_get_token", lambda *a, **kw: "")
+    monkeypatch.setattr(ghostverify, "_ghost_get_content_api_key",
+                        lambda *a, **kw: "REAL_CONTENT_KEY_789")
+    monkeypatch.setattr(ghostverify, "_http_request",
+                        lambda method, url, **kw: type("R", (), {"status_code": 200, "text": ""})())
+
+    battery_calls: list = []
+
+    def fake_battery(source_dir, endpoint, http_method, parameters, **kwargs):
+        battery_calls.append({"endpoint": endpoint, "parameters": list(parameters),
+                              **kwargs})
+        return WpVerifyResult()  # verified=False por defecto -- deja que el flujo continue
+
+    monkeypatch.setattr(genericverify, "verify_generic_sqli_blind", fake_battery)
+
+    expected_base_url = f"http://{_lab_host()}:2368"
+
+    ghostverify.verify_ghost_cve(
+        str(tmp_path), "/ghost/api/content/posts/",
+        vuln_class="sqli", http_method="GET",
+        parameters=["key", "id"],  # SIN 'filter' -- la rama NQL no aplica, debe caer a la bateria
+        confirm_string="", auth_required=False,
+        on_step=lambda m: None, budget_s=60.0,
+    )
+
+    assert len(battery_calls) == 1, (
+        f"se esperaba exactamente 1 llamada a la bateria generica, hubo {len(battery_calls)}")
+    call = battery_calls[0]
+    assert call["extra_query_params"] == {"key": "REAL_CONTENT_KEY_789"}, (
+        "la Content API key real no se propago como extra_query_params a la bateria generica")
+    assert call["prebuilt_url"] == expected_base_url, (
+        "la bateria deberia reusar el laboratorio Ghost YA arrancado, no uno nuevo")
+
+
 def test_cli_help_categories_cover_every_real_subcommand():
     # build_parser() tiene 78+ subcomandos, demasiados para el listado plano de argparse --
     # `binoracle help` los agrupa por categoria. Esta prueba evita la staleness mas probable:

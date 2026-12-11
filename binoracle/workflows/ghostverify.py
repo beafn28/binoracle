@@ -674,6 +674,7 @@ def verify_ghost_cve(
         # auth_required is False, and bake it into the URL so _build_json_params only
         # has to pick the real injectable parameter from what's left.
         _param_names = list(parameters) if parameters else []
+        _content_key = ""
         if "/content/" in endpoint and "key" in _param_names:
             _content_cookie = auth_cookie or _ghost_get_token(base_url, step)
             _content_key = _ghost_get_content_api_key(base_url, _content_cookie, step)
@@ -732,6 +733,51 @@ def verify_ghost_cve(
                                   f"del literal NQL llega sin escapar a la clausula SQL generada "
                                   f"para el orden del filtro")
                     return res
+
+        # Generic multi-technique SQLi battery (error-based / boolean-blind / time-based
+        # SLEEP), reused on the SAME already-running Ghost container: covers any Ghost SQLi
+        # whose vulnerable parameter ISN'T the NQL 'filter' DSL checked above (that check is
+        # narrower and only fires for filter=field:[value] shaped params) -- e.g. a future
+        # CVE where the injectable parameter is a plain string param on the Content/Admin
+        # API. Ghost's Content API authenticates via ?key=<secret> ONLY (never a header),
+        # which verify_generic_sqli_blind's own request-building loops have no way to supply
+        # from outside -- the general `extra_query_params` mechanism added to that function
+        # (see _append_extra_query_params in genericverify.py) bakes the already-fetched key
+        # into every one of its internal requests, and `prebuilt_url` reuses THIS container
+        # instead of bootstrapping a second, un-provisioned one (a fresh container would have
+        # no admin user / no Content API key of its own to fetch).
+        if (vuln_class or "").lower() in ("sqli", "sql-injection") and not res.verified:
+            from .genericverify import verify_generic_sqli_blind as _gen_sqli_battery
+            _battery_params = [p for p in _param_names if p != "key"]
+            if not _battery_params:
+                _battery_params = [injectable_param] if injectable_param else ["filter"]
+            _battery_hint = injectable_param or ""
+            _battery_headers = {"Cookie": auth_cookie} if auth_cookie else None
+            _battery_extra_qp = {"key": _content_key} if _content_key else None
+            _remaining_budget = max(30.0, budget_s - (time.time() - t0))
+            step("  ghost/sqli: NQL filter check no concluyente (o no aplica) -- probando "
+                 "bateria generica error-based/boolean-blind/time-based sobre el mismo "
+                 "laboratorio ya arrancado...")
+            _battery_res = _gen_sqli_battery(
+                source_path, endpoint, http_method, _battery_params,
+                sqli_param_hint=_battery_hint,
+                on_step=step,
+                budget_s=_remaining_budget,
+                custom_headers=_battery_headers,
+                confirm_string=confirm_string,
+                prebuilt_url=base_url,
+                extra_query_params=_battery_extra_qp,
+            )
+            if _battery_res.verified:
+                res.verified = True
+                res.ok = True
+                res.confidence = _battery_res.confidence
+                res.detail = _battery_res.detail
+                res.evidence.update({f"battery_{k}": v for k, v in _battery_res.evidence.items()})
+                step("  ghost/sqli: VERIFICADO via bateria generica")
+                return res
+            else:
+                res.evidence["battery_detail"] = _battery_res.detail
 
         body, target_url, headers = _build_json_params(
             _param_names, payload, http_method, target_url, headers,

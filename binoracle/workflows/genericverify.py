@@ -6349,6 +6349,30 @@ def _take_generic_screenshots_bypass(
     return shots, http_captures
 
 
+def _append_extra_query_params(path: str, extra_query_params: Optional[dict]) -> str:
+    """Appends a FIXED set of query params to `path` as a literal query-string suffix.
+
+    General mechanism (not Ghost-specific): several headless/API-first CMSs require a
+    persistent auth/context credential as a QUERY PARAM on every request -- not a header --
+    e.g. Ghost's Content API `?key=<secret>` (GHSA-w52v-v783-gw97 / CVE-2026-26980), Strapi's
+    legacy `?access_token=`, or any REST API with an apikey-in-URL convention. Verifiers that
+    build their own ~N internal requests around a single `base_url + endpoint_path` (like
+    verify_generic_sqli_blind below) only need to bake this suffix into `endpoint_path` ONCE,
+    before any request-building loop runs, for EVERY one of those internal requests to carry
+    it automatically -- no need to touch each call site individually.
+
+    Appended via a literal query string (not via `params=`) so it survives regardless of
+    HTTP method: GET requests ALSO pass a `params=` dict (the `requests` library merges a
+    URL's existing query string with an additional `params=` dict rather than discarding
+    either), and POST/PUT requests with a JSON/form BODY still carry it in the URL's query
+    string, which `extra_query_params` was never meant to be part of."""
+    if not extra_query_params:
+        return path
+    from urllib.parse import urlencode
+    sep = "&" if "?" in path else "?"
+    return path + sep + urlencode(extra_query_params)
+
+
 def verify_generic_sqli_blind(
     source_dir: str, endpoint: str, http_method: str, parameters,
     sqli_param_hint: str = "", on_step: Optional[Callable[[str], None]] = None,
@@ -6364,6 +6388,8 @@ def verify_generic_sqli_blind(
     auth_required: bool = False,
     nonce_endpoint: str = "",
     docker_image: str = "",
+    extra_query_params: Optional[dict] = None,
+    prebuilt_url: str = "",
 ) -> WpVerifyResult:
     """SQL injection ciega por TIEMPO contra cualquier objetivo con su propio Dockerfile/compose.
     Deliberadamente mas limitada que verify_wordpress_sqli: sin saber el motor real de BD (puede
@@ -6378,6 +6404,17 @@ def verify_generic_sqli_blind(
     el WHERE -- e.g. `x` FROM {table} WHERE (SELECT SLEEP(4) FROM DUAL)=0 GROUP BY col-- -`
     Con esto se puede verificar SQLi en contextos de identifiers MySQL (Django annotate(), etc.)
     donde los payloads estandar de tipo 'valor' AND/OR SLEEP fallan por contexto sintatctico.
+
+    extra_query_params: credencial/contexto FIJO que algunas APIs headless exigen como QUERY
+    PARAM en TODA peticion (no un header) -- p.ej. la Content API de Ghost (?key=<secret>,
+    CVE-2026-26980) o el ?access_token= heredado de Strapi. Se hornea UNA vez en endpoint_path
+    (ver _append_extra_query_params) para que las ~25 peticiones internas de esta funcion lo
+    lleven automaticamente, sin tocar cada punto de construccion de URL uno a uno.
+
+    prebuilt_url: cuando el caller ya tiene su PROPIO laboratorio corriendo (p.ej. un verificador
+    CMS-especifico como verify_ghost_cve que ya hizo su propio bootstrap+login+fetch de API key),
+    salta el bootstrap Docker de esta funcion y reutiliza esa URL directamente -- mismo mecanismo
+    que ya usan otros verificadores genericos de este módulo (ver _bootstrap_generic_lab).
 
     Prueba dura contra falsos positivos por jitter de red/Docker: toma la MEDIANA de 2 peticiones
     de control (sin inyeccion) como linea base, y solo marca `verified=True` si el payload
@@ -6415,7 +6452,8 @@ def verify_generic_sqli_blind(
                                    setup_commands=setup_commands,
                                    dockerfile_body=dockerfile_body,
                                    extra_files=extra_files,
-                                   docker_image=docker_image)
+                                   docker_image=docker_image,
+                                   prebuilt_url=prebuilt_url)
     if boot is None:
         return res
     lab, base_url, container = boot
@@ -6462,6 +6500,7 @@ def verify_generic_sqli_blind(
         if confirm_string and isinstance(parameters, dict) and parameters:
             try:
                 _ep_fast = endpoint.split("?")[0] if endpoint and "?" in endpoint else endpoint
+                _ep_fast = _append_extra_query_params(_ep_fast, extra_query_params)
                 _hdrs_fast = dict(custom_headers or {})
                 _fp_json_body = bool(
                     _hdrs_fast.get("Content-Type", "").startswith("application/json")
@@ -6505,6 +6544,7 @@ def verify_generic_sqli_blind(
         # via params= would create duplicate query params -- Flask/Django returns the first one
         # (the literal placeholder), not the injected payload.
         endpoint_path = endpoint.split("?")[0] if endpoint and "?" in endpoint else endpoint
+        endpoint_path = _append_extra_query_params(endpoint_path, extra_query_params)
         base_params = dict(parameters) if isinstance(parameters, dict) else dict.fromkeys(parameters or [], "1")
         orig_value = str(base_params.get(sqli_param) or "1")
 
@@ -7364,6 +7404,8 @@ def verify_generic_sqli_blind(
                         dockerfile_body=dockerfile_body, extra_files=extra_files,
                         confirm_string=confirm_string,
                         _tried_params_set=_gen_already_s,
+                        extra_query_params=extra_query_params,
+                        prebuilt_url=prebuilt_url,
                     )
                     if _gen_rot_s.verified:
                         return _gen_rot_s
@@ -7434,6 +7476,8 @@ def verify_generic_sqli_blind(
                                 dockerfile_body=dockerfile_body, extra_files=extra_files,
                                 confirm_string=confirm_string,
                                 _tried_params_set=_sweep_tried | {_sweep_p},
+                                extra_query_params=extra_query_params,
+                                prebuilt_url=prebuilt_url,
                             )
                             if _sweep_full.verified:
                                 return _sweep_full
