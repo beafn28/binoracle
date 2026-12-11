@@ -106,6 +106,93 @@ def set_wp_image_override(image: str) -> None:
 def clear_wp_image_override() -> None:
     _wp_image_ctx.image = None
 
+# ── WP-core-version vs PHP-version disambiguation (see _retry_activation_with_old_core below) ──
+#
+# Root cause (diagnosed live on CVE-2026-28142, Web Directory Free, 9 days before this fix):
+# `wp plugin activate` can fail with a PHP 8 fatal whose real cause is a WordPress CORE class
+# signature the plugin's own code was written against years ago -- e.g. "Cannot make non static
+# method WP_List_Table::no_items() static in class w2dc_manage_content_fields_table" names
+# WP_List_Table itself, a WP CORE class, never anything in the plugin's own source. The existing
+# retry a few hundred lines down swaps ONLY the PHP runtime (wordpress:php8.2-apache <->
+# wordpress:php7.4-apache) because that IS the right fix for genuine PHP-version incompatibility
+# (create_function(), typed properties, nullsafe operator, etc.) -- but for THIS class of bug it
+# can never help: both php-tagged image variants bundle the SAME latest WordPress core release at
+# any given time (confirmed for real against Docker Hub's registry API below), so the plugin
+# loads against the exact same core class definitions either way and the fatal reproduces
+# byte-for-byte regardless of which PHP runtime is underneath.
+#
+# The general, reusable signal that THIS case applies -- as opposed to a real PHP incompatibility
+# that the retry simply failed to resolve -- is that the SPECIFIC fatal-error signature (not just
+# "it failed again") is IDENTICAL before and after the PHP-version swap. A genuine PHP-version
+# issue essentially never reproduces byte-identically on the other runtime (different syntax
+# error, different missing builtin, or it just works); an identical signature means the swap
+# changed nothing material, which can only happen if the fatal does not originate in PHP-version
+# differences at all.
+_WP_CORE_FALLBACK_VERSION = "5.8"
+# Chosen as a GENERIC fallback (not per-CVE, per feedback_general_not_hardcoded.md), not derived
+# from CVE metadata: `_bootstrap_lab` does not currently receive the CVE's disclosure date or
+# "affects <= X" range (that lives several call sites away, in cve_intel.py) -- threading it
+# through would mean changing every one of _bootstrap_lab's ~10 callers across unrelated
+# vulnerability classes (SQLi, XSS, IDOR, ...), which is bigger and riskier than this fix should
+# be. WordPress 5.8 (released 2021-07) is old enough to predate most of the recent core-class
+# signature tightening that produces this bug class, while staying new enough that wp-cli / REST
+# routes / permalinks -- all exercised elsewhere in `_bootstrap_lab` -- still work against it.
+# Verified for real (not assumed) against Docker Hub's registry API on 2026-12-11: the manifest
+# endpoint returns HTTP 200 for `wordpress:5.8-php7.4-apache`, `wordpress:4.9-php7.0-apache`,
+# `wordpress:5.2-php7.3-apache` and `wordpress:6.0-php7.4-apache` -- the official `wordpress`
+# image's tag convention really is `[<core-version>-]<php-suffix>`; the php-only tags this file
+# already uses (`php7.4-apache`, `php8.2-apache`) are that SAME convention with the leading
+# core-version segment omitted, which Docker Hub resolves to the newest core at build time, never
+# an old one. There is no `WORDPRESS_VERSION` env var on the official image -- core files are
+# baked into the image per-tag at build time, not selected at container start.
+_PHP_FATAL_SIG_RE = re.compile(
+    r"(cannot make (?:non )?static method [\w\\]+::\w+\(\) (?:non )?static in class \w+"
+    r"|must be compatible with [\w\\]+::\w+\([^\n]*?\)"
+    r"|call to undefined function \w+\(\)"
+    r"|class ['\"]?[\w\\]+['\"]? not found"
+    r"|cannot redeclare \w+\(\)"
+    r"|cannot declare class \w+"
+    r"|parse error[^\n]*)",
+    re.IGNORECASE,
+)
+
+
+def _php_fatal_signature(log_text: Optional[str]) -> Optional[str]:
+    """Extracts a normalized, comparable signature from a PHP fatal-error log/output blob, or
+    None if no known fatal pattern is recognized. Strips the volatile ' in /path on line N'
+    suffix (same mounted volume across a PHP-version retry, so the path is usually identical
+    anyway, but this also keeps the comparison robust if that ever changes) so the SAME
+    underlying error restated under a different image still compares equal -- see
+    `_is_wp_core_version_signal`."""
+    if not log_text:
+        return None
+    m = _PHP_FATAL_SIG_RE.search(log_text)
+    if not m:
+        return None
+    sig = re.sub(r"\s+in\s+/\S*\s+on\s+line\s+\d+\s*$", "", m.group(1).strip())
+    sig = re.sub(r"\s+", " ", sig).strip().lower()
+    return sig or None
+
+
+def _is_wp_core_version_signal(sig_before: Optional[str], sig_after: Optional[str]) -> bool:
+    """True when a PHP-version retry left the SPECIFIC fatal-error signature unchanged -- the
+    evidence that the real blocker is a WordPress-core-version mismatch, not a PHP-version one
+    (see module comment above `_WP_CORE_FALLBACK_VERSION`). Both signatures must be a real,
+    recognized fatal (not None): comparing two `None`s (neither side matched a known pattern)
+    would be a 'still broken, unknown cause' case, not the unambiguous identical-signature signal
+    this function exists to detect."""
+    return sig_before is not None and sig_before == sig_after
+
+
+def _wp_core_pin_tag(php_image: str, core_version: str = _WP_CORE_FALLBACK_VERSION) -> str:
+    """Builds a `wordpress:<core_version>-<php_suffix>` Docker Hub tag from an existing
+    `wordpress:<php_suffix>` tag (e.g. 'wordpress:php7.4-apache' -> 'wordpress:5.8-php7.4-
+    apache'). See the module comment above `_WP_CORE_FALLBACK_VERSION` for confirmation that this
+    tag convention is real."""
+    suffix = php_image.split(":", 1)[1] if ":" in php_image else php_image
+    return f"wordpress:{core_version}-{suffix}"
+
+
 _ID_HINTS = ("user_id", "uid", "id", "target", "target_id", "user")
 _EMAIL_HINTS = ("email", "mail", "user_email")
 _PASS_HINTS = ("pass", "password", "pwd", "user_pass")
@@ -3089,6 +3176,79 @@ class _LabSession:
 _WP_STANDARD_ROLES = {"subscriber", "contributor", "author", "editor", "administrator"}
 
 
+def _retry_activation_with_old_core(lab: "_Lab", step, res: WpVerifyResult, slug: str,
+                                    main_file: str, ctx: dict, db_pw: str,
+                                    t0: float, budget_s: float, php_image: str) -> bool:
+    """One-shot last-resort retry for the WP-core-version signal (see the module comment above
+    `_WP_CORE_FALLBACK_VERSION`): restarts the WP container pinned to an OLD WordPress core
+    paired with the SAME PHP suffix already in use (`_wp_core_pin_tag`), then retries
+    `wp plugin activate` -- falling back to the same force-activate-via-DB trick the
+    PHP-version retry above already uses when `wp plugin activate` itself still fails. Only
+    called once the identical-fatal-signature signal has already fired (both PHP variants
+    produced the exact same error), so this is never attempted for a generic/unrelated failure.
+
+    Mutates `ctx['base_url']` in place on success/port-change, same convention as the existing
+    php7.4/php8.2 retries this mirrors -- the caller must re-read `ctx['base_url']` into its own
+    `base_url` local afterwards (`capture()` already reads from `ctx` directly, but the local
+    `base_url` variable in `_bootstrap_lab` is used directly by `_wp_login`/the final
+    `_LabSession`, so it would go stale otherwise).
+
+    Returns False without touching any container if there isn't enough time budget left for a
+    full container restart + wp-cli round trip (~2 min) -- in that case the caller still has the
+    diagnostic signal recorded in `res.evidence`, just not an actual resolved lab."""
+    _remaining = budget_s - (time.time() - t0)
+    if _remaining < 120:
+        step(f"presupuesto insuficiente ({_remaining:.0f}s) para reintentar con WP core antiguo "
+             f"-- se deja solo la señal de diagnostico en evidence['wp_core_version_signal']")
+        return False
+    core_tag = _wp_core_pin_tag(php_image)
+    step(f"reintentando con WordPress core antiguo fijado: {core_tag}...")
+    try:
+        lab.sh("stop", lab.wp, timeout=10)
+        lab.sh("rm", "-f", lab.wp, timeout=10)
+        lab._created = [(k, v) for (k, v) in getattr(lab, "_created", [])
+                        if not (k == "container" and v == lab.wp)]
+    except Exception:
+        pass
+    _prev_img = _get_active_wp_image()
+    try:
+        _wp_image_ctx.image = core_tag
+        port = lab.start_wordpress(db_pw)
+        if not (port and lab.http_ready(port)):
+            _wp_image_ctx.image = _prev_img
+            step(f"WordPress no respondio con {core_tag} -- descartando el intento de core antiguo")
+            return False
+    except Exception as _e_core:
+        _wp_image_ctx.image = _prev_img
+        step(f"error al reintentar con {core_tag}: {_e_core}")
+        return False
+    ctx["base_url"] = f"http://{_lab_host()}:{port}"
+    step(f"WordPress {core_tag} listo; reintentando activacion de '{slug}'...")
+    r_core = lab.wp_cli("plugin", "activate", slug, timeout=90)
+    if r_core.returncode == 0:
+        step(f"plugin '{slug}' activado con core antiguo fijado ({core_tag})")
+        res.limitations.append(
+            f"la activacion solo funciono fijando un WordPress core antiguo ({core_tag}) -- "
+            f"con el core 'latest' de ambas versiones de PHP probadas se reproducia el MISMO "
+            f"fatal (ver evidence['wp_core_version_signal']); los resultados de esta "
+            f"verificacion corresponden a ese core antiguo, no al mas reciente")
+        return True
+    r_force_core = lab.wp_cli(
+        "eval",
+        f"$c = (array)get_option('active_plugins'); $s = '{main_file}'; "
+        f"if (!in_array($s, $c)) {{ $c[] = $s; sort($c); update_option('active_plugins', $c); }} "
+        f"echo in_array($s, (array)get_option('active_plugins')) ? 'OK' : 'FAIL';",
+        "--skip-plugins", "--skip-themes", timeout=20)
+    if (r_force_core.stdout or "").strip().endswith("OK"):
+        step(f"plugin '{slug}' forzado activo en BD con core antiguo fijado ({core_tag})")
+        res.limitations.append(
+            f"la activacion se forzo via BD con un WordPress core antiguo fijado ({core_tag}) -- "
+            f"ver evidence['wp_core_version_signal']")
+        return True
+    step(f"la activacion sigue fallando incluso con core antiguo fijado ({core_tag})")
+    return False
+
+
 def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: WpVerifyResult,
                    t0: float, budget_s: float,
                    setup_wp_options: Optional[list] = None,
@@ -3770,6 +3930,32 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
                                     if not _php82_ok:
                                         _activate_ok = False
                                         step(f"plugin '{slug}' desactivado; lab inoperable (PHP 7.4 y 8.2 fallan)")
+                                        # Both PHP variants failed -- check whether the fatal is
+                                        # the IDENTICAL signature on both (see module comment
+                                        # above _WP_CORE_FALLBACK_VERSION): that is the signal
+                                        # this is a WP-core-version problem, not a PHP one.
+                                        _sig_before_82 = _php_fatal_signature(_wp_logs_act)
+                                        _sig_after_82 = _php_fatal_signature(lab.logs_tail(lab.wp))
+                                        if _is_wp_core_version_signal(_sig_before_82, _sig_after_82):
+                                            step(f"firma de fatal IDENTICA en PHP 7.4 y PHP 8.2: "
+                                                 f"'{_sig_after_82}' -- no es un problema de PHP, "
+                                                 f"es de VERSION DE WORDPRESS CORE (ambas "
+                                                 f"imagenes phpX.Y-apache llevan el mismo core "
+                                                 f"reciente)")
+                                            res.evidence["wp_core_version_signal"] = {
+                                                "fatal_signature": _sig_after_82,
+                                                "php_images_tried": [_cur_img_act, _wp82],
+                                                "note": ("el mismo fatal aparece sin cambios al "
+                                                         "variar solo la version de PHP; el "
+                                                         "problema esta en la version de "
+                                                         "WordPress core que ambas imagenes "
+                                                         "phpX.Y-apache llevan, no en PHP"),
+                                            }
+                                            if _retry_activation_with_old_core(
+                                                    lab, step, res, slug, _main_file, ctx, db_pw,
+                                                    t0, budget_s, _wp82):
+                                                _activate_ok = True
+                                                base_url = ctx.get("base_url", base_url)
                                 elif _has_php_fatal_act and _is_php8_act:
                                     _wp74 = "wordpress:php7.4-apache"
                                     step(f"PHP 8 fatal en '{slug}' — reiniciando con {_wp74}...")
@@ -3817,6 +4003,35 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
                                         step(f"error al reintentar con {_wp74}: {_e74}")
                                     if not _php74_ok:
                                         _activate_ok = False
+                                        # Same identical-signature check as the PHP7.4→8.2
+                                        # branch above, mirrored for the PHP8→7.4 direction --
+                                        # this is the exact shape diagnosed live on
+                                        # CVE-2026-28142 (Web Directory Free): "Cannot make non
+                                        # static method WP_List_Table::no_items() static in
+                                        # class w2dc_manage_content_fields_table" reproduced
+                                        # byte-for-byte on both php8.2-apache and php7.4-apache.
+                                        _sig_before_74 = _php_fatal_signature(_wp_logs_act)
+                                        _sig_after_74 = _php_fatal_signature(lab.logs_tail(lab.wp))
+                                        if _is_wp_core_version_signal(_sig_before_74, _sig_after_74):
+                                            step(f"firma de fatal IDENTICA en PHP 8 y PHP 7.4: "
+                                                 f"'{_sig_after_74}' -- no es un problema de PHP, "
+                                                 f"es de VERSION DE WORDPRESS CORE (ambas "
+                                                 f"imagenes phpX.Y-apache llevan el mismo core "
+                                                 f"reciente)")
+                                            res.evidence["wp_core_version_signal"] = {
+                                                "fatal_signature": _sig_after_74,
+                                                "php_images_tried": [_cur_img_act, _wp74],
+                                                "note": ("el mismo fatal aparece sin cambios al "
+                                                         "variar solo la version de PHP; el "
+                                                         "problema esta en la version de "
+                                                         "WordPress core que ambas imagenes "
+                                                         "phpX.Y-apache llevan, no en PHP"),
+                                            }
+                                            if _retry_activation_with_old_core(
+                                                    lab, step, res, slug, _main_file, ctx, db_pw,
+                                                    t0, budget_s, _wp74):
+                                                _activate_ok = True
+                                                base_url = ctx.get("base_url", base_url)
                                 else:
                                     step(f"plugin '{slug}' desactivado; lab inoperable")
                                     _activate_ok = False
