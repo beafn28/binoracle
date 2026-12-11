@@ -63,7 +63,10 @@ def _build_probe(start: int = 1, count: int = 32) -> bytes:
 def _run_in_sandbox(binary: str, payload: bytes, timeout: int = 8) -> Tuple[bool, str]:
     """Run binary in Docker sandbox (binoracle convention) or locally as fallback."""
     # Try Docker sandbox first (same container used by dynamic.py)
-    docker_ok = subprocess.run(["docker", "info"], capture_output=True, timeout=5).returncode == 0
+    try:
+        docker_ok = subprocess.run(["docker", "info"], capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        docker_ok = False  # sin binario docker o daemon colgado -> fallback local
     if docker_ok:
         try:
             cid = subprocess.run(

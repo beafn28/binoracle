@@ -366,9 +366,12 @@ def execute_repair(
             _m = re.match(r"docker\s+(?:restart|start|stop|rm)\s+(\S+)", llm_cmd)
             _cname = _m.group(1) if _m else ""
             if _cname:
-                _r = subprocess.run(["docker", "inspect", "--format", "{{.Name}}", _cname],
-                                    capture_output=True, text=True, timeout=5)
-                if _r.returncode != 0:
+                try:
+                    _rc = subprocess.run(["docker", "inspect", "--format", "{{.Name}}", _cname],
+                                         capture_output=True, text=True, timeout=5).returncode
+                except (OSError, subprocess.SubprocessError):
+                    _rc = 1  # docker ausente/colgado: tratar como contenedor inexistente
+                if _rc != 0:
                     log(f"[repair:qwen] skipped (container '{_cname}' not found): {llm_cmd}")
                     llm_cmd = None
         if llm_cmd:
