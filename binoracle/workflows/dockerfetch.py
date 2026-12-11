@@ -111,8 +111,12 @@ def fetch_from_image(image: str, path_or_name: str, dest_dir: str = "",
         return res
     try:
         step(f"copiando {src} -> {local}...")
-        cp = subprocess.run([docker, "cp", f"{cid}:{src}", local],
-                            capture_output=True, text=True, timeout=timeout)
+        try:
+            cp = subprocess.run([docker, "cp", f"{cid}:{src}", local],
+                                capture_output=True, text=True, timeout=timeout)
+        except (subprocess.SubprocessError, OSError) as e:
+            res.note = f"docker cp fallo (timeout o daemon Docker no disponible): {e}"
+            return res
         if cp.returncode != 0:
             res.note = f"docker cp fallo: {cp.stderr.strip()[:160]}"
             return res
