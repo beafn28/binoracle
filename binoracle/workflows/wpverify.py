@@ -5622,13 +5622,16 @@ def verify_wordpress_path_traversal(
                 plugin_source_dir and
                 os.path.isdir(plugin_source_dir)):
             import re as _re_menu19
-            _grep19 = subprocess.run(
-                ["grep", "-rh", "add_menu_page", plugin_source_dir,
-                 "--include=*.php", "-A4", "-m5"],
-                capture_output=True, text=True, timeout=10)
+            try:
+                _grep19_out = subprocess.run(
+                    ["grep", "-rh", "add_menu_page", plugin_source_dir,
+                     "--include=*.php", "-A4", "-m5"],
+                    capture_output=True, text=True, timeout=10).stdout
+            except (subprocess.TimeoutExpired, OSError):
+                _grep19_out = ""
             _slug19_m = _re_menu19.search(
                 r"add_menu_page\s*\([^,]+,[^,]+,[^,]+,\s*['\"]([^'\"]+)['\"]",
-                _grep19.stdout or "")
+                _grep19_out or "")
             if _slug19_m:
                 _admin_slug19 = _slug19_m.group(1)
                 base_params["page"] = _admin_slug19
@@ -6174,13 +6177,16 @@ def verify_wordpress_lfi(
                 plugin_source_dir and
                 os.path.isdir(plugin_source_dir)):
             import re as _re_menu19_lfi
-            _grep19_lfi = subprocess.run(
-                ["grep", "-rh", "add_menu_page", plugin_source_dir,
-                 "--include=*.php", "-A4", "-m5"],
-                capture_output=True, text=True, timeout=10)
+            try:
+                _grep19_lfi_out = subprocess.run(
+                    ["grep", "-rh", "add_menu_page", plugin_source_dir,
+                     "--include=*.php", "-A4", "-m5"],
+                    capture_output=True, text=True, timeout=10).stdout
+            except (subprocess.TimeoutExpired, OSError):
+                _grep19_lfi_out = ""
             _slug19_lfi_m = _re_menu19_lfi.search(
                 r"add_menu_page\s*\([^,]+,[^,]+,[^,]+,\s*['\"]([^'\"]+)['\"]",
-                _grep19_lfi.stdout or "")
+                _grep19_lfi_out or "")
             if _slug19_lfi_m:
                 _admin_slug19_lfi = _slug19_lfi_m.group(1)
                 if isinstance(parameters, dict):

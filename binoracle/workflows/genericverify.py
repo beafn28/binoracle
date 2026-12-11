@@ -552,23 +552,28 @@ def _best_python_image() -> str:
     build tools for C-extension wheels (aiohttp, cryptography, etc.); they are
     added via a RUN apk add line injected by _alpine_python_build_deps().
     """
-    # Check local cache first (fast path, no network)
-    r = subprocess.run(
-        ["docker", "images", "-q", "python:3.11-slim"],
-        capture_output=True, text=True, timeout=10,
-    )
-    if r.returncode == 0 and r.stdout.strip():
-        return "python:3.11-slim"
-    # Try a quick pull; if rate-limited use alpine (already cached from session warm-up)
-    pull = subprocess.run(
-        ["docker", "pull", "python:3.11-slim"],
-        capture_output=True, text=True, timeout=60,
-    )
-    if pull.returncode == 0:
-        return "python:3.11-slim"
-    combined = (pull.stdout or "") + (pull.stderr or "")
-    if "429" in combined or "toomanyrequests" in combined.lower():
-        return "python:3.11-alpine"
+    try:
+        # Check local cache first (fast path, no network)
+        r = subprocess.run(
+            ["docker", "images", "-q", "python:3.11-slim"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            return "python:3.11-slim"
+        # Try a quick pull; if rate-limited use alpine (already cached from session warm-up)
+        pull = subprocess.run(
+            ["docker", "pull", "python:3.11-slim"],
+            capture_output=True, text=True, timeout=60,
+        )
+        if pull.returncode == 0:
+            return "python:3.11-slim"
+        combined = (pull.stdout or "") + (pull.stderr or "")
+        if "429" in combined or "toomanyrequests" in combined.lower():
+            return "python:3.11-alpine"
+    except (subprocess.TimeoutExpired, OSError):
+        # docker ausente o colgado: no se puede sondear; imagen por defecto (el build real
+        # reportara el error de docker con su propio diagnostico).
+        pass
     return "python:3.11-slim"
 
 
