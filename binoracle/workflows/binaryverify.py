@@ -286,12 +286,17 @@ def verify_binary_crash_via_dockerfile(
             fh.write(textwrap.dedent(dockerfile_body).strip() + "\n")
 
         step(f"construyendo imagen Docker con el binario vulnerable ({image_tag})...")
-        r_build = subprocess.run(
-            ["docker", "build", "--platform", "linux/amd64",
-             "-t", image_tag, build_dir],
-            capture_output=True, text=True,
-            timeout=min(300, budget_s * 0.5),
-        )
+        try:
+            r_build = subprocess.run(
+                ["docker", "build", "--platform", "linux/amd64",
+                 "-t", image_tag, build_dir],
+                capture_output=True, text=True,
+                timeout=min(300, budget_s * 0.5),
+            )
+        except (subprocess.SubprocessError, OSError) as e:
+            step(f"build abortado: {type(e).__name__}")
+            res.detail = f"docker build no pudo completarse ({type(e).__name__})"
+            return res
         if r_build.returncode != 0:
             step(f"build fallo (codigo {r_build.returncode})")
             res.detail = "docker build fallo -- Dockerfile invalido o paquete no disponible"

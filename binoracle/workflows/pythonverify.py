@@ -123,6 +123,9 @@ def _django_create_superuser(container: str, step: Callable) -> Optional[str]:
     except subprocess.CalledProcessError as e:
         step(f"  django: error creando superuser — {e.stderr.decode()[:200] if e.stderr else e}")
         return None
+    except (subprocess.SubprocessError, OSError) as e:
+        step(f"  django: no se pudo crear superuser — {type(e).__name__}")
+        return None
 
 
 def _get_fastapi_token(base_url: str, username: str, password: str,
