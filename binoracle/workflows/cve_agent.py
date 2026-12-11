@@ -5312,19 +5312,6 @@ _LAB_SCAFFOLD_OAUTH_SYS = (
     "\"confirm_string\": \"...\", \"server_port\": 3000}"
 )
 
-_LAB_SCAFFOLD_CSRF_SYS = (
-    "Eres un experto en seguridad. Genera un servidor para un lab de CSRF. "
-    "El servidor acepta peticiones POST que cambian estado SIN validar CSRF token ni Origin. REGLAS:\n"
-    "1. Endpoint POST /api/update que cambia el email/password del usuario\n"
-    "2. SIN validacion de Referer ni Origin ni CSRF token\n"
-    "3. El atacante envia la peticion desde un dominio externo y el cambio se aplica\n"
-    "4. Endpoint GET /api/profile devuelve el estado actual del usuario\n"
-    "5. El CONFIRM_STRING aparece en /api/profile tras el cambio exitoso\n"
-    "Responde SOLO con JSON sin markdown: "
-    "{\"server_code\": \"...\", \"dockerfile\": \"...\", \"endpoint\": \"/api/update\", "
-    "\"confirm_string\": \"...\", \"server_port\": 3000}"
-)
-
 _LAB_SCAFFOLD_HEADER_INJECTION_SYS = (
     "Eres un experto en seguridad. Genera un servidor para un lab de HTTP header injection. "
     "El servidor refleja un header del request en la respuesta SIN sanitizar. REGLAS:\n"
