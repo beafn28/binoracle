@@ -1,0 +1,134 @@
+"""Regresion de un code-review de alto esfuerzo (2026-12-11) sobre los commits
+2fd4881b/abc08a56/3fa0c25e (guards de OSError en subprocess de docker, "docker-subprocess-
+OSError-guard"): esos commits anadieron captura de OSError/SubprocessError en varios call
+sites de docker que antes dejaban propagar la excepcion -- correcto -- pero varios chequeos
+AGUAS ABAJO que clasifican infraestructura-no-disponible fueron escritos ANTES de que esos
+guards existieran, y solo reconocian la señal VIEJA de la era-crash (un substring concreto o
+un returncode), no la forma NUEVA del fallback que esos guards ahora devuelven. Resultado: un
+daemon Docker caido a mitad de ejecucion se clasificaba como "exito limpio" o como "intento
+fallido ordinario" en vez de "infraestructura no disponible" -- exactamente la clase de bug
+que este archivo reproduce y fija, uno por caso.
+
+Los 3 casos (ver CAMPAIGN_2026-12-05.md, entrada 2026-12-11 posterior a esta):
+
+  1. poc_pipeline.py:~350 (rama SIN lab_target_container de run_poc_in_sandbox): el chequeo
+     heuristico de infraestructura solo miraba el texto viejo del daemon ("Cannot connect to
+     the Docker daemon"), nunca el nuevo "[docker error: ...]" que _sandbox.run_bash_generic
+     devuelve tras capturar OSError -> returncode=0/res.ok=True, un PoC que nunca corrio se
+     reportaba como exito.
+
+  2. binaryverify.py:~133 (verify_binary_crash_in_docker, catch de OSError al arrancar el
+     contenedor) + cve_agent.py:~26204 (chequeo _image_not_found que lee ese resultado): el
+     detail text del OSError era IDENTICO al de "la imagen docker_image no existe en Docker
+     Hub", asi que un daemon muerto disparaba el mismo fallback costoso de reconstruir un
+     Dockerfile via LLM que una imagen genuinamente inexistente.
+
+  3. poc_pipeline.py:~315-332 (rama CON lab_target_container de run_poc_in_sandbox): el catch
+     de OSError deja out="[docker error: ...]" pero el guard de infraestructura de la linea
+     siguiente tampoco reconocia ese texto, asi que res.available se quedaba en su default
+     True y el bucle de run_cmd_candidates seguia reintentando contra un daemon ya muerto.
+
+Fix comun a los 3: un helper compartido `_sandbox.is_docker_infra_error()` que reconoce AMBAS
+formas (el texto viejo del daemon y el nuevo "[docker error: ...]"), usado en los dos guards de
+poc_pipeline.py; y un marcador explicito `evidence["infra_error"]` en binaryverify.py mas un
+helper `binaryverify.is_image_not_found()` que lo excluye, usado por cve_agent.py en vez de
+re-derivar el chequeo de substrings el mismo."""
+from __future__ import annotations
+
+import subprocess
+
+from binoracle.workflows import _sandbox, binaryverify, poc_pipeline
+
+
+class _FakeDockerDeadError(OSError):
+    pass
+
+
+def _raise_docker_dead(*_args, **_kwargs):
+    raise _FakeDockerDeadError("docker daemon crashed mid-call (mock)")
+
+
+# ── Caso 1: poc_pipeline.run_poc_in_sandbox, rama SIN lab_target_container ────────────────────
+
+def test_nonlab_docker_oserror_is_not_reported_as_clean_success(monkeypatch, tmp_path):
+    """Caller-visible: result.ok debe ser False cuando el daemon muere a mitad del "docker run"
+    dentro de run_bash_generic -- antes de este fix, el heuristico de returncode solo
+    reconocia el texto viejo del daemon y el "[docker error: ...]" nuevo colaba como
+    returncode=0 (exito limpio de un PoC que nunca se ejecuto)."""
+    staged = poc_pipeline.StagedPoc(ok=True, local_dir=str(tmp_path))
+    monkeypatch.setattr(_sandbox, "_docker_image_ok", lambda *a, **k: True)
+    monkeypatch.setattr(_sandbox.subprocess, "run", _raise_docker_dead)
+
+    result = poc_pipeline.run_poc_in_sandbox(
+        staged, lab_target_container="", run_cmd_candidates=["python3 exploit.py"],
+    )
+
+    assert result.ok is False, (
+        "a docker-daemon crash mid-run must not be reported as a clean PoC success"
+    )
+    assert "docker error" in result.detail
+
+
+# ── Caso 3: poc_pipeline.run_poc_in_sandbox, rama CON lab_target_container ────────────────────
+
+def test_labcontainer_docker_oserror_marks_result_unavailable(monkeypatch, tmp_path):
+    """Caller-visible: result.available debe ser False (no el default True) cuando el daemon
+    muere a mitad del "docker run" compartiendo red con el lab -- antes de este fix, el guard
+    de infraestructura de esa rama no reconocia "[docker error: ...]" y el fallo caia por el
+    hueco, dejando available=True y al motor reintentando run_cmd_candidates contra un daemon
+    ya muerto en vez de parar y clasificarlo como infraestructura no disponible."""
+    staged = poc_pipeline.StagedPoc(ok=True, local_dir=str(tmp_path))
+    monkeypatch.setattr(poc_pipeline.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setattr(_sandbox, "_docker_image_ok", lambda *a, **k: True)
+    monkeypatch.setattr(poc_pipeline.subprocess, "run", _raise_docker_dead)
+
+    result = poc_pipeline.run_poc_in_sandbox(
+        staged, lab_target_container="fake_container_id",
+        run_cmd_candidates=["python3 exploit.py"],
+    )
+
+    assert result.available is False, (
+        "a dead docker daemon must be classified as infra-unavailable, not a failed attempt "
+        "the engine keeps retrying"
+    )
+
+
+# ── Caso 2: binaryverify.is_image_not_found() / cve_agent.py's _image_not_found ───────────────
+
+def test_binaryverify_daemon_dead_is_not_classified_as_image_not_found(monkeypatch):
+    """Caller-visible: is_image_not_found() (exactamente lo que cve_agent.py usa para decidir
+    si vale la pena pedirle al LLM un Dockerfile de reemplazo) debe devolver False cuando el
+    fallo fue el daemon muriendo a mitad del arranque del contenedor -- antes de este fix, el
+    detail text de ese caso era identico al de una imagen genuinamente inexistente y disparaba
+    el mismo fallback costoso por un hipo de infraestructura transitorio."""
+    monkeypatch.setattr(binaryverify, "_docker_daemon_ok", lambda *a, **k: True)
+    monkeypatch.setattr(binaryverify, "_run", _raise_docker_dead)
+
+    bvr = binaryverify.verify_binary_crash_in_docker("ubuntu:20.04", "echo hi")
+
+    assert bvr.evidence.get("infra_error") is True
+    assert binaryverify.is_image_not_found(bvr) is False, (
+        "a dead/unreachable docker daemon must not be classified the same as a genuinely "
+        "missing docker image"
+    )
+
+
+def _fake_run_launch_pull_failed(cmd, **_kwargs):
+    if cmd[:2] == ["docker", "run"]:
+        return subprocess.CompletedProcess(
+            cmd, 1, stdout="",
+            stderr="Unable to find image 'binoracle/nonexistent:tag' locally")
+    raise AssertionError(f"unexpected _run() call in test: {cmd}")
+
+
+def test_binaryverify_genuine_missing_image_still_classified_as_image_not_found(monkeypatch):
+    """Control: a genuinely missing docker_image (pull failure, non-zero launch returncode,
+    no infra_error marker) must still be classified True -- the fix must not have swallowed
+    the real case it exists to detect."""
+    monkeypatch.setattr(binaryverify, "_docker_daemon_ok", lambda *a, **k: True)
+    monkeypatch.setattr(binaryverify, "_run", _fake_run_launch_pull_failed)
+
+    bvr = binaryverify.verify_binary_crash_in_docker("binoracle/nonexistent:tag", "echo hi")
+
+    assert bvr.evidence.get("infra_error") is None
+    assert binaryverify.is_image_not_found(bvr) is True

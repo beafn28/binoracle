@@ -326,7 +326,14 @@ def run_poc_in_sandbox(staged: StagedPoc, lab_target_container: str,
                     # fallo del PoC, es infraestructura, y se reporta como available=False en
                     # vez de como un intento fallido mas (bug real ya encontrado una vez aqui:
                     # ver commit 1d1836f -- ok se ponia a True sin mirar el resultado real).
-                    if "Cannot connect to the Docker daemon" in out or returncode == 125:
+                    # Usa _sandbox.is_docker_infra_error (en vez de solo el substring viejo del
+                    # daemon) para que TAMBIEN atrape el "[docker error: ...]" que el except
+                    # OSError de arriba deja en `out` -- sin esto, ese caso caia por este if sin
+                    # marcar available=False y el bucle seguia probando el resto de
+                    # run_cmd_candidates contra un daemon ya muerto (regresion real de la
+                    # revision de codigo del 2026-12-11, introducida junto con el guard de
+                    # OSError de mas arriba).
+                    if _sandbox.is_docker_infra_error(out) or returncode == 125:
                         res.available = False
                         res.detail = out[-400:]
                         return res
@@ -344,10 +351,17 @@ def run_poc_in_sandbox(staged: StagedPoc, lab_target_container: str,
                         res.detail = out  # motivo exacto por el que ni docker ni nativo valen
                         return res
                     engine = eng
-                    # _sandbox.run_bash no expone el returncode (solo texto combinado
+                    # _sandbox.run_bash_generic no expone el returncode (solo texto combinado
                     # stdout+stderr), asi que el mismo chequeo de infraestructura se hace por
-                    # contenido -- best effort, pero evita el mismo bug que arriba.
-                    returncode = 1 if "Cannot connect to the Docker daemon" in out else 0
+                    # contenido -- best effort, pero evita el mismo bug que arriba. Usa el
+                    # mismo helper que la rama de arriba (_sandbox.is_docker_infra_error) en vez
+                    # de re-hardcodear el substring viejo: ese hardcodeo es exactamente el bug
+                    # real encontrado en la revision de codigo del 2026-12-11 -- al anadirse el
+                    # guard de OSError en _sandbox.run_bash_generic (que devuelve
+                    # "[docker error: ...]" en vez de propagar), este chequeo seguia buscando
+                    # solo el texto viejo del daemon y un crash de docker a mitad de ejecucion
+                    # se reportaba como returncode=0/exito limpio de un PoC que nunca corrio.
+                    returncode = 1 if _sandbox.is_docker_infra_error(out) else 0
 
                 res.logs.append(f"$ {cmd}\n{out[-1500:]}")
                 # ok refleja si el comando CORRIO de verdad, no solo si el bucle llego hasta

@@ -74,6 +74,24 @@ _GENERIC_CRASH_PATTERNS: tuple[str, ...] = (
 )
 
 
+def is_image_not_found(res: "WpVerifyResult") -> bool:
+    """True when `res` (the return of `verify_binary_crash_in_docker`) represents a genuine
+    'the given docker_image name doesn't exist / couldn't be pulled' failure -- the case where
+    cve_agent.py's auto-Dockerfile-from-ubuntu:focal fallback is worth its LLM call. Explicitly
+    EXCLUDES `res.evidence["infra_error"]` (the daemon-died-mid-launch/OSError case, which looks
+    identical by detail text alone but is a transient hiccup worth a plain retry, not a reason
+    to rebuild the image from scratch) and the exit-127 case (image exists, binary missing in
+    it -- a different fallback). Shared here so cve_agent.py and any test classify the exact
+    same way instead of each re-deriving the evidence/detail checks independently -- this is
+    exactly the kind of duplicated substring-matching that caused the 2026-12-11 regression."""
+    return (not res.verified
+            and not res.evidence.get("infra_error")
+            and res.evidence.get("exit_code") is None
+            and ("no se pudo arrancar" in res.detail
+                 or "Unable to find image" in res.detail
+                 or "pull access denied" in res.detail))
+
+
 def verify_binary_crash_in_docker(
     docker_image: str,
     poc_cmd: str,
@@ -134,8 +152,18 @@ def verify_binary_crash_in_docker(
         # daemon Docker caido/colgado (TimeoutExpired) o binario docker ausente/exec fallido
         # entre _docker_daemon_ok() y esta llamada (TOCTOU) -- degradar a res.detail en vez de
         # propagar, igual que el resto de los call sites de docker ya arreglados en este modulo.
+        #
+        # res.evidence["infra_error"] marca esto como un hipo de infraestructura transitorio,
+        # DISTINTO de "la imagen docker_image no existe" (mismo detail text "no se pudo
+        # arrancar el contenedor" que el caso de abajo con r_launch.returncode != 0 -- un pull
+        # fallido real). cve_agent.py's is_image_not_found() lo usa para no confundir un daemon
+        # caido con una imagen inexistente y no disparar el costoso fallback de Dockerfile via
+        # LLM por un problema que con reintentar alcanza (regresion real de la revision de
+        # codigo del 2026-12-11: antes de este marcador, ambos casos eran indistinguibles por
+        # el caller salvo por el texto exacto del detail).
         step(f"error arrancando contenedor: {type(e).__name__}: {e}")
         res.detail = f"no se pudo arrancar el contenedor ({docker_image}): {type(e).__name__}: {e}"
+        res.evidence["infra_error"] = True
         return res
     if r_launch.returncode != 0:
         # El pull puede fallar si la imagen no existe o no hay red

@@ -26165,7 +26165,7 @@ def investigate_cve(cve_id: str, binary: str = "", config=None, llm=None, fast_l
             for lim in bvr.limitations:
                 inv.blockers.append(lim)
     elif not has_bin and _docker_img and _poc_cmd and not is_web_class(inv.vuln_class):
-        from .binaryverify import verify_binary_crash_in_docker
+        from .binaryverify import verify_binary_crash_in_docker, is_image_not_found
         step((f"intentando verificacion DINAMICA -- contenedor Docker efimero con binario "
              f"nativo vulnerable ({_docker_img})..." if es else
              f"attempting DYNAMIC verification -- ephemeral Docker container with vulnerable "
@@ -26201,11 +26201,14 @@ def investigate_cve(cve_id: str, binary: str = "", config=None, llm=None, fast_l
             #      p.ej. 'openssl:1.1.1n' no es una imagen Hub real) y necesitamos construir
             #      la imagen localmente con el binario vulnerable instalado.
             _exit_127 = bvr.evidence.get("exit_code") == 127
-            _image_not_found = (not bvr.verified and not _exit_127
-                                and bvr.evidence.get("exit_code") is None
-                                and ("no se pudo arrancar" in bvr.detail
-                                     or "Unable to find image" in bvr.detail
-                                     or "pull access denied" in bvr.detail))
+            # is_image_not_found() exige evidence["infra_error"] ausente -- un daemon Docker
+            # caido/colgado a mitad del "docker run" (bvr.evidence["infra_error"] = True, ver
+            # binaryverify.py) tiene el MISMO detail text "no se pudo arrancar el contenedor"
+            # que una imagen que de verdad no existe en Docker Hub, pero es un hipo de
+            # infraestructura transitorio -- NO vale la pena quemar una llamada al LLM para
+            # reconstruir desde ubuntu:focal por eso (regresion real de la revision de codigo
+            # del 2026-12-11, introducida junto con el guard de OSError en binaryverify.py).
+            _image_not_found = not _exit_127 and is_image_not_found(bvr)
             if (_exit_127 or _image_not_found) and llm_on and llm is not None and getattr(llm, "available", lambda: False)():
                 _reason = ("imagen Docker no existe en Docker Hub" if _image_not_found
                           else "el binario no esta en la imagen base")

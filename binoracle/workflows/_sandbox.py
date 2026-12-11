@@ -253,6 +253,23 @@ def run_bash_generic(workdir: str, bash_cmd: str, timeout: int = 120,
         return "native", "[timed out]"
 
 
+def is_docker_infra_error(out: str) -> bool:
+    """True when `out` is this module's signal that the DOCKER DAEMON ITSELF is unreachable --
+    either its own "Cannot connect to the Docker daemon" text, or the `[docker error: ...]`
+    sentinel `run_bash`/`run_bash_generic`/`run_driver` emit when a "docker run" subprocess
+    raises OSError/SubprocessError (daemon dead/TOCTOU between an availability check and the
+    actual call). NOT "the image doesn't exist" and NOT "the PoC/driver ran and failed" --
+    those are ordinary attempt outcomes, not infra failures.
+
+    Callers that classify raw docker/sandbox output (poc_pipeline.py's infra-unavailable
+    guards, in particular) should call this instead of re-guessing the exact substring shape
+    every time a new error path is added here -- a real regression (2026-12-11 code review)
+    was exactly this: downstream checks hardcoded only the pre-OSError-guard substring and
+    silently misclassified the new `[docker error: ...]` shape as a clean success or an
+    ordinary failed attempt instead of 'infra unavailable'."""
+    return "Cannot connect to the Docker daemon" in out or "[docker error:" in out
+
+
 def _docker_image_ok(timeout: int = 15) -> bool:
     if not shutil.which("docker"):
         return False
