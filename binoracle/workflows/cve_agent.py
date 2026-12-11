@@ -10144,6 +10144,19 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                     # non-string idor_id_param shape from the LLM -- keep prior behavior
                     # (no literal grounding possible on a non-string value).
                     inv.llm_notes["idor_id_param"] = _idor_p
+                elif isinstance(_idor_p, str) and _idor_p.strip():
+                    # Fix 2026-12-11 (code-review item 6): a diferencia de los guardarraíles
+                    # hermanos en esta misma funcion (_action/_route arriba, _sp en el
+                    # branch SQLi, _a2_raw justo arriba) que SIEMPRE loguean un mensaje
+                    # "descartado" al rechazar un valor no fundamentado, este caso
+                    # descartaba `_idor_p` en silencio -- sin log alguno. Mismo formato de
+                    # mensaje que los hermanos.
+                    step((f"[HUECO] idor_id_param '{_idor_p.strip()}' propuesto por el LLM NO "
+                          f"aparece en el codigo del handler leido -- descartado (posible "
+                          f"alucinacion)") if es
+                         else (f"[HUECO] LLM-proposed idor_id_param '{_idor_p.strip()}' not "
+                               f"found in the handler code read -- discarded (likely "
+                               f"hallucination)"))
                 if hint.get("capability_missing"):
                     inv.llm_notes["hueco_capability_missing"] = hint["capability_missing"]
                 if hint.get("reasoning"):
@@ -10194,7 +10207,29 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                      snippet: str, extra_ctx: str = "") -> Optional[dict]:
         """Call LLM with generic HUECO prompt and return parsed JSON or None.
         Caps snippet at 3000 chars and enforces a per-call wall time guard of 90s
-        to avoid consuming the full verification budget on large-codebase analysis."""
+        to avoid consuming the full verification budget on large-codebase analysis.
+
+        Guardarraíl MECANICO (ver _endpoint_grounded_in_source/_value_grounded_in_text):
+        este helper es el call site compartido por las ~17 ramas genericas de vuln class
+        (XSS/LFI/SSRF/RCE/deserializacion/XXE/open-redirect/SSTI/prototype-pollution/
+        nosql/mass-assignment/CRLF/LDAP/JWT/GraphQL/ReDoS/smuggling), y valida DOS familias
+        de campos de la respuesta del LLM antes de devolverla: (1) `endpoint`, contra el
+        codigo real (`_snip`) Y TAMBIEN contra `sink_label`/`extra_ctx` -- ambos tambien se
+        le dan al LLM en el mismo prompt y legitimamente pueden contener texto de ruta
+        detectado por un escaner (p.ej. 'route=...' en el branch de auth-bypass generico),
+        que el LLM puede pasar a traves sin alucinar nada aunque esa ruta no este
+        textualmente dentro de `_snip` (comun cuando el registro de rutas vive en un
+        router/config separado del handler); y (2) cada campo de nombre-de-parametro
+        conocido en `_HUECO_PARAM_NAME_KEYS` (sqli_param, inject_param, path_param,
+        url_param, cmd_param, idor_id_param, deser_param, xml_param, redirect_param,
+        template_param, polluted_key, query_param, protected_field, dos_param) -- la MISMA
+        llamada LLM sin restricciones que motiva el chequeo de endpoint tambien puede
+        alucinar estos. Fix 2026-12-11 (code-review): antes de esto, el docstring viejo
+        afirmaba cobertura de "~17 vuln classes" pero solo validaba `endpoint`; otros campos
+        de hint extractivos de la MISMA respuesta LLM no tenian chequeo alguno. Campos de
+        texto libre (payload/reasoning/weakness_type/vulnerable_regex/etc.) se dejan FUERA
+        a proposito: no son tokens que deban aparecer literalmente, y forzar ese chequeo ahi
+        rompería extraccion legitima con la misma frecuencia que atraparia alucinacion."""
         # Snippet size cap: smaller = faster inference, still enough context
         _snip = snippet[:3000]
         try:
@@ -10230,27 +10265,46 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                 step(f"[HUECO] LLM {vc} analysis error: {_exc[0]}")
                 return None
             _res = _result[0]
-            # Guardarraíl MECANICO (ver _endpoint_grounded_in_source), aplicado AQUI una sola
-            # vez porque este helper es el call site compartido por las ~17 ramas genericas
-            # (XSS/LFI/SSRF/RCE/deserializacion/XXE/open-redirect/SSTI/prototype-pollution/
-            # nosql/mass-assignment/CRLF/LDAP/JWT/GraphQL/ReDoS/smuggling de abajo) -- todas
-            # llaman a este mismo _llm_generic y todas confian ciegamente en
-            # hint.get("endpoint") sin chequeo alguno antes de este fix (mismo root cause que
-            # la alucinacion de endpoints documentada en vivo para
-            # _llm_suggest_retry_from_evidence, 2026-12-11, aqui aplicado a extraccion desde
-            # codigo fuente en vez de evidencia HTTP). Si el endpoint propuesto no tiene
-            # respaldo alguno en `_snip` (el codigo real que el LLM efectivamente recibio en
-            # el prompt), se descarta esa UNA clave y se deja el resto del dict intacto --
-            # degradacion honesta, no todo-o-nada, igual que _extract_payload_value_from_prose.
+            # Guardarraíl MECANICO (ver docstring de arriba): texto combinado de TODO lo que
+            # el LLM efectivamente recibio y de donde podria legitimamente derivar un
+            # endpoint o nombre de parametro -- no solo `_snip` (el codigo), sino tambien
+            # `sink_label`/`extra_ctx` (texto de escaner, p.ej. 'route=...', pasado en el
+            # mismo prompt de arriba). Fix 2026-12-11 (code-review): el chequeo original solo
+            # miraba `_snip`, asi que un endpoint correctamente pasado desde `sink_label`
+            # (no una alucinacion -- un pass-through legitimo de dato YA confiable del
+            # escaner) se descartaba erroneamente cuando esa ruta no aparecia textualmente
+            # dentro de la ventana de 3000 caracteres del snippet (comun cuando el registro
+            # de rutas vive en un router/config separado del handler, tipico en apps
+            # Express.js).
+            _ground_text = f"{_snip}\n{sink_label}\n{extra_ctx}"
             if isinstance(_res, dict) and _res.get("endpoint"):
                 _cand_ep = str(_res["endpoint"]).strip()
-                if _cand_ep and not _endpoint_grounded_in_source(_cand_ep, _snip):
+                if _cand_ep and not _endpoint_grounded_in_source(_cand_ep, _ground_text):
                     step((f"[HUECO] endpoint '{_cand_ep}' propuesto por el LLM ({vc}) NO tiene "
                           f"respaldo en el codigo leido -- descartado (posible alucinacion)") if es
                          else (f"[HUECO] LLM-proposed endpoint '{_cand_ep}' ({vc}) has no "
                                f"support in the code read -- discarded (likely hallucination)"))
                     _res = dict(_res)
                     _res.pop("endpoint", None)
+            # Mismo chequeo, generalizado (fix 2026-12-11, code-review item 5) a los campos de
+            # nombre-de-parametro extractivos que las ~17 ramas genericas leen de la MISMA
+            # respuesta LLM sin restricciones -- ver docstring de arriba para la lista exacta
+            # y por que los campos de texto libre (payload/reasoning/etc.) quedan fuera.
+            if isinstance(_res, dict):
+                for _pk in _HUECO_PARAM_NAME_KEYS:
+                    _pv = _res.get(_pk)
+                    if not isinstance(_pv, str) or not _pv.strip():
+                        continue
+                    _cand_pv = _pv.strip()
+                    if not _value_grounded_in_text(_cand_pv, _ground_text):
+                        step((f"[HUECO] {_pk} '{_cand_pv}' propuesto por el LLM ({vc}) NO tiene "
+                              f"respaldo en el codigo/contexto leido -- descartado (posible "
+                              f"alucinacion)") if es
+                             else (f"[HUECO] LLM-proposed {_pk} '{_cand_pv}' ({vc}) has no "
+                                   f"support in the code/context read -- discarded (likely "
+                                   f"hallucination)"))
+                        _res = dict(_res)
+                        _res.pop(_pk, None)
             return _res
         except Exception as _e:
             step(f"[HUECO] LLM {vc} analysis error: {_e}")
@@ -11758,6 +11812,22 @@ _PAYLOAD_VALUE_FROM_PROSE_SYS = (
 from ._llm_json import strip_json_fences as _strip_json_fences
 
 
+# Campos de nombre-de-parametro extractivos (NO payloads/reasoning/texto libre) que las
+# ~17 ramas genericas de vuln class dentro de _llm_generic (mas arriba en este archivo)
+# leen de la respuesta del LLM -- usado por el guardarraíl mecanico generalizado de
+# _llm_generic (fix 2026-12-11, code-review item 5: antes solo `endpoint` se validaba
+# pese a venir de la MISMA llamada LLM sin restricciones). Cada clave aqui es el nombre
+# EXACTO tal como el LLM lo devuelve en el JSON (no el nombre bajo el que luego se
+# reasigna en inv.llm_notes, que en varios casos difiere -- p.ej. 'inject_param' se
+# reasigna a 'xss_param'/'crlf_param'/'ldap_param' segun la rama).
+_HUECO_PARAM_NAME_KEYS = frozenset({
+    "sqli_param", "inject_param", "path_param", "url_param", "cmd_param",
+    "idor_id_param", "deser_param", "xml_param", "redirect_param",
+    "template_param", "polluted_key", "query_param", "protected_field",
+    "dos_param",
+})
+
+
 def _value_grounded_in_text(value: str, text: str) -> bool:
     """Guarda anti-alucinacion MECANICA (no depende de que el prompt convenza al modelo):
     un valor que _extract_payload_value_from_prose dice haber 'transcrito' del advisory debe
@@ -11778,7 +11848,17 @@ def _value_grounded_in_text(value: str, text: str) -> bool:
     deja igual (no hace dano y puede ayudar con otros modelos/casos), pero la garantia real
     de "nunca inventar" la da este chequeo, no el prompt."""
     def _norm(s: str) -> str:
-        return re.sub(r"\s+", " ", s).strip()
+        # Lowercased on purpose (fix 2026-12-11, code-review): a value that is
+        # semantically/literally correct but differs only in letter case from the source
+        # (p.ej. el LLM transcribe 'Administrator' donde el texto dice 'administrator')
+        # era rechazado como alucinacion por esta comparacion case-sensitive. Lowercasing
+        # ambos lados SOLO afecta esta comparacion interna -- el valor que de verdad se usa
+        # despues (el `value` original pasado por el caller) nunca pasa por `_norm`, asi que
+        # conserva su case original. Es seguro ampliar asi el chequeo: solo lo vuelve MAS
+        # permisivo para valores genuinamente relacionados, nunca menos preciso contra un
+        # valor no relacionado (un string sin relacion sigue sin aparecer en el texto sin
+        # importar el case).
+        return re.sub(r"\s+", " ", s).strip().lower()
     v = _norm(value or "")
     if not v:
         return False
@@ -11827,10 +11907,25 @@ def _endpoint_grounded_in_source(endpoint: str, source_text: str) -> bool:
     # cosmetic reformatting of a route that genuinely IS derived from the code given.
     norm_source = re.sub(r"\s+", " ", source_text or "")
     segments = [s for s in re.split(r"[/?&=]", ep) if s]
+    # Placeholder exclusion: bracket-style (<id>, {id}) REQUIRES a closing bracket, but
+    # colon-style route placeholders (Express.js/Sinatra/Rails convention: :userId,
+    # :reportId, :id, optionally with a trailing '?' for an optional segment) have no
+    # closing bracket at all -- a colon prefix alone marks them. Fix 2026-12-11
+    # (code-review): the old pattern (`r"[:<{].*[:>}]"`) required BOTH a leading AND a
+    # trailing bracket char, so a lone `:userId` never matched it and was treated as a
+    # "real" literal segment. That produced two confirmed-live bugs in opposite
+    # directions: (a) false positive -- a wholly hallucinated endpoint got accepted as
+    # "grounded" merely because the LITERAL token ':userId' happened to be reused from an
+    # unrelated real route elsewhere in the source (the placeholder name matched, not any
+    # real path content); (b) false negative -- a correctly-derived ':id'-style endpoint
+    # got wrongly rejected when the real source used '<id>'/'{id}' placeholders instead,
+    # because the bracket-style literal substring check in _value_grounded_in_text also
+    # failed for the exact same reason (mismatched placeholder syntax).
     real_segments = [
         s for s in segments
         if len(re.sub(r"[:<>{}\[\]]", "", s)) >= 3
         and not re.fullmatch(r"[:<{].*[:>}]", s)
+        and not re.fullmatch(r":[A-Za-z_]\w*\??", s)
     ]
     if not real_segments:
         return False
@@ -14509,9 +14604,22 @@ def _scaffold_llm_lab(llm, source_dir: str, notes: dict, cve_id: str,
     # Paso 1: trazar el handler HTTP desde el fragmento vulnerable. Usa fast_llm cuando hay
     # un modelo rapido REALMENTE distinto configurado (ver docstring arriba); si no, cae en
     # `llm` tal cual se comportaba antes de este parametro.
-    _trace_backend = (fast_llm if (fast_llm is not None
-                                    and getattr(fast_llm, "available", lambda: False)())
-                       else llm)
+    #
+    # Fix 2026-12-11 (code-review): el chequeo original solo miraba `fast_llm.available()`,
+    # que make_fast_backend() (binoracle/llm/__init__.py) SIEMPRE deja en True -- incluso
+    # cuando BINORACLE_FAST_MODEL no esta configurado, porque en ese caso cae de vuelta al
+    # mismo modelo que `llm` (ver su docstring) y ese modelo esta, obviamente, disponible.
+    # Eso contradecia la propia promesa del docstring de arriba de "cero cambio de
+    # comportamiento" para quien no configuro BINORACLE_FAST_MODEL: este Paso 1 terminaba
+    # siempre enrutando a una instancia nueva (aunque comportamentalmente redundante) en vez
+    # de a `llm` tal cual. Peor aun, si BINORACLE_FAST_MODEL SI esta configurado pero apunta
+    # a un modelo que nunca se hizo `ollama pull`, `available()` solo hace ping al server de
+    # Ollama (sigue dando True) -- este Paso 1 enrutaba entonces a un backend roto, cuyo
+    # fallo cae en el `except Exception: trace = {}` de abajo sin reintento contra el modelo
+    # principal. _is_independent_fast_backend (definida mas arriba en este archivo y usada
+    # por TODO otro call site de fast_llm) ya resuelve esto comparando el modelo configurado
+    # en cada backend, no solo su disponibilidad -- aqui se adopta la misma convencion.
+    _trace_backend = fast_llm if _is_independent_fast_backend(llm, fast_llm) else llm
     if snippet:
         step(("razonando estructura del lab desde codigo fuente (Qwen)..." if es
               else "auto-reasoning lab structure from source code (Qwen)..."))

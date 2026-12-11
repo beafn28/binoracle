@@ -43,15 +43,24 @@ _SQLI_SNIPPET = (
 class _TaggedLLM:
     """Stub determinista que etiqueta sus propias respuestas con `tag`, para poder probar
     cual de los dos backends (`llm` vs `fast_llm`) realmente recibio cada llamada -- sin esto
-    un mock generico no distinguiria "se llamo al backend correcto" de "se llamo a cualquiera"."""
+    un mock generico no distinguiria "se llamo al backend correcto" de "se llamo a cualquiera".
+
+    `model` (fix 2026-12-11, code-review item 2): _is_independent_fast_backend compara
+    `backend.config.model` entre `llm` y `fast_llm` -- este stub necesita exponer ese mismo
+    atributo (`.config.model`) para poder simular tanto el caso de un modelo rapido
+    REALMENTE distinto como el caso (el bug real encontrado) de BINORACLE_FAST_MODEL sin
+    configurar, donde make_fast_backend() devuelve una instancia nueva que de todos modos
+    apunta al MISMO modelo que el principal."""
 
     def __init__(self, tag: str, trace_response: dict, scaffold_response: dict,
-                 available: bool = True):
+                 available: bool = True, model: str = "qwen2.5-coder:7b"):
         self._tag = tag
         self._trace_response = trace_response
         self._scaffold_response = scaffold_response
         self._available = available
         self.calls: list = []
+        import types as _types
+        self.config = _types.SimpleNamespace(model=model)
 
     def available(self):
         return self._available
@@ -114,9 +123,11 @@ def test_fast_llm_used_only_for_trace_step_not_for_scaffold_generation():
                  "sqli_param": "category"}
         main = _TaggedLLM("main", {"endpoint": "WRONG_SHOULD_NOT_BE_USED",
                                     "sqli_param": "WRONG_SHOULD_NOT_BE_USED"},
-                           _SCAFFOLD_OK_RESPONSE)
+                           _SCAFFOLD_OK_RESPONSE, model="qwen2.5-coder:7b")
         fast = _TaggedLLM("fast", {"endpoint": "/api/products", "sqli_param": "category"},
-                           {})  # el fast nunca deberia recibir el prompt del Paso 2
+                           {}, model="qwen2.5:3b")  # modelo REALMENTE distinto del principal
+                                                      # -- el fast nunca deberia recibir el
+                                                      # prompt del Paso 2
         result = _scaffold_llm_lab(main, tmp, notes, "CVE-2026-TEST",
                                     lambda m: None, False, fast_llm=fast)
         assert result is not None
@@ -139,9 +150,39 @@ def test_fast_llm_unavailable_falls_back_to_main_for_trace_step():
                  "sqli_param": "category"}
         main = _TaggedLLM("main", {"endpoint": "/api/products", "sqli_param": "category"},
                            _SCAFFOLD_OK_RESPONSE)
-        fast_unavailable = _TaggedLLM("fast", {}, {}, available=False)
+        fast_unavailable = _TaggedLLM("fast", {}, {}, available=False, model="qwen2.5:3b")
         result = _scaffold_llm_lab(main, tmp, notes, "CVE-2026-TEST",
                                     lambda m: None, False, fast_llm=fast_unavailable)
         assert result is not None
         assert fast_unavailable.calls == [], "no deberia llamarse a un fast_llm no disponible"
         assert main.calls == ["main", "main"]
+
+
+def test_fast_llm_same_model_as_main_falls_back_to_main_for_trace_step():
+    """Caso adversarial (code-review item 2, bug real confirmado): cuando BINORACLE_FAST_MODEL
+    NO esta configurado, make_fast_backend() (binoracle/llm/__init__.py) devuelve de todos
+    modos una instancia NUEVA que simplemente reutiliza el modelo principal -- `available()`
+    en ese caso SIEMPRE da True (el modelo esta disponible, es el mismo que el principal), asi
+    que el chequeo viejo (`fast_llm is not None and fast_llm.available()`) enrutaba el Paso 1 a
+    esta instancia redundante en vez de a `llm`, violando la promesa de "cero cambio de
+    comportamiento" del docstring de _scaffold_llm_lab para quien no configuro un modelo
+    rapido. _is_independent_fast_backend (ya usada en todo el resto del archivo) compara el
+    modelo configurado de cada backend y rechaza este caso -- el Paso 1 debe caer en `llm`."""
+    with _tempfile.TemporaryDirectory() as tmp:
+        vuln_path = _build_node_sqli_fixture(tmp)
+        notes = {"vuln_file": vuln_path, "endpoint": "/api/products",
+                 "sqli_param": "category"}
+        main = _TaggedLLM("main", {"endpoint": "/api/products", "sqli_param": "category"},
+                           _SCAFFOLD_OK_RESPONSE, model="qwen2.5-coder:7b")
+        # Mismo modelo que `main` -- simula make_fast_backend() sin BINORACLE_FAST_MODEL.
+        fast_same_model = _TaggedLLM("fast", {"endpoint": "WRONG_SHOULD_NOT_BE_USED",
+                                               "sqli_param": "WRONG_SHOULD_NOT_BE_USED"},
+                                      {}, model="qwen2.5-coder:7b")
+        result = _scaffold_llm_lab(main, tmp, notes, "CVE-2026-TEST",
+                                    lambda m: None, False, fast_llm=fast_same_model)
+        assert result is not None
+        assert fast_same_model.calls == [], (
+            f"un fast_llm que apunta al MISMO modelo que main nunca deberia recibir "
+            f"llamadas: {fast_same_model.calls}")
+        assert main.calls == ["main", "main"], (
+            f"ambos pasos deberian haber ido a `llm` (principal): {main.calls}")
