@@ -9215,7 +9215,14 @@ def _analyze_response_body(
         score += 0.05
 
     # --- XSS / SSTI signals ---
-    if _vc in ("xss", "reflected-xss", "stored-xss", "ssti", "template-injection"):
+    # NOTE: aliases below were kept in sync with the canonical tuples used elsewhere in
+    # cve_agent.py/wpverify.py (e.g. _SSRF_ALL_CLASSES, _ACCOUNT_TAKEOVER_CLASSES) after a
+    # string of prior commits found this exact alias-drift bug repeatedly: a CVE reported
+    # under a legitimate synonym (e.g. "remote-code-execution" instead of "rce") silently
+    # skipped the semantic signal scoring below, weakening the diagnostic evidence attached
+    # to inconclusive/not_reproducible results for no reason other than label spelling.
+    if _vc in ("xss", "reflected-xss", "stored-xss", "dom-xss", "cross-site-scripting",
+               "ssti", "template-injection", "server-side-template-injection"):
         # Payload appears unescaped
         if payload and payload in _body:
             score += 0.60
@@ -9237,7 +9244,8 @@ def _analyze_response_body(
             signals.append("partial template execution trace")
 
     # --- SQLi signals ---
-    if _vc in ("sqli", "sql-injection"):
+    if _vc in ("sqli", "sql-injection", "blind-sql-injection", "error-based-sqli",
+               "order-by-injection"):
         _SQL_ERRORS = [
             "you have an error in your sql syntax",
             "unclosed quotation mark",
@@ -9262,7 +9270,8 @@ def _analyze_response_body(
             signals.append("SQLi canary/sleep pattern found in body or headers")
 
     # --- RCE / command injection signals ---
-    if _vc in ("rce", "command-injection", "os-command-injection", "code-injection"):
+    if _vc in ("rce", "remote-code-execution", "command-injection", "os-command-injection",
+               "code-injection", "php-code-injection"):
         _RCE_PATTERNS = [
             ("uid=0(root)", 0.90, "root uid in output"),
             ("uid=", 0.75, "uid= in output (command executed)"),
@@ -9281,7 +9290,8 @@ def _analyze_response_body(
         # the __RCE_TIMING__ canary in confirm_string is handled upstream)
 
     # --- SSRF signals ---
-    if _vc in ("ssrf", "server-side-request-forgery"):
+    if _vc in ("ssrf", "server-side-request-forgery", "request-forgery",
+               "k8s-ssrf", "kubernetes-ssrf", "imds-ssrf", "cloud-ssrf"):
         _SSRF_PATTERNS = [
             ("169.254.169.254", 0.80, "AWS/cloud metadata IP in body"),
             ("ami-id", 0.75, "AWS AMI metadata in body"),
@@ -9296,7 +9306,8 @@ def _analyze_response_body(
                 break
 
     # --- LFI / path-traversal signals ---
-    if _vc in ("lfi", "path-traversal", "directory-traversal"):
+    if _vc in ("lfi", "path-traversal", "directory-traversal", "file-inclusion",
+               "arbitrary-file-read"):
         _LFI_PATTERNS = [
             ("root:x:0:0:", 0.90, "/etc/passwd content found"),
             ("/bin/bash", 0.70, "/etc/passwd or /etc/shells content"),
@@ -9312,7 +9323,8 @@ def _analyze_response_body(
                 break
 
     # --- Missing-auth / IDOR signals ---
-    if _vc in ("missing-authorization", "auth-bypass", "idor",
+    if _vc in ("missing-authorization", "auth-bypass", "idor", "bola",
+               "authentication-bypass", "broken-authentication",
                "broken-access-control", "broken-object-level-authorization"):
         _PRIV_KEYWORDS = {
             "password": 0.60, "passwd": 0.60, "secret": 0.55,
