@@ -14453,14 +14453,48 @@ def _read_vuln_snippet(source_dir: str, notes: dict) -> str:
 
 
 def _scaffold_llm_lab(llm, source_dir: str, notes: dict, cve_id: str,
-                      step, es: bool) -> Optional[dict]:
+                      step, es: bool, fast_llm=None) -> Optional[dict]:
     """Llama a Qwen para disenar un lab Docker minimal desde el codigo fuente real.
 
     Paso 1: _CODE_TRACE_SYS traza el handler HTTP y el parametro exacto.
     Paso 2: _LAB_SCAFFOLD_SYS genera el server + Dockerfile.
     Devuelve dict con claves dockerfile_body/extra_files/endpoint/sqli_param/
     confirm_string/server_port/parameters, o None si el LLM falla.
-    """
+
+    `fast_llm` (opcional, ver binoracle/llm/__init__.py:make_fast_backend): usado SOLO para
+    el Paso 1 (traza de endpoint/parametro desde codigo), nunca para el Paso 2 (generacion
+    real del server+Dockerfile, que se queda siempre en `llm`, el modelo principal).
+
+    Auditoria 2026-12-11 (ver CAMPAIGN_2026-12-05.md): este Paso 1 se evaluo primero contra
+    el mismo patron de guardarraíl mecanico aplicado ese dia a _hueco_code_analysis
+    (_endpoint_grounded_in_source/_value_grounded_in_text) y se descarto -- a diferencia de
+    _hueco_code_analysis (donde el endpoint/parametro extraido se usa para atacar el target
+    REAL, o se escribe en inv.llm_notes como un hecho sobre el CVE real), aqui el resultado
+    del Paso 1 es solo un HINT que alimenta el prompt del Paso 2, cuyo propio LLM genera un
+    server+Dockerfile NUEVO Y AUTOCONSISTENTE que YA declara su propio endpoint/sqli_param
+    (ver gen_ep/gen_param mas abajo, que usan data.get(...) del Paso 2, no trace.get(...) del
+    Paso 1, salvo que el Paso 2 no lo devuelva) -- no hay "verdad de terreno" real contra la
+    que comprobar la extraccion del Paso 1, porque el laboratorio que termina
+    verificandose es sintetico, no la app original. Por eso se evaluo en cambio la pregunta
+    de tiering que habia quedado pendiente: comparacion en vivo contra Ollama real
+    (qwen2.5-coder:7b principal vs qwen2.5:3b candidato rapido) en 3 escenarios adversariales
+    (bracket-flatten de WordPress REST, caso base Express/SQLite, y un caso donde el
+    endpoint/parametro YA conocido es deliberadamente incorrecto y hay que corregirlo desde
+    el codigo real) mostro que: (1) en el caso base y en el caso de corregir un hint
+    incorrecto, ambos modelos dieron la MISMA respuesta exacta; (2) en el unico caso donde
+    divergieron (bracket-flatten), el propio modelo PRINCIPAL no fue reproducible entre
+    corridas ('data_type' en una corrida, 'meta_value' en las siguientes, misma temperatura
+    0.1) -- es decir, ni el modelo principal tiene una unica respuesta "correcta" estable
+    aqui, asi que la divergencia del modelo rapido ('where') no es una regresion medible
+    frente a un principal que el mismo no es estable. A diferencia del caso rechazado de
+    _llm_suggest_retry_from_evidence (evidencia HTTP real, bucle de reintento que relanza
+    labs hasta 30 veces, alucinaciones reproducibles y materialmente distintas), aqui
+    cualquier token razonable que el Paso 1 proponga sigue produciendo un lab sintetico
+    funcional en el Paso 2 -- no hay forma de que la eleccion del Paso 1 vuelva
+    verified=True sin evidencia real, porque la verificacion real ocurre contra el server
+    que el Paso 2 genera, con sus propias claves. Por eso SI se convierte a fast_llm, con
+    fallback a `llm` cuando no este configurado o sea el mismo modelo -- cero cambio de
+    comportamiento para quien no configure BINORACLE_FAST_MODEL."""
     if llm is None:
         return None
     from ..llm.base import Message
@@ -14472,7 +14506,12 @@ def _scaffold_llm_lab(llm, source_dir: str, notes: dict, cve_id: str,
     raw_param = notes.get("sqli_param") or notes.get("sqli_param_hint") or "id"
     flat_param = raw_param.split("[")[0].replace(".", "_").strip("_") or "data_type"
 
-    # Paso 1: trazar el handler HTTP desde el fragmento vulnerable
+    # Paso 1: trazar el handler HTTP desde el fragmento vulnerable. Usa fast_llm cuando hay
+    # un modelo rapido REALMENTE distinto configurado (ver docstring arriba); si no, cae en
+    # `llm` tal cual se comportaba antes de este parametro.
+    _trace_backend = (fast_llm if (fast_llm is not None
+                                    and getattr(fast_llm, "available", lambda: False)())
+                       else llm)
     if snippet:
         step(("razonando estructura del lab desde codigo fuente (Qwen)..." if es
               else "auto-reasoning lab structure from source code (Qwen)..."))
@@ -14483,8 +14522,8 @@ def _scaffold_llm_lab(llm, source_dir: str, notes: dict, cve_id: str,
             "Identifica el endpoint HTTP y el parametro exacto que llega sin sanitizar al SQL."
         )
         try:
-            raw = llm.chat([Message("system", _CODE_TRACE_SYS),
-                            Message("user", trace_prompt)], json_mode=True)
+            raw = _trace_backend.chat([Message("system", _CODE_TRACE_SYS),
+                                        Message("user", trace_prompt)], json_mode=True)
             trace = json.loads(_strip_json_fences(raw)) if isinstance(raw, str) else {}
         except Exception:
             trace = {}
@@ -21575,7 +21614,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 _scaffolded = False
                 if not _sqli_df and llm is not None:
                     _scf = _scaffold_llm_lab(
-                        llm, _sqli_local_path_str, notes, inv.cve_id, step, es)
+                        llm, _sqli_local_path_str, notes, inv.cve_id, step, es,
+                        fast_llm=fast_llm)
                     if _scf:
                         _sqli_df      = _scf["dockerfile_body"]
                         _sqli_ef      = _scf["extra_files"]

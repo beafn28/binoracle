@@ -1303,6 +1303,32 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             from ._llm_json import strip_json_fences as _strip_json_fences
             data = _j.loads(_strip_json_fences(resp))
             pkg_name = data.get("package") or ""
+            # Guardarraíl MECANICO de grounding (ver _value_grounded_in_text,
+            # binoracle/workflows/cve_agent.py), auditoria 2026-12-11 (ver
+            # CAMPAIGN_2026-12-05.md): de los 5 campos que esta llamada pide, "package" es el
+            # UNICO que es extraccion real desde el texto del CVE dado (str(cve_info)[:2000],
+            # el mismo texto que se le paso al LLM) -- "version"/"os" suelen venir acompañando
+            # al nombre del paquete en el mismo texto pero son mas dificiles de acotar
+            # mecanicamente (formatos de rango de version muy variados), y "poc_cmd"/
+            # "crash_pattern" son GENERATIVOS por naturaleza (un comando de shell y un string
+            # de crash esperado que casi nunca aparecen literalmente en una descripcion de
+            # CVE -- no hay "verdad de terreno" contra la que comprobarlos, se quedan
+            # deliberadamente sin chequear, igual que el resto del motor trata campos
+            # genuinamente generativos en vez de forzar un guardarraíl que no aplica). Si el
+            # LLM inventa un nombre de paquete que no aparece en absoluto en el texto que se
+            # le dio, todo el lab Docker que sigue (Dockerfile apt/apk + PoC) se construye
+            # para instalar un paquete sin relacion real con este CVE -- mismo root cause de
+            # alucinacion ya confirmado en vivo para _extract_payload_value_from_prose/
+            # _hueco_code_analysis, aplicado aqui a una CUARTA superficie de extraccion
+            # (texto de CVE -> nombre de paquete apt/apk). Degradacion honesta: se descarta
+            # SOLO "package" (cae en la rama "sin paquete determinado" de mas abajo), nunca
+            # se inventa ni se bloquea poc_cmd/crash_pattern por esto.
+            if pkg_name:
+                from .cve_agent import _value_grounded_in_text
+                if not _value_grounded_in_text(pkg_name, str(cve_info)[:2000]):
+                    step(f"  paquete '{pkg_name}' propuesto por el LLM NO aparece en el texto "
+                         f"del CVE dado -- descartado (posible alucinacion)")
+                    pkg_name = ""
             pkg_version = data.get("version") or pkg_version
             poc_cmd = data.get("poc_cmd") or ""
             crash_pattern = data.get("crash_pattern") or ""
