@@ -7079,6 +7079,7 @@ def _apply_wpverify_result(inv, wr, es: bool, llm=None, fast_llm=None) -> None:
     (ver _is_independent_fast_backend/_segunda_opinion_verify mas abajo), esta funcion se
     comporta EXACTAMENTE igual que antes de que existiera este parametro."""
     from .wpverify import _auto_set_confidence
+    from .weaponize import weaponization_is_hard_proof as _weaponization_is_hard_proof
     _auto_set_confidence(wr)
     # Guard: evidence must be a dict (some verifiers may set it to a string body snippet)
     if not isinstance(wr.evidence, dict):
@@ -7189,9 +7190,10 @@ def _apply_wpverify_result(inv, wr, es: bool, llm=None, fast_llm=None) -> None:
             _ev_sg.get("xss_payload_in_response"),
             # Generic: confirm_string hard proof
             _ev_sg.get("confirm_string") and _ev_sg.get("confirm_string_found"),
-            # Weaponization proof
-            (_ev_sg.get("weaponization") or {}).get("technique") not in (
-                "not_applicable", "error", None, ""),
+            # Weaponization proof -- technique-agnostic AND, where a handler sets one
+            # (currently only SSRF), confidence-aware: a weak/metadata-shape-only
+            # weaponization result must not count the same as a real confirmed one.
+            _weaponization_is_hard_proof(_ev_sg.get("weaponization")),
         ])
         if _has_hard:
             _sg = _sanity_guy_check(wr, llm, cve_id=getattr(inv, "cve_id", ""), es=es,
@@ -7281,9 +7283,12 @@ def _apply_wpverify_result(inv, wr, es: bool, llm=None, fast_llm=None) -> None:
         inv.verified_detail = wr.detail
         inv.verified_evidence = wr.evidence
         inv.confidence = getattr(wr, "confidence", "confirmed")
-        # Persist weaponization data if the lab ran it before teardown
+        # Persist weaponization data if the lab ran it before teardown. Confidence-aware
+        # (see _weaponization_is_hard_proof): a weak/metadata-shape-only SSRF probe is still
+        # persisted as evidence below via wr.evidence, but must not be treated as the same
+        # hard-proof signal a real confirmed weaponization result is for escalation purposes.
         _wep = (wr.evidence or {}).get("weaponization")
-        if _wep and _wep.get("technique") not in ("not_applicable", "error", None):
+        if _weaponization_is_hard_proof(_wep):
             inv.dynamic_verify["weaponization"] = _wep
         # Generate reproduce.sh when exploit_poc is available; if the verifier
         # did not generate a PoC dict (genericverify doesn't), synthesize one from evidence

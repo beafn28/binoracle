@@ -250,3 +250,87 @@ def test_missing_lab_attribute_falls_back_gracefully(monkeypatch):
 
     assert out["confidence"] == "metadata_shape_match_only"
     assert "callback_confirmed" not in out["data"]
+
+
+def test_callback_probe_preserves_other_required_request_fields(monkeypatch):
+    """Regression test for a param-dropping bug found by /code-review high on the OOB
+    callback probe added above: it built its request as `p = {param: callback_url}` --
+    the ENTIRE params/data dict -- which silently drops every other field the originally
+    -verified exploit needed (CSRF token, nonce, other required form fields, ...). If the
+    vulnerable endpoint rejects a request missing those fields (very common — a CSRF
+    token mismatch or a missing required param triggers a 403/400 before the vulnerable
+    sink is ever reached), the real target would NEVER get a chance to make the outbound
+    callback, even though it is genuinely vulnerable -- a false "unconfirmed" verdict
+    caused purely by the probe's own request shape, not by the target's actual behavior.
+
+    Fail-before (git-stash protocol): pre-fix, `_weaponize_ssrf` sent ONLY
+    `{param: callback_url}` for the callback probe, so `csrf_token`/`other_field` below
+    would be absent from every captured payload -- this test's assertions on
+    `callback_payloads[0]` would fail with a KeyError/None on the git-stashed old code.
+
+    Fix: the probe now builds on a `base_params` copy of the full original evidence
+    (mirroring the sibling `_weaponize_sqli`'s `dict(base_params)` pattern and
+    `verify_generic_ssrf`'s `dict(parameters)` pattern) and only overrides the single
+    SSRF-triggering field, so every other required field survives into the callback
+    request.
+    """
+    lab = _FakeLab(server_actually_calls_back=True)
+    boot = SimpleNamespace(lab=lab, base_url="http://lab.local", sub_sess=None)
+    res = _make_res()
+    # Two extra required fields the originally-verified exploit needed alongside the
+    # SSRF url param -- a realistic CSRF token and an action/form field.
+    res.evidence["csrf_token"] = "secret-csrf-value"
+    res.evidence["other_field"] = "required-form-value"
+
+    captured_payloads = []
+
+    def _fake_send(boot, method, endpoint, params=None, data=None, headers=None, session=None):
+        payload = params if params is not None else (data or {})
+        captured_payloads.append(dict(payload))
+        url_value = payload.get("url", "")
+        if "binoracle-ssrf-" in url_value:
+            lab.note_callback_url(url_value)
+            return SimpleNamespace(status_code=200, text="ok")
+        return SimpleNamespace(status_code=403, text="forbidden")
+
+    monkeypatch.setattr(weaponize, "_send", _fake_send)
+
+    out = weaponize._weaponize_ssrf(boot, res, step_fn=None)
+
+    assert out["confidence"] == "confirmed_real_request"
+    callback_payloads = [p for p in captured_payloads if "binoracle-ssrf-" in p.get("url", "")]
+    assert callback_payloads, "the OOB callback probe never sent a request"
+    # NEW BEHAVIOR: every other required field must survive into the callback request,
+    # not just the single SSRF-triggering param.
+    assert callback_payloads[0].get("csrf_token") == "secret-csrf-value"
+    assert callback_payloads[0].get("other_field") == "required-form-value"
+
+
+def test_shape_match_probes_also_preserve_other_required_request_fields(monkeypatch):
+    """Same param-preservation requirement, for the Tier 2 (metadata-shape-match) probes:
+    they share the exact same `base_params` construction as the Tier 1 callback probe, so
+    a request missing a required field never silently falls back to the weaker tier for
+    the wrong reason (request rejected before reaching the vulnerable sink) either."""
+    lab = _FakeLab(server_actually_calls_back=False)
+    boot = SimpleNamespace(lab=lab, base_url="http://lab.local", sub_sess=None)
+    res = _make_res()
+    res.evidence["csrf_token"] = "secret-csrf-value"
+
+    captured_payloads = []
+
+    def _fake_send(boot, method, endpoint, params=None, data=None, headers=None, session=None):
+        payload = params if params is not None else (data or {})
+        captured_payloads.append(dict(payload))
+        url_value = payload.get("url", "")
+        if "169.254.169.254" in url_value:
+            return SimpleNamespace(status_code=200, text='{"ami-id": "i-0123456789"}')
+        return SimpleNamespace(status_code=403, text="forbidden")
+
+    monkeypatch.setattr(weaponize, "_send", _fake_send)
+
+    out = weaponize._weaponize_ssrf(boot, res, step_fn=None)
+
+    assert out["confidence"] == "metadata_shape_match_only"
+    _shape_payloads = [p for p in captured_payloads if "169.254.169.254" in p.get("url", "")]
+    assert _shape_payloads, "no metadata-shape probe was sent"
+    assert all(p.get("csrf_token") == "secret-csrf-value" for p in _shape_payloads)
