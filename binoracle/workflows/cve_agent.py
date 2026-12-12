@@ -5645,6 +5645,21 @@ _CLI_ARGV_RETRY_EVIDENCE_KEYS = {
 _OPEN_REDIRECT_CLASSES = ("open-redirect", "open_redirect", "redirect",
                           "unvalidated-redirect", "open-redirection", "url-redirect")
 
+# Mismo problema que _OPEN_REDIRECT_CLASSES pero para XSS: los 5 puntos de despacho de
+# verificacion DINAMICA de XSS (Drupal/Joomla/WordPress-Elementor/WordPress-generico/generico)
+# en _run_web_investigation solo comparaban con `inv.vuln_class in ("xss", "stored-xss")`.
+# classify_cve()/WEB_CLASSES (cveplan.py) reconocen "reflected-xss", "cross-site-scripting",
+# "dom-xss" y "html-injection" como el mismo mecanismo -- y el camino [ANALYST-LOCK]/
+# [TRUST-LLM] (ver mas abajo, al fijar inv.vuln_class) puede dejar inv.vuln_class en
+# cualquiera de esos alias SIN pasar por classify_cve(), que es lo que los normaliza a "xss".
+# Un CVE clasificado con cualquiera de esos alias pasaba el gate is_web_class() (se investigaba
+# como web) pero nunca llegaba a ningun verify_*_xss real: caia directo al veredicto del LLM
+# sin verificar, violando la regla de que solo dynamic_verify.verified fija el veredicto.
+# Un solo tuple compartido evita que un alias nuevo quede sincronizado en un sitio y no en
+# los otros 4.
+_XSS_DYNAMIC_CLASSES = ("xss", "stored-xss", "reflected-xss", "dom-xss",
+                        "cross-site-scripting", "html-injection")
+
 # Mismo problema que _OPEN_REDIRECT_CLASSES pero para "path traversal"/"lfi": classify_cve()
 # (cveplan.py) puede devolver "lfi" como clase final y distinta de "path-traversal" (p.ej.
 # "local file inclusion" explicito en la descripcion -- ver _classify_cve_hints alrededor de
@@ -22365,7 +22380,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # su propio par Drupal/WordPress, mismo patron 'is_drupal'/'not is_drupal'.
             elif (((is_drupal and fr.kind in ("drupal-module", "local-zip", "zip-url") and plugin_dir)
                    or (fr.kind == "git" and _notes_signal_drupal_core(notes)))
-                  and inv.vuln_class in ("xss", "stored-xss") and notes.get("endpoint")):
+                  and inv.vuln_class in _XSS_DYNAMIC_CLASSES and notes.get("endpoint")):
                 from .drupalverify import verify_drupal_xss, _pick_param
                 from .wpverify import _XSS_HINTS
                 params = notes.get("parameters") or []
@@ -22387,7 +22402,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     technique_label="XSS Drupal", inv=inv)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (is_joomla and fr.kind in ("local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class in ("xss", "stored-xss") and notes.get("endpoint")):
+                  and inv.vuln_class in _XSS_DYNAMIC_CLASSES and notes.get("endpoint")):
                 from .joomlaverify import verify_joomla_xss, _pick_param
                 from .wpverify import _XSS_HINTS
                 params = notes.get("parameters") or []
@@ -22409,7 +22424,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     technique_label="XSS Joomla", inv=inv)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class in ("xss", "stored-xss")
+                  and inv.vuln_class in _XSS_DYNAMIC_CLASSES
                   and "elementor" in (companion_plugins or [])
                   and not notes.get("endpoint")):
                 # XSS via Elementor widget: el plugin actúa como addon de Elementor.
@@ -22428,7 +22443,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     vuln_max_version=notes.get("affected_version", ""))
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             elif (not is_drupal and not is_joomla and fr.kind in ("wordpress-plugin", "local-zip", "zip-url") and plugin_dir
-                  and inv.vuln_class in ("xss", "stored-xss") and notes.get("endpoint")):
+                  and inv.vuln_class in _XSS_DYNAMIC_CLASSES and notes.get("endpoint")):
                 from .wpverify import verify_wordpress_xss, _pick_param, _XSS_HINTS
                 # XSS hook: escaner deterministico para encontrar el par injection→view.
                 # Se activa cuando (a) el LLM no incluye stored_xss_view_path, O (b) el LLM
@@ -22564,7 +22579,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # "cualquier entorno": fallback generico de XSS (ver genericverify.py).
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class in ("xss", "stored-xss") and
+                  inv.vuln_class in _XSS_DYNAMIC_CLASSES and
                   _endpoint_or_scaffoldable(notes, llm, fr.local_path)):
                 from .genericverify import verify_generic_xss, _pick_param
                 from .wpverify import _XSS_HINTS
