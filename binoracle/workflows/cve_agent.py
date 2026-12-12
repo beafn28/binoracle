@@ -16458,9 +16458,29 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
     # tiene endpoint al que atacar. Para plugins de CMS la URL no es de GitHub o el nombre no
     # coincide con ningun paquete pip/npm/gem, por lo que _guess_package_lab devuelve None y
     # el comportamiento existente se preserva.
+    # BUGFIX: esta tupla listaba solo el id canonico de cada clase, no los alias que
+    # cveplan.WEB_CLASSES y _SCAFFOLD_SYS_FOR_CLASS (misma familia de scaffold) SI reconocen
+    # para la misma clase (p.ej. "lfi"/"directory-traversal"/"arbitrary-file-read" para
+    # path-traversal, "rce"/"code-injection"/"os-command-injection" para command-injection,
+    # "idor"/"auth-bypass"/"broken-access-control" para missing-authorization,
+    # "stored-xss"/"reflected-xss"/"cross-site-scripting" para xss,
+    # "server-side-request-forgery" para ssrf,
+    # "template-injection"/"server-side-template-injection" para ssti). Un CVE clasificado
+    # con cualquiera de esos alias (dispatch normal, via WEB_CLASSES) nunca entraba aqui y
+    # perdia la oportunidad de que _guess_package_lab detectara un paquete pip/npm vulnerable
+    # conocido -- mismo patron que los bugs de alias faltantes ya corregidos en los scaffolds
+    # dedicados (zip-slip, GraphQL, CORS, mass-assignment, EL-injection, XSS...).
     if inv.vuln_class in (
-            "path-traversal", "ssti", "sqli", "sql-injection",
-            "command-injection", "missing-authorization", "xss", "ssrf"):
+            "path-traversal", "lfi", "directory-traversal", "arbitrary-file-read",
+            "local-file-inclusion",
+            "ssti", "template-injection", "server-side-template-injection",
+            "sqli", "sql-injection",
+            "command-injection", "rce", "code-injection", "remote-code-execution",
+            "os-command-injection",
+            "missing-authorization", "auth-bypass", "idor", "broken-access-control",
+            "authorization-bypass", "insecure-direct-object-reference",
+            "xss", "cross-site-scripting", "stored-xss", "reflected-xss",
+            "ssrf", "server-side-request-forgery"):
         _lab_candidate = _guess_package_lab(
             inv.description,
             (notes.get("target_binary") or "").strip(),
