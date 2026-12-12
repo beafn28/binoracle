@@ -5793,6 +5793,23 @@ _COMMAND_INJECTION_CLASSES = ("command-injection", "os-command-injection", "rce"
 # a _INFO_DISCLOSURE_CLASSES se refleje aqui automaticamente.
 _ACCOUNT_TAKEOVER_CLASSES = ("missing-authorization", "idor", "auth-bypass") + _INFO_DISCLOSURE_CLASSES
 
+# Mismo problema para los 2 despachos de verificacion DINAMICA GENERICA de la familia
+# session-fixation/session-hijacking (~linea 25166, verify_generic_multistep, y ~linea 25542,
+# verify_generic_account_takeover): cveplan.WEB_CLASSES y _SCAFFOLD_SYS_FOR_CLASS (mas abajo,
+# clave "token-fixation" -> "_LAB_SCAFFOLD_ACCOUNT_TAKEOVER_SYS") ya reconocen "token-fixation"
+# como el mismo mecanismo que "session-fixation"/"session-hijacking" (fijar/robar el ID de
+# sesion de la victima antes o durante el login) -- de hecho ambas constantes lo listan ya junto
+# a esas 2 clases. Pero los 2 puntos de despacho de verificacion dinamica solo comparaban con
+# ("session-fixation", "session-hijacking"), sin "token-fixation": un CVE clasificado con ese
+# alias pasaba el gate de WEB_CLASSES (se investigaba como web) y hasta recibia el scaffold de
+# lab correcto si hacia falta generarlo, pero nunca entraba en ninguna rama elif del dispatch de
+# verificacion dinamica -- caia sin verificar al veredicto del LLM pese a existir un verificador
+# fuerte (verify_generic_account_takeover) para su mecanismo, igual que el bug ya corregido para
+# SSRF/XXE/SSTI/IDOR/file-upload/CSRF/deserialization/command-injection/account-takeover-info-
+# disclosure arriba. Un solo tuple compartido evita que los 2 puntos de despacho (y
+# _SCAFFOLD_SYS_FOR_CLASS/WEB_CLASSES, que ya traian el alias) se desincronicen de nuevo.
+_SESSION_FIXATION_CLASSES = ("session-fixation", "session-hijacking", "token-fixation")
+
 # Vuln classes for which this engine's OWN generic ("cualquier entorno") dispatch fallback,
 # further up in _run_web_investigation, already tolerates a hypothesis with NO endpoint and
 # reasons one out from the real downloaded source/dockerfile via _scaffold_llm_lab_for_class (the
@@ -25163,7 +25180,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   (inv.vuln_class in ("2fa-bypass", "two-factor-bypass", "auth-chain",
                                       "multistep", "authentication-bypass") or
-                   (inv.vuln_class in ("session-fixation", "session-hijacking",
+                   (inv.vuln_class in _SESSION_FIXATION_CLASSES + (
                                        "account-takeover", "password-reset-bypass",
                                        "auth-bypass")
                     and notes.get("steps")))):
@@ -25544,8 +25561,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("account-takeover", "password-reset-bypass",
-                                     "weak-password-reset", "token-prediction",
-                                     "session-fixation", "session-hijacking")):
+                                     "weak-password-reset", "token-prediction")
+                                     + _SESSION_FIXATION_CLASSES):
                 from .genericverify import verify_generic_account_takeover
                 step(("intentando verificacion DINAMICA GENERICA -- ACCOUNT TAKEOVER "
                       "(password reset token predecible / session fixation)..." if es else

@@ -10765,6 +10765,46 @@ def test_cve_agent_dispatches_generic_idor_for_unrecognized_source(monkeypatch, 
     assert inv.verified is False    # esta version nunca marca verified=True
 
 
+def test_cve_agent_dispatches_account_takeover_for_token_fixation_class(monkeypatch, tmp_path):
+    """Regresion: "token-fixation" ya estaba reconocido por cveplan.WEB_CLASSES y por
+    _SCAFFOLD_SYS_FOR_CLASS (clave -> "_LAB_SCAFFOLD_ACCOUNT_TAKEOVER_SYS") como el mismo
+    mecanismo que "session-fixation"/"session-hijacking", pero el despacho de verificacion
+    DINAMICA generica (verify_generic_account_takeover) solo comparaba con esas 2 ultimas --
+    un CVE clasificado como "token-fixation" nunca llegaba al verificador fuerte y caia sin
+    verificar al veredicto del LLM. Tras el fix (tuple compartido _SESSION_FIXATION_CLASSES)
+    debe alcanzar la misma rama que "session-fixation"."""
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    from binoracle.workflows import websource, genericverify
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="git", source=target,
+                                           local_path=str(tmp_path), plugin_dir="")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    called = {}
+    def fake_generic_account_takeover(local_path, endpoint, method, victim_identifier="",
+                                      takeover_params=None, confirm_string="",
+                                      login_endpoint="", on_step=None, budget_s=900.0,
+                                      dockerfile_body="", extra_files=None,
+                                      setup_commands=None):
+        called["endpoint"] = endpoint
+        from binoracle.workflows.wpverify import WpVerifyResult
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="account takeover confirmado (fake)")
+    monkeypatch.setattr(genericverify, "verify_generic_account_takeover",
+                        fake_generic_account_takeover)
+
+    inv = Investigation(cve_id="CVE-2099-00042")
+    inv.vuln_class = "token-fixation"
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
+                     "endpoint": "/password-reset", "http_method": "POST",
+                     "parameters": {}, "vulnerable_functions": []}
+    _run_web_investigation(inv, lang="es", step=lambda m: None)
+    assert called.get("endpoint") == "/password-reset"
+    assert inv.verified is True
+
+
 def test_genericverify_sqli_blind_blocked_without_param(monkeypatch, tmp_path):
     import binoracle.workflows.genericverify as gv
     monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
