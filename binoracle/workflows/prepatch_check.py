@@ -42,7 +42,7 @@ import json
 import os
 import re
 import subprocess
-from typing import Iterable, List, Optional, Sequence
+from typing import Any, Callable, Iterable, List, Optional, Sequence
 
 # ── sidecar file: the hand-off between cve_agent.py (fetches the patch diff) and any
 #    verifier's lab-bootstrap routine (builds the Docker lab from `source_dir`) -- avoids
@@ -162,6 +162,16 @@ def _iter_text_files(source_dir: str, max_files: int = _MAX_FILES_SCANNED) -> It
         for fname in files:
             if count >= max_files:
                 return
+            # CRITICAL: never scan this module's own sidecar file. write_patch_diff_sidecar()
+            # drops the raw patch-diff JSON (containing the removed/vulnerable lines verbatim,
+            # just JSON-escaped) directly inside source_dir -- scanning it back would make this
+            # check tautologically find its own target lines inside its own metadata file and
+            # report "confirmed present" regardless of what the actual application code says,
+            # completely defeating the point of the check. `.json` is not in `_SKIP_EXTS`
+            # (plenty of real application config/source is legitimately JSON), so this file
+            # must be excluded by exact name instead.
+            if fname == _SIDECAR_NAME:
+                continue
             _, ext = os.path.splitext(fname)
             if ext.lower() in _SKIP_EXTS:
                 continue
@@ -177,7 +187,14 @@ def _iter_text_files(source_dir: str, max_files: int = _MAX_FILES_SCANNED) -> It
 
 def _scan_source_dir_for_lines(source_dir: str, targets: Sequence[str]) -> set:
     """Returns the set of indices (into `targets`) found verbatim (whitespace-normalized)
-    somewhere in `source_dir`. Stops early once every target has been found."""
+    somewhere in `source_dir`. Stops early once every target has been found.
+
+    Matching is done per PHYSICAL LINE (each line individually whitespace-normalized), not by
+    collapsing the whole file into one blob -- collapsing across newlines can spuriously join
+    two unrelated adjacent lines (e.g. a file ending in `...foo(` whose next line starts with
+    `bar)...` would erase the line boundary and falsely match a target line `foo(bar)` that
+    doesn't actually exist in that file). Intra-line whitespace/formatting differences are
+    still tolerated via `_normalize`, same as before."""
     found: set = set()
     remaining = set(range(len(targets)))
     if not remaining:
@@ -190,10 +207,11 @@ def _scan_source_dir_for_lines(source_dir: str, targets: Sequence[str]) -> set:
             continue
         if not content:
             continue
-        norm_content = _normalize(content)
+        norm_lines = [_normalize(ln) for ln in content.splitlines()]
         still = list(remaining)
         for idx in still:
-            if targets[idx] in norm_content:
+            target = targets[idx]
+            if any(target in nl for nl in norm_lines):
                 found.add(idx)
                 remaining.discard(idx)
         if not remaining:
@@ -208,8 +226,33 @@ def _scan_source_dir_for_lines(source_dir: str, targets: Sequence[str]) -> set:
 _CONTAINER_SEARCH_ROOTS = ("/app", "/var/www/html", "/srv", "/usr/src/app", "/opt/app", "/")
 
 
+def _existing_container_roots(container: str, roots: Sequence[str], timeout: int = 10) -> List[str]:
+    """Probes which of `roots` actually exist inside `container` (one `docker exec ... sh -c`
+    round trip, not one per root) so callers can grep only the real paths. A `grep` against a
+    directory that doesn't exist exits non-zero for reasons that have nothing to do with
+    whether the target lines are present, and that must never be conflated with "searched a
+    real path and found nothing"."""
+    if not container or not roots:
+        return []
+    script = "; ".join(f'[ -d "{r}" ] && echo "{r}"' for r in roots)
+    try:
+        r = subprocess.run(["docker", "exec", container, "sh", "-c", script],
+                            capture_output=True, timeout=timeout, text=True)
+    except Exception:
+        return []
+    out = r.stdout or ""
+    roots_set = set(roots)
+    return [ln.strip() for ln in out.splitlines() if ln.strip() in roots_set]
+
+
 def _scan_container_for_lines(container: str, targets: Sequence[str], timeout: int = 10) -> Optional[set]:
     if not container:
+        return None
+    existing_roots = _existing_container_roots(container, _CONTAINER_SEARCH_ROOTS, timeout=timeout)
+    if not existing_roots:
+        # Either docker exec itself never worked, or NONE of the known container layouts
+        # (WordPress/Drupal/Joomla mount at /var/www/html, generic images often at /app, ...)
+        # exist in this container -- uncheckable, not "absent".
         return None
     found: set = set()
     any_exec_ok = False
@@ -220,7 +263,7 @@ def _scan_container_for_lines(container: str, targets: Sequence[str], timeout: i
         # Literal match first (fast, exact); tolerant regex (whitespace-insensitive) if that fails.
         try:
             r = subprocess.run(
-                ["docker", "exec", container, "grep", "-rlF", "--", needle] + list(_CONTAINER_SEARCH_ROOTS[:1]),
+                ["docker", "exec", container, "grep", "-rlF", "--", needle] + existing_roots,
                 capture_output=True, timeout=timeout)
             any_exec_ok = True
             if r.returncode == 0:
@@ -232,7 +275,7 @@ def _scan_container_for_lines(container: str, targets: Sequence[str], timeout: i
             pattern = re.escape(needle)
             pattern = re.sub(r"(\\ )+", r"\\s+", pattern)
             r2 = subprocess.run(
-                ["docker", "exec", container, "grep", "-rlP", "--", pattern] + list(_CONTAINER_SEARCH_ROOTS[:1]),
+                ["docker", "exec", container, "grep", "-rlP", "--", pattern] + existing_roots,
                 capture_output=True, timeout=timeout)
             any_exec_ok = True
             if r2.returncode == 0:
@@ -270,19 +313,32 @@ def verify_prepatch_code_present(source_dir: str = "", patch_diff=None, containe
     if not targets:
         return None
 
+    # `source_dir` and `container` are treated as two INDEPENDENT, corroborating checks, not a
+    # mutually-exclusive if/elif -- a lab with a slightly stale/incomplete local checkout (ratio
+    # just under threshold) but a live, correctly-versioned container should still get the
+    # container checked as a fallback before the check gives up. Either one confirming presence
+    # is enough to return True; both have to fail (or be uncheckable) to return False; only when
+    # NEITHER could be checked at all do we return None (uncheckable).
+    source_result: Optional[bool] = None
     if source_dir and os.path.isdir(source_dir):
         found = _scan_source_dir_for_lines(source_dir, targets)
         ratio = len(found) / len(targets)
-        return ratio >= min_match_ratio
+        source_result = ratio >= min_match_ratio
+        if source_result:
+            return True
 
+    container_result: Optional[bool] = None
     if container:
         found_c = _scan_container_for_lines(container, meaningful[:max_lines_checked][:len(targets)])
-        if found_c is None:
-            return None
-        ratio_c = len(found_c) / len(targets)
-        return ratio_c >= min_match_ratio
+        if found_c is not None:
+            ratio_c = len(found_c) / len(targets)
+            container_result = ratio_c >= min_match_ratio
+            if container_result:
+                return True
 
-    return None
+    if source_result is None and container_result is None:
+        return None
+    return False
 
 
 # ── sidecar hand-off: cve_agent.py writes it once the patch diff is known; any verifier's
@@ -327,3 +383,31 @@ def maybe_verify_prepatch_from_sidecar(source_dir: str, container: str = "") -> 
     if patch_diff is None:
         return None
     return verify_prepatch_code_present(source_dir=source_dir, patch_diff=patch_diff, container=container)
+
+
+# ── shared call-site wiring: ONE implementation of the "run the check, log it, record it in
+#    evidence" block every lab-bootstrap routine needs, instead of pasting the same ~9 lines
+#    into wpverify.py/drupalverify.py/joomlaverify.py/genericverify.py (x2) independently --
+#    which already caused one of them (genericverify._bootstrap_raw_tcp_lab) to be missed
+#    entirely when the other four were wired in. Any FUTURE change to this wiring (a new
+#    evidence key, a different log line, hard-blocking logic) now only needs editing here. ──
+
+def run_prepatch_check_and_log(res: Any, source_dir: str, container: str,
+                                step: Callable[[str], None]) -> Optional[bool]:
+    """Runs the ReproBench-inspired pre-patch ground-truth check from whatever sidecar
+    cve_agent.py may have dropped next to `source_dir` and -- when conclusive (not None) --
+    records it as `res.evidence["prepatch_code_confirmed"]` and logs a `[WARN]` through `step`
+    on a False result. `res` only needs an `.evidence` dict attribute (works with any
+    verifier's result dataclass, e.g. WpVerifyResult). Never raises: this is a best-effort,
+    non-blocking checkpoint, same discipline as every other call in this module."""
+    try:
+        prepatch_ok = maybe_verify_prepatch_from_sidecar(source_dir, container=str(container or ""))
+        if prepatch_ok is not None:
+            res.evidence["prepatch_code_confirmed"] = prepatch_ok
+            if prepatch_ok is False:
+                step("[WARN] prepatch_code_confirmed=False: el patch diff conocido no "
+                     "encuentra sus lineas vulnerables en el source/container del lab -- "
+                     "posible lab ya parcheado o version incorrecta (ver ReproBench 45.3%)")
+        return prepatch_ok
+    except Exception:
+        return None
