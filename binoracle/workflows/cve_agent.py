@@ -15460,13 +15460,23 @@ def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
             sys_key = "_LAB_SCAFFOLD_CMDI_SYS"
         elif any(x in _vc for x in ("xxe", "xml-")):
             sys_key = "_LAB_SCAFFOLD_XXE_SYS"
-        elif any(x in _vc for x in ("cors")):
+        # ("cors",) -- antes era ("cors") sin coma final, que Python no trata como tupla de 1
+        # elemento sino como el propio string "cors": `for x in "cors"` itera los caracteres
+        # 'c','o','r','s' sueltos, asi que `x in _vc` daba True para CUALQUIER _vc que
+        # contuviera cualquiera de esas 4 letras (xss, idor, graphql, zip-slip, redirect,
+        # account-take, information-disc, boolean, redos, el-inject, smuggling...). Como este
+        # elif va antes que xss/redirect/graphql/idor/etc. en la cadena, ese match espurio
+        # desviaba el scaffold de lab Docker de muchisimas clases a CORS en vez de a su propio
+        # scaffold, pese a que sus propios bloques elif (correctos) nunca llegaban a evaluarse.
+        elif any(x in _vc for x in ("cors",)):
             sys_key = "_LAB_SCAFFOLD_CORS_SYS"
         elif any(x in _vc for x in ("xss", "cross-site-scr", "html-inject")):
             sys_key = "_LAB_SCAFFOLD_XSS_SYS"
         elif any(x in _vc for x in ("redirect", "open-redir")):
             sys_key = "_LAB_SCAFFOLD_OPEN_REDIRECT_SYS"
-        elif any(x in _vc for x in ("graphql")):
+        # ("graphql",) -- mismo bug de tupla-de-1-sin-coma que "cors" arriba: sin la coma, "graphql"
+        # se itera caracter a caracter y cualquier _vc con 'g','r','a','p','h','q' o 'l' matcheaba.
+        elif any(x in _vc for x in ("graphql",)):
             sys_key = "_LAB_SCAFFOLD_GRAPHQL_SYS"
         elif any(x in _vc for x in ("idor", "unauth", "unprotect", "broken-access",
                                       "privilege", "auth", "access-control", "file-upload",
