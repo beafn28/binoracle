@@ -15065,6 +15065,13 @@ _SCAFFOLD_SYS_FOR_CLASS = {
     "graphql-injection":           "_LAB_SCAFFOLD_GRAPHQL_SYS",
     "graphql-auth":                "_LAB_SCAFFOLD_GRAPHQL_SYS",
     "graphql":                     "_LAB_SCAFFOLD_GRAPHQL_SYS",
+    # BUGFIX: cveplan.WEB_CLASSES reconoce "graphql-authorization" y "graphql-introspection"
+    # como aliases GraphQL (igual que los 4 de arriba), pero faltaban aqui -- un CVE
+    # clasificado con cualquiera de esos 2 alias pasaba el gate WEB_CLASSES (se investigaba
+    # como web) pero sin endpoint nunca recibia el scaffold GraphQL del lab Docker, cayendo a
+    # la rama generica o al LLM sin verificar. Mismo patron que zip-slip/CORS/mass-assignment.
+    "graphql-authorization":       "_LAB_SCAFFOLD_GRAPHQL_SYS",
+    "graphql-introspection":       "_LAB_SCAFFOLD_GRAPHQL_SYS",
     # Prototype pollution (Node.js)
     "prototype-pollution":         "_LAB_SCAFFOLD_PROTOTYPE_POLLUTION_SYS",
     "property-injection":          "_LAB_SCAFFOLD_PROTOTYPE_POLLUTION_SYS",
@@ -23983,7 +23990,15 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("graphql-bypass", "graphql-injection", "graphql-auth",
-                                     "graphql-authorization", "graphql")):
+                                     "graphql-authorization", "graphql",
+                                     # BUGFIX: "graphql-introspection" es un alias GraphQL
+                                     # reconocido por cveplan.WEB_CLASSES (y por el escaner
+                                     # estatico de sinks en find_graphql_injection_sinks mas
+                                     # arriba) pero faltaba en este dispatch dinamico -- un CVE
+                                     # clasificado con ese alias exacto pasaba el gate web y el
+                                     # scaffold del lab, pero nunca llegaba a verify_generic_
+                                     # graphql_bypass, cayendo al LLM sin dynamic_verify.
+                                     "graphql-introspection")):
                 from .genericverify import verify_generic_graphql_bypass
                 # BUGFIX: 'params' is read below (scaffold-cache write on success) but this
                 # branch never assigned it -- same NameError-on-success-path bug already fixed
