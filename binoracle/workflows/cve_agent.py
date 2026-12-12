@@ -5712,6 +5712,21 @@ _SSTI_CLASSES = ("ssti", "template-injection", "server-side-template-injection")
 # mas fuerte via account-takeover) y anadirla aqui arriesgaria activar el lab debil equivocado.
 _GENERIC_IDOR_CLASSES = ("idor", "broken-object-level-authorization", "bola")
 
+# Mismo gap que el de arriba (solo "idor", sin "broken-object-level-authorization"/"bola"), pero
+# encontrado en MUCHOS mas puntos que el fallback generico: el helper de normalizacion de clase
+# (_vc_normalized, linea ~8540), el escaner estatico HUECO de auth-bypass (~9400), el route
+# discovery incondicional para missing-authorization (~18150), la 6a sonda WP no-auth
+# (~19070), los 2 gates de dispatch dinamico generico (Missing-auth/IDOR y Auth-bypass non-PHP,
+# ~10170/~10615 -- unificados para usar _ACCOUNT_TAKEOVER_CLASSES en vez de repetir el literal),
+# y los 11 verificadores FUERTES especificos de stack/CMS (WP missing-auth probe,
+# bypass-header, jsverify, railsverify, pythonverify, strapiverify, craftverify,
+# payloadverify, wagtailverify, directusverify, ghostverify, goverify). Un CVE clasificado
+# como BOLA caia en todos ellos al fallback generico mas debil (o directo al veredicto del LLM
+# sin verificar), exactamente el mismo bug que las demas familias de alias de esta seccion ya
+# documentan. Se corrige agregando los 2 alias en cada punto (y, donde habia 2 copias literales
+# identicas -- _ACCOUNT_TAKEOVER_CLASSES -- derivando por union de _GENERIC_IDOR_CLASSES en vez
+# de repetir "idor" solo).
+
 # Mismo problema para "file-upload": el fallback WordPress (~linea 22514) y los genericos
 # (~lineas 22558/22643/22810) ya tratan esta clase como ("file-upload", "arbitrary-file-upload",
 # "unrestricted-file-upload") -- alias usados tambien en poc_generator.py, webexploit.py
@@ -5791,7 +5806,16 @@ _COMMAND_INJECTION_CLASSES = ("command-injection", "os-command-injection", "rce"
 # entero y no se verificaba dinamicamente. Fix: derivar por union en vez de copiar literales,
 # igual que _CLASSES_WITH_GENERIC_ENDPOINT_FALLBACK mas abajo, para que un alias futuro agregado
 # a _INFO_DISCLOSURE_CLASSES se refleje aqui automaticamente.
-_ACCOUNT_TAKEOVER_CLASSES = ("missing-authorization", "idor", "auth-bypass") + _INFO_DISCLOSURE_CLASSES
+#
+# Ademas, "idor" en este tuple (y en las 2 copias literales identicas de mas abajo, lineas
+# ~10161/~10605) nunca incluyo sus propios alias "broken-object-level-authorization"/"bola"
+# -- los mismos que _GENERIC_IDOR_CLASSES (mas arriba) ya reconoce como el mismo mecanismo
+# para el fallback GENERICO de IDOR. Un CVE clasificado como BOLA saltaba tanto el gate de
+# account-takeover de CMS como los 2 gates de verificacion dinamica genericos de abajo, igual
+# que el resto de familias de alias de esta seccion. Se deriva por union de
+# _GENERIC_IDOR_CLASSES en vez de repetir "idor" solo, para que un alias futuro agregado ahi
+# se refleje aqui automaticamente.
+_ACCOUNT_TAKEOVER_CLASSES = ("missing-authorization", "auth-bypass") + _GENERIC_IDOR_CLASSES + _INFO_DISCLOSURE_CLASSES
 
 # Mismo problema para los 2 despachos de verificacion DINAMICA GENERICA de la familia
 # session-fixation/session-hijacking (~linea 25166, verify_generic_multistep, y ~linea 25542,
@@ -8530,6 +8554,7 @@ def _synthesize_exploit_from_intel(
                  "arbitrary-file-write"):
         _vc_normalized = "file-upload"
     elif _vc in ("missing-authorization", "broken-access-control", "idor",
+                 "broken-object-level-authorization", "bola",
                  "insecure-direct-object-reference", "unauthorized-access",
                  "information-disclosure", "sensitive-info-exposure", "data-exposure",
                  "unauthorized-read", "sensitive-data-exposure"):
@@ -9387,7 +9412,8 @@ def _prescan_source_for_llm_context(source_dir: str, vuln_class: str,
             sinks = find_el_injection_sinks(source_dir)[:8]
         elif _vc in ("xss",):
             sinks = find_xss_sinks_generic(source_dir, tech)[:8]
-        elif _vc in ("auth-bypass", "missing-authorization", "idor", "graphql-bypass",
+        elif _vc in ("auth-bypass", "missing-authorization", "idor",
+                     "broken-object-level-authorization", "bola", "graphql-bypass",
                      "information-disclosure", "sensitive-info-exposure", "data-exposure"):
             sinks = find_auth_bypass_generic(source_dir, tech)[:8]
         elif _vc in ("ssrf",):
@@ -10158,7 +10184,10 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
             inv.llm_notes["xss_view_path"] = xss["view_path"]
 
     # ------------------------------------------------------------------ Missing-auth / IDOR / auth-bypass / info-disclosure
-    elif vc in ("missing-authorization", "idor", "auth-bypass") + _INFO_DISCLOSURE_CLASSES and not notes.get("endpoint"):
+    # Deriva de _ACCOUNT_TAKEOVER_CLASSES (ya incluye los alias "broken-object-level-
+    # authorization"/"bola" de _GENERIC_IDOR_CLASSES) en vez de repetir "idor" solo -- un CVE
+    # BOLA saltaba este structural scanner por el mismo motivo documentado junto a esa constante.
+    elif vc in _ACCOUNT_TAKEOVER_CLASSES and not notes.get("endpoint"):
         # Structural scanner: find AJAX handlers sorted by number of auth issues
         # (no nonce, no capability, nopriv, unsanitized sensitive input).
         auth_hits = find_missing_auth_handlers(lpath)
@@ -10602,7 +10631,8 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                           f"payload={hint.get('payload','?')[:40]}"))
 
     # ------------------------------------------------------------------ Auth bypass (non-PHP)
-    elif (vc in ("missing-authorization", "idor", "auth-bypass") + _INFO_DISCLOSURE_CLASSES
+    # Mismo fix que la rama Missing-auth/IDOR de arriba: deriva de _ACCOUNT_TAKEOVER_CLASSES.
+    elif (vc in _ACCOUNT_TAKEOVER_CLASSES
           and tech != "php" and not notes.get("endpoint")):
         auth_hits = find_auth_bypass_generic(lpath, tech)
         if auth_hits:
@@ -18138,7 +18168,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # the route is registered elsewhere or auto-generated at runtime.
             if (fr.ok and fr.local_path
                     and (inv.vuln_class or notes.get("vuln_class", "")).lower() in (
-                        "missing-authorization", "idor", "auth-bypass",
+                        "missing-authorization", "idor",
+                        "broken-object-level-authorization", "bola", "auth-bypass",
                         "broken-access-control", "broken access control")
                     and (notes.get("endpoint") or "?") in ("?", "", "unknown", "n/a")):
                 step(("route discovery incondicional para missing-authorization sin grounding"
@@ -19053,6 +19084,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # respuesta no-auth devuelve contenido no trivial (no 403/401/empty).
                 if wr is None and inv.vuln_class in (
                     "information-disclosure", "missing-authorization", "idor",
+                    "broken-object-level-authorization", "bola",
                     "sensitive-info-exposure", "data-exposure", "unauthorized-read",
                     "account-takeover", "privilege-escalation",
                     "stored-xss",
@@ -19848,7 +19880,9 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # companion_plugins from wordpress.org. Use WP missing-auth probe with empty slug.
             elif (not plugin_dir and
                   (notes.get("docker_image") or "").lower().startswith("wordpress:") and
-                  inv.vuln_class in ("missing-authorization", "idor", "information-disclosure",
+                  inv.vuln_class in ("missing-authorization", "idor",
+                                     "broken-object-level-authorization", "bola",
+                                     "information-disclosure",
                                      "sensitive-info-exposure", "data-exposure",
                                      "unauthorized-read", "account-takeover",
                                      "privilege-escalation") and
@@ -19902,6 +19936,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("missing-authorization", "auth-bypass", "idor",
+                                     "broken-object-level-authorization", "bola",
                                      "broken-access-control", "privilege-escalation",
                                      "vertical-privilege-escalation", "unauthorized-access",
                                      "session-fixation", "account-takeover") and
@@ -20422,6 +20457,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   os.path.isfile(os.path.join(str(fr.local_path), "package.json")) and
                   _detect_lab_tech_stack(str(fr.local_path), notes) not in ("php", "wordpress") and
                   inv.vuln_class in ("xss", "sqli", "sql-injection", "ssrf", "idor",
+                                     "broken-object-level-authorization", "bola",
                                      "missing-authorization", "auth-bypass",
                                      "broken-access-control", "ssti", "rce",
                                      "command-injection", "os-command-injection")
@@ -20462,6 +20498,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                    or any(w in (notes.get("framework") or "").lower() for w in ("rails", "sinatra"))
                    or any(w in (notes.get("cms") or "").lower() for w in ("rails",)))
                   and inv.vuln_class in ("xss", "sqli", "sql-injection", "ssrf", "idor",
+                                         "broken-object-level-authorization", "bola",
                                          "missing-authorization", "auth-bypass",
                                          "broken-access-control", "ssti", "rce",
                                          "command-injection")
@@ -20514,6 +20551,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   # _SSRF_ALL_CLASSES (definido arriba) en vez de repetir el literal para que un
                   # alias futuro agregado ahi se refleje aqui automaticamente.
                   inv.vuln_class in (_SSRF_ALL_CLASSES + ("idor",
+                                     "broken-object-level-authorization", "bola",
                                      "missing-authorization", "auth-bypass",
                                      "broken-access-control", "command-injection",
                                      "os-command-injection", "rce", "code-injection"))
@@ -20688,6 +20726,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                    or "strapi" in str(fr.local_path).lower())
                   and (inv.vuln_class or notes.get("vuln_class", "")).lower() in (
                                          "xss", "sqli", "sql-injection", "ssrf", "idor",
+                                         "broken-object-level-authorization", "bola",
                                          "missing-authorization", "auth-bypass",
                                          "broken-access-control", "ssti", "rce",
                                          "command-injection", "os-command-injection")
@@ -20746,6 +20785,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                    or any(w in (notes.get("cms") or "").lower() for w in ("craft", "craftcms"))
                    or any(w in (inv.llm_notes.get("cms") or "").lower() for w in ("craft", "craftcms")))
                   and inv.vuln_class in ("xss", "sqli", "sql-injection", "ssrf", "idor",
+                                         "broken-object-level-authorization", "bola",
                                          "missing-authorization", "auth-bypass",
                                          "broken-access-control", "ssti", "rce",
                                          "code-injection", "command-injection",
@@ -20783,6 +20823,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   (any(w in (getattr(inv, "cms", "") or "").lower() for w in ("payload", "payloadcms"))
                    or any(w in (notes.get("cms") or "").lower() for w in ("payload", "payloadcms")))
                   and inv.vuln_class in ("xss", "sqli", "sql-injection", "ssrf", "idor",
+                                         "broken-object-level-authorization", "bola",
                                          "missing-authorization", "auth-bypass",
                                          "broken-access-control", "ssti", "rce",
                                          "command-injection", "os-command-injection",
@@ -20818,6 +20859,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                    or any(w in (notes.get("cms") or "").lower() for w in ("wagtail",))
                    or "wagtail" in str(fr.local_path).lower())
                   and inv.vuln_class in ("xss", "sqli", "sql-injection", "ssrf", "idor",
+                                         "broken-object-level-authorization", "bola",
                                          "missing-authorization", "auth-bypass",
                                          "broken-access-control", "ssti", "rce",
                                          "path-traversal")
@@ -20856,6 +20898,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                    or (fr.local_path and "directus" in str(fr.local_path).lower()))
                   and (inv.vuln_class or notes.get("vuln_class", "")).lower() in (
                                          "xss", "sqli", "sql-injection", "ssrf", "idor",
+                                         "broken-object-level-authorization", "bola",
                                          "missing-authorization", "auth-bypass",
                                          "broken-access-control", "ssti", "rce",
                                          "path-traversal", "file-upload",
@@ -20895,6 +20938,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                    or any(w in (notes.get("cms") or "").lower() for w in ("ghost",))) and
                   (inv.vuln_class or notes.get("vuln_class", "")).lower() in (
                                      ("xss", "sqli", "sql-injection", "idor",
+                                      "broken-object-level-authorization", "bola",
                                       "missing-authorization", "auth-bypass",
                                       "broken-access-control", "rce",
                                       "path-traversal", "information-disclosure")
@@ -21079,6 +21123,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   # scaffolding via LLM, mientras que el fallback "cualquier entorno" dedicado
                   # mas abajo en este fichero SI tiene todo eso completo.
                   inv.vuln_class in ("ssrf", "idor",
+                                     "broken-object-level-authorization", "bola",
                                      "missing-authorization", "auth-bypass",
                                      "broken-access-control", "rce",
                                      "command-injection", "os-command-injection")
