@@ -6102,6 +6102,67 @@ def _screenshot_browser_navigate(url: str) -> Optional[str]:
             pass
 
 
+def _confirm_string_in_baseline(
+    confirm_string: str,
+    base_url: str,
+    endpoint_path: str,
+    method: str = "GET",
+    headers: Optional[dict] = None,
+    timeout: float = 15,
+    fallback_to_root: bool = True,
+) -> Optional[bool]:
+    """Negative-control check: is `confirm_string` ALREADY present on the target with NO
+    exploit payload applied?  Generalizes the baseline-vs-exploit comparison that SQLi's
+    "boolean-inband-confirm" fallback uses (see verify_generic_sqli ~linea 7270-7299): fetch
+    the SAME endpoint with a bare request (no injected params/body) and check whether the
+    supposedly-exploit-specific string is already there -- a generic/boilerplate string that
+    appears on every page (common error word, nav text, footer copy) must NOT be mistaken for
+    exploit-specific confirmation just because it also appears in the exploited response.
+
+    Unlike the SQLi version (which always has `base_params` with no injection to replay against
+    the identical endpoint), most non-SQLi confirm_string call sites have no meaningful
+    "same endpoint minus payload" request when the endpoint path itself IS the probe (e.g. an
+    LFI/RCE confirm_string tied to a fixed URL). So the baseline here is, in order of
+    preference:
+      1. The same endpoint + method, with NO query params / POST body (closest true negative
+         control -- same code path, zero attacker-controlled input).
+      2. If that request errors/times out and `fallback_to_root` is True, the site root "/"
+         (same app/stack, at least rules out "this string is boilerplate present everywhere").
+
+    Uses `_http_request`, the single shared HTTP entry point for all verifiers (same helper the
+    SQLi baseline check calls), so it gets the same transient-error retry behaviour.
+
+    Returns:
+      True  - confirm_string found in the baseline -> NOT exploit-specific, weak evidence.
+      False - confirm_string absent from the baseline -> exploit-specific, strong evidence.
+      None  - could not establish any baseline (both bare-endpoint and root fetch failed) --
+              caller should treat this as "unknown", not as grounds to downgrade on its own.
+    """
+    if not confirm_string:
+        return None
+    _hdrs = headers if headers else None
+    _m = (method or "GET").upper().strip() or "GET"
+
+    def _try(url: str) -> Optional[bool]:
+        try:
+            _resp = _http_request(_m, url, timeout=timeout, headers=_hdrs)
+        except Exception:
+            return None
+        _body = getattr(_resp, "text", "") or ""
+        return confirm_string.lower() in _body.lower()
+
+    _bare_url = base_url.rstrip("/") + "/" + endpoint_path.lstrip("/")
+    _result = _try(_bare_url)
+    if _result is not None:
+        return _result
+
+    if fallback_to_root:
+        _root_url = base_url.rstrip("/") + "/"
+        if _root_url != _bare_url:
+            return _try(_root_url)
+    return None
+
+
 def _add_exploit_evidence(res: "WpVerifyResult", method: str, url: str,
                           resp_or_body, highlight: str,
                           caption_es: str, caption_en: str,
@@ -11467,6 +11528,52 @@ def verify_generic_http_confirm(
             return res
 
         if confirm_string.lower() in _searchable.lower():
+            # Baseline/negative-control check (generalizes the SQLi "boolean-inband-confirm"
+            # baseline comparison, see _confirm_string_in_baseline): a confirm_string match is
+            # only exploit-specific evidence if it is NOT also present on this same
+            # endpoint/stack with no exploit payload applied. Without this, a generic string
+            # that happens to appear on every response (boilerplate text, a common error word)
+            # would be mistaken for exploit-specific confirmation.
+            _had_payload = bool(query_params or post_data)
+            try:
+                if _had_payload:
+                    # Bare refetch of the SAME endpoint/method with no injected params/body --
+                    # closest true negative control.
+                    _baseline_hit = _confirm_string_in_baseline(
+                        confirm_string, base_url, endpoint, method=m, headers=hdrs)
+                else:
+                    # The exploit request IS the bare endpoint (no payload differentiates it
+                    # from a "clean" request) -- a bare refetch of `endpoint` would just repeat
+                    # the identical request, so the only meaningful negative control is the
+                    # site root.
+                    _baseline_hit = _confirm_string_in_baseline(
+                        confirm_string, base_url, "/", method=m, headers=hdrs,
+                        fallback_to_root=False)
+            except Exception:
+                _baseline_hit = None
+
+            if _baseline_hit is True:
+                # confirm_string is present WITHOUT the exploit too -- weak/inconclusive
+                # evidence, not a confirmed finding (same convention as CVE-2024-54239's
+                # "absent confirm_string treated as inconclusive instead of verified", ~linea
+                # 13383: a plausible-looking match that isn't actually exploit-specific must
+                # not reach the report as verified=True).
+                res.ok = True
+                res.verified = False
+                res.confidence = "inconclusive"
+                res.detail = (f"confirm_string {confirm_string!r} aparece en la respuesta de "
+                              f"{m} {endpoint}, PERO tambien aparece en la respuesta baseline "
+                              f"(sin el payload de explotacion) -- no es evidencia especifica "
+                              f"del exploit, no cuenta como verificado")
+                res.evidence = {
+                    "respuesta_cuerpo_recorte": body[:800],
+                    "confirm_string": confirm_string,
+                    "baseline_also_matched": True,
+                    "status_code": resp.status_code if hasattr(resp, "status_code") else 200,
+                    "url": url, "metodo": m,
+                }
+                return res
+
             res.verified = True
             res.ok = True
             res.detail = (f"confirm_string {confirm_string!r} encontrado en la respuesta "
@@ -11477,6 +11584,7 @@ def verify_generic_http_confirm(
                 "confirm_string": confirm_string,
                 "confirm_found_in": "headers" if _in_headers else "body",
                 "response_headers_snippet": _headers_str[:400] if _in_headers else "",
+                "baseline_checked": _baseline_hit is False,
                 "status_code": resp.status_code if hasattr(resp, "status_code") else 200,
                 "url": url, "metodo": m,
             }

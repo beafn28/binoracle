@@ -16918,6 +16918,98 @@ def test_genericverify_http_confirm_content_type_retry_actually_counts(monkeypat
     assert res.evidence.get("content_type_retry") == "form-encoded"
 
 
+def test_genericverify_http_confirm_baseline_check_downgrades_false_positive(monkeypatch, tmp_path):
+    # Root cause (inspirado en SanityGuy/CVE-Genie): el verificador generico de confirm_string
+    # (~linea 11425, el fallback mas usado para clases de vuln no-SQLi) declaraba verified=True
+    # con solo "confirm_string in response", SIN comparar contra una baseline sin el payload de
+    # explotacion -- a diferencia del fallback SQLi "boolean-inband-confirm" (~linea 7270-7299),
+    # que SI hace esa comparacion. Si confirm_string es un string generico/boilerplate que
+    # aparece en CUALQUIER respuesta del mismo endpoint (texto de nav, footer, palabra de error
+    # comun), el motor lo confirmaba como "vulnerabilidad confirmada" aunque el string nunca
+    # tuviera relacion con el payload de explotacion -- falso positivo puro. Este test prueba
+    # que _confirm_string_in_baseline ahora intercepta ese caso: si el confirm_string TAMBIEN
+    # aparece en un refetch del mismo endpoint SIN el payload, el resultado se degrada a
+    # confidence="inconclusive" (misma convencion que el precedente de CVE-2024-54239 en
+    # ~linea 13383: "confirm_string ausente -> inconclusive, no verified"), no verified=True.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    class _Resp:
+        def __init__(self, status_code, text, headers=None):
+            self.status_code = status_code
+            self.text = text
+            self.headers = headers or {}
+
+    def fake_http_request(method, url, **kwargs):
+        # Tanto la peticion de explotacion (con query params) como el refetch de baseline
+        # (sin params, el que hace _confirm_string_in_baseline) devuelven el MISMO texto de
+        # boilerplate con "Welcome" -- un string generico que NO es especifico del exploit.
+        return _Resp(200, "<html><body>Welcome to the app</body></html>")
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    res = gv.verify_generic_http_confirm(
+        str(tmp_path), "/search", "GET",
+        confirm_string="Welcome",
+        query_params={"q": "' OR '1'='1"},
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is False, res.detail
+    assert res.confidence == "inconclusive"
+    assert res.evidence.get("baseline_also_matched") is True
+
+
+def test_genericverify_http_confirm_baseline_check_keeps_real_positive(monkeypatch, tmp_path):
+    # Regresion negativa del fix anterior: cuando el confirm_string SOLO aparece en la
+    # respuesta explotada (y NO en la baseline sin payload), el resultado debe seguir siendo
+    # verified=True -- el baseline check no debe introducir falsos negativos en el caso
+    # legitimo, que sigue siendo la mayoria de usos reales de este verificador.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    class _Resp:
+        def __init__(self, status_code, text, headers=None):
+            self.status_code = status_code
+            self.text = text
+            self.headers = headers or {}
+
+    def fake_http_request(method, url, **kwargs):
+        if kwargs.get("params"):
+            # Peticion de explotacion (con el payload en query params): el string secreto
+            # SOLO aparece aqui.
+            return _Resp(200, "leaked_secret_token_xyz")
+        # Refetch de baseline (sin params): respuesta limpia, sin el string secreto.
+        return _Resp(200, "<html><body>nothing here</body></html>")
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    res = gv.verify_generic_http_confirm(
+        str(tmp_path), "/search", "GET",
+        confirm_string="leaked_secret_token_xyz",
+        query_params={"q": "' OR '1'='1"},
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is True, res.detail
+    assert res.evidence.get("confirm_string") == "leaked_secret_token_xyz"
+    assert res.evidence.get("baseline_checked") is True
+
+
 # ── Planner/verifier split: segunda opinion de un fast_llm REALMENTE distinto ────────────────
 # ROADMAP v0.5 "[M] Model quality": hoy el mismo modelo que genera/juzga la hipotesis (via
 # _llm_suggest_retry_from_evidence/_cheerleader_analysis) es tambien el que decide, via SanityGuy,
