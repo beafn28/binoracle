@@ -5781,9 +5781,21 @@ _INFO_DISCLOSURE_CLASSES = ("information-disclosure", "sensitive-info-exposure",
 # clasificado con cualquiera de esos alias saltaba el lab fuerte de gadget real y caia
 # directo al fallback generico mas debil (confirm_string heuristico, sin gadget confirmado),
 # igual que el bug ya corregido para SSRF/XXE/SSTI/IDOR/file-upload/CSRF.
+#
+# Encontrado un 5o agujero en la misma familia: WEB_CLASSES (cveplan.py linea ~191/203) ya
+# reconoce "object-deserialization", "php-deserialization", "java-deserialization" y
+# "jndi-injection" como el MISMO mecanismo de deserializacion -- pasan el gate is_web_class()
+# y se investigan como web -- pero ninguno de los 81 puntos de despacho `inv.vuln_class in
+# (...)` de este fichero los menciona (confirmado por grep exhaustivo). Un CVE clasificado con
+# cualquiera de esos 4 alias no solo se saltaba el Check 13 estatico y el fallback generico de
+# arriba: no entraba en NINGUNA rama de verificacion dinamica, caia directo al veredicto del
+# LLM sin verificar -- el mismo patron de bug que BOLA/token-fixation/CORS/mass-assignment/
+# http-smuggling ya corregidos, pero sin ningun comentario previo que lo documentara.
 _DESERIALIZATION_CLASSES = ("deserialization", "php-object-injection",
                             "insecure-deserialization", "unsafe-deserialization",
-                            "object-injection")
+                            "object-injection", "object-deserialization",
+                            "php-deserialization", "java-deserialization",
+                            "jndi-injection")
 
 # Mismo problema que los tuples anteriores pero para "command injection": la mayoria de los
 # despachos de este fichero (p.ej. linea ~11927, ~19542, ~19859, ~20486, el dispatch CLI de
@@ -15483,7 +15495,7 @@ def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
             sys_key = "_LAB_SCAFFOLD_SQLI_SYS"
         elif any(x in _vc for x in ("nosql", "mongo", "nosqli")):
             sys_key = "_LAB_SCAFFOLD_NOSQL_INJECTION_SYS"
-        elif any(x in _vc for x in ("deser", "pickle", "yaml-dese", "object-inject")):
+        elif any(x in _vc for x in ("deser", "pickle", "yaml-dese", "object-inject", "jndi")):
             sys_key = "_LAB_SCAFFOLD_DESERIALIZATION_SYS"
         elif any(x in _vc for x in ("race", "concurrent", "toctou", "time-of-check")):
             sys_key = "_LAB_SCAFFOLD_RACE_CONDITION_SYS"
