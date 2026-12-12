@@ -20674,9 +20674,18 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                         _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Strapi headless CMS: especializado con JWT Admin API auth y lab SQLite.
             # Se activa cuando el CMS detectado es Strapi (via package.json) y hay endpoint.
+            # Igual que Concrete/MODX/Statamic/Kirby/Cockpit mas abajo: tambien se acepta
+            # como senal que "strapi" aparezca en el propio local_path (p.ej. un zip de
+            # GitHub se extrae a "strapi-strapi-<sha>/") -- sin esto, un CVE cuyo analista/LLM
+            # no fijo notes["cms"]/inv.cms explicitamente a "strapi" caia a verificacion
+            # generica en vez de a este verificador especializado, aunque el propio path
+            # ya revelara el CMS. detect_strapi() sigue confirmando via package.json antes
+            # de arrancar el lab, asi que esto no afloja la verificacion, solo evita perder
+            # la ruta especializada por una senal de deteccion debil.
             elif (not plugin_dir and fr.local_path and
                   (any(w in (getattr(inv, "cms", "") or "").lower() for w in ("strapi",))
-                   or any(w in (notes.get("cms") or "").lower() for w in ("strapi",)))
+                   or any(w in (notes.get("cms") or "").lower() for w in ("strapi",))
+                   or "strapi" in str(fr.local_path).lower())
                   and (inv.vuln_class or notes.get("vuln_class", "")).lower() in (
                                          "xss", "sqli", "sql-injection", "ssrf", "idor",
                                          "missing-authorization", "auth-bypass",
@@ -20800,9 +20809,14 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     )
                     _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Wagtail CMS: Django-based CMS with admin/login/ CSRF flow.
+            # Same "name appears in local_path" fallback as Strapi above (and Concrete/
+            # MODX/Statamic/Kirby/Cockpit below): "wagtail" is specific enough a token
+            # that it is never a false positive, and a GitHub zip extracts to
+            # "wagtail-wagtail-<sha>/" even when notes["cms"]/inv.cms was never set.
             elif (not plugin_dir and fr.local_path and
                   (any(w in (getattr(inv, "cms", "") or "").lower() for w in ("wagtail",))
-                   or any(w in (notes.get("cms") or "").lower() for w in ("wagtail",)))
+                   or any(w in (notes.get("cms") or "").lower() for w in ("wagtail",))
+                   or "wagtail" in str(fr.local_path).lower())
                   and inv.vuln_class in ("xss", "sqli", "sql-injection", "ssrf", "idor",
                                          "missing-authorization", "auth-bypass",
                                          "broken-access-control", "ssti", "rce",
@@ -20828,13 +20842,18 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Directus headless CMS: Node.js with Bearer JWT auth and REST/GraphQL API.
             # Accepts: local source path OR docker_image "directus/directus:..." OR target_binary "directus"
+            # Also accepts "directus" appearing in fr.local_path itself (same fallback as
+            # Strapi/Wagtail above and Concrete/MODX/Statamic/Kirby/Cockpit below) -- a
+            # GitHub zip extracts to "directus-directus-<sha>/" even when no explicit
+            # cms/docker_image/target_binary hint was set.
             elif (not plugin_dir and
                   (fr.local_path or "directus" in (notes.get("docker_image") or "").lower()
                    or "directus" in (notes.get("target_binary") or "").lower()) and
                   (any(w in (getattr(inv, "cms", "") or "").lower() for w in ("directus",))
                    or any(w in (notes.get("cms") or "").lower() for w in ("directus",))
                    or "directus" in (notes.get("docker_image") or "").lower()
-                   or "directus" in (notes.get("target_binary") or "").lower())
+                   or "directus" in (notes.get("target_binary") or "").lower()
+                   or (fr.local_path and "directus" in str(fr.local_path).lower()))
                   and (inv.vuln_class or notes.get("vuln_class", "")).lower() in (
                                          "xss", "sqli", "sql-injection", "ssrf", "idor",
                                          "missing-authorization", "auth-bypass",
