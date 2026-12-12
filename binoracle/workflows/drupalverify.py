@@ -575,6 +575,26 @@ def _bootstrap_drupal_lab(lab: "_Lab", module_source_dir: str, slug: str, step,
     if _oauth_bearer:
         sub_sess.headers["Authorization"] = _oauth_bearer
 
+    # ReproBench-inspired pre-patch ground-truth check (see prepatch_check.py), same
+    # non-blocking checkpoint genericverify._bootstrap_generic_lab()/wpverify._bootstrap_lab()
+    # already use: BEFORE handing this lab off for exploitation, confirm -- when cve_agent.py
+    # already dropped a patch-diff sidecar next to module_source_dir for this CVE -- that the
+    # diff's removed/vulnerable lines are actually present in the module source this lab was
+    # built from (or in the Drupal container itself, as a fallback). Surfaced as evidence
+    # only (not hard-blocked): a False here is a strong warning for confidence-aggregation to
+    # weigh, not an automatic verified=False.
+    try:
+        from .prepatch_check import maybe_verify_prepatch_from_sidecar
+        _prepatch_ok = maybe_verify_prepatch_from_sidecar(module_source_dir, container=str(lab.drupal or ""))
+        if _prepatch_ok is not None:
+            res.evidence["prepatch_code_confirmed"] = _prepatch_ok
+            if _prepatch_ok is False:
+                step("[WARN] prepatch_code_confirmed=False: el patch diff conocido no "
+                     "encuentra sus lineas vulnerables en el source/container del lab -- "
+                     "posible lab ya parcheado o version incorrecta (ver ReproBench 45.3%)")
+    except Exception:
+        pass
+
     return _DrupalLabSession(lab=lab, base_url=base_url, admin_user=admin_user,
                              admin_pass=admin_pass, sub_user=sub_user, sub_pass=sub_pass,
                              sub_sess=sub_sess, admin_sess=admin_sess, shots=[],
