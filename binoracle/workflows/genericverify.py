@@ -6129,6 +6129,7 @@ def _confirm_string_in_baseline(
     headers: Optional[dict] = None,
     timeout: float = 15,
     fallback_to_root: bool = True,
+    target_url: Optional[str] = None,
 ) -> Optional[bool]:
     """Negative-control check: is `confirm_string` ALREADY present on the target with NO
     exploit payload applied?  Generalizes the baseline-vs-exploit comparison that SQLi's
@@ -6148,13 +6149,25 @@ def _confirm_string_in_baseline(
       2. If that request errors/times out and `fallback_to_root` is True, the site root "/"
          (same app/stack, at least rules out "this string is boilerplate present everywhere").
 
+    `target_url` (optional): the actual exploit endpoint URL being verified. `_http_request`
+    follows redirects by default, and a probe (especially the root "/" fallback) can land on
+    the SAME page the exploit targets -- very common for a fresh/unconfigured app instance
+    whose "/" redirects straight into an install/setup wizard that IS the exploit's target
+    (e.g. an install.php-style disclosure/RCE). When that happens the "baseline" is not an
+    independent negative control at all -- it's the target page checking itself -- so any
+    probe whose followed-redirect lands on `target_url` is treated as uncheckable (None)
+    instead of a genuine baseline match, regardless of what its body contains. A probe that is
+    DELIBERATELY the same path as `target_url` with no redirect involved (e.g. case 1 above,
+    the bare-endpoint refetch) is unaffected -- it is only flagged when a redirect occurred.
+
     Uses `_http_request`, the single shared HTTP entry point for all verifiers (same helper the
     SQLi baseline check calls), so it gets the same transient-error retry behaviour.
 
     Returns:
       True  - confirm_string found in the baseline -> NOT exploit-specific, weak evidence.
       False - confirm_string absent from the baseline -> exploit-specific, strong evidence.
-      None  - could not establish any baseline (both bare-endpoint and root fetch failed) --
+      None  - could not establish any baseline (both bare-endpoint and root fetch failed, or
+              the only reachable probe redirected into the exploit's own target page) --
               caller should treat this as "unknown", not as grounds to downgrade on its own.
     """
     if not confirm_string:
@@ -6162,10 +6175,25 @@ def _confirm_string_in_baseline(
     _hdrs = headers if headers else None
     _m = (method or "GET").upper().strip() or "GET"
 
+    def _redirected_into_target(requested_url: str, resp) -> bool:
+        if not target_url:
+            return False
+        _final = getattr(resp, "url", None) or requested_url
+        if _final == requested_url:
+            # No redirect happened (or the transport doesn't expose one, e.g. a Burp-routed
+            # request) -- this probe is whatever path it was deliberately pointed at, not a
+            # redirect artefact, so it is never flagged here.
+            return False
+        import urllib.parse as _up
+        return (_up.urlparse(_final).path.rstrip("/")
+                == _up.urlparse(target_url).path.rstrip("/"))
+
     def _try(url: str) -> Optional[bool]:
         try:
             _resp = _http_request(_m, url, timeout=timeout, headers=_hdrs)
         except Exception:
+            return None
+        if _redirected_into_target(url, _resp):
             return None
         _body = getattr(_resp, "text", "") or ""
         return confirm_string.lower() in _body.lower()
@@ -11559,15 +11587,18 @@ def verify_generic_http_confirm(
                     # Bare refetch of the SAME endpoint/method with no injected params/body --
                     # closest true negative control.
                     _baseline_hit = _confirm_string_in_baseline(
-                        confirm_string, base_url, endpoint, method=m, headers=hdrs)
+                        confirm_string, base_url, endpoint, method=m, headers=hdrs,
+                        target_url=url)
                 else:
                     # The exploit request IS the bare endpoint (no payload differentiates it
                     # from a "clean" request) -- a bare refetch of `endpoint` would just repeat
                     # the identical request, so the only meaningful negative control is the
-                    # site root.
+                    # site root. `target_url=url` guards against a fresh/unconfigured instance
+                    # whose "/" redirects straight INTO this same target endpoint (e.g. an
+                    # install-wizard page) -- that is not an independent negative control.
                     _baseline_hit = _confirm_string_in_baseline(
                         confirm_string, base_url, "/", method=m, headers=hdrs,
-                        fallback_to_root=False)
+                        fallback_to_root=False, target_url=url)
             except Exception:
                 _baseline_hit = None
 
@@ -12704,7 +12735,16 @@ def verify_generic_ldap_injection(
             step(f"  respuesta: status={st} len={len(body)}")
 
             confirmed = False
-            if confirm_string and confirm_string in body:
+            # Baseline/boilerplate guard: confirm_string is only exploit-specific evidence if
+            # it is NOT also present in the control response (invalid creds, no injection) --
+            # same hardening _confirm_string_in_baseline gives the other confirm_string call
+            # sites (see its docstring). LDAP already fetches its own control response
+            # (body_ctrl, via the lab-specific _http_lab transport with a real invalid-creds
+            # payload) above as the negative control for the status/length diffs below, so
+            # that SAME response is reused here instead of calling _confirm_string_in_baseline
+            # (which would issue a SECOND, generic no-body request through a different
+            # transport -- not an equivalent or better negative control for an auth form).
+            if confirm_string and confirm_string in body and confirm_string not in body_ctrl:
                 confirmed = True
             elif not confirm_string and st in (200, 201, 202) and st_ctrl not in (200, 201, 202):
                 confirmed = True

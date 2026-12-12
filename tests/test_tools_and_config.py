@@ -17166,6 +17166,193 @@ def test_genericverify_http_confirm_baseline_check_keeps_real_positive(monkeypat
     assert res.evidence.get("baseline_checked") is True
 
 
+def test_genericverify_http_confirm_baseline_root_redirect_into_target_is_not_downgraded(
+        monkeypatch, tmp_path):
+    # Root cause (found by /code-review high on the 3fecb9b3 baseline-check diff): for
+    # confirm_strings with NO payload differentiator (_had_payload=False, e.g. an
+    # install.php-style RCE/disclosure with confirm_string="Choose language"), the baseline
+    # probe fetches the site root "/" via _http_request, which follows redirects by default
+    # and with fallback_to_root=False. A fresh/unconfigured CMS instance commonly redirects
+    # "/" straight INTO the very install-wizard page the exploit targets -- the baseline probe
+    # then lands on and matches that SAME page, so a genuine, correct finding gets wrongly
+    # downgraded to confidence="inconclusive"/verified=False (it's circularly comparing the
+    # target page against itself, not an independent negative control). Fix:
+    # _confirm_string_in_baseline now takes target_url and, when a probe's followed redirect
+    # lands on that same target path, treats the probe as uncheckable (None) instead of a
+    # positive baseline match.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    class _Resp:
+        def __init__(self, status_code, text, headers=None, url=""):
+            self.status_code = status_code
+            self.text = text
+            self.headers = headers or {}
+            self.url = url
+
+    target_url = "http://lab.invalid/install.php"
+    install_wizard_body = "<html><body>Choose language</body></html>"
+
+    def fake_http_request(method, url, **kwargs):
+        if url == target_url:
+            # The exploit's own direct request to the target endpoint -- no redirect.
+            return _Resp(200, install_wizard_body, url=target_url)
+        # The baseline probe hits the site root "/", which (fresh/unconfigured instance)
+        # redirects straight into the install wizard -- same final page, same body.
+        assert url == "http://lab.invalid/"
+        return _Resp(200, install_wizard_body, url=target_url)
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    res = gv.verify_generic_http_confirm(
+        str(tmp_path), "/install.php", "GET",
+        confirm_string="Choose language",
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is True, res.detail
+    assert res.confidence != "inconclusive"
+    assert res.evidence.get("baseline_also_matched") is not True
+
+
+def test_genericverify_http_confirm_baseline_root_without_redirect_still_downgrades(
+        monkeypatch, tmp_path):
+    # Negative regression of the fix above: when the root probe is a genuinely INDEPENDENT
+    # page (no redirect into the target at all) and it still contains confirm_string, the
+    # boilerplate-string downgrade must still fire -- the new target_url guard must only
+    # suppress the baseline match when a redirect actually lands on the target page, not
+    # whenever the root happens to share some content.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    class _Resp:
+        def __init__(self, status_code, text, headers=None, url=""):
+            self.status_code = status_code
+            self.text = text
+            self.headers = headers or {}
+            self.url = url
+
+    target_url = "http://lab.invalid/install.php"
+
+    def fake_http_request(method, url, **kwargs):
+        if url == target_url:
+            return _Resp(200, "<html>Welcome</html>", url=target_url)
+        # Root serves its OWN page (no redirect: .url == requested url) that happens to
+        # share the boilerplate word "Welcome" with the target -- a real boilerplate case.
+        return _Resp(200, "<html>Welcome</html>", url=url)
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    res = gv.verify_generic_http_confirm(
+        str(tmp_path), "/install.php", "GET",
+        confirm_string="Welcome",
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is False, res.detail
+    assert res.confidence == "inconclusive"
+    assert res.evidence.get("baseline_also_matched") is True
+
+
+def test_genericverify_ldap_injection_confirm_string_guarded_by_control_baseline(monkeypatch, tmp_path):
+    # Root cause (found by /code-review high on the 3fecb9b3 baseline-check diff):
+    # verify_generic_ldap_injection hand-rolls its own control/baseline comparison
+    # (control_payload + st_ctrl/body_ctrl) for the status/length-diff branches, but its
+    # confirm_string literal-match branch (phase 1, "if confirm_string and confirm_string in
+    # body: confirmed = True") never checked that match against body_ctrl at all -- unlike
+    # _confirm_string_in_baseline (the helper this same diff generalized for exactly this
+    # purpose), which this function does NOT call (see its own docstring/comment: LDAP already
+    # has a better-suited control request of its own, sent via the lab-specific _http_lab
+    # transport with a real invalid-credentials payload, so calling the generic helper would
+    # issue a redundant, worse-suited second request). If confirm_string is boilerplate present
+    # on EVERY response regardless of credentials (e.g. a generic login-page banner), the old
+    # code would flag the very FIRST auth-bypass payload as "confirmed" -- a pure false
+    # positive. Fix: the confirm_string branch now also requires `confirm_string not in
+    # body_ctrl`, giving LDAP the same boilerplate-string hardening the helper provides its
+    # siblings, implemented as its own copy rather than a bad-fit call to the helper.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    def fake_http_lab(base_url, endpoint, method, headers=None, body=None,
+                       params=None, files=None, timeout=15.0):
+        # EVERY response (control with invalid creds, AND every auth-bypass payload) is the
+        # same generic login-page banner, regardless of credentials -- confirm_string here is
+        # boilerplate, not exploit-specific.
+        return (200, {}, b"<html>Welcome to the login page</html>")
+
+    monkeypatch.setattr(gv, "_http_lab", fake_http_lab)
+
+    res = gv.verify_generic_ldap_injection(
+        str(tmp_path), "/login", "POST",
+        inject_param="username",
+        confirm_string="Welcome to the login page",
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is False, res.detail
+    assert "LDAP injection no detectada" in res.detail
+
+
+def test_genericverify_ldap_injection_confirm_string_still_confirms_real_bypass(monkeypatch, tmp_path):
+    # Regresion negativa del fix anterior: cuando confirm_string SOLO aparece en la respuesta
+    # del payload de auth-bypass (y NO en el control con credenciales invalidas), el hallazgo
+    # debe seguir siendo verified=True -- el guard de baseline no debe introducir falsos
+    # negativos en el caso legitimo.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    def fake_http_lab(base_url, endpoint, method, headers=None, body=None,
+                       params=None, files=None, timeout=15.0):
+        from urllib.parse import parse_qs
+        decoded = parse_qs((body or b"").decode()) if body else {}
+        username = (decoded.get("username") or [""])[0]
+        if username == "*":
+            # First auth-bypass payload (wildcard) breaks the filter -- genuine access granted.
+            return (200, {}, b"<html>Welcome admin, access_granted_dashboard</html>")
+        # Control (invalid creds) and any other payload: normal rejection page.
+        return (401, {}, b"<html>Invalid credentials</html>")
+
+    monkeypatch.setattr(gv, "_http_lab", fake_http_lab)
+
+    res = gv.verify_generic_ldap_injection(
+        str(tmp_path), "/login", "POST",
+        inject_param="username",
+        confirm_string="access_granted_dashboard",
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is True, res.detail
+    assert res.evidence.get("ldap_technique") == "auth-bypass"
+
+
 # ── Planner/verifier split: segunda opinion de un fast_llm REALMENTE distinto ────────────────
 # ROADMAP v0.5 "[M] Model quality": hoy el mismo modelo que genera/juzga la hipotesis (via
 # _llm_suggest_retry_from_evidence/_cheerleader_analysis) es tambien el que decide, via SanityGuy,
