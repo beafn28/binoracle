@@ -24279,6 +24279,69 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 # de esos guardias) -- si eso pasa, sacar de la cache el scaffold que se acaba de meter.
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "nosql-injection"), None)
+            # LDAP injection — hasta este fix no tenia NINGUNA ruta de verificacion
+            # dinamica (verify_generic_xxe/ssrf/nosql_injection existian, verify_generic_ldap
+            # no): el veredicto para "ldap-injection" quedaba fijado por el LLM sin
+            # confirmacion de laboratorio real, pese a que el grounding estatico
+            # (find_ldap_injection_sinks) y los prompts LLM para esta clase ya existian
+            # en este mismo archivo. Mismo patron que nosql-injection: auth-bypass +
+            # boolean-blind contra un lab efimero.
+            elif (not plugin_dir and
+                  (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
+                  inv.vuln_class in ("ldap-injection", "ldap", "ldapi", "ldap-query-injection")):
+                from .genericverify import verify_generic_ldap_injection
+                _ldap_ep      = notes.get("endpoint") or "/login"
+                _ldap_method  = notes.get("http_method") or "POST"
+                _ldap_param   = notes.get("inject_param") or notes.get("sqli_param") or "username"
+                _ldap_cs      = notes.get("confirm_string") or ""
+                step(("intentando verificacion DINAMICA GENERICA -- LDAP injection "
+                      "(filter auth-bypass)..." if es else
+                      "attempting GENERIC DYNAMIC verification -- LDAP injection "
+                      "(filter auth-bypass)..."))
+                _ldap_dockerfile  = _notes_dockerfile(notes)
+                _ldap_extra_files = notes.get("extra_files") or None
+                _scf_ldap = False
+                if not _ldap_dockerfile and llm is not None:
+                    _scf = _scaffold_llm_lab_for_class(
+                        llm, str(fr.local_path), notes, inv.cve_id, "ldap-injection", step, es,
+                        patch_diff=inv.llm_notes.get("patch_diff_analysis"))
+                    if _scf:
+                        _ldap_dockerfile  = _scf["dockerfile_body"]
+                        _ldap_extra_files = _scf["extra_files"]
+                        _ldap_ep          = _scf.get("endpoint") or _ldap_ep
+                        _ldap_cs          = _scf.get("confirm_string") or _ldap_cs
+                        _scf_ldap         = True
+                wr = verify_generic_ldap_injection(
+                    fr.local_path, _ldap_ep, _ldap_method,
+                    inject_param=_ldap_param, confirm_string=_ldap_cs,
+                    on_step=step, budget_s=budget_s,
+                    dockerfile_body=_ldap_dockerfile, extra_files=_ldap_extra_files)
+                if _scf_ldap and not wr.verified:
+                    _lab_cfg_ldap = {
+                        "dockerfile_body": _ldap_dockerfile, "extra_files": _ldap_extra_files,
+                        "endpoint": _ldap_ep, "confirm_string": _ldap_cs,
+                        "parameters": {_ldap_param: ""}, "inject_param": _ldap_param,
+                    }
+                    def _ldap_verifier(cfg):
+                        return verify_generic_ldap_injection(
+                            fr.local_path,
+                            cfg.get("endpoint", _ldap_ep), _ldap_method,
+                            inject_param=cfg.get("inject_param", _ldap_param),
+                            confirm_string=cfg.get("confirm_string", _ldap_cs),
+                            on_step=step, budget_s=budget_s,
+                            dockerfile_body=cfg["dockerfile_body"],
+                            extra_files=cfg.get("extra_files"))
+                    wr, _lab_cfg_ldap, _prog = _feedback_loop(
+                        llm, _ldap_verifier, wr, _lab_cfg_ldap, step, es,
+                        vuln_class=inv.vuln_class, cve_description=inv.description)
+                    if not wr.verified:
+                        _escalate_to_analyst(inv, getattr(wr, 'detail', '') or "",
+                                             _lab_cfg_ldap, es, progress_level=_prog)
+                    else:
+                        _scaffold_cache[(_detect_lab_tech_stack(str(fr.local_path), notes), "ldap-injection")] = _lab_cfg_ldap
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+                if not wr.verified:
+                    _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "ldap-injection"), None)
             # ReDoS / algorithmic complexity / generic DoS — timing-based verification.
             # CWE-400 y CWE-770 (recursos sin limite) mapean a vuln_class "dos" /
             # "denial-of-service" en CWE_TO_VULN_CLASS pero NO estaban en esta tupla:

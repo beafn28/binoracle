@@ -4996,6 +4996,9 @@ def run_full_chain(
         "insecure-direct-object-reference",
         # Also escalate ssrf and nosqli when verified — data exfil is the key impact
         "ssrf", "nosql-injection", "nosqli",
+        # LDAP injection auth-bypass has the same impact shape as nosqli/auth-bypass:
+        # a confirmed filter-breaking payload grants access worth probing further.
+        "ldap-injection", "ldap", "ldapi",
         # Credential exposure via info leak
         "information-disclosure", "sensitive-data-exposure",
     }
