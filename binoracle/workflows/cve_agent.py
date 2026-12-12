@@ -24877,7 +24877,18 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                      # correo (To/Cc/Bcc/Subject) -- misma primitiva, mismo
                                      # verificador generico; sin esto caia al LLM sin verificar.
                                      "email-header-injection", "mail-injection",
-                                     "smtp-injection")):
+                                     "smtp-injection",
+                                     # header-injection/http-header-injection/log-injection son la
+                                     # MISMA primitiva (CR/LF inyectado en un valor que termina en
+                                     # header()/setcookie()/log de texto plano) -- el Check 30
+                                     # estatico de wpverify (linea ~3317) ya las agrupa junto a
+                                     # crlf-injection/http-response-splitting, pero esta ruta de
+                                     # verificacion DINAMICA no las tenia: un caso clasificado con
+                                     # cualquiera de estas 3 etiquetas caia al LLM sin confirmacion
+                                     # de laboratorio real, violando la regla de que verified=True
+                                     # solo puede venir de dynamic_verify.verified=True.
+                                     "header-injection", "http-header-injection",
+                                     "log-injection")):
                 from .genericverify import verify_generic_crlf_injection
                 _crlf_ep     = notes.get("endpoint") or "/redirect"
                 _crlf_method = notes.get("http_method") or "GET"
