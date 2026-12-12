@@ -10969,6 +10969,14 @@ def verify_generic_cors_misconfig(
         cors_token = f"http://binoracle-cors-{_token()}.invalid"
         step(f"probando CORS reflection con Origin: {cors_token}")
 
+        # custom_headers puede venir de la hipotesis del LLM/analista con un Origin
+        # fijo (p.ej. el bypass_header sugerido para el PoC). Esta funcion EXISTE para
+        # variar el Origin dinamicamente, asi que un Origin fijo en custom_headers no
+        # debe poder pisar el valor de prueba — si no, cada intento envia el mismo
+        # Origin sin importar _test_origin, y el test deja de ser diferencial.
+        _extra_headers = {k: v for k, v in (custom_headers or {}).items()
+                           if k.lower() != "origin"}
+
         # Candidates: LLM-provided endpoint + common fallbacks
         candidates = [endpoint] if endpoint else []
         for ep in ["/api/", "/api/users", "/api/users?pageSize=1", "/api/auth/local",
@@ -10988,7 +10996,7 @@ def verify_generic_cors_misconfig(
             for _test_origin in _origin_candidates:
                 try:
                     r = _http_request(m, url, timeout=15,
-                                      headers={"Origin": _test_origin, **(custom_headers or {})})
+                                      headers={"Origin": _test_origin, **_extra_headers})
                 except Exception as e:
                     tried.append({"endpoint": ep, "origin": _test_origin, "error": str(e)})
                     continue
@@ -11017,7 +11025,7 @@ def verify_generic_cors_misconfig(
                     r_opt = _http_request("OPTIONS", url, timeout=15,
                                           headers={"Origin": cors_token,
                                                    "Access-Control-Request-Method": m,
-                                                   **(custom_headers or {})})
+                                                   **_extra_headers})
                     hdrs_opt = {k.lower(): v for k, v in (getattr(r_opt, "headers", {}) or {}).items()}
                     acao_opt = hdrs_opt.get("access-control-allow-origin", "")
                     acac_opt = hdrs_opt.get("access-control-allow-credentials", "").strip().lower()
