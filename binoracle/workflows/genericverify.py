@@ -844,7 +844,23 @@ def _package_json_has_runnable_entry(path: str) -> bool:
     || ...` -- ninguno existe) y dejando el PHP real (y por tanto la SQLi real) sin alcanzar
     nunca. Exige que declare como arrancarse de verdad: un "main" o un "scripts" no vacio (casi
     toda app Node real trae al menos uno de los dos) -- si no trae ninguno, no es senal de
-    stack Node y se sigue probando el resto de _STACK_SIGNALS/deteccion PHP suelta."""
+    stack Node y se sigue probando el resto de _STACK_SIGNALS/deteccion PHP suelta.
+
+    Segundo gap, mas sutil, confirmado en vivo contra CVE-2026-107845 (Contao, backend
+    PHP/Symfony real): "scripts no vacio" por si solo tampoco basta -- el Dockerfile
+    auto-generado para este stack solo intenta `npm start` como comando npm (ver
+    _STACK_SIGNALS, entrada "package.json": `npm start || node index.js || node app.js ||
+    node server.js`), nunca ningun otro nombre de script. El package.json raiz de Contao
+    trae 8 scripts (build/dev/dev-server/postinstall/lint/lint:css/lint:js/watch, via
+    @symfony/webpack-encore -- el pipeline de build de assets front-end de un CMS PHP real,
+    NO un servidor Node) y NINGUNO se llama "start", pero el chequeo anterior ("scripts no
+    vacio") lo marcaba igualmente como stack Node, generando un Dockerfile que nunca expone
+    HTTP (bootstrap failed: ningun puerto respondio a tiempo) mientras el composer.json real
+    quedaba sin probar nunca. Aplica a CUALQUIER proyecto con ese mismo patron -- cualquier
+    framework PHP moderno con tooling de build JS (Laravel Mix/Vite, Drupal, TYPO3, temas de
+    bloques de WordPress...) tipicamente trae scripts de build/dev/watch/lint sin "start" --,
+    no solo a Contao: ahora se exige explicitamente la clave "start" en "scripts", el unico
+    nombre que el Dockerfile generado de verdad intenta ejecutar."""
     try:
         import json
         with open(path, "r", errors="ignore") as f:
@@ -856,7 +872,7 @@ def _package_json_has_runnable_entry(path: str) -> bool:
     if data.get("main"):
         return True
     scripts = data.get("scripts")
-    return bool(scripts) and isinstance(scripts, dict)
+    return isinstance(scripts, dict) and bool(scripts.get("start"))
 
 
 _PROXY_CA_FILENAME = ".binoracle_proxy_ca.crt"

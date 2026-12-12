@@ -11359,6 +11359,38 @@ def test_genericverify_package_json_with_scripts_start_is_still_a_node_signal(tm
     assert target["stack_detectado"] == "package.json"
 
 
+def test_genericverify_package_json_with_build_tooling_scripts_but_no_start_is_not_a_node_signal(
+        tmp_path):
+    # Confirmado en vivo contra CVE-2026-107845 (Contao, backend PHP/Symfony real): su
+    # package.json raiz trae 8 scripts (build/dev/dev-server/postinstall/lint/lint:css/
+    # lint:js/watch, via @symfony/webpack-encore -- tooling de build de assets front-end de
+    # un CMS PHP, no un servidor Node) y NINGUNO se llama "start". El chequeo anterior
+    # ("scripts no vacio basta") lo marcaba igual como stack Node, generando un Dockerfile
+    # Node que nunca expone HTTP (`npm start` falla: no existe ese script) mientras el
+    # composer.json real del CMS quedaba sin probar. _STACK_SIGNALS debe seguir probando
+    # composer.json/PHP cuando "scripts" no tiene "start", igual que cuando "scripts" esta
+    # vacio del todo.
+    import json
+    from binoracle.workflows.genericverify import _find_build_target
+
+    (tmp_path / "package.json").write_text(json.dumps({
+        "private": True,
+        "scripts": {
+            "build": "encore production --progress",
+            "dev": "encore dev",
+            "dev-server": "encore dev-server",
+            "postinstall": "patch-package",
+            "lint": "run-s lint:js lint:css",
+            "watch": "encore dev --watch",
+        },
+    }))
+    (tmp_path / "composer.json").write_text('{"require": {"php": ">=8.1"}}')
+
+    target = _find_build_target(str(tmp_path))
+    assert target is not None
+    assert target["stack_detectado"] == "composer.json"
+
+
 # --- payload_kb.py: carga en tiempo de ejecucion de las wordlists reales de
 # PayloadsAllTheThings committeadas en payload_kb/ ---
 
@@ -19697,6 +19729,65 @@ def test_lab_feedback_generic_sys_names_java_and_go_bind_fix_explicitly():
             f"_LAB_FEEDBACK_GENERIC_SYS no menciona '{marker}' -- el catalogo de correccion de "
             f"bind sigue siendo Node-centrico, el stack real del CVE no recibe instruccion "
             f"explicita de como aplicar el fix en su propia sintaxis")
+
+
+def test_fix_php_builtin_server_bind_corrects_dockerfile_cmd():
+    # Gap real confirmado en vivo contra CVE-2026-107845 (Contao, clase XSS/web, HUECO sin
+    # PoC publico): a diferencia de TODOS los demas stacks ya cubiertos por
+    # _BIND_HOST_FIX_PATTERNS (Node/Flask/Gradio/Go/Rust/Java/Spring), PHP no tenia NINGUN
+    # patron de correccion mecanica -- porque el bind de PHP (`php -S host:puerto`) vive en
+    # el CMD del Dockerfile, no en server_code (un index.php no hace ninguna llamada de
+    # listen/bind). El log real muestra a Qwen2.5-Coder diagnosticando CORRECTAMENTE "el
+    # servidor arranca pero no hace listen en 0.0.0.0" dos veces seguidas, pero el Dockerfile
+    # regenerado seguia usando `-S 127.0.0.1:PORT` -- _force_bind_all_interfaces() nunca podia
+    # tocarlo porque solo opera sobre server_code. _fix_dockerfile_port_for_server() ahora
+    # aplica _fix_php_builtin_server_bind() sobre el Dockerfile ANTES de la logica de puertos.
+    from binoracle.workflows.cve_agent import (
+        _fix_php_builtin_server_bind, _fix_dockerfile_port_for_server)
+
+    # Forma exec JSON (la mas comun en Dockerfiles generados por Qwen): "-S" y el host:puerto
+    # son strings SEPARADOS dentro del array.
+    df_exec = (
+        'FROM php:8.2-cli\nWORKDIR /app\nCOPY . .\nEXPOSE 8000\n'
+        'CMD ["php", "-S", "127.0.0.1:8000", "-t", "/app"]\n')
+    fixed_exec = _fix_php_builtin_server_bind(df_exec)
+    assert '"0.0.0.0:8000"' in fixed_exec
+    assert "127.0.0.1" not in fixed_exec
+
+    # Forma shell, con 'localhost' en vez de '127.0.0.1'.
+    df_shell = (
+        'FROM php:8.2-cli\nWORKDIR /app\nCOPY . .\nEXPOSE 8000\n'
+        'CMD php -S localhost:8000 -t /app\n')
+    fixed_shell = _fix_php_builtin_server_bind(df_shell)
+    assert "0.0.0.0:8000" in fixed_shell
+    assert "localhost" not in fixed_shell
+
+    # Control: un Dockerfile sin servidor embebido de PHP (otro stack cualquiera) no se toca.
+    df_other = 'FROM node:20-alpine\nCMD ["node", "server.js"]\n'
+    assert _fix_php_builtin_server_bind(df_other) == df_other
+
+    # Integracion: _fix_dockerfile_port_for_server (el punto de entrada real que usan los 5
+    # call-sites de _scaffold_llm_lab/_scaffold_llm_lab_for_class) aplica el fix de bind Y
+    # sigue sincronizando EXPOSE con el puerto real cuando el Dockerfile no lo declaraba.
+    df_no_expose = (
+        'FROM php:8.2-cli\nWORKDIR /app\nCOPY . .\n'
+        'CMD ["php", "-S", "127.0.0.1:9999", "-t", "/app"]\n')
+    fixed_full = _fix_dockerfile_port_for_server("", df_no_expose)
+    assert "0.0.0.0:9999" in fixed_full
+    assert "EXPOSE 9999" in fixed_full
+
+
+def test_lab_feedback_generic_sys_names_php_bind_fix_explicitly():
+    # Complemento del test anterior, mismo patron que el test de GO/JAVA de arriba: el
+    # catalogo _LAB_FEEDBACK_GENERIC_SYS (el prompt que SI se envia al LLM en la regeneracion)
+    # ya tenia secciones dedicadas para GO/JAVA mencionando el bind address explicitamente,
+    # pero ninguna para PHP -- pese a que PHP es un stack de primera clase
+    # (_detect_lab_tech_stack ya devuelve "php"). Verifica que ahora existe esa seccion.
+    from binoracle.workflows.cve_agent import _LAB_FEEDBACK_GENERIC_SYS
+
+    sys_lower = _LAB_FEEDBACK_GENERIC_SYS.lower()
+    assert "=== php" in sys_lower
+    assert "-s 0.0.0.0:puerto" in sys_lower or "-s 0.0.0.0" in sys_lower
 
 
 # ─── Gap 2: verificador generico de protocolo binario (NO-HTTP) sobre socket crudo ──────────

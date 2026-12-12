@@ -5583,6 +5583,14 @@ _LAB_FEEDBACK_GENERIC_SYS = (
     "- 'build demasiado lento' -> usar imagen openjdk:17-slim con un JAR precompilado "
     "(mvn package en multi-stage build) o simplificar a un Spring Initializr minimal\n"
     "- Para labs rapidos, preferir Go net/http o Python Flask antes que Spring Boot (Spring tarda >60s en arrancar)\n\n"
+    "=== PHP (servidor embebido) ===\n"
+    "- 'timeout / no responde' en PHP -> el bind address NO va en el codigo PHP (un .php no "
+    "tiene ninguna llamada de listen/bind propia): va en el CMD del Dockerfile que arranca el "
+    "servidor embebido, 'php -S host:puerto'. Si ese host es '127.0.0.1' o 'localhost' el "
+    "servicio NUNCA sera alcanzable desde fuera del contenedor -- usar SIEMPRE "
+    "'php -S 0.0.0.0:puerto -t /directorio', nunca 127.0.0.1/localhost en ese -S.\n"
+    "- Asegurate de que el EXPOSE del Dockerfile coincide EXACTAMENTE con el puerto usado en "
+    "ese mismo '-S host:puerto' (p.ej. EXPOSE 8000 con '-S 0.0.0.0:8000', no 8000 vs 9000).\n\n"
     "=== PROVENANCE / EVIDENCE ===\n"
     "Al corregir, indica en 'diagnosis' si el lab es SIMULATED (generico) o CONFIRMED "
     "(replica el patron de codigo fuente del CVE). Nunca reclames CONFIRMED si no hay "
@@ -15311,10 +15319,46 @@ def _fix_dockerfile_debian_compat(dockerfile: str) -> str:
     return dockerfile
 
 
+# PHP: el servidor embebido (`php -S host:port`) tiene su HOST:PORT dentro del propio
+# CMD/ENTRYPOINT del Dockerfile -- un index.php no trae ninguna llamada de bind/listen
+# propia, asi que _force_bind_all_interfaces (que solo opera sobre server_code) NUNCA
+# puede corregir este caso para tech=php. Mismo patron de bug ya confirmado y arreglado
+# antes para Java (ver _BIND_HOST_FIX_PATTERNS, comentario "NO pattern existed for this
+# stack at all"), y ahora confirmado en vivo para PHP contra CVE-2026-107845 (Contao,
+# clase XSS/web, HUECO sin PoC): el log real muestra a Qwen2.5-Coder diagnosticando
+# CORRECTAMENTE "el servidor arranca pero no hace listen en 0.0.0.0" dos veces seguidas,
+# pero el Dockerfile que regenera a continuacion sigue usando `-S 127.0.0.1:PORT` (o
+# `-S localhost:PORT`) -- nada mecanico lo corrige, a diferencia de TODOS los demas
+# stacks (Node/Flask/Gradio/Go/Rust/Java/Spring) que ya tienen su propio patron en
+# _BIND_HOST_FIX_PATTERNS. Cubre tanto la forma exec JSON del Dockerfile
+# (["php", "-S", "127.0.0.1:8000", ...], donde "-S" y el host:port son strings
+# SEPARADOS) como la forma shell (`php -S 127.0.0.1:8000 -t .`).
+_PHP_BUILTIN_SERVER_BIND_RE = re.compile(
+    r'(-S["\'\s,]*)(?:localhost|127\.0\.0\.1)(:\d+)')
+# Puerto real del servidor embebido de PHP, para sincronizar EXPOSE/CMD igual que ya
+# se hace para Node/Flask/Go/Rust via _SERVER_PORT_EXTRACT_PATTERNS (que buscan en
+# server_code, nunca en el propio Dockerfile -- PHP es el unico stack cuyo bind vive
+# en el Dockerfile, asi que necesita su propia extraccion aparte).
+_PHP_BUILTIN_SERVER_PORT_RE = re.compile(r'-S["\'\s,]*[\w.]+:(\d+)')
+
+
+def _fix_php_builtin_server_bind(dockerfile: str) -> str:
+    """Fuerza a 0.0.0.0 el host del servidor embebido de PHP (`php -S host:port`) en
+    cualquier CMD/ENTRYPOINT del Dockerfile. Ver _PHP_BUILTIN_SERVER_BIND_RE."""
+    if not dockerfile or "-S" not in dockerfile:
+        return dockerfile
+    return _PHP_BUILTIN_SERVER_BIND_RE.sub(r"\g<1>0.0.0.0\2", dockerfile)
+
+
 def _fix_dockerfile_port_for_server(server_code: str, dockerfile: str) -> str:
     """Si server_code usa demo.launch(server_port=N), asegura que el Dockerfile
     expone y CMD usa ese mismo puerto. Gradio default es 7860; Qwen suele generar
-    EXPOSE 3000/5000 que rompe docker -P y discover_http()."""
+    EXPOSE 3000/5000 que rompe docker -P y discover_http().
+
+    Tambien aplica _fix_php_builtin_server_bind primero -- unico caso (tech=php) en
+    que el bind problematico vive en el Dockerfile en vez de en server_code, asi que
+    necesita su propia correccion determinista antes de la logica de puertos de abajo."""
+    dockerfile = _fix_php_builtin_server_bind(dockerfile)
     if "demo.launch(" in server_code:
         m = re.search(r"server_port\s*=\s*(\d+)", server_code)
         svc_port = int(m.group(1)) if m else 7860
@@ -15356,6 +15400,13 @@ def _fix_dockerfile_expose_port_generic(server_code: str, dockerfile: str) -> st
         if m:
             svc_port = int(m.group(1))
             break
+    if svc_port is None:
+        # PHP: ninguno de los patrones de arriba busca en server_code porque el bind
+        # de PHP vive en el Dockerfile (`php -S host:PORT`), no en el .php -- intenta
+        # extraerlo de ahi antes de rendirse. Ver _PHP_BUILTIN_SERVER_PORT_RE.
+        m_php = _PHP_BUILTIN_SERVER_PORT_RE.search(dockerfile)
+        if m_php:
+            svc_port = int(m_php.group(1))
     if svc_port is None:
         return dockerfile
 
