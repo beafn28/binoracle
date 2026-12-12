@@ -520,11 +520,22 @@ def _s_verification(inv: Any, lang: str) -> str:
     if _ev.get("ssti_etc_passwd"):
         _rich_items.append(("/etc/passwd (SSTI directo)" if es else "/etc/passwd (SSTI direct)",
                             " | ".join(str(l) for l in _ev["ssti_etc_passwd"][:2])))
-    # SSRF internal metadata (from weaponize.py _weaponize_ssrf)
-    if _wep and _wep.get("technique") == "ssrf_probe":
+    # SSRF internal metadata (from weaponize.py _weaponize_ssrf). Two techniques:
+    # "ssrf_callback_confirmed" = real OOB callback received (strong, token-in-listener-log
+    # proof); "ssrf_probe" = response-shape match only (weak, no received callback) — kept
+    # as separate labels so a report never implies the same confidence for both.
+    if _wep and _wep.get("technique") == "ssrf_callback_confirmed":
+        _rich_items.append(
+            ("SSRF → OOB callback CONFIRMED" if es else "SSRF → OOB callback CONFIRMED",
+             f"token={_wep_data.get('callback_token', '')!r} recibido en el listener interno"
+             if es else
+             f"token={_wep_data.get('callback_token', '')!r} received at internal listener"))
+    if _wep and _wep.get("technique") in ("ssrf_probe", "ssrf_callback_confirmed"):
         _probed = _wep_data.get("probed") or {}
         for _lbl, _probe_info in list(_probed.items())[:3]:
-            _rich_items.append((f"SSRF → {_lbl}", _probe_info.get("snippet", "")[:100]))
+            _rich_items.append((f"SSRF → {_lbl} (response-shape match only, no OOB callback)"
+                                 if _wep.get("technique") == "ssrf_probe" else f"SSRF → {_lbl}",
+                                 _probe_info.get("snippet", "")[:100]))
     # EL injection → RCE escalation (from verify_generic_expression_language_injection)
     if _ev.get("el_rce_id_output"):
         _rich_items.append(("EL injection → RCE (id output)", _ev["el_rce_id_output"]))
