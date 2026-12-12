@@ -16842,6 +16842,19 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                               "vulnerable_param": "", "endpoint_hint": "",
                               "affected_function": "", "references": [],
                               "sources": {}}
+            # ReproBench-inspired pre-patch ground-truth check (prepatch_check.py): drop the
+            # now-final patch_diff_analysis as a sidecar next to the downloaded source so
+            # genericverify._bootstrap_generic_lab() (and any other verifier's lab-bootstrap
+            # that takes source_dir) can confirm -- BEFORE any exploit attempt -- that the
+            # diff's removed/vulnerable lines are actually present in the code the lab is
+            # built from, without needing a new parameter threaded through every verify_*
+            # call site. No-op (never raises) when there's no local_path or no patch diff yet.
+            try:
+                from .prepatch_check import write_patch_diff_sidecar
+                if fr.local_path and inv.llm_notes.get("patch_diff_analysis"):
+                    write_patch_diff_sidecar(fr.local_path, inv.llm_notes["patch_diff_analysis"])
+            except Exception:
+                pass
             # calculado AQUI (no solo mas abajo, donde lo usa el despacho de verificacion
             # dinamica) porque el refinamiento determinista de endpoint/parametros TAMBIEN
             # necesita saber de que CMS es: Drupal (routing.yml) y Joomla ($input->getXxx()) se

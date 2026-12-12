@@ -3417,6 +3417,25 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
                         continue
         except Exception:
             pass
+        # ReproBench-inspired pre-patch ground-truth check (see prepatch_check.py): BEFORE
+        # handing the lab off for exploitation, confirm -- when a patch diff was already
+        # fetched for this CVE (cve_agent.py drops it as a sidecar next to source_dir once
+        # known) -- that the diff's removed/vulnerable lines actually exist in this lab's
+        # source (or container, for docker_image-only labs with no local checkout). Surfaced
+        # as evidence only (not hard-blocked): a brand-new line-matching heuristic has an
+        # obvious false-negative risk against refactors/renames between tags, so a False here
+        # is a strong warning for confidence-aggregation to weigh, not an automatic verified=False.
+        try:
+            from .prepatch_check import maybe_verify_prepatch_from_sidecar
+            _prepatch_ok = maybe_verify_prepatch_from_sidecar(source_dir, container=str(container or ""))
+            if _prepatch_ok is not None:
+                res.evidence["prepatch_code_confirmed"] = _prepatch_ok
+                if _prepatch_ok is False:
+                    step("[WARN] prepatch_code_confirmed=False: el patch diff conocido no "
+                         "encuentra sus lineas vulnerables en el source/container del lab -- "
+                         "posible lab ya parcheado o version incorrecta (ver ReproBench 45.3%)")
+        except Exception:
+            pass
         return (lab, base_url, container)
     except Exception as _e_boot:
         step(f"[error inesperado] fallo en bootstrap post-build: {str(_e_boot)[:150]}")
