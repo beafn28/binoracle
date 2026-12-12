@@ -24752,10 +24752,17 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     extra_files=_rdos_extra_files)
                 _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # OAuth bypass / OIDC state confusion
+            # BUGFIX: cveplan.WEB_CLASSES reconoce "redirect-uri-bypass" como alias de
+            # "oauth-bypass" (linea ~176); un CVE clasificado con ese alias pasaba el gate
+            # WEB_CLASSES (se investigaba como web) pero caia sin verificacion dinamica porque
+            # este elif no lo incluia en la tupla, aunque el fallback de substrings de
+            # _SCAFFOLD_SYS_FOR_CLASS (linea ~15576, "redirect-uri" in _vc) si lo reconocia para
+            # elegir el scaffold -- el dispatcher real nunca llegaba a invocar el verificador.
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   inv.vuln_class in ("oauth-bypass", "oauth", "oidc", "oauth2-bypass",
-                                     "oauth-state-confusion", "oauth-token-forgery")):
+                                     "oauth-state-confusion", "oauth-token-forgery",
+                                     "redirect-uri-bypass")):
                 from .genericverify import verify_generic_http_confirm
                 _oauth_ep     = notes.get("endpoint") or "/auth/callback"
                 _oauth_method = notes.get("http_method") or "GET"
@@ -25423,11 +25430,19 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # Multi-step chain (2FA bypass, token-based flows, session fixation, ATO)
             # Guard with wr is None: bypass_url/header path in an earlier chain may have
             # already set wr for auth-bypass CVEs — don't overwrite with a multistep result.
+            # BUGFIX: cveplan.WEB_CLASSES reconoce "mfa-bypass"/"otp-bypass"/"totp-bypass" como
+            # alias de "2fa-bypass" (ver classify_cve, linea ~137), y un CVE clasificado por el
+            # LLM con cualquiera de esos 3 alias pasaba el gate WEB_CLASSES (se investigaba como
+            # web) pero caia sin verificacion dinamica porque este elif solo comparaba con
+            # "2fa-bypass" exacto -- el fallback de substrings de _SCAFFOLD_SYS_FOR_CLASS (mas
+            # arriba, linea ~15578) ya los reconoce para elegir el scaffold, pero el dispatcher
+            # real (este elif) nunca llegaba a invocar verify_generic_multistep.
             elif (wr is None and
                   not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
                   (inv.vuln_class in ("2fa-bypass", "two-factor-bypass", "auth-chain",
-                                      "multistep", "authentication-bypass") or
+                                      "multistep", "authentication-bypass",
+                                      "mfa-bypass", "otp-bypass", "totp-bypass") or
                    (inv.vuln_class in _SESSION_FIXATION_CLASSES + (
                                        "account-takeover", "password-reset-bypass",
                                        "auth-bypass")
