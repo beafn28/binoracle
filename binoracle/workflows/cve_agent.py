@@ -15149,6 +15149,15 @@ _SCAFFOLD_SYS_FOR_CLASS = {
     "business-logic":              "_LAB_SCAFFOLD_BUSINESS_LOGIC_SYS",
     "logic-flaw":                  "_LAB_SCAFFOLD_BUSINESS_LOGIC_SYS",
     "insufficient-validation":     "_LAB_SCAFFOLD_BUSINESS_LOGIC_SYS",
+    # BUGFIX: cveplan.WEB_CLASSES (linea ~174) reconoce tambien "logic-bypass",
+    # "workflow-bypass" y "quota-bypass" como aliases de business-logic (el dispatch de
+    # mas abajo, linea ~25139, los normaliza a "business-logic" antes de invocar el
+    # scaffold) pero faltaban aqui -- si algun call-site pasa el alias crudo en vez del
+    # string normalizado, _resolve_scaffold_sys_key devolvia None para los 3 y el CVE
+    # caia sin scaffold, mismo patron que el resto de alias fixeados en este dict.
+    "logic-bypass":                "_LAB_SCAFFOLD_BUSINESS_LOGIC_SYS",
+    "workflow-bypass":              "_LAB_SCAFFOLD_BUSINESS_LOGIC_SYS",
+    "quota-bypass":                "_LAB_SCAFFOLD_BUSINESS_LOGIC_SYS",
     "xsrf":                        "_LAB_SCAFFOLD_CSRF_SYS",
     "crlf":                        "_LAB_SCAFFOLD_CRLF_SYS",
     "http-response-splitting":     "_LAB_SCAFFOLD_CRLF_SYS",
@@ -15506,55 +15515,38 @@ def _fix_dockerfile_expose_port_generic(server_code: str, dockerfile: str) -> st
     return fixed
 
 
-def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
-                                 vuln_class: str, step, es: bool,
-                                 patch_diff: Optional[dict] = None) -> Optional[dict]:
-    """Scaffold automatico para cualquier clase de vulnerabilidad excepto SQLi.
+# Clases de WEB_CLASSES (cveplan.py) que deliberadamente NO reciben un scaffold de lab Docker
+# generado por Qwen: se verifican por un camino dinamico distinto (confirm_string generico,
+# chequeo directo de cabecera/entropia, etc.) en vez de _scaffold_llm_lab_for_class. Mantenida
+# aqui -- y no solo documentada en comentarios sueltos -- para que
+# test_scaffold_class_coverage.py pueda comprobar, para TODAS las clases de WEB_CLASSES y no
+# solo para la que un bug reciente afecto, que cada una o bien resuelve un sys_key de scaffold
+# o bien esta en esta lista explicita; cualquier alias nuevo sin cubrir falla el test en vez de
+# caer silenciosamente al LLM sin verificar (el mismo patron de bug corregido 10+ veces en los
+# commits anteriores, uno por alias).
+SCAFFOLD_NOT_NEEDED_CLASSES = frozenset({
+    "cli-argument-injection", "type-juggling", "insecure-randomness",
+    "clickjacking", "ui-redress",
+    "semicolon-bypass", "path-parameter-bypass", "path-override",
+    "cve-class-unknown", "unknown",
+    # user-enumeration tiene su propio verificador dinamico dedicado
+    # (genericverify.verify_generic_user_enumeration, dispatch en _run_web_investigation),
+    # no pasa por _scaffold_llm_lab_for_class.
+    "user-enumeration",
+})
 
-    Lee el codigo fuente, detecta el stack, llama al sistema de prompts correcto
-    segun la clase (path-traversal, SSRF, CMDI, SSTI, missing-auth...) y genera
-    un servidor + Dockerfile minimal. Devuelve un dict con todas las claves
-    posibles (las no relevantes para la clase quedan en ""), o None si falla.
 
-    patch_diff (opcional): dict con changed_files, vuln_functions, fix_type —
-    si está disponible, Qwen lo usa para generar un server.js que ejercita
-    el código path real del CVE en vez de uno genérico.
+def _resolve_scaffold_sys_key(vuln_class: str, tech_hint: str = "") -> Optional[str]:
+    """Resuelve el sys_key de scaffold (clave de _SYS_MAP) para una clase de vulnerabilidad.
+
+    Primero intenta el lookup exacto en _SCAFFOLD_SYS_FOR_CLASS; si la clase (o alias) no
+    esta en ese dict, cae al fallback semantico por substring que cubre aliases nuevos sin
+    necesidad de ampliar la tabla a mano. Extraida de _scaffold_llm_lab_for_class para que
+    test_scaffold_class_coverage.py pueda verificar la cobertura de TODAS las clases de
+    WEB_CLASSES sin tener que invocar el scaffold completo (que requiere un LLM real y
+    source_dir en disco).
     """
-    _SYS_MAP = {
-        "_LAB_SCAFFOLD_PATH_TRAVERSAL_SYS":      _LAB_SCAFFOLD_PATH_TRAVERSAL_SYS,
-        "_LAB_SCAFFOLD_SSRF_SYS":                _LAB_SCAFFOLD_SSRF_SYS,
-        "_LAB_SCAFFOLD_CMDI_SYS":                _LAB_SCAFFOLD_CMDI_SYS,
-        "_LAB_SCAFFOLD_SSTI_SYS":                _LAB_SCAFFOLD_SSTI_SYS,
-        "_LAB_SCAFFOLD_MISSING_AUTH_SYS":        _LAB_SCAFFOLD_MISSING_AUTH_SYS,
-        "_LAB_SCAFFOLD_XSS_SYS":                 _LAB_SCAFFOLD_XSS_SYS,
-        "_LAB_SCAFFOLD_XXE_SYS":                 _LAB_SCAFFOLD_XXE_SYS,
-        "_LAB_SCAFFOLD_OPEN_REDIRECT_SYS":       _LAB_SCAFFOLD_OPEN_REDIRECT_SYS,
-        "_LAB_SCAFFOLD_FILE_UPLOAD_SYS":         _LAB_SCAFFOLD_FILE_UPLOAD_SYS,
-        "_LAB_SCAFFOLD_CORS_SYS":                _LAB_SCAFFOLD_CORS_SYS,
-        "_LAB_SCAFFOLD_GRAPHQL_SYS":             _LAB_SCAFFOLD_GRAPHQL_SYS,
-        "_LAB_SCAFFOLD_PROTOTYPE_POLLUTION_SYS": _LAB_SCAFFOLD_PROTOTYPE_POLLUTION_SYS,
-        "_LAB_SCAFFOLD_BOOLEAN_ORACLE_SYS":      _LAB_SCAFFOLD_BOOLEAN_ORACLE_SYS,
-        "_LAB_SCAFFOLD_OAUTH_SYS":               _LAB_SCAFFOLD_OAUTH_SYS,
-        "_LAB_SCAFFOLD_CSRF_SYS":                _LAB_SCAFFOLD_CSRF_SYS,
-        "_LAB_SCAFFOLD_HEADER_INJECTION_SYS":    _LAB_SCAFFOLD_HEADER_INJECTION_SYS,
-        "_LAB_SCAFFOLD_NOSQL_INJECTION_SYS":     _LAB_SCAFFOLD_NOSQL_INJECTION_SYS,
-        "_LAB_SCAFFOLD_JWT_BYPASS_SYS":          _LAB_SCAFFOLD_JWT_BYPASS_SYS,
-        "_LAB_SCAFFOLD_DESERIALIZATION_SYS":     _LAB_SCAFFOLD_DESERIALIZATION_SYS,
-        "_LAB_SCAFFOLD_RACE_CONDITION_SYS":      _LAB_SCAFFOLD_RACE_CONDITION_SYS,
-        "_LAB_SCAFFOLD_PATH_CONFUSION_SYS":      _LAB_SCAFFOLD_PATH_CONFUSION_SYS,
-        "_LAB_SCAFFOLD_BUSINESS_LOGIC_SYS":      _LAB_SCAFFOLD_BUSINESS_LOGIC_SYS,
-        "_LAB_SCAFFOLD_CRLF_SYS":                _LAB_SCAFFOLD_CRLF_SYS,
-        "_LAB_SCAFFOLD_MULTISTEP_SYS":           _LAB_SCAFFOLD_MULTISTEP_SYS,
-        "_LAB_SCAFFOLD_SQLI_SYS":                _LAB_SCAFFOLD_SQLI_SYS,
-        "_LAB_SCAFFOLD_MASS_ASSIGNMENT_SYS":     _LAB_SCAFFOLD_MASS_ASSIGNMENT_SYS,
-        "_LAB_SCAFFOLD_REDOS_SYS":               _LAB_SCAFFOLD_REDOS_SYS,
-        "_LAB_SCAFFOLD_ZIP_SLIP_SYS":            _LAB_SCAFFOLD_ZIP_SLIP_SYS,
-        "_LAB_SCAFFOLD_ACCOUNT_TAKEOVER_SYS":    _LAB_SCAFFOLD_ACCOUNT_TAKEOVER_SYS,
-        "_LAB_SCAFFOLD_INFORMATION_DISCLOSURE_SYS": _LAB_SCAFFOLD_INFORMATION_DISCLOSURE_SYS,
-        "_LAB_SCAFFOLD_EL_INJECTION_SYS":           _LAB_SCAFFOLD_EL_INJECTION_SYS,
-        "_LAB_SCAFFOLD_HTTP_SMUGGLING_SYS":         _LAB_SCAFFOLD_HTTP_SMUGGLING_SYS,
-        "_LAB_SCAFFOLD_MISSING_AUTH_WP_SYS":        _LAB_SCAFFOLD_MISSING_AUTH_WP_SYS,
-    }
+    vuln_class = vuln_class or ""
     sys_key = _SCAFFOLD_SYS_FOR_CLASS.get(vuln_class)
     if sys_key is None and vuln_class:
         # Fallback: infer the closest scaffold from semantic substrings in the class name.
@@ -15631,16 +15623,74 @@ def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
         elif any(x in _vc for x in ("el-inject", "expression-lang", "spel", "spring-spel",
                                       "template-lang", "freemarker", "velocity", "thymeleaf")):
             sys_key = "_LAB_SCAFFOLD_EL_INJECTION_SYS"
-        elif any(x in _vc for x in ("smuggling", "desync", "cl.te", "te.cl", "http-request-smug")):
+        # BUGFIX: "cl.te"/"te.cl" (con punto) no matcheaba el slug real "cl-te"/"te-cl"/"te-te"
+        # (con guion) que WEB_CLASSES (cveplan.py) reconoce via te-cl/cl-te/te-te -- un CVE
+        # clasificado con esos 3 alias exactos (sin "smuggling"/"desync" en el propio slug)
+        # no resolvia sys_key aqui y caia al fallback generico sin scaffold HTTP-smuggling.
+        elif any(x in _vc for x in ("smuggling", "desync", "cl-te", "te-cl", "te-te",
+                                      "http-request-smug")):
             sys_key = "_LAB_SCAFFOLD_HTTP_SMUGGLING_SYS"
     # WordPress missing-auth needs a PHP/WP-specific scaffold, not a generic Node server
-    _tech_hint = (notes.get("tech") or notes.get("docker_image") or notes.get("target_binary") or "")
-    _wp_tech = any(x in _tech_hint.lower() for x in ("wordpress", "php"))
+    _wp_tech = any(x in (tech_hint or "").lower() for x in ("wordpress", "php"))
     _missing_auth_key = sys_key in ("_LAB_SCAFFOLD_MISSING_AUTH_SYS", None) and \
         any(x in vuln_class.lower() for x in ("missing-auth", "auth-bypass", "unauthorized",
                                                "broken-access", "idor", "access-control"))
     if _wp_tech and _missing_auth_key:
         sys_key = "_LAB_SCAFFOLD_MISSING_AUTH_WP_SYS"
+    return sys_key
+
+
+def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
+                                 vuln_class: str, step, es: bool,
+                                 patch_diff: Optional[dict] = None) -> Optional[dict]:
+    """Scaffold automatico para cualquier clase de vulnerabilidad excepto SQLi.
+
+    Lee el codigo fuente, detecta el stack, llama al sistema de prompts correcto
+    segun la clase (path-traversal, SSRF, CMDI, SSTI, missing-auth...) y genera
+    un servidor + Dockerfile minimal. Devuelve un dict con todas las claves
+    posibles (las no relevantes para la clase quedan en ""), o None si falla.
+
+    patch_diff (opcional): dict con changed_files, vuln_functions, fix_type —
+    si está disponible, Qwen lo usa para generar un server.js que ejercita
+    el código path real del CVE en vez de uno genérico.
+    """
+    _SYS_MAP = {
+        "_LAB_SCAFFOLD_PATH_TRAVERSAL_SYS":      _LAB_SCAFFOLD_PATH_TRAVERSAL_SYS,
+        "_LAB_SCAFFOLD_SSRF_SYS":                _LAB_SCAFFOLD_SSRF_SYS,
+        "_LAB_SCAFFOLD_CMDI_SYS":                _LAB_SCAFFOLD_CMDI_SYS,
+        "_LAB_SCAFFOLD_SSTI_SYS":                _LAB_SCAFFOLD_SSTI_SYS,
+        "_LAB_SCAFFOLD_MISSING_AUTH_SYS":        _LAB_SCAFFOLD_MISSING_AUTH_SYS,
+        "_LAB_SCAFFOLD_XSS_SYS":                 _LAB_SCAFFOLD_XSS_SYS,
+        "_LAB_SCAFFOLD_XXE_SYS":                 _LAB_SCAFFOLD_XXE_SYS,
+        "_LAB_SCAFFOLD_OPEN_REDIRECT_SYS":       _LAB_SCAFFOLD_OPEN_REDIRECT_SYS,
+        "_LAB_SCAFFOLD_FILE_UPLOAD_SYS":         _LAB_SCAFFOLD_FILE_UPLOAD_SYS,
+        "_LAB_SCAFFOLD_CORS_SYS":                _LAB_SCAFFOLD_CORS_SYS,
+        "_LAB_SCAFFOLD_GRAPHQL_SYS":             _LAB_SCAFFOLD_GRAPHQL_SYS,
+        "_LAB_SCAFFOLD_PROTOTYPE_POLLUTION_SYS": _LAB_SCAFFOLD_PROTOTYPE_POLLUTION_SYS,
+        "_LAB_SCAFFOLD_BOOLEAN_ORACLE_SYS":      _LAB_SCAFFOLD_BOOLEAN_ORACLE_SYS,
+        "_LAB_SCAFFOLD_OAUTH_SYS":               _LAB_SCAFFOLD_OAUTH_SYS,
+        "_LAB_SCAFFOLD_CSRF_SYS":                _LAB_SCAFFOLD_CSRF_SYS,
+        "_LAB_SCAFFOLD_HEADER_INJECTION_SYS":    _LAB_SCAFFOLD_HEADER_INJECTION_SYS,
+        "_LAB_SCAFFOLD_NOSQL_INJECTION_SYS":     _LAB_SCAFFOLD_NOSQL_INJECTION_SYS,
+        "_LAB_SCAFFOLD_JWT_BYPASS_SYS":          _LAB_SCAFFOLD_JWT_BYPASS_SYS,
+        "_LAB_SCAFFOLD_DESERIALIZATION_SYS":     _LAB_SCAFFOLD_DESERIALIZATION_SYS,
+        "_LAB_SCAFFOLD_RACE_CONDITION_SYS":      _LAB_SCAFFOLD_RACE_CONDITION_SYS,
+        "_LAB_SCAFFOLD_PATH_CONFUSION_SYS":      _LAB_SCAFFOLD_PATH_CONFUSION_SYS,
+        "_LAB_SCAFFOLD_BUSINESS_LOGIC_SYS":      _LAB_SCAFFOLD_BUSINESS_LOGIC_SYS,
+        "_LAB_SCAFFOLD_CRLF_SYS":                _LAB_SCAFFOLD_CRLF_SYS,
+        "_LAB_SCAFFOLD_MULTISTEP_SYS":           _LAB_SCAFFOLD_MULTISTEP_SYS,
+        "_LAB_SCAFFOLD_SQLI_SYS":                _LAB_SCAFFOLD_SQLI_SYS,
+        "_LAB_SCAFFOLD_MASS_ASSIGNMENT_SYS":     _LAB_SCAFFOLD_MASS_ASSIGNMENT_SYS,
+        "_LAB_SCAFFOLD_REDOS_SYS":               _LAB_SCAFFOLD_REDOS_SYS,
+        "_LAB_SCAFFOLD_ZIP_SLIP_SYS":            _LAB_SCAFFOLD_ZIP_SLIP_SYS,
+        "_LAB_SCAFFOLD_ACCOUNT_TAKEOVER_SYS":    _LAB_SCAFFOLD_ACCOUNT_TAKEOVER_SYS,
+        "_LAB_SCAFFOLD_INFORMATION_DISCLOSURE_SYS": _LAB_SCAFFOLD_INFORMATION_DISCLOSURE_SYS,
+        "_LAB_SCAFFOLD_EL_INJECTION_SYS":           _LAB_SCAFFOLD_EL_INJECTION_SYS,
+        "_LAB_SCAFFOLD_HTTP_SMUGGLING_SYS":         _LAB_SCAFFOLD_HTTP_SMUGGLING_SYS,
+        "_LAB_SCAFFOLD_MISSING_AUTH_WP_SYS":        _LAB_SCAFFOLD_MISSING_AUTH_WP_SYS,
+    }
+    _tech_hint = (notes.get("tech") or notes.get("docker_image") or notes.get("target_binary") or "")
+    sys_key = _resolve_scaffold_sys_key(vuln_class, _tech_hint)
 
     sys_prompt = _SYS_MAP.get(sys_key) if sys_key else None
     if sys_prompt is None or llm is None:
