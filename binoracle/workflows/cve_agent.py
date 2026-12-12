@@ -5950,6 +5950,20 @@ _HTTP_SMUGGLING_CLASSES = ("http-request-smuggling", "request-smuggling", "http-
                            "smuggling", "desync", "desync-attack", "http-desync",
                            "request-desync", "cl-te", "te-cl", "te-te")
 
+# Mismo problema que las familias anteriores (HTTP smuggling, mass-assignment, etc.), pero
+# para zip-slip: WEB_CLASSES (cveplan.py linea ~204) reconoce "zip-slip", "archive-traversal",
+# "zip-path-traversal" y "tar-slip" como el MISMO mecanismo (extraccion de archivo sin
+# canonicalizar la ruta de destino) -- un CVE clasificado con cualquiera de esos 4 alias pasa
+# el gate is_web_class() (se investiga como web), pero el unico punto de despacho de
+# verificacion DINAMICA generica (verify_generic_zip_slip, mas abajo) solo comparaba con
+# ("zip-slip", "zip_slip", "path-traversal-zip", "archive-extraction") -- ni "archive-traversal"
+# ni "zip-path-traversal" ni "tar-slip" (los 3 alias que WEB_CLASSES SI reconoce) estaban en esa
+# tupla, y "archive-extraction" ni siquiera es un alias de WEB_CLASSES (dispatch muerto). Un CVE
+# clasificado con "archive-traversal"/"zip-path-traversal"/"tar-slip" caia sin verificar al
+# veredicto del LLM pese a existir un verificador dinamico real para su mecanismo.
+_ZIP_SLIP_CLASSES = ("zip-slip", "zip_slip", "path-traversal-zip", "archive-extraction",
+                     "archive-traversal", "zip-path-traversal", "tar-slip")
+
 # Mismo problema para "mass-assignment": _SCAFFOLD_SYS_FOR_CLASS (mas abajo, claves
 # "over-posting"/"mass-attribute-assignment" -> "_LAB_SCAFFOLD_MASS_ASSIGNMENT_SYS") y
 # WEB_CLASSES (cveplan.py linea ~193) ya reconocen "over-posting" y "mass-attribute-assignment"
@@ -9470,7 +9484,7 @@ def _prescan_source_for_llm_context(source_dir: str, vuln_class: str,
             sinks = find_rce_sinks(source_dir, tech)[:8]
         elif _vc in ("path-traversal", "lfi"):
             sinks = find_path_traversal_sinks(source_dir, tech)[:8]
-        elif _vc in ("zip-slip", "archive-traversal"):
+        elif _vc in _ZIP_SLIP_CLASSES:
             sinks = find_zip_slip_sinks(source_dir)[:8]
         elif _vc in ("el-injection", "expression-language-injection", "spel-injection",
                      "ognl-injection", "thymeleaf-injection", "jndi-injection"):
@@ -15153,6 +15167,9 @@ _SCAFFOLD_SYS_FOR_CLASS = {
     "archive-extraction":                "_LAB_SCAFFOLD_ZIP_SLIP_SYS",
     "path-traversal-zip":                "_LAB_SCAFFOLD_ZIP_SLIP_SYS",
     "arbitrary-file-write":              "_LAB_SCAFFOLD_ZIP_SLIP_SYS",
+    "archive-traversal":                 "_LAB_SCAFFOLD_ZIP_SLIP_SYS",
+    "zip-path-traversal":                "_LAB_SCAFFOLD_ZIP_SLIP_SYS",
+    "tar-slip":                          "_LAB_SCAFFOLD_ZIP_SLIP_SYS",
     # ReDoS / algorithmic complexity
     "redos":                             "_LAB_SCAFFOLD_REDOS_SYS",
     "regex-dos":                         "_LAB_SCAFFOLD_REDOS_SYS",
@@ -15560,7 +15577,8 @@ def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
                                       "privilege", "auth", "access-control", "file-upload",
                                       "arbitrary-file", "file-write", "file-delete")):
             sys_key = "_LAB_SCAFFOLD_MISSING_AUTH_SYS"
-        elif any(x in _vc for x in ("zip-slip", "zip_slip", "archive-extract", "arbitrary-file-write")):
+        elif any(x in _vc for x in ("zip-slip", "zip_slip", "archive-extract", "arbitrary-file-write",
+                                      "archive-traversal", "zip-path-traversal", "tar-slip")):
             sys_key = "_LAB_SCAFFOLD_ZIP_SLIP_SYS"
         elif any(x in _vc for x in ("account-take", "password-reset", "predictable-token",
                                       "token-fix", "session-fix", "insecure-password")):
@@ -23710,8 +23728,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 if not wr.verified:
                     _scaffold_cache.pop((_detect_lab_tech_stack(str(fr.local_path), notes), "file-upload"), None)
             elif ((fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class in ("zip-slip", "zip_slip", "path-traversal-zip",
-                                     "archive-extraction") and notes.get("endpoint")):
+                  inv.vuln_class in _ZIP_SLIP_CLASSES and notes.get("endpoint")):
                 # Zip-slip: archive extraction without path canonicalization
                 from .genericverify import verify_generic_zip_slip
                 _zs_ep = notes.get("endpoint") or ""
