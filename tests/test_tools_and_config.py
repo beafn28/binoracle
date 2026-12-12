@@ -9816,6 +9816,122 @@ def test_llm_suggest_retry_from_evidence_is_generic_across_techniques():
     assert suggestion["endpoint_alternativo"] == "/wp-admin/admin-ajax.php?action=otra_accion"
 
 
+def test_llm_suggest_retry_from_evidence_threads_history_into_prompt():
+    # Gap confirmado 2026-12-12: _llm_suggest_retry_from_evidence solo construia el prompt desde
+    # la evidencia del intento ACTUAL (wr.evidence/wr.detail/_diagnose_failure(wr)) -- nunca
+    # desde intentos anteriores de la MISMA investigacion, a diferencia de exploit_dev.py (que
+    # ya le da al LLM su historial completo en cada ronda via _plan_next()). Este test prueba el
+    # fix a nivel de funcion: un `history` no vacio (lista de dicts, forma de
+    # _summarize_retry_attempt_for_history) debe llegar de verdad al prompt real enviado al LLM.
+    # Pre-fix: _llm_suggest_retry_from_evidence no acepta el kwarg `history` -- TypeError.
+    import json as _json
+    from binoracle.workflows.cve_agent import (_llm_suggest_retry_from_evidence,
+                                                _PATH_TRAVERSAL_RETRY_SYS)
+    from binoracle.workflows.wpverify import WpVerifyResult
+
+    captured = {}
+
+    class _FakeLLM:
+        def available(self):
+            return True
+        def chat(self, messages, json_mode=True):
+            captured["system"] = messages[0].content
+            captured["user"] = messages[1].content
+            # un LLM real, VIENDO el historial, no deberia repetir el mismo endpoint que el
+            # historial ya marca como fallido -- pero lo que este test prueba es que el
+            # historial llega al prompt en absoluto, no la calidad del razonamiento del LLM.
+            return _json.dumps({
+                "tiene_sugerencia": True,
+                "razon": "endpoint nuevo, distinto del que ya fallo en el intento 1",
+                "endpoint_alternativo": "/api/v2/files-alt",
+            })
+
+    wr = WpVerifyResult(detail="no se confirmo de nuevo")
+    wr.evidence = {"endpoint": "/api/v2/files", "path_param": "name",
+                  "respuesta_muestra_para_llm": '{"error":"forbidden"}'}
+    history = [{
+        "intento": 1, "endpoint": "/view", "parametro": "page",
+        "verificado": False, "detalle": "no se confirmo (intento 1)",
+        "evidencia": {"respuesta_cuerpo_recorte": '{"error":"not found"}'},
+    }]
+    suggestion = _llm_suggest_retry_from_evidence(
+        _FakeLLM(), _PATH_TRAVERSAL_RETRY_SYS, wr,
+        {"endpoint_probado": "endpoint", "parametro_probado": "path_param",
+         "respuesta_cuerpo_recorte": "respuesta_muestra_para_llm"},
+        history=history)
+    assert suggestion["endpoint_alternativo"] == "/api/v2/files-alt"
+    # el prompt real enviado al LLM debe traer el historial, no solo la evidencia del intento
+    # ACTUAL -- esta es la prueba central de que el fix generaliza el patron de exploit_dev.py.
+    assert "historial_intentos_previos" in captured["user"]
+    assert "/view" in captured["user"]  # endpoint del intento anterior, solo vive en el historial
+    assert "intento 1" in captured["user"].lower() or '"intento": 1' in captured["user"]
+    # el system prompt tambien se amplia para decirle al LLM que revise ese historial.
+    assert "historial_intentos_previos" in captured["system"]
+
+
+def test_run_evidence_retry_loop_gives_later_llm_calls_memory_of_earlier_attempts(monkeypatch):
+    # Prueba de comportamiento END-TO-END del bucle compartido (no solo de la funcion aislada
+    # de arriba): en una MISMA llamada a _run_evidence_retry_loop con varias rondas, la llamada
+    # al LLM en la 2a ronda debe poder "ver" el endpoint probado en la 1a ronda -- aunque la
+    # evidencia ACTUAL de esa 2a ronda ya no mencione ese endpoint para nada (viene de un
+    # intento distinto). Antes del fix esto era imposible: _run_evidence_retry_loop nunca
+    # acumulaba ni pasaba ningun historial entre rondas de su propio bucle for -- cada llamada a
+    # _llm_suggest_retry_from_evidence (via el loop) solo veia el `wr` de esa ronda.
+    import json as _json
+    from binoracle.workflows.cve_agent import _run_evidence_retry_loop, _PATH_TRAVERSAL_RETRY_SYS
+    from binoracle.workflows.wpverify import WpVerifyResult
+
+    captured_prompts = []
+    suggestion_n = {"n": 0}
+
+    class _FakeLLM:
+        def available(self):
+            return True
+        def chat(self, messages, json_mode=True):
+            captured_prompts.append(messages[1].content)
+            suggestion_n["n"] += 1
+            return _json.dumps({
+                "tiene_sugerencia": True,
+                "razon": f"pista {suggestion_n['n']}, endpoint distinto a probar",
+                "endpoint_alternativo": f"/intento-{suggestion_n['n'] + 1}",
+            })
+
+    # evidence_keys deliberadamente SIN "respuesta_control_recorte" -- esa clave especifica
+    # dispara el fast-path determinista de ExploitReasoningEngine (pensado para SQLi) dentro de
+    # _run_evidence_retry_loop, que saltaria la llamada al LLM por completo y haria este test
+    # irrelevante. Aqui se quiere ejercitar especificamente la ruta LLM del bucle.
+    evidence_keys = {"endpoint_probado": "endpoint", "parametro_probado": "param_name",
+                     "cuerpo_respuesta": "cuerpo"}
+
+    calls = []
+    def attempt_fn(endpoint, param):
+        calls.append(endpoint)
+        wr = WpVerifyResult(ok=True, available=True, verified=False,
+                            detail=f"no se confirmo en {endpoint}")
+        wr.evidence = {"endpoint": endpoint, "param_name": param,
+                      "cuerpo": f"<html>respuesta generica de {endpoint}</html>"}
+        return wr
+
+    wr0 = attempt_fn("/intento-1", "id")
+    calls.clear()  # el intento 1 lo hace el sitio de llamada ANTES de entrar al bucle de
+                   # reintento en el codigo real (ver cualquiera de los _run_evidence_retry_loop
+                   # existentes en cve_agent.py) -- no cuenta como parte del bucle en si.
+
+    result = _run_evidence_retry_loop(
+        _FakeLLM(), lambda m: None, True, _PATH_TRAVERSAL_RETRY_SYS, evidence_keys,
+        attempt_fn, wr0, "/intento-1", "id",
+        technique_label="path-traversal", max_attempts=4)
+
+    assert len(captured_prompts) >= 2
+    # 2a llamada al LLM (indice 1): su propia evidencia ACTUAL es la del intento 2
+    # (endpoint=/intento-2) -- "/intento-1" solo puede llegar a este prompt via el historial
+    # de intentos previos que el fix acumula y reenvia.
+    assert "/intento-1" in captured_prompts[1]
+    assert "historial_intentos_previos" in captured_prompts[1]
+    assert result.verified is False
+    assert calls[0] == "/intento-2"
+
+
 def test_retry_or_keep_lab_alive_retries_normally_when_not_requested():
     # sin --keep-lab-on-failure, el comportamiento de siempre: se llama al bucle de reintento
     # real sin ninguna diferencia.

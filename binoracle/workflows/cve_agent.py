@@ -1269,6 +1269,14 @@ _HUECO_MISSING_AUTH_SYS = (
 _SQLI_RETRY_MAX_ATTEMPTS = 8   # cheap now: retries reuse the same Docker lab
 _RETRY_MAX_ATTEMPTS = _SQLI_RETRY_MAX_ATTEMPTS
 
+# Cap on how many PRIOR attempts _run_evidence_retry_loop threads into the LLM prompt via
+# _llm_suggest_retry_from_evidence's `history` param (see both docstrings). Keeps parity with
+# exploit_dev.py's AutonomousExploitDev, which already gives the LLM its full attempt history
+# every round -- bounded here instead of unbounded since _RETRY_MAX_ATTEMPTS (8) is close enough
+# to this cap that in practice it rarely truncates, while still protecting prompt size if a
+# call site is ever given a larger max_attempts.
+_RETRY_HISTORY_MAX_ATTEMPTS = 5
+
 
 def _diagnose_failure(wr: Any, technique_label: str = "", vuln_class: str = "") -> dict:
     """Convierte la evidencia cruda de un intento fallido en un diagnóstico
@@ -5879,10 +5887,32 @@ _WP_GENERIC_MUESTRA_EVIDENCE_KEYS = {
     "diagnostico_scraping_nonce": "nonce_scraping_diagnostico"}
 
 
+def _summarize_retry_attempt_for_history(attempt_n: int, endpoint, param, wr: Any,
+                                         evidence_keys: dict) -> dict:
+    """Compact summary of one PAST attempt of the generic _run_evidence_retry_loop, in the same
+    intento/params/verificado/detalle/evidencia shape that AutonomousExploitDev._plan_next()
+    already serializes successfully for its own full-history prompts (exploit_dev.py) -- reused
+    here instead of inventing a new format, so the LLM reasons over prior attempts in a shape it
+    already handles well. Every field is truncated short (this is HISTORY, not the live
+    evidence of the current attempt, which _llm_suggest_retry_from_evidence still sends in full
+    separately) to keep the capped history list (see _RETRY_HISTORY_MAX_ATTEMPTS) cheap."""
+    _ev = getattr(wr, "evidence", None) or {}
+    return {
+        "intento": attempt_n,
+        "endpoint": endpoint,
+        "parametro": param,
+        "verificado": bool(getattr(wr, "verified", False)),
+        "detalle": (getattr(wr, "detail", "") or "")[:200],
+        "evidencia": {label: (str(_ev.get(key))[:150] if _ev.get(key) is not None else None)
+                      for label, key in evidence_keys.items()},
+    }
+
+
 def _llm_suggest_retry_from_evidence(llm, system_prompt: str, wr: Any,
                                      evidence_keys: dict, technique_label: str = "",
                                      vuln_class: str = "",
-                                     inv: Any = None) -> Optional[dict]:
+                                     inv: Any = None,
+                                     history: Optional[List[dict]] = None) -> Optional[dict]:
     """Automatiza, con el LLM, el mismo paso que un analista humano hace a mano tras un negativo:
     leer el cuerpo REAL de la respuesta y la evidencia observada, y decidir si hay una pista
     concreta que apunte a un endpoint/parametro distinto que valga la pena reintentar -- en vez de
@@ -5897,7 +5927,15 @@ def _llm_suggest_retry_from_evidence(llm, system_prompt: str, wr: Any,
     cual). `evidence_keys` mapea {etiqueta_para_el_LLM: clave_real_en_wr.evidence}, asi esta misma
     funcion sirve para cualquier verificador sin saber de antemano que evidencia concreta captura
     cada uno. `inv` es opcional: cuando se pasa, se inyectan los resultados del analisis estatico
-    y el grounding del codigo fuente en el contexto del LLM."""
+    y el grounding del codigo fuente en el contexto del LLM. `history` es opcional (lista de
+    dicts de _summarize_retry_attempt_for_history, tipicamente la que acumula
+    _run_evidence_retry_loop entre llamadas): cuando se da y no esta vacia, se inyecta como
+    'historial_intentos_previos' en la evidencia -- sin esto, cada llamada a esta funcion solo
+    veia el fallo ACTUAL y podia volver a proponer, en distintas iteraciones del mismo bucle,
+    algo semanticamente ya probado antes (gap confirmado: exploit_dev.py SI le da al LLM su
+    historial completo en cada ronda via _plan_next(), esta funcion generica no lo hacia).
+    Parametro opcional con default None -- los ~50+ sitios de llamada que no lo pasan siguen
+    exactamente igual que antes."""
     if llm is None or not getattr(llm, "available", lambda: False)():
         return None
     evidence = {label: wr.evidence.get(key) for label, key in evidence_keys.items()}
@@ -5925,10 +5963,26 @@ def _llm_suggest_retry_from_evidence(llm, system_prompt: str, wr: Any,
     _diag = _diagnose_failure(wr, technique_label, vuln_class=vuln_class)
     if _diag["causa"] != "sin_patron":
         evidence["diagnostico_motor"] = _diag
+    # Prior-attempt memory (see docstring + _summarize_retry_attempt_for_history above).
+    # Added LAST in `evidence` on purpose: the prompt char-limit below truncates the tail of
+    # the JSON dump first, so if anything gets cut it's the OLDER history, never the current
+    # attempt's own evidence/diagnostico_motor computed above.
+    _sys = system_prompt
+    if history:
+        evidence["historial_intentos_previos"] = history
+        _sys = system_prompt + (
+            "\n\nADEMAS: 'historial_intentos_previos' en la evidencia trae los intentos "
+            "ANTERIORES ya probados en esta misma investigacion (intento, endpoint, parametro, "
+            "si se verifico, detalle, evidencia). Revisalos antes de sugerir: NO repitas una "
+            "combinacion equivalente a una que ya fallo sin una razon nueva y concreta para "
+            "esperar un resultado distinto esta vez."
+        )
     from ..llm.base import Message
-    prompt = f"Evidencia real observada:\n{json.dumps(evidence, ensure_ascii=False)[:3000]}"
+    # Char cap bumped from 3000 -> 5000: still bounded, but 3000 left no room for a capped
+    # history (_RETRY_HISTORY_MAX_ATTEMPTS entries) without wholesale-truncating it away.
+    prompt = f"Evidencia real observada:\n{json.dumps(evidence, ensure_ascii=False)[:5000]}"
     try:
-        raw = llm.chat([Message("system", system_prompt), Message("user", prompt)], json_mode=True)
+        raw = llm.chat([Message("system", _sys), Message("user", prompt)], json_mode=True)
         data = json.loads(_strip_json_fences(raw))
     except Exception:
         return None
@@ -5972,7 +6026,17 @@ def _run_evidence_retry_loop(llm, step, es: bool, system_prompt: str, evidence_k
     reintento que de otro modo iria bien. `lock_endpoint=True` preserva el endpoint del analista
     entre reintentos -- el LLM solo puede cambiar el parametro, no la ruta base.
     `alt_endpoints` permite al bucle pivotar automáticamente a un endpoint alternativo cuando
-    el diagnóstico detecta 404, sin necesitar al LLM."""
+    el diagnóstico detecta 404, sin necesitar al LLM.
+    Fix (2026-12-12): este bucle ahora acumula un resumen de cada intento anterior (endpoint/
+    param probado, si verifico, detalle, evidencia -- via _summarize_retry_attempt_for_history)
+    y lo pasa como `history` a CADA llamada siguiente de _llm_suggest_retry_from_evidence,
+    acotado a _RETRY_HISTORY_MAX_ATTEMPTS entradas mas recientes. Antes, cada llamada solo veia
+    el fallo ACTUAL (sin memoria de iteraciones previas DENTRO de la misma investigacion), asi
+    que el LLM podia volver a proponer, en la ronda 3, algo semanticamente igual a lo que ya
+    fallo en la ronda 1. Mismo gap que exploit_dev.py ya resolvia para SQLi/path-traversal via
+    AutonomousExploitDev._plan_next() (que siempre pasa el historial completo); aqui se
+    generaliza para los ~50+ sitios de llamada restantes sin que cada uno tenga que cambiar
+    nada -- es automatico en cuanto este bucle hace mas de un intento."""
     retry_endpoint, retry_param = endpoint, param
     _alt_eps = list(alt_endpoints) if alt_endpoints else []
     # Fix 3: detectar bucles LLM — registrar (endpoint, param) ya probados
@@ -5991,9 +6055,20 @@ def _run_evidence_retry_loop(llm, step, es: bool, system_prompt: str, evidence_k
     _extra_signals_seen: set = set()
     _KNOWN_EP_PARAM_KEYS = {"tiene_sugerencia", "razon", "endpoint_alternativo",
                             "parametro_alternativo"}
+    # Fix (2026-12-12): memoria de intentos previos entre rondas de ESTE MISMO bucle -- antes
+    # solo _llm_suggest_retry_from_evidence veia el fallo ACTUAL en cada llamada, nunca los
+    # anteriores, asi que el LLM podia volver a proponer algo semanticamente ya probado dentro
+    # de la misma investigacion (ver _summarize_retry_attempt_for_history/docstring de
+    # _llm_suggest_retry_from_evidence). Se acumula aqui, acotado a
+    # _RETRY_HISTORY_MAX_ATTEMPTS entradas mas recientes, y se pasa a CADA llamada siguiente.
+    _attempt_history: List[dict] = []
     for attempt_n in range(1, max_attempts):
         if wr.verified or not wr.available:
             break
+        # endpoint/param que produjeron el `wr` ACTUAL (antes de que esta iteracion los mute) --
+        # se usan para registrar el resumen de este intento en _attempt_history justo antes de
+        # que `wr` se reemplace por el resultado del proximo intento, mas abajo.
+        _cur_ep, _cur_param = retry_endpoint, retry_param
         # Diagnóstico estructurado antes de llamar al LLM.
         # Si el motor detecta que la técnica está agotada (time-based sin delta,
         # boolean con diff=0, 404 en el endpoint), aborta el bucle y lo registra
@@ -6014,6 +6089,9 @@ def _run_evidence_retry_loop(llm, step, es: bool, system_prompt: str, evidence_k
             wr_retry = attempt_fn(retry_endpoint, retry_param)
             wr_retry.detail = (f"[reintento {attempt_n + 1}/{max_attempts} auto-404-pivot: "
                                f"{retry_endpoint}] " + wr_retry.detail)
+            _attempt_history.append(_summarize_retry_attempt_for_history(
+                attempt_n, _cur_ep, _cur_param, wr, evidence_keys))
+            del _attempt_history[:-_RETRY_HISTORY_MAX_ATTEMPTS]
             wr = wr_retry
             continue
 
@@ -6079,7 +6157,8 @@ def _run_evidence_retry_loop(llm, step, es: bool, system_prompt: str, evidence_k
         if not _ere_skipped_llm:
             suggestion = _llm_suggest_retry_from_evidence(
                 llm, system_prompt, wr, evidence_keys,
-                technique_label=technique_label, inv=inv)
+                technique_label=technique_label, inv=inv,
+                history=_attempt_history[-_RETRY_HISTORY_MAX_ATTEMPTS:] or None)
         # Cross-CMS hallucination guard: reject WP endpoints for non-WP CVEs.
         # Applies to both LLM suggestion and cheerleader. Computed once here.
         if suggestion and inv is not None:
@@ -6191,6 +6270,9 @@ def _run_evidence_retry_loop(llm, step, es: bool, system_prompt: str, evidence_k
         wr_retry = attempt_fn(retry_endpoint, retry_param)
         wr_retry.detail = (f"[reintento {attempt_n + 1}/{max_attempts} sugerido por el LLM tras "
                           f"leer la evidencia real: {suggestion.get('razon')}] " + wr_retry.detail)
+        _attempt_history.append(_summarize_retry_attempt_for_history(
+            attempt_n, _cur_ep, _cur_param, wr, evidence_keys))
+        del _attempt_history[:-_RETRY_HISTORY_MAX_ATTEMPTS]
         wr = wr_retry
 
     # ── Gap #3: Summarization-on-maxiter ─────────────────────────────────────
