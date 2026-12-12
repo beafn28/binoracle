@@ -5896,6 +5896,39 @@ _JWT_CLASSES = ("jwt-weakness", "jwt-bypass", "jwt", "jwt-vulnerability",
                 "jwt-none-algorithm", "jwt-weak-secret", "token-forgery",
                 "authentication-bypass-via-jwt", "jwt-attack", "broken-jwt", "weak-jwt")
 
+# Mismo problema que las familias de alias anteriores, pero esta vez el alias que falta es
+# justo el id CANONICO que devuelve classify_cve() (cveplan.py linea ~147/363-365): el
+# clasificador mapea "http request smuggling"/"request smuggling"/"http smuggling"/
+# "desync attack" al id "http-smuggling" (no "http-request-smuggling"), y WEB_CLASSES
+# (cveplan.py linea ~199-200) ya reconoce el resto de la familia completa -- "http-smuggling",
+# "smuggling", "desync-attack", "http-desync", "request-desync" -- como el mismo mecanismo.
+# Pero el unico punto de despacho de verificacion DINAMICA generica para esta clase
+# (verify_generic_http_request_smuggling) comparaba con un subconjunto parcial
+# ("http-request-smuggling", "request-smuggling", "desync", "cl-te", "te-cl", "te-te") que ni
+# siquiera incluia "http-smuggling": un CVE clasificado por classify_cve() con el id canonico
+# que el propio clasificador produce pasaba el gate WEB_CLASSES (se investigaba como web) pero
+# nunca entraba en esta rama del dispatch -- caia sin verificar al veredicto del LLM pese a
+# existir un verificador dinamico real para su mecanismo, exactamente el mismo bug ya corregido
+# para SSRF/XXE/SSTI/IDOR/file-upload/CSRF/deserialization/command-injection/account-takeover/
+# session-fixation/JWT arriba.
+_HTTP_SMUGGLING_CLASSES = ("http-request-smuggling", "request-smuggling", "http-smuggling",
+                           "smuggling", "desync", "desync-attack", "http-desync",
+                           "request-desync", "cl-te", "te-cl", "te-te")
+
+# Mismo problema para "mass-assignment": _SCAFFOLD_SYS_FOR_CLASS (mas abajo, claves
+# "over-posting"/"mass-attribute-assignment" -> "_LAB_SCAFFOLD_MASS_ASSIGNMENT_SYS") y
+# WEB_CLASSES (cveplan.py linea ~193) ya reconocen "over-posting" y "mass-attribute-assignment"
+# como el mismo mecanismo que "mass-assignment"/"bulk-assignment" (asignar un atributo
+# protegido via JSON body, p.ej. role=admin). Pero el unico punto de despacho de verificacion
+# DINAMICA generica (verify_generic_mass_assignment) no los incluia en su comparacion: un CVE
+# clasificado con cualquiera de esos 2 alias pasaba el gate WEB_CLASSES y hasta recibia el
+# scaffold de lab correcto si hacia falta generarlo, pero nunca entraba en esta rama del
+# dispatch -- caia sin verificar al veredicto del LLM, mismo bug que el resto de esta seccion.
+_MASS_ASSIGNMENT_CLASSES = ("mass-assignment", "mass_assignment", "bulk-assignment",
+                            "privilege-escalation-mass-assign", "rails-mass-assignment",
+                            "rails-params", "strong-params-bypass", "over-posting",
+                            "mass-attribute-assignment")
+
 # version de _GENERIC_RETRY_SYS CONSCIENTE de que el objetivo es WordPress -- para las tecnicas
 # WordPress que todavia usan el prompt generico (sin mencion de nonce/wp-admin, que no tendria
 # sentido para Drupal/Node/un contenedor Docker cualquiera, los otros objetivos que ese mismo
@@ -8604,13 +8637,13 @@ def _synthesize_exploit_from_intel(
         _vc_normalized = "graphql-injection"
     elif _vc in ("race-condition", "toctou", "race", "time-of-check-time-of-use"):
         _vc_normalized = "race-condition"
-    elif _vc in ("mass-assignment", "parameter-pollution", "param-pollution",
-                 "auto-binding", "over-posting"):
+    elif _vc in _MASS_ASSIGNMENT_CLASSES + ("parameter-pollution", "param-pollution",
+                                             "auto-binding"):
         _vc_normalized = "mass-assignment"
     elif _vc in ("web-cache-poisoning", "cache-poisoning", "cache-deception",
                  "web-cache-deception"):
         _vc_normalized = "cache-poisoning"
-    elif _vc in ("http-request-smuggling", "request-smuggling", "desync"):
+    elif _vc in _HTTP_SMUGGLING_CLASSES:
         _vc_normalized = "request-smuggling"
     elif _vc in ("host-header-injection", "host-header", "x-forwarded-host-injection"):
         _vc_normalized = "host-header-injection"
@@ -8682,9 +8715,6 @@ def _synthesize_exploit_from_intel(
     elif _vc in ("race-condition", "toctou", "time-of-check-time-of-use",
                  "concurrency-issue", "race"):
         _vc_normalized = "race-condition"
-    elif _vc in ("http-request-smuggling", "request-smuggling", "desync",
-                 "cl-te", "te-cl", "te-te"):
-        _vc_normalized = "request-smuggling"
     elif _vc in ("user-enumeration", "username-enumeration", "email-enumeration",
                  "account-enumeration", "user-discovery"):
         _vc_normalized = "user-enumeration"
@@ -10911,8 +10941,7 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                          f"operator={hint.get('operator','?')}")
 
     # ------------------------------------------------------------------ Mass Assignment
-    elif vc in ("mass-assignment", "mass_assignment", "bulk-assignment",
-                "insecure-mass-assignment") and not notes.get("endpoint"):
+    elif vc in _MASS_ASSIGNMENT_CLASSES + ("insecure-mass-assignment",) and not notes.get("endpoint"):
         mass_hits = find_mass_assignment_sinks(lpath, tech)
         if mass_hits:
             _apply_generic_sink(mass_hits, param_key="protected_field")
@@ -11094,8 +11123,7 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
                          f"complexity={hint.get('complexity','?')}")
 
     # ------------------------------------------------------------------ HTTP Request Smuggling
-    elif vc in ("request-smuggling", "http-request-smuggling", "http-desync",
-                "desync-attack") and not notes.get("endpoint"):
+    elif vc in _HTTP_SMUGGLING_CLASSES and not notes.get("endpoint"):
         smug_hits = find_request_smuggling_sinks(lpath, tech)
         if smug_hits:
             _apply_generic_sink(smug_hits, param_key="discrepancy")
@@ -25323,14 +25351,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # Mass assignment (privileged field injection in registration / profile update)
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class in ("mass-assignment", "mass_assignment",
-                                     "bulk-assignment", "privilege-escalation-mass-assign",
-                                     # rails-mass-assignment es la clave canonica del esquema LLM
-                                     # (_CLASS_SPECS) para mass assignment via strong_params mal
-                                     # configurado en Rails -- misma primitiva de verificacion
-                                     # generica (inyectar campo privilegiado extra en el body).
-                                     "rails-mass-assignment", "rails-params",
-                                     "strong-params-bypass")):
+                  inv.vuln_class in _MASS_ASSIGNMENT_CLASSES):
                 from .genericverify import verify_generic_mass_assignment
                 _ma_ep       = notes.get("endpoint") or "/api/auth/local/register"
                 _ma_prof_ep  = notes.get("profile_endpoint") or ""
@@ -25698,8 +25719,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # --- HTTP Request Smuggling (CL.TE / TE.CL timing-based detection) ---
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class in ("http-request-smuggling", "request-smuggling",
-                                     "desync", "cl-te", "te-cl", "te-te")):
+                  inv.vuln_class in _HTTP_SMUGGLING_CLASSES):
                 from .genericverify import verify_generic_http_request_smuggling
                 step(("intentando verificacion DINAMICA GENERICA -- HTTP REQUEST SMUGGLING "
                       "(CL.TE / TE.CL timing-based, raw socket)..." if es else
