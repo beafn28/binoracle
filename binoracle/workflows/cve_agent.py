@@ -5978,6 +5978,31 @@ _MASS_ASSIGNMENT_CLASSES = ("mass-assignment", "mass_assignment", "bulk-assignme
                             "rails-params", "strong-params-bypass", "over-posting",
                             "mass-attribute-assignment")
 
+# Mismo problema para "el-injection": WEB_CLASSES (cveplan.py linea ~143) reconoce
+# "el-injection", "el_injection", "expression-language-injection", "spel-injection",
+# "ognl-injection", "thymeleaf-injection", "freemarker-injection" y "velocity-injection" como el
+# MISMO mecanismo (un motor de Expression Language evalua una expresion del atacante como
+# codigo). Pero los puntos de despacho de esta familia (normalizacion de _vc,
+# find_el_injection_sinks, _SCAFFOLD_SYS_FOR_CLASS y el dispatch de
+# verify_generic_expression_language_injection, mas abajo) comparaban cada uno con un subconjunto
+# distinto y parcial -- ninguno incluia "el_injection" (guion bajo), y las variantes
+# "thymeleaf-injection"/"freemarker-injection"/"velocity-injection" (las que WEB_CLASSES SI
+# reconoce) solo aparecian con el sufijo "-ssti", no "-injection". Un CVE clasificado con
+# cualquiera de esos alias pasaba el gate WEB_CLASSES (se investigaba como web) pero caia sin
+# verificar al veredicto del LLM pese a existir un verificador dinamico real para su mecanismo,
+# mismo bug que el resto de esta seccion. "jndi-injection"/"jndi" se excluyen a proposito: ya
+# tienen su propia rama dedicada en _DESERIALIZATION_CLASSES (mas arriba), mas precisa para ese
+# mecanismo (gadget chain de deserializacion) que el generico de EL; incluirlos aqui tambien
+# crearia doble-despacho ambiguo entre dos tuplas. Una sola tupla compartida en todos los demas
+# puntos evita que se desincronicen de nuevo.
+_EL_INJECTION_CLASSES = ("el-injection", "el_injection", "expression-language-injection",
+                         "spring-spel", "spel-injection", "spring-expression",
+                         "thymeleaf-injection", "thymeleaf-ssti",
+                         "freemarker-injection", "freemarker-ssti",
+                         "velocity-injection", "velocity-ssti",
+                         "ognl-injection", "struts-rce",
+                         "template-language-injection")
+
 # version de _GENERIC_RETRY_SYS CONSCIENTE de que el objetivo es WordPress -- para las tecnicas
 # WordPress que todavia usan el prompt generico (sin mencion de nonce/wp-admin, que no tendria
 # sentido para Drupal/Node/un contenedor Docker cualquiera, los otros objetivos que ese mismo
@@ -8754,9 +8779,7 @@ def _synthesize_exploit_from_intel(
     elif _vc in ("broken-access-control", "bola", "bfla",
                  "broken-object-level-authorization", "broken-function-level-authorization"):
         _vc_normalized = "broken-access-control"
-    elif _vc in ("el-injection", "expression-language-injection",
-                 "thymeleaf-ssti", "freemarker-ssti", "velocity-ssti",
-                 "ognl-injection", "struts-rce"):
+    elif _vc in _EL_INJECTION_CLASSES:
         _vc_normalized = "el-injection"
     elif _vc in ("account-takeover", "password-reset-bypass", "weak-password-reset",
                  "token-prediction", "session-fixation", "session-hijacking"):
@@ -9486,8 +9509,7 @@ def _prescan_source_for_llm_context(source_dir: str, vuln_class: str,
             sinks = find_path_traversal_sinks(source_dir, tech)[:8]
         elif _vc in _ZIP_SLIP_CLASSES:
             sinks = find_zip_slip_sinks(source_dir)[:8]
-        elif _vc in ("el-injection", "expression-language-injection", "spel-injection",
-                     "ognl-injection", "thymeleaf-injection", "jndi-injection"):
+        elif _vc in _EL_INJECTION_CLASSES:
             sinks = find_el_injection_sinks(source_dir)[:8]
         elif _vc in ("xss",):
             sinks = find_xss_sinks_generic(source_dir, tech)[:8]
@@ -15144,11 +15166,20 @@ _SCAFFOLD_SYS_FOR_CLASS = {
     "desync-attack":                    "_LAB_SCAFFOLD_HTTP_SMUGGLING_SYS",
     # Expression language injection (Spring SpEL, Thymeleaf, FreeMarker, Jinja2)
     "el-injection":                     "_LAB_SCAFFOLD_EL_INJECTION_SYS",
+    "el_injection":                     "_LAB_SCAFFOLD_EL_INJECTION_SYS",
     "expression-language-injection":    "_LAB_SCAFFOLD_EL_INJECTION_SYS",
     "spring-spel":                      "_LAB_SCAFFOLD_EL_INJECTION_SYS",
     "spel-injection":                   "_LAB_SCAFFOLD_EL_INJECTION_SYS",
     "spring-expression":                "_LAB_SCAFFOLD_EL_INJECTION_SYS",
     "template-language-injection":      "_LAB_SCAFFOLD_EL_INJECTION_SYS",
+    "thymeleaf-injection":              "_LAB_SCAFFOLD_EL_INJECTION_SYS",
+    "thymeleaf-ssti":                   "_LAB_SCAFFOLD_EL_INJECTION_SYS",
+    "freemarker-injection":             "_LAB_SCAFFOLD_EL_INJECTION_SYS",
+    "freemarker-ssti":                  "_LAB_SCAFFOLD_EL_INJECTION_SYS",
+    "velocity-injection":               "_LAB_SCAFFOLD_EL_INJECTION_SYS",
+    "velocity-ssti":                    "_LAB_SCAFFOLD_EL_INJECTION_SYS",
+    "ognl-injection":                   "_LAB_SCAFFOLD_EL_INJECTION_SYS",
+    "struts-rce":                       "_LAB_SCAFFOLD_EL_INJECTION_SYS",
     # Mass assignment / parameter pollution
     "mass-assignment":             "_LAB_SCAFFOLD_MASS_ASSIGNMENT_SYS",
     "bulk-assignment":             "_LAB_SCAFFOLD_MASS_ASSIGNMENT_SYS",
@@ -25700,10 +25731,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # --- Expression Language injection (Spring SpEL, JSP EL, Thymeleaf, Velocity) ---
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class in ("spring-spel", "spel-injection", "spring-expression",
-                                     "el-injection", "expression-language-injection",
-                                     "thymeleaf-ssti", "freemarker-ssti", "velocity-ssti",
-                                     "ognl-injection", "struts-rce")):
+                  inv.vuln_class in _EL_INJECTION_CLASSES):
                 from .genericverify import verify_generic_expression_language_injection
                 step(("intentando verificacion DINAMICA GENERICA -- EXPRESSION LANGUAGE "
                       "INJECTION (Spring SpEL/JSP EL/Thymeleaf/Velocity/FreeMarker)..." if es else
