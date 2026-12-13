@@ -20928,3 +20928,53 @@ def test_find_nested_stack_marker_returns_empty_when_nothing_matches(tmp_path):
     from binoracle.workflows.cve_agent import _find_nested_stack_marker
     (tmp_path / "README.md").write_text("no manifests here\n")
     assert _find_nested_stack_marker(tmp_path) == ""
+
+
+def test_railsverify_dispatch_tuple_includes_os_command_injection_alias():
+    # Bug real: el elif de dispatch a railsverify (_run_web_investigation) traia
+    # "rce"/"command-injection" pero no "os-command-injection" -- el 3er alias canonico de
+    # la misma clase (_COMMAND_INJECTION_CLASSES = ("command-injection",
+    # "os-command-injection", "rce")), que los clusters hermanos de ese mismo dispatch
+    # (Node.js/Strapi/Craft/Payload, en el mismo fichero) SI incluyen. Un CVE de Rails
+    # clasificado con ese alias nunca entraba a railsverify. Comprobacion estatica (sin
+    # invocar el lab Docker completo) sobre el propio bloque elif de railsverify.
+    import inspect
+    from binoracle.workflows import cve_agent
+    src = inspect.getsource(cve_agent._run_web_investigation)
+    idx = src.index("from .railsverify import detect_rails")
+    block = src[max(0, idx - 900):idx]
+    assert '"os-command-injection"' in block
+    assert '"command-injection"' in block
+    assert '"rce"' in block
+
+
+def test_scaffold_maven_lab_controller_branch_includes_os_command_injection_alias():
+    # Misma desync en _scaffold_maven_lab: la rama que genera el controller POST+body (la
+    # correcta para RCE/command-injection) solo comparaba contra ("rce", "command-injection",
+    # "deserialization") -- un CVE clasificado como "os-command-injection" caia a la rama
+    # else (GET+param sin body), perdiendo el PoC real.
+    from binoracle.workflows.cve_agent import _scaffold_maven_lab
+    lab_dir_rce = _scaffold_maven_lab(
+        "apache-commons-text", "1.9", "os-command-injection",
+        {"endpoint": "exploit", "parameters": ["payload"]}, lambda *a, **k: None)
+    assert lab_dir_rce
+    with open(__import__("os").path.join(lab_dir_rce, "src", "main", "java", "com",
+                                          "binoracle", "lab", "LabApp.java")) as f:
+        java_src = f.read()
+    assert "@PostMapping" in java_src
+    assert "RequestBody" in java_src
+
+
+def test_scaffold_php_lab_controller_branch_includes_os_command_injection_alias():
+    # Misma desync en _scaffold_php_lab: la rama de PHP para command-injection (que escapa
+    # el input via htmlspecialchars, distinta del fallback generico de reflexion cruda) solo
+    # comparaba contra ("rce", "command-injection") -- "os-command-injection" caia al else.
+    from binoracle.workflows.cve_agent import _scaffold_php_lab
+    lab_dir = _scaffold_php_lab(
+        "phpmailer/phpmailer", "6.0.0", "os-command-injection",
+        {"endpoint": "exploit.php", "parameters": ["payload"]}, lambda *a, **k: None)
+    assert lab_dir
+    with open(__import__("os").path.join(lab_dir, "exploit.php")) as f:
+        php_src = f.read()
+    assert "Input received" in php_src
+    assert "Reflected:" not in php_src

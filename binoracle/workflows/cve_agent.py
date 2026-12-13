@@ -14020,7 +14020,12 @@ def _scaffold_maven_lab(target: str, version: str, vuln_class: str,
     _os.makedirs(res_dir, exist_ok=True)
 
     vuln_upper = vuln_class.upper().replace('-', '_')
-    if vuln_class in ("rce", "command-injection", "deserialization"):
+    # BUGFIX: esta tupla traia "rce"/"command-injection" pero no "os-command-injection" --
+    # el 3er alias canonico de la misma clase (_COMMAND_INJECTION_CLASSES = ("command-injection",
+    # "os-command-injection", "rce")). Un CVE clasificado con ese alias caia al else generico
+    # (echo de parametro sin body POST) en vez de al controller POST+body real de abajo --
+    # mismo patron de desync corregido 10+ veces en los commits anteriores.
+    if vuln_class in ("rce", "command-injection", "os-command-injection", "deserialization"):
         controller_code = (
             "package com.binoracle.lab;\n"
             "import org.springframework.boot.SpringApplication;\n"
@@ -14134,7 +14139,9 @@ def _scaffold_php_lab(target: str, version: str, vuln_class: str,
     param = param or "payload"
 
     vuln_upper = vuln_class.upper().replace('-', '_')
-    if vuln_class in ("rce", "command-injection"):
+    # BUGFIX: misma desync que en _scaffold_java_lab arriba -- faltaba "os-command-injection"
+    # (el 3er alias de _COMMAND_INJECTION_CLASSES) en esta tupla.
+    if vuln_class in ("rce", "command-injection", "os-command-injection"):
         php_code = (
             "<?php\n"
             "require_once __DIR__ . '/vendor/autoload.php';\n"
@@ -20759,6 +20766,14 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                     )
                     _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Ruby on Rails: verificacion especializada con Devise session auth y CSRF.
+            # BUGFIX: esta tupla traia "rce"/"command-injection" pero no "os-command-injection"
+            # -- el 3er alias canonico de la misma clase (ver _COMMAND_INJECTION_CLASSES =
+            # ("command-injection", "os-command-injection", "rce")), que los clusters hermanos
+            # de este mismo dispatch (Node.js/Strapi/Craft/Payload, unas lineas arriba/abajo)
+            # SI incluyen. Un CVE de Rails clasificado con ese alias (dispatch normal via
+            # WEB_CLASSES/is_web_class) nunca entraba a railsverify y caia al generico (o sin
+            # verificar) -- mismo patron de bug corregido 10+ veces en los commits anteriores,
+            # uno por alias/dispatcher desincronizado.
             elif (not plugin_dir and fr.local_path and
                   (any(w in (getattr(inv, "language", "") or "").lower() for w in ("ruby",))
                    or any(w in (notes.get("framework") or "").lower() for w in ("rails", "sinatra"))
@@ -20767,7 +20782,7 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                          "broken-object-level-authorization", "bola",
                                          "missing-authorization", "auth-bypass",
                                          "broken-access-control", "ssti", "rce",
-                                         "command-injection")
+                                         "command-injection", "os-command-injection")
                   and notes.get("endpoint")):
                 from .railsverify import detect_rails, verify_rails_web_cve
                 if detect_rails(str(fr.local_path)):
