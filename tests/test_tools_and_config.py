@@ -10805,6 +10805,302 @@ def test_cve_agent_dispatches_account_takeover_for_token_fixation_class(monkeypa
     assert inv.verified is True
 
 
+def test_cve_agent_dispatches_missing_authorization_for_insufficient_authorization_class(
+        monkeypatch, tmp_path):
+    """Regresion: cveplan.WEB_CLASSES reconoce "insufficient-authorization",
+    "horizontal-privilege-escalation", "improper-access-control",
+    "unauthorized-modification" y "unauthorized-file-access" como el mismo mecanismo de
+    control de acceso roto que "missing-authorization"/"broken-access-control". classify_cve()
+    (cveplan.py, atajo "t in WEB_CLASSES") devuelve esos alias TAL CUAL, sin pasar por ninguna
+    normalizacion -- un CVE clasificado con cualquiera de ellos pasaba is_web_class() pero
+    nunca llegaba al dispatch de verify_generic_header_bypass/verify_generic_missing_
+    authorization, cayendo sin verificar al veredicto del LLM. Tras el fix debe alcanzar la
+    misma rama que "missing-authorization"."""
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    from binoracle.workflows import websource, genericverify
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="git", source=target,
+                                           local_path=str(tmp_path), plugin_dir="")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    called = {}
+    # Sin bypass_header/bypass_url explicito, esta rama auto-inyecta una lista de candidatos
+    # de cabecera y llama a verify_generic_header_bypass_candidates (no al simple
+    # verify_generic_header_bypass) -- ver cve_agent.py linea ~20082.
+    def fake_header_bypass_candidates(local_path, endpoint, method, candidates,
+                                      confirm_string="", on_step=None, budget_s=900.0,
+                                      dockerfile_body="", extra_files=None, vuln_class="",
+                                      pkg_version="", docker_image=""):
+        called["endpoint"] = endpoint
+        from binoracle.workflows.wpverify import WpVerifyResult
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="acceso no autenticado confirmado (fake)")
+    monkeypatch.setattr(genericverify, "verify_generic_header_bypass_candidates",
+                        fake_header_bypass_candidates)
+
+    inv = Investigation(cve_id="CVE-2099-00050")
+    inv.vuln_class = "insufficient-authorization"
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
+                     "endpoint": "/api/admin/users", "http_method": "GET",
+                     "parameters": {}, "vulnerable_functions": []}
+    _run_web_investigation(inv, lang="es", step=lambda m: None)
+    assert called.get("endpoint") == "/api/admin/users"
+    assert inv.verified is True
+
+
+def test_cve_agent_dispatches_graphql_bypass_for_graphql_introspection_class(monkeypatch, tmp_path):
+    """Regresion: "graphql-introspection" esta en cveplan.WEB_CLASSES junto al resto de la
+    familia GraphQL ("graphql-bypass", "graphql-auth", etc.) pero el dispatch de
+    verify_generic_graphql_bypass (que YA hace introspeccion __schema como paso 1 de su propia
+    verificacion) no lo reconocia -- caia sin verificar al veredicto del LLM."""
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    from binoracle.workflows import websource, genericverify
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="git", source=target,
+                                           local_path=str(tmp_path), plugin_dir="")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    called = {}
+    def fake_graphql_bypass(source_dir, graphql_endpoint, forbidden_query, confirm_field="",
+                            bypass_header="", bypass_value="", anon_expected_status=403,
+                            on_step=None, budget_s=900.0, dockerfile_body="", extra_files=None):
+        called["endpoint"] = graphql_endpoint
+        from binoracle.workflows.wpverify import WpVerifyResult
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="graphql auth-bypass confirmado (fake)")
+    monkeypatch.setattr(genericverify, "verify_generic_graphql_bypass", fake_graphql_bypass)
+
+    inv = Investigation(cve_id="CVE-2099-00051")
+    inv.vuln_class = "graphql-introspection"
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
+                     "endpoint": "/graphql", "http_method": "POST",
+                     "parameters": {}, "vulnerable_functions": []}
+    _run_web_investigation(inv, lang="es", step=lambda m: None)
+    assert called.get("endpoint") == "/graphql"
+    assert inv.verified is True
+
+
+def test_cve_agent_dispatches_prototype_pollution_for_proto_pollution_class(monkeypatch, tmp_path):
+    """Regresion: cveplan.WEB_CLASSES reconoce "proto-pollution"/"proto-pollute" como el mismo
+    mecanismo que "prototype-pollution" (contaminacion de Object.prototype via __proto__), pero
+    el dispatch de verify_generic_prototype_pollution solo comparaba con "prototype-pollution"/
+    "property-injection" -- un CVE clasificado como "proto-pollution" caia sin verificar."""
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    from binoracle.workflows import websource, genericverify
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="git", source=target,
+                                           local_path=str(tmp_path), plugin_dir="")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    called = {}
+    def fake_prototype_pollution(source_dir, endpoint, http_method="POST", poll_prop="pwned",
+                                 poll_endpoint="/api/status", on_step=None, budget_s=900.0,
+                                 dockerfile_body="", extra_files=None):
+        called["endpoint"] = endpoint
+        from binoracle.workflows.wpverify import WpVerifyResult
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="prototype pollution confirmado (fake)")
+    monkeypatch.setattr(genericverify, "verify_generic_prototype_pollution",
+                        fake_prototype_pollution)
+
+    inv = Investigation(cve_id="CVE-2099-00052")
+    inv.vuln_class = "proto-pollution"
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
+                     "endpoint": "/api/merge", "http_method": "POST",
+                     "parameters": {}, "vulnerable_functions": []}
+    _run_web_investigation(inv, lang="es", step=lambda m: None)
+    assert called.get("endpoint") == "/api/merge"
+    assert inv.verified is True
+
+
+def test_cve_agent_dispatches_multistep_for_mfa_bypass_class(monkeypatch, tmp_path):
+    """Regresion: cveplan.WEB_CLASSES reconoce "mfa-bypass"/"otp-bypass"/"totp-bypass" como el
+    mismo mecanismo que "2fa-bypass", pero el dispatch de verify_generic_multistep solo
+    comparaba con ("2fa-bypass", "two-factor-bypass", "auth-chain", "multistep",
+    "authentication-bypass") -- un CVE clasificado como "mfa-bypass" caia sin verificar."""
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    from binoracle.workflows import websource, genericverify
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="git", source=target,
+                                           local_path=str(tmp_path), plugin_dir="")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    called = {}
+    def fake_multistep(source_dir, steps, confirm_string="", on_step=None, budget_s=900.0,
+                       dockerfile_body="", extra_files=None):
+        called["steps"] = steps
+        from binoracle.workflows.wpverify import WpVerifyResult
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="multi-step chain confirmado (fake)")
+    monkeypatch.setattr(genericverify, "verify_generic_multistep", fake_multistep)
+
+    inv = Investigation(cve_id="CVE-2099-00053")
+    inv.vuln_class = "mfa-bypass"
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
+                     "endpoint": "/auth/init", "http_method": "POST",
+                     "parameters": {}, "vulnerable_functions": []}
+    _run_web_investigation(inv, lang="es", step=lambda m: None)
+    assert "steps" in called
+    assert inv.verified is True
+
+
+def test_cve_agent_dispatches_boolean_oracle_for_info_leak_class(monkeypatch, tmp_path):
+    """Regresion: cveplan.WEB_CLASSES reconoce "info-leak"/"information-leak" como el mismo
+    mecanismo que "information-disclosure"/"sensitive-info-exposure", y el dispatch de
+    verify_generic_boolean_oracle (que YA escuchaba esas 2 ultimas) no los incluia -- un CVE
+    clasificado como "info-leak" caia sin verificar. Nota: esta rama precede en la cadena
+    elif a la rama dedicada de "information-disclosure" (verify_generic_information_
+    disclosure), asi que es la que realmente se alcanza primero para este alias."""
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    from binoracle.workflows import websource, genericverify
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="git", source=target,
+                                           local_path=str(tmp_path), plugin_dir="")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    called = {}
+    def fake_boolean_oracle(source_dir, endpoint, http_method, true_param, true_value,
+                            false_param, false_value, confirm_field="", extra_headers=None,
+                            on_step=None, budget_s=900.0, prebuilt_url="",
+                            dockerfile_body="", extra_files=None):
+        called["endpoint"] = endpoint
+        from binoracle.workflows.wpverify import WpVerifyResult
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="boolean oracle confirmado (fake)")
+    monkeypatch.setattr(genericverify, "verify_generic_boolean_oracle", fake_boolean_oracle)
+
+    inv = Investigation(cve_id="CVE-2099-00054")
+    inv.vuln_class = "info-leak"
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
+                     "endpoint": "/api/records", "http_method": "GET",
+                     "parameters": {}, "vulnerable_functions": []}
+    _run_web_investigation(inv, lang="es", step=lambda m: None)
+    assert called.get("endpoint") == "/api/records"
+    assert inv.verified is True
+
+
+def test_cve_agent_dispatches_el_injection_for_underscore_alias_class(monkeypatch, tmp_path):
+    """Regresion: cveplan.WEB_CLASSES lista "el_injection" (guion bajo) ademas de
+    "el-injection" (guion), y "thymeleaf-injection"/"freemarker-injection"/
+    "velocity-injection" ademas de los alias "-ssti". classify_cve() los devuelve TAL CUAL
+    (atajo "t in WEB_CLASSES"), sin normalizar el guion bajo -- un CVE clasificado como
+    "el_injection" caia sin verificar pese a existir verify_generic_expression_language_
+    injection para su mecanismo."""
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    from binoracle.workflows import websource, genericverify
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="git", source=target,
+                                           local_path=str(tmp_path), plugin_dir="")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    called = {}
+    def fake_el_injection(source_dir, endpoint, http_method="POST", inject_param="query",
+                          el_prefix="${{", el_suffix="}}", on_step=None, budget_s=900.0,
+                          dockerfile_body="", extra_files=None, setup_commands=None):
+        called["endpoint"] = endpoint
+        from binoracle.workflows.wpverify import WpVerifyResult
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="EL injection confirmada (fake)")
+    monkeypatch.setattr(genericverify, "verify_generic_expression_language_injection",
+                        fake_el_injection)
+
+    inv = Investigation(cve_id="CVE-2099-00055")
+    inv.vuln_class = "el_injection"
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
+                     "endpoint": "/search", "http_method": "POST",
+                     "parameters": {}, "vulnerable_functions": []}
+    _run_web_investigation(inv, lang="es", step=lambda m: None)
+    assert called.get("endpoint") == "/search"
+    assert inv.verified is True
+
+
+def test_cve_agent_dispatches_account_takeover_for_password_reset_class(monkeypatch, tmp_path):
+    """Regresion: cveplan.WEB_CLASSES agrupa "password-reset" (sin sufijo "-bypass") en la
+    misma familia de account-takeover que "password-reset-bypass"/"weak-password-reset", pero
+    el dispatch de verify_generic_account_takeover no lo incluia -- un CVE clasificado como
+    "password-reset" caia sin verificar."""
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    from binoracle.workflows import websource, genericverify
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="git", source=target,
+                                           local_path=str(tmp_path), plugin_dir="")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    called = {}
+    def fake_generic_account_takeover(local_path, endpoint, method, victim_identifier="",
+                                      takeover_params=None, confirm_string="",
+                                      login_endpoint="", on_step=None, budget_s=900.0,
+                                      dockerfile_body="", extra_files=None,
+                                      setup_commands=None):
+        called["endpoint"] = endpoint
+        from binoracle.workflows.wpverify import WpVerifyResult
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="account takeover confirmado (fake)")
+    monkeypatch.setattr(genericverify, "verify_generic_account_takeover",
+                        fake_generic_account_takeover)
+
+    inv = Investigation(cve_id="CVE-2099-00056")
+    inv.vuln_class = "password-reset"
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
+                     "endpoint": "/password-reset", "http_method": "POST",
+                     "parameters": {}, "vulnerable_functions": []}
+    _run_web_investigation(inv, lang="es", step=lambda m: None)
+    assert called.get("endpoint") == "/password-reset"
+    assert inv.verified is True
+
+
+def test_cve_agent_dispatches_oauth_http_confirm_for_redirect_uri_bypass_class(
+        monkeypatch, tmp_path):
+    """Regresion: cveplan.WEB_CLASSES agrupa "redirect-uri-bypass" en la misma familia OAuth
+    que "oauth-bypass"/"oauth2-bypass", pero el dispatch (verify_generic_http_confirm via la
+    rama OAuth) no lo incluia -- un CVE clasificado como "redirect-uri-bypass" caia sin
+    verificar pese a existir esta misma verificacion dinamica de callback."""
+    from binoracle.workflows.cve_agent import Investigation, _run_web_investigation
+    from binoracle.workflows import websource, genericverify
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="git", source=target,
+                                           local_path=str(tmp_path), plugin_dir="")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    called = {}
+    def fake_http_confirm(local_path, endpoint, method, confirm_string="", patched_patterns=None,
+                          on_step=None, budget_s=900.0, custom_headers=None, post_data=None,
+                          query_params=None, dockerfile_body="", extra_files=None,
+                          setup_commands=None, docker_image="", setup_wait_extra_s=0.0,
+                          vuln_class="", auth_required=False):
+        called["endpoint"] = endpoint
+        from binoracle.workflows.wpverify import WpVerifyResult
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="oauth callback bypass confirmado (fake)")
+    monkeypatch.setattr(genericverify, "verify_generic_http_confirm", fake_http_confirm)
+
+    inv = Investigation(cve_id="CVE-2099-00057")
+    inv.vuln_class = "redirect-uri-bypass"
+    inv.llm_notes = {"source_url": "https://git.binoracle-test.invalid/some-generic-app.git",
+                     "endpoint": "/auth/callback", "http_method": "GET",
+                     "confirm_string": "access_token", "parameters": {},
+                     "vulnerable_functions": []}
+    _run_web_investigation(inv, lang="es", step=lambda m: None)
+    assert called.get("endpoint") == "/auth/callback"
+    assert inv.verified is True
+
+
 def test_genericverify_sqli_blind_blocked_without_param(monkeypatch, tmp_path):
     import binoracle.workflows.genericverify as gv
     monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)

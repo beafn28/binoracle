@@ -25708,6 +25708,12 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # --- Information disclosure (exposed config, .env, debug endpoints) ---
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
+                  # NOTA: "info-leak"/"information-leak" (alias de WEB_CLASSES) NO se anaden
+                  # aqui a proposito -- ya los captura antes en esta misma cadena la rama
+                  # "Boolean oracle / data-leak" (mas arriba), que tambien escucha
+                  # "information-disclosure"/"sensitive-info-exposure" y por ser elif previo
+                  # se queda con esos 2 alias primero. Anadirlos tambien aqui seria un
+                  # tuple-entry muerto (nunca alcanzable) en vez de un fix real.
                   inv.vuln_class in ("information-disclosure", "sensitive-data-exposure",
                                      "sensitive-info-exposure", "data-exposure", "file-read",
                                      "arbitrary-file-read")):
