@@ -10202,7 +10202,20 @@ def run_request_chain(
                         )
                         _step("  request-chain SSRF no verificado")
                 else:
-                    res.verified = _status_ok and _confirm_ok
+                    # Bug real 2026-12-13, reproducido en vivo dos veces en la campana ya
+                    # publicada (CVE-2026-73309 XenForo, CVE-2026-108099 Drupal Entity List):
+                    # sin confirm_string/confirm_timing/confirm_status, _confirm_ok es
+                    # (not confirm) -> True SIEMPRE, asi que el unico criterio real era
+                    # "la respuesta fue 2xx" -- cualquier objetivo que responda 200 a CUALQUIER
+                    # ruta (incluida la pagina de setup de un WordPress mal inferido, o la
+                    # portada generica de Drupal para una ruta /api/reflection inventada)
+                    # quedaba "VERIFICADO" sin ninguna comprobacion de contenido. Un step final
+                    # sin ningun tipo de asercion concreta (confirm_string, confirm_timing o un
+                    # confirm_status explicito distinto del generico "cualquier 2xx") no es
+                    # evidencia -- no puede marcar verified=True por mucho que el HTTP salga 2xx.
+                    _has_real_assertion = bool(confirm) or (_confirm_timing is not None) or (
+                        expect_status is not None)
+                    res.verified = _status_ok and _confirm_ok and _has_real_assertion
                     res.ok = True
                     if res.verified:
                         res.detail = (
@@ -10211,6 +10224,12 @@ def run_request_chain(
                             + (f", confirm_string='{confirm}' presente" if confirm else "")
                         )
                         _step(f"  request-chain VERIFICADO en {len(steps)} pasos")
+                    elif _status_ok and _confirm_ok and not _has_real_assertion:
+                        res.detail = (
+                            f"request-chain no verificado: step final {method} {ep} → HTTP "
+                            f"{status}, pero sin confirm_string/confirm_timing/confirm_status "
+                            f"-- un 2xx desnudo no es evidencia de la vulnerabilidad"
+                        )
                     else:
                         res.detail = (
                             f"request-chain no verificado: step final {method} {ep} → "

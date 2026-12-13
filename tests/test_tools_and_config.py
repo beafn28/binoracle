@@ -19156,6 +19156,49 @@ def test_docker_image_bare_slug_fallback_rejects_non_wp_vendor_name():
     assert _is_wp_slug_candidate("XenForo", xenforo_desc, None) is False
 
 
+def test_run_request_chain_bare_2xx_without_any_assertion_is_not_verified(monkeypatch, tmp_path):
+    # Bug real 2026-12-13, confirmado dos veces en la campana ya publicada (CVE-2026-73309
+    # XenForo, CVE-2026-108099 Drupal Entity List): _confirm_ok = (not confirm) or (confirm in
+    # body) es True SIEMPRE cuando confirm_string esta vacio, y para CVE-2026-73309 ese era el
+    # UNICO criterio -- el step final no tenia confirm_string, confirm_timing ni confirm_status,
+    # asi que "verified" dependia solo de que el HTTP fuera 2xx. Eso dejo "VERIFICADO" un lab
+    # mal identificado (WordPress para un CVE de XenForo) que respondio 200 con su propia pagina
+    # de setup, sin relacion alguna con la vulnerabilidad. Un step final sin NINGUNA asercion
+    # concreta ya no puede marcar verified=True por mucho que el HTTP salga 2xx.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    def fake_http_request(method, url, **kw):
+        class _R:
+            status_code = 200
+            text = "<html>pagina generica, nada que ver con la vulnerabilidad</html>"
+            headers = {}
+            cookies = {}
+        return _R()
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "app"))
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    steps_sin_assertion = [{"endpoint": "/oauth2/token", "method": "POST",
+                            "body": '{"client_secret":""}', "is_final": True}]
+    res = gv.run_request_chain(str(tmp_path), steps_sin_assertion)
+    assert res.verified is False
+    assert "no es evidencia" in res.detail
+
+    # Sanity: el mismo HTTP 200, pero con un confirm_string que SI aparece en el cuerpo, debe
+    # seguir contando como verificado -- no se ha roto el caso legitimo.
+    steps_con_confirm = [{"endpoint": "/oauth2/token", "method": "POST",
+                          "body": '{"client_secret":""}', "is_final": True,
+                          "confirm_string": "pagina generica"}]
+    res2 = gv.run_request_chain(str(tmp_path), steps_con_confirm)
+    assert res2.verified is True
+
+
 # ── websource.py: Go vanity imports, GHSA advisory URLs, Drupal-core fallback symmetry ──────
 
 def test_looks_like_go_vanity_path():
