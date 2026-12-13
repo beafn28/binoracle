@@ -188,12 +188,9 @@ def _nvd_item_to_correlated(item: dict, relation: str, shared_repo: str = "") ->
     score = 0.0
     sev   = ""
     try:
-        m = cve.get("metrics", {})
-        for key in ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
-            if key in m and m[key]:
-                score = float(m[key][0].get("cvssData", {}).get("baseScore", 0) or 0)
-                sev   = m[key][0].get("cvssData", {}).get("baseSeverity", "") or ""
-                break
+        from .cvelookup import extract_cvss_from_nvd_metrics
+        _score, sev, _vec = extract_cvss_from_nvd_metrics(cve.get("metrics", {}))
+        score = _score or 0.0
     except Exception:
         pass
     cpes = _extract_cpes(item)

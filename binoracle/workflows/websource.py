@@ -7182,9 +7182,12 @@ def fetch_nvd_cve_details(cve_id: str, timeout: int = 20) -> dict:
                 if cwe.startswith("CWE-"):
                     result["cwes"].append(cwe)
         metrics = cve.get("metrics", {})
+        from .cvelookup import _pick_cvss_metric
         for key in ("cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
             if key in metrics and metrics[key]:
-                cvss_data = metrics[key][0].get("cvssData", {})
+                # prefiere la entrada Primary de NVD sobre una Secondary de un tercero -- ver
+                # cvelookup.extract_cvss_from_nvd_metrics()
+                cvss_data = _pick_cvss_metric(metrics[key]).get("cvssData", {})
                 result["cvss_score"] = cvss_data.get("baseScore", 0.0)
                 result["cvss_vector"] = cvss_data.get("vectorString", "")
                 result["attack_vector"] = cvss_data.get("attackVector", "")

@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 import urllib.parse
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 NVD_API = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId="
 # Base curada de PoCs publicados en GitHub, por CVE (JSON por CVE). Fuente directa de "hay PoC".
@@ -296,6 +296,54 @@ def risk_label(info: "CVEInfo") -> str:
     return "LOW"
 
 
+def _pick_cvss_metric(entries: List[dict]) -> dict:
+    """Prefer the NVD-asserted 'Primary' entry among several CVSS metrics of the same version.
+    NVD lets more than one source (the CNA, a third party like Snyk, and NVD itself) score the
+    same CVE under the same CVSS version -- only the one tagged type=='Primary' is NVD's own
+    canonical call. Blindly taking entries[0] can silently grab a Secondary source's score
+    instead, which may disagree sharply with NVD's real assessment."""
+    if not entries:
+        return {}
+    return next((e for e in entries if e.get("type") == "Primary"), entries[0])
+
+
+def extract_cvss_from_nvd_metrics(metrics: dict) -> Tuple[Optional[float], str, str]:
+    """Best-effort (score, severity, vector) from an NVD ``cve.metrics`` object.
+
+    Prefers the highest v3.x score among NVD's Primary entries (CVSS 4.0 tends to score the
+    SAME vulnerability lower than 3.1 for the same impact, which would wrongly let a min-CVSS
+    filter discard a genuinely critical CVE), only falling back to v4.0 when no v3.x metric
+    exists at all. Within each version, prefers the Primary entry over a Secondary one -- seen
+    live for CVE-2025-13030: cvssMetricV40 Secondary=2.0 LOW, cvssMetricV31 Secondary=7.1 HIGH,
+    cvssMetricV31 Primary=9.8 CRITICAL. Taking metrics[key][0] without checking ``type`` landed
+    on the Secondary 2.0/7.1 figures for different callers in this codebase; only the Primary
+    9.8 is NVD's real call, and it is what made this CVE match a ``cvssV3Severity=CRITICAL``
+    server-side filter in the first place.
+    """
+    best_score: float = 0.0
+    best_sev: str = ""
+    best_vec: str = ""
+    for key in ("cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
+        entries = metrics.get(key) or []
+        if not entries:
+            continue
+        chosen = _pick_cvss_metric(entries)
+        data = chosen.get("cvssData", {})
+        sc = data.get("baseScore") or 0.0
+        if sc > best_score:
+            best_score = sc
+            best_sev = data.get("baseSeverity") or chosen.get("baseSeverity") or ""
+            best_vec = data.get("vectorString", "")
+    if best_score == 0.0 and metrics.get("cvssMetricV40"):
+        chosen = _pick_cvss_metric(metrics["cvssMetricV40"])
+        data = chosen.get("cvssData", {})
+        best_score = data.get("baseScore") or 0.0
+        best_sev = (data.get("baseSeverity") or chosen.get("baseSeverity") or
+                   data.get("cvssV4Severity") or chosen.get("cvssV4Severity") or "")
+        best_vec = data.get("vectorString", "")
+    return (best_score if best_score > 0.0 else None), best_sev, best_vec
+
+
 def fetch_cve(cve_id: str, timeout: float = 20.0, enrich: bool = True) -> CVEInfo:
     """Descarga la CVE de la NVD y, si `enrich`, cruza con PoCs de GitHub + Exploit-DB (searchsploit)
     para una deteccion de exploit publico mas completa. No lanza: ante error de red -> ok=False.
@@ -379,31 +427,12 @@ def fetch_cve(cve_id: str, timeout: float = 20.0, enrich: bool = True) -> CVEInf
         info.note = ("la CVE fue rechazada/retirada por su CNA (NVD vulnStatus=Rejected) -- "
                      "no representa una vulnerabilidad real, no se investiga")
         return info
-    # CVSS — usa el score más alto entre v3.1/v3.0/v2; v4.0 se guarda solo si no hay
-    # ningún v3.x (CVSS 4.0 tiende a puntuar más bajo para la misma vuln que v3.1,
-    # lo que causa que el filtro min_cvss descarte CVEs realmente críticos).
-    metrics = cve.get("metrics", {})
-    _best_score: float = 0.0
-    _best_sev: str = ""
-    _best_vec: str = ""
-    # Recopilar todos los scores v3.x disponibles, quedarse con el más alto
-    for key in ("cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
-        if metrics.get(key):
-            m0 = metrics[key][0].get("cvssData", {})
-            sc = m0.get("baseScore") or 0.0
-            if sc > _best_score:
-                _best_score = sc
-                _best_sev = m0.get("baseSeverity") or metrics[key][0].get("baseSeverity") or ""
-                _best_vec = m0.get("vectorString", "")
-    # Usar v4.0 solo cuando no hay score v3.x
-    if _best_score == 0.0 and metrics.get("cvssMetricV40"):
-        m0 = metrics["cvssMetricV40"][0].get("cvssData", {})
-        _best_score = m0.get("baseScore") or 0.0
-        _best_sev = (m0.get("baseSeverity") or
-                     metrics["cvssMetricV40"][0].get("baseSeverity") or
-                     metrics["cvssMetricV40"][0].get("cvssV4Severity", ""))
-        _best_vec = m0.get("vectorString", "")
-    if _best_score > 0.0:
+    # CVSS — ver extract_cvss_from_nvd_metrics() para por que no basta con tomar
+    # metrics[key][0]: la version v4.0 suele puntuar mas bajo que v3.1 para la misma vuln, y
+    # dentro de una misma version puede haber una entrada Secondary (de un tercero) por delante
+    # de la Primary real de NVD.
+    _best_score, _best_sev, _best_vec = extract_cvss_from_nvd_metrics(cve.get("metrics", {}))
+    if _best_score is not None:
         info.cvss_score = _best_score
         info.cvss_severity = _best_sev
         info.cvss_vector = _best_vec
@@ -702,17 +731,13 @@ def search_nvd_by_scope(
                     desc = (d.get("value") or "").strip()
                     break
 
-            # CVSS
-            score: Optional[float] = None
-            severity = ""
-            metrics = cve.get("metrics", {})
-            for key in ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
-                if metrics.get(key):
-                    m0 = metrics[key][0].get("cvssData", {})
-                    score = m0.get("baseScore")
-                    severity = (m0.get("baseSeverity") or
-                                m0.get("cvssV4Severity") or "").upper()
-                    break
+            # CVSS — ver extract_cvss_from_nvd_metrics(). Bug real 2026-12-13: esta funcion
+            # tomaba metrics["cvssMetricV40"][0] a ciegas antes que ningun v3.x, y dentro de
+            # cada version tomaba el indice 0 sin mirar si era Primary o Secondary -- para
+            # CVE-2025-13030 eso devolvia 2.0 LOW (v4.0 Secondary) cuando el score real de NVD
+            # (v3.1 Primary) es 9.8 CRITICAL, descartandolo en silencio del scope 'python-django'.
+            score, severity, _ = extract_cvss_from_nvd_metrics(cve.get("metrics", {}))
+            severity = (severity or "").upper()
 
             if score is not None and score < min_cvss:
                 continue
@@ -1269,13 +1294,8 @@ def search_cves_by_product(product: str, keywords: Optional[List[str]] = None,
                 continue
             descs = cve_data.get("descriptions") or []
             desc = next((d["value"] for d in descs if d.get("lang") == "en"), "")
-            cvss_score = 0.0
-            for metrics_key in ("cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
-                for m in (cve_data.get("metrics", {}).get(metrics_key) or []):
-                    cvss_score = float(m.get("cvssData", {}).get("baseScore", 0))
-                    break
-                if cvss_score:
-                    break
+            cvss_score, _sev, _vec = extract_cvss_from_nvd_metrics(cve_data.get("metrics", {}))
+            cvss_score = cvss_score or 0.0
             if cvss_score < min_cvss:
                 continue
             # Filter to ones matching any keyword

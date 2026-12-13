@@ -1759,6 +1759,88 @@ def test_search_nvd_by_scope_surfaces_transient_failure_instead_of_silent_zero(m
     assert "django" in warnings[0] and "403" in warnings[0]
 
 
+def test_extract_cvss_from_nvd_metrics_prefers_primary_over_secondary_and_v3_over_v4():
+    # bug real 2026-12-13, encontrado en vivo re-lanzando autodiscover scope='python-django':
+    # CVE-2025-13030 tiene cvssMetricV40 Secondary=2.0 LOW, cvssMetricV31 Secondary=7.1 HIGH, y
+    # cvssMetricV31 Primary=9.8 CRITICAL (datos reales de la NVD). El codigo viejo tomaba
+    # metrics[key][0] del PRIMER key presente en orden (v4.0, v3.1, v3.0, v2) sin mirar "type" --
+    # eso daba 2.0 LOW, filtrando del todo un CVE que la propia NVD marca CRITICAL. La funcion
+    # debe devolver el 9.8 CRITICAL real (Primary, v3.x antes que v4.0).
+    from binoracle.workflows.cvelookup import extract_cvss_from_nvd_metrics
+
+    metrics = {
+        "cvssMetricV40": [{"type": "Secondary",
+                           "cvssData": {"baseScore": 2.0, "baseSeverity": "LOW"}}],
+        "cvssMetricV31": [
+            {"type": "Secondary", "cvssData": {"baseScore": 7.1, "baseSeverity": "HIGH"}},
+            {"type": "Primary", "cvssData": {"baseScore": 9.8, "baseSeverity": "CRITICAL"}},
+        ],
+    }
+    score, severity, _vector = extract_cvss_from_nvd_metrics(metrics)
+    assert score == 9.8
+    assert severity == "CRITICAL"
+
+    # sin ninguna entrada v3.x, debe caer a v4.0 (y seguir prefiriendo Primary dentro de v4.0)
+    v4_only = {
+        "cvssMetricV40": [
+            {"type": "Secondary", "cvssData": {"baseScore": 2.0, "baseSeverity": "LOW"}},
+            {"type": "Primary", "cvssData": {"baseScore": 6.5, "baseSeverity": "MEDIUM"}},
+        ],
+    }
+    score2, severity2, _ = extract_cvss_from_nvd_metrics(v4_only)
+    assert score2 == 6.5
+    assert severity2 == "MEDIUM"
+
+    assert extract_cvss_from_nvd_metrics({}) == (None, "", "")
+
+
+def test_search_nvd_by_scope_does_not_discard_cve_with_low_v4_secondary_score(monkeypatch):
+    # end-to-end: antes de extract_cvss_from_nvd_metrics(), search_nvd_by_scope descartaba este
+    # CVE en search_nvd_by_scope porque leia cvssMetricV40 Secondary=2.0 (< min_cvss=8.0) en vez
+    # del 9.8 CRITICAL real de cvssMetricV31 Primary -- el mismo caso real que CVE-2025-13030.
+    import io as _io
+    import json as _json
+    from binoracle.workflows import cvelookup
+
+    fake_cve = {
+        "id": "CVE-2025-13030",
+        "descriptions": [{"lang": "en", "value": "test desc"}],
+        "published": "2026-04-30T00:00:00.000",
+        "metrics": {
+            "cvssMetricV40": [{"type": "Secondary",
+                               "cvssData": {"baseScore": 2.0, "baseSeverity": "LOW"}}],
+            "cvssMetricV31": [
+                {"type": "Secondary", "cvssData": {"baseScore": 7.1, "baseSeverity": "HIGH"}},
+                {"type": "Primary", "cvssData": {"baseScore": 9.8, "baseSeverity": "CRITICAL"}},
+            ],
+        },
+        "references": [{"url": "https://example.com/poc", "tags": ["Exploit"]}],
+    }
+
+    class _FakeResp(_io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_urlopen(req, timeout=20.0):
+        url = req.full_url
+        if "resultsPerPage=1" in url and "startIndex" not in url:
+            body = _json.dumps({"totalResults": 1}).encode()
+        else:
+            body = _json.dumps({"vulnerabilities": [{"cve": fake_cve}]}).encode()
+        return _FakeResp(body)
+
+    monkeypatch.setattr(cvelookup.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(cvelookup.time, "sleep", lambda s: None)
+
+    results = cvelookup.search_nvd_by_scope(
+        scope="python-django", custom_keywords=["django"], min_cvss=8.0, days_back=365,
+        require_exploit=True, severity_filter="CRITICAL", enrich=False)
+
+    assert len(results) == 1
+    assert results[0].cve_id == "CVE-2025-13030"
+    assert results[0].cvss_score == 9.8
+
+
 def test_sft_sample_chat_format():
     from binoracle.workflows.exploit_dataset import Sample
     s = Sample(cls="stack-overflow", arch="x86", facts={"nx": "true", "pie": False, "bits": "64"},

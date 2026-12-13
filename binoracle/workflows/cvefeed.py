@@ -264,14 +264,12 @@ def fetch_nvd_recent(days_back: int = 3, min_cvss: float = 6.0,
             continue
         descs = cve.get("descriptions") or []
         desc = next((d["value"] for d in descs if d.get("lang") == "en"), "")
-        # CVSS score
-        score = 0.0
-        metrics = cve.get("metrics") or {}
-        for key in ("cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
-            ms = metrics.get(key)
-            if ms:
-                score = float((ms[0].get("cvssData") or {}).get("baseScore", 0) or 0)
-                break
+        # CVSS score — ver cvelookup.extract_cvss_from_nvd_metrics() (prefiere la entrada
+        # Primary de NVD sobre una Secondary de un tercero, que puede disentir mucho del
+        # score real)
+        from .cvelookup import extract_cvss_from_nvd_metrics
+        score, _sev, _vec = extract_cvss_from_nvd_metrics(cve.get("metrics") or {})
+        score = score or 0.0
         if score < min_cvss:
             continue
         desc_lower = desc.lower()
