@@ -20180,7 +20180,31 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   inv.vuln_class in ("missing-authorization", "auth-bypass", "idor",
                                      "broken-object-level-authorization", "bola",
                                      "broken-access-control", "privilege-escalation",
-                                     "vertical-privilege-escalation", "unauthorized-access",
+                                     "vertical-privilege-escalation",
+                                     # BUGFIX: cveplan.WEB_CLASSES (linea ~185-190) reconoce
+                                     # "horizontal-privilege-escalation", "improper-access-control",
+                                     # "insufficient-authorization", "unauthorized-modification" y
+                                     # "unauthorized-file-access" como aliases de la misma familia
+                                     # broken-access-control que "vertical-privilege-escalation"/
+                                     # "unauthorized-access" (ya presentes aqui), y
+                                     # _resolve_scaffold_sys_key los resuelve todos al mismo
+                                     # scaffold _LAB_SCAFFOLD_MISSING_AUTH_SYS -- pero faltaban en
+                                     # esta tupla de despacho real: un CVE clasificado con
+                                     # cualquiera de ellos pasaba el gate WEB_CLASSES y recibia el
+                                     # scaffold correcto, pero nunca entraba en esta rama de
+                                     # verificacion DINAMICA, cayendo sin verificar al veredicto
+                                     # del LLM (mismo patron de bug corregido 15+ veces en commits
+                                     # anteriores, uno por alias).
+                                     "horizontal-privilege-escalation",
+                                     "improper-access-control", "insufficient-authorization",
+                                     "unauthorized-access", "unauthorized-modification",
+                                     "unauthorized-file-access",
+                                     # Variantes de operacion de fichero sin control de acceso
+                                     # (WEB_CLASSES linea ~189-190): mismo mecanismo que
+                                     # "unauthorized-file-access" -- una peticion sin autorizar
+                                     # borra/mueve/escribe un fichero fuera del scope del usuario.
+                                     "arbitrary-file-deletion", "arbitrary-file-move",
+                                     "file-delete", "file-write",
                                      "session-fixation", "account-takeover") and
                   notes.get("endpoint")):
                 # Auto-inject common bypass header candidates when LLM didn't name one.
@@ -24185,7 +24209,15 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # Prototype pollution (Node.js deepMerge vulnerable → contaminacion de Object.prototype)
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
-                  inv.vuln_class in ("prototype-pollution", "property-injection") and
+                  # BUGFIX: cveplan.WEB_CLASSES (cveplan.py linea ~170) reconoce "proto-pollution"
+                  # y "proto-pollute" como aliases de "prototype-pollution" (y
+                  # _resolve_scaffold_sys_key los resuelve al mismo scaffold via su fallback
+                  # semantico "proto" in _vc), pero esta rama de despacho de verificacion
+                  # DINAMICA solo comparaba contra "prototype-pollution"/"property-injection" --
+                  # un CVE clasificado con cualquiera de esos 2 alias caia sin verificar al
+                  # veredicto del LLM, mismo patron de bug que el resto de esta cadena.
+                  inv.vuln_class in ("prototype-pollution", "property-injection",
+                                     "proto-pollution", "proto-pollute") and
                   notes.get("endpoint")):
                 from .genericverify import verify_generic_prototype_pollution
                 # BUGFIX: 'params' is read below (scaffold-cache write on success) but this
@@ -24267,6 +24299,15 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   inv.vuln_class in ("boolean-oracle", "boolean-injection", "data-leak",
                                      "filter-bypass", "information-disclosure",
                                      "sensitive-info-exposure",
+                                     # BUGFIX: cveplan.WEB_CLASSES (linea ~182-184) reconoce
+                                     # "info-leak"/"information-leak" como aliases de
+                                     # "information-disclosure" (mismo mecanismo: condicion
+                                     # TRUE/FALSE filtra datos privados), y
+                                     # _resolve_scaffold_sys_key los resuelve al mismo
+                                     # scaffold _LAB_SCAFFOLD_BOOLEAN_ORACLE_SYS, pero
+                                     # faltaban en esta tupla de despacho real -- mismo patron
+                                     # de bug que el resto de esta cadena.
+                                     "info-leak", "information-leak",
                                      # LDAP/XPath injection no tienen verificador dinamico
                                      # dedicado -- ambos son clasicamente blind/boolean-based
                                      # (auth_bypass vía condicion TRUE/FALSE en el filtro), asi
@@ -25883,7 +25924,13 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # --- Account takeover (password reset token prediction / session fixation) ---
             elif (not plugin_dir and
                   (fr.local_path or notes.get("dockerfile_body") or notes.get("docker_image")) and
+                  # BUGFIX: cveplan.WEB_CLASSES (linea ~192) reconoce el alias desnudo
+                  # "password-reset" (sin "-bypass") en el mismo grupo que "account-takeover"/
+                  # "user-enumeration", y _resolve_scaffold_sys_key lo resuelve al scaffold
+                  # multistep, pero faltaba aqui -- mismo patron de bug que el resto de esta
+                  # cadena.
                   inv.vuln_class in ("account-takeover", "password-reset-bypass",
+                                     "password-reset",
                                      "weak-password-reset", "token-prediction")
                                      + _SESSION_FIXATION_CLASSES):
                 from .genericverify import verify_generic_account_takeover
