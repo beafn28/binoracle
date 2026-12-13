@@ -14169,6 +14169,49 @@ def test_investigate_cves_batch_runs_concurrently_and_isolates_errors(monkeypatc
     finish_events = {e["cve_id"]: e for e in events if e["type"] == "finish"}
     assert finish_events["CVE-2099-0002"]["status"] == "error"
     assert finish_events["CVE-2099-0001"]["status"] == "done"
+    # bug real 2026-12-13: el evento "finish" no llevaba el resultado real de verificacion,
+    # solo item.status ("done" = termino sin excepcion, NO "quedo verificado") -- el CLI de
+    # autodiscover pintaba "[VERIFIED]" en verde para cualquier CVE que simplemente no hubiera
+    # fallado, aunque investigation.verified fuera False. Ver cli.py cmd_autodiscover._on_event.
+    assert finish_events["CVE-2099-0001"]["verified"] is True    # SI quedo verificado
+    assert finish_events["CVE-2099-0003"]["verified"] is False   # status=="done" pero NO verificado
+
+
+def test_cmd_autodiscover_does_not_print_verified_for_unconfirmed_cve(monkeypatch, capsys):
+    # regresion del bug real 2026-12-13: cmd_autodiscover pintaba "[VERIFIED]" para CUALQUIER
+    # CVE que llegara a status=="done" (es decir, que no hubiera reventado con una excepcion),
+    # sin mirar si investigation.verified era realmente True. Este test monta un
+    # autodiscover_and_investigate falso que emite un evento "finish" de una CVE NO verificada
+    # (como ahora los emite de verdad investigate_cves_batch, con "verified": False) y comprueba
+    # que el CLI nunca imprime "[VERIFIED]" para ella.
+    import binoracle.cli as cli
+    from binoracle.workflows import cve_agent
+
+    def fake_autodiscover(scope, min_cvss=8.5, days_back=90, max_candidates=20, parallel=2,
+                          require_exploit=True, severity_filter="CRITICAL", budget_s=600.0,
+                          config=None, lang="es", custom_keywords=None, on_event=None,
+                          use_cache=True):
+        if on_event:
+            on_event({"cve_id": "CVE-2099-0009", "type": "start"})
+            on_event({"cve_id": "CVE-2099-0009", "type": "finish", "status": "done",
+                     "elapsed_s": 42.0, "error": None, "verified": False})
+        return cve_agent.AutodiscoverResult(
+            scope=scope, candidates=1, investigated=1,
+            verified=[], not_confirmed=["CVE-2099-0009"], errors=[], elapsed_s=42.0)
+
+    monkeypatch.setattr(cve_agent, "autodiscover_and_investigate", fake_autodiscover)
+
+    parser = cli.build_parser()
+    args = parser.parse_args(["autodiscover", "nodejs"])
+    config = cli.load_config()
+    try:
+        args.func(args, config)
+    except SystemExit:
+        pass
+
+    captured = capsys.readouterr()
+    assert "VERIFIED] CVE-2099-0009" not in captured.out
+    assert "not confirmed] CVE-2099-0009" in captured.out
 
 
 def test_investigate_cves_batch_clamps_parallel_to_hard_cap(monkeypatch):

@@ -1972,7 +1972,12 @@ def cmd_autodiscover(args, config):
             cid  = ev.get("cve_id", "?")
             stat = ev.get("status", "?")
             ela  = ev.get("elapsed_s", 0)
-            tag  = (_ok + "VERIFIED" + _r) if stat == "done" else stat
+            if ev.get("verified"):
+                tag = _ok + "VERIFIED" + _r
+            elif stat == "done":
+                tag = "not confirmed"
+            else:
+                tag = stat
             print(f"  [{tag}] {cid} ({ela:.0f}s)")
 
     result = autodiscover_and_investigate(

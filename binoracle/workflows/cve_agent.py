@@ -27736,7 +27736,8 @@ def investigate_cves_batch(
             item.status = "error"
         item.elapsed_s = time.time() - t0
         _emit({"cve_id": cve_id, "type": "finish", "status": item.status,
-              "elapsed_s": item.elapsed_s, "error": item.error})
+              "elapsed_s": item.elapsed_s, "error": item.error,
+              "verified": bool(item.investigation and item.investigation.verified)})
 
     with ThreadPoolExecutor(max_workers=parallel) as pool:
         futures = [pool.submit(_run_one, cid) for cid in cve_ids]
