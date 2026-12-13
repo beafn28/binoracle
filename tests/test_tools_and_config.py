@@ -19135,6 +19135,27 @@ def test_bare_slug_to_wp_url_requires_wp_ecosystem_signal():
     assert _is_wp_slug_candidate("serbian-transliteration", wp_desc, None) is True
 
 
+def test_docker_image_bare_slug_fallback_rejects_non_wp_vendor_name():
+    # Falso positivo REAL en produccion 2026-12-13: autodiscover scope='php' investigo
+    # CVE-2026-73309 (XenForo, auth bypass via OAuth2 token endpoint), el LLM puso
+    # source_url="XenForo" (solo el nombre del vendor, no un slug de plugin), y el bloque
+    # "[docker] auto-inferred docker_image" (cve_agent.py, ~linea 19016: "Bare plugin slug ->
+    # WordPress plugin") lo acepto porque no tenia "/" ni "http" -- exactamente el mismo hueco
+    # que _is_wp_slug_candidate ya cierra para el bloque "[src-fix] bare slug -> WP URL" (test
+    # de arriba, CVE-2026-9082/Drupal). Resultado real: lab WordPress levantado para un CVE de
+    # XenForo, HTTP 200 en /oauth2/token (la pagina de setup de WP, no XenForo) con
+    # confirm_string vacio -> run_request_chain marco verified=True. Confirma que, con los
+    # mismos datos reales de ese CVE, el helper que ahora gatea ese bloque lo rechaza.
+    from binoracle.workflows.cve_agent import _is_wp_slug_candidate
+
+    xenforo_desc = (
+        "XenForo before 2.3.13 contains an authentication bypass vulnerability in the "
+        "OAuth2 token endpoint that allows unauthenticated attackers to obtain valid "
+        "token pairs by submitting empty values for client_secret and code_verifier "
+        "parameters.")
+    assert _is_wp_slug_candidate("XenForo", xenforo_desc, None) is False
+
+
 # ── websource.py: Go vanity imports, GHSA advisory URLs, Drupal-core fallback symmetry ──────
 
 def test_looks_like_go_vanity_path():

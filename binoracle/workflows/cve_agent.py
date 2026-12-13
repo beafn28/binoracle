@@ -19013,11 +19013,20 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                 elif ("zitadel" in _di_target or "zitadel" in _di_src
                       or "zitadel" in _di_desc):
                     _di_inferred = "ghcr.io/zitadel/zitadel:latest"
-                # Bare plugin slug (no slash, no http) → WordPress plugin
+                # Bare plugin slug (no slash, no http) → WordPress plugin. Real false-positive
+                # VERIFIED hit live 2026-12-13 for CVE-2026-73309 (XenForo OAuth2 auth bypass):
+                # the LLM set source_url="XenForo" (just naming the vendor, not a real WP plugin
+                # slug) -- this heuristic matched it anyway (no "/", no "http") and spun up a
+                # WordPress lab for a non-WordPress CVE. run_request_chain's final step got HTTP
+                # 200 from WP's own setup-config.php page (confirm_string was empty, so ANY 2xx
+                # from ANY app "confirmed" it) and reported verified=True. _is_wp_slug_candidate
+                # already exists (and is already used 100 lines up, at the "[src-fix] bare slug
+                # -> WP URL" block) for exactly this class of bug -- CVE-2026-9082/Drupal core
+                # hit the same shape of mistake there. Reuse it here instead of inventing a
+                # second, narrower WordPress-detection heuristic.
                 _di_src2 = (notes.get("source_url") or "")
-                if (not _di_inferred and _di_src2
-                        and not _di_src2.startswith("http")
-                        and "/" not in _di_src2 and len(_di_src2) > 2):
+                if (not _di_inferred and _is_wp_slug_candidate(
+                        _di_src2, inv.description, getattr(inv, "_cve_info_refs", None))):
                     _di_inferred = "wordpress:php8.2-apache"
                 # CMS=wordpress fallback with no source_url
                 if not _di_inferred and _di_cms == "wordpress":
