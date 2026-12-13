@@ -27856,6 +27856,7 @@ def autodiscover_and_investigate(
         severity_filter=severity_filter,
         custom_keywords=custom_keywords,
         enrich=True,
+        on_warning=lambda msg: _emit({"type": "discover_warning", "message": msg}),
     )
 
     _emit({"type": "discover_done", "count": len(candidates),

@@ -1731,6 +1731,34 @@ def test_fetch_cve_rejected_vulnstatus_short_circuits_before_investigation(monke
     assert "rechazada" in info.note or "Rejected" in info.note
 
 
+def test_search_nvd_by_scope_surfaces_transient_failure_instead_of_silent_zero(monkeypatch):
+    # bug real 2026-12-13: dos autodiscover seguidos en el mismo proceso (p.ej. scope nodejs
+    # luego scope python-django) dispararon el rate-limit de NVD (5 req/30s sin API key) en la
+    # peticion de "probe" -- esa excepcion se tragaba en silencio y la funcion devolvia [], 0
+    # candidatos, indistinguible de "de verdad no hay CVEs que encajen". Ahora reintenta una vez
+    # tras un cooldown y, si sigue fallando, lo reporta via on_warning en vez de callar.
+    from binoracle.workflows import cvelookup
+
+    calls = {"n": 0}
+
+    def always_fails(req, timeout=20.0):
+        calls["n"] += 1
+        raise OSError("HTTP Error 403: Forbidden")
+
+    monkeypatch.setattr(cvelookup.urllib.request, "urlopen", always_fails)
+    monkeypatch.setattr(cvelookup.time, "sleep", lambda s: None)   # no esperar 7s de verdad
+
+    warnings = []
+    results = cvelookup.search_nvd_by_scope(
+        scope="python-django", custom_keywords=["django"], enrich=False,
+        on_warning=warnings.append)
+
+    assert results == []
+    assert calls["n"] == 2   # intento inicial + 1 reintento, no se rinde a la primera
+    assert len(warnings) == 1
+    assert "django" in warnings[0] and "403" in warnings[0]
+
+
 def test_sft_sample_chat_format():
     from binoracle.workflows.exploit_dataset import Sample
     s = Sample(cls="stack-overflow", arch="x86", facts={"nx": "true", "pie": False, "bits": "64"},

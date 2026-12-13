@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 import urllib.parse
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 NVD_API = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId="
 # Base curada de PoCs publicados en GitHub, por CVE (JSON por CVE). Fuente directa de "hay PoC".
@@ -589,6 +589,7 @@ def search_nvd_by_scope(
     custom_keywords:   Optional[List[str]] = None,
     timeout:           float    = 20.0,
     enrich:            bool     = True,
+    on_warning:        Optional[Callable[[str], None]] = None,
 ) -> List[NvdSearchResult]:
     """Query NVD's keyword search API and return high-signal CVE candidates for autonomous
     exploit research. Rate-aware: sleeps between keyword pages, respects NVD's 5 req/30s limit.
@@ -627,17 +628,34 @@ def search_nvd_by_scope(
             base_params.append(f"cvssV3Severity={severity_filter}")
 
         # Probe first page to get totalResults, then jump to the last pages.
+        # NVD's unauthenticated rate limit (5 req/30s) is easy to trip right after a prior
+        # scope's search in the same process (e.g. two autodiscover runs back-to-back) -- a
+        # single transient failure here used to silently return 0 candidates for the whole
+        # scope, indistinguishable from "genuinely no CVEs match". Retry once after a real
+        # rate-limit cooldown before giving up, and surface the failure via on_warning instead
+        # of swallowing it outright.
         total_results = 0
         all_items: List[dict] = []
-        try:
-            probe_url = (NVD_SEARCH_API + "?" +
-                         "&".join(base_params + ["resultsPerPage=1"]))
-            req = urllib.request.Request(probe_url,
-                                         headers={"User-Agent": "binoracle/1.0"})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                probe_data = json.loads(r.read().decode("utf-8", "replace"))
-            total_results = int(probe_data.get("totalResults") or 0)
-        except Exception:
+        probe_error: Optional[Exception] = None
+        for _attempt in range(2):
+            try:
+                probe_url = (NVD_SEARCH_API + "?" +
+                             "&".join(base_params + ["resultsPerPage=1"]))
+                req = urllib.request.Request(probe_url,
+                                             headers={"User-Agent": "binoracle/1.0"})
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    probe_data = json.loads(r.read().decode("utf-8", "replace"))
+                total_results = int(probe_data.get("totalResults") or 0)
+                probe_error = None
+                break
+            except Exception as e:
+                probe_error = e
+                if _attempt == 0:
+                    time.sleep(7.0)   # outlast NVD's 30s/5-req window before the single retry
+        if probe_error is not None:
+            if on_warning:
+                on_warning(f"[nvd] keyword={kw!r} fallo la busqueda tras 2 intentos: "
+                          f"{type(probe_error).__name__}: {probe_error}")
             continue
 
         # Reverse-paginate: last page first (most recently assigned CVE IDs).

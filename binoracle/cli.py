@@ -1963,6 +1963,8 @@ def cmd_autodiscover(args, config):
             ids = ev.get("cve_ids") or []
             print(f"  {_d}[NVD] {n} candidate(s): {', '.join(ids[:8])}"
                   + (f" +{n-8} more" if n > 8 else "") + _r)
+        elif t == "discover_warning":
+            print(f"  \033[33m[!] {ev.get('message', '')}\033[0m")
         elif t == "start":
             print(f"  {_d}[→] {ev.get('cve_id','?')}{_r}", flush=True)
         elif t == "step":
