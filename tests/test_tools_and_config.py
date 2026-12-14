@@ -16999,7 +16999,7 @@ def test_concolic_block_trace_collapses_init_section_not_just_text():
         pytest.skip("sample ret2win no compilado (samples/build.sh)")
     try:
         from elftools.elf.elffile import ELFFile  # noqa: F401
-        from capstone import Cs  # noqa: F401
+        from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: F401
     except Exception:
         pytest.skip("capstone/pyelftools no instalados (dependencias opcionales)")
 
@@ -17013,17 +17013,29 @@ def test_concolic_block_trace_collapses_init_section_not_just_text():
     assert "0x401000" in addrs and "0x401090" in addrs, ".init y .text deben estar ambas"
 
     oc = ConcolicOracle(b)
-    # Trace REAL por instruccion a traves de _init -- confirmado con pyelftools/objdump:
-    # sub/mov/test/je(TOMADO, __gmon_start__==0)/[call omitido, salto tomado]/add/ret,
-    # seguido de una direccion real de .text. El gcc:13 (imagen Docker vanilla, sin el
-    # -fcf-protection que algunas distros habilitan por defecto) usado por samples/build.sh
-    # NO emite endbr64 aqui -- confirmado leyendo los bytes reales de .init en vivo.
-    trace = [0x401000, 0x401004, 0x40100b, 0x40100e, 0x401012, 0x401016, 0x401090]
+    # Trace REAL por instruccion a traves de _init, DESENSAMBLADO EN VIVO con capstone sobre
+    # los bytes reales de .init -- no hardcodeado contra un juego de bytes fijo. BUGFIX
+    # confirmado en vivo (CI, 2026-12-14): la version anterior de este test hardcodeaba el
+    # trace asumiendo que el toolchain NUNCA emite `endbr64` al inicio de _init -- cierto con
+    # el GCC/flags de un momento dado, pero no una garantia: en cuanto el runner (o sus flags
+    # por defecto de CET/IBT) cambia, _init crece 4 bytes y CADA direccion hardcodeada tras la
+    # primera queda desalineada con la real -- el mismo tipo de bug de fondo que este test
+    # existe para cubrir (asumir un layout de instrucciones fijo en vez de leerlo), solo que
+    # esta vez en el propio test, no en concolic.py. Desensamblar .init en vivo aqui hace que
+    # el test siga siendo valido sin importar si el binario trae endbr64 o no.
+    init_addr, init_data = next((a, d) for a, d in sections if a == 0x401000)
+    init_instrs = list(Cs(CS_ARCH_X86, CS_MODE_64).disasm(init_data, init_addr))
+    # El primer salto condicional real de _init es el chequeo de __gmon_start__==0 (rax es 0
+    # aqui -- sin callback de profiling registrado -- asi que SIEMPRE se toma en la practica).
+    je = next(ins for ins in init_instrs if ins.mnemonic.startswith("j") and ins.mnemonic != "jmp")
+    je_target = int(je.op_str, 16)
+    text_addr = {hex(a): a for a, _d in sections}["0x401090"]
+    trace = [ins.address for ins in init_instrs if ins.address <= je.address] + [je_target, text_addr]
     block_trace = oc._block_trace(trace, None)
     # Colapsado correcto: solo 2 bloques reales dentro de _init (el de antes del salto
     # tomado, y el de despues) mas la direccion final de .text -- NO entradas espurias
     # (una por cada instruccion de _init, el bug que esto corrige).
-    assert block_trace == [0x401000, 0x401012, 0x401090]
+    assert block_trace == [init_addr, je_target, text_addr]
 
 
 def test_concolic_anchors_at_main_as_fallback_against_real_ctf_binary():
