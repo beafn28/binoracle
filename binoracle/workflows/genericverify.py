@@ -3255,6 +3255,29 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
     r = lab.build_and_run(target, timeout_build=_build_timeout)
     if r.returncode != 0:
         _build_err = (r.stderr or r.stdout or "")
+        # --- Reintento para fallo de pull transitorio (registry/red, no imagen inexistente) ---
+        # Bug real (scope='nginx' autodiscover, 2026-12-14): 'python:3.9-slim' -- una imagen
+        # oficial publica normal -- fallo con "pull access denied" tres veces seguidas en la
+        # misma investigacion, pero un `docker pull` manual inmediatamente despues la trajo sin
+        # problema. El codigo daba el fallo por definitivo ("imagen no encontrada") sin reintentar
+        # ni una vez, descartando el CVE por un hueco transitorio de red/registry (mismo patron ya
+        # arreglado para el rate-limit de NVD en cvelookup.search_nvd_by_scope). Un solo reintento
+        # tras una pausa corta cubre el caso transitorio sin enmascarar una imagen que de verdad
+        # no existe (que volvera a fallar igual en el reintento).
+        _be_low_retry = _build_err.lower()
+        if ("pull access denied" in _be_low_retry or "manifest unknown" in _be_low_retry
+                or "toomanyrequests" in _be_low_retry):
+            step("fallo de pull Docker (posible hueco transitorio de red/registry) -- "
+                 "reintentando una vez tras pausa...")
+            time.sleep(8.0)
+            lab.teardown()
+            lab = _GenericLab(_token())
+            r = lab.build_and_run(target, timeout_build=_build_timeout)
+            if r.returncode == 0:
+                step("reintento de pull OK -- era transitorio")
+            else:
+                _build_err = (r.stderr or r.stdout or _build_err)
+    if r.returncode != 0:
         # --- Recuperación automática para fallos npm de versión exacta ---
         # Patrón: "No matching version found for pkg@X.Y.Z" → reintenta con ^X.Y.Z
         # Esto ocurre cuando extra_files/package.json pina una versión exacta que no

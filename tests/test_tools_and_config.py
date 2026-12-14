@@ -8638,6 +8638,55 @@ def test_bootstrap_generic_lab_flags_auto_generated_dockerfile_as_a_limitation(m
     assert any("Dockerfile/docker-compose.yml" in lim for lim in res.limitations)
 
 
+def test_bootstrap_generic_lab_retries_once_on_transient_pull_access_denied(monkeypatch, tmp_path):
+    # Bug real (autodiscover scope='nginx', 2026-12-14): 'python:3.9-slim' -- imagen oficial
+    # publica normal -- fallo repetidamente con "pull access denied" dentro de la investigacion,
+    # pero un `docker pull` manual inmediatamente despues la trajo sin problema: era un hueco
+    # transitorio de red/registry, no una imagen inexistente. Antes de este fix, cualquier
+    # "pull access denied" se daba por definitivo (imagen no encontrada) sin reintentar ni una
+    # vez, descartando el CVE. Ahora se reintenta una vez tras una pausa corta.
+    import binoracle.workflows.genericverify as gv
+    from binoracle.workflows.wpverify import WpVerifyResult
+
+    (tmp_path / "requirements.txt").write_text("some-unrecognized-lib==1.0\n")
+
+    monkeypatch.setattr(gv.time, "sleep", lambda *_a, **_kw: None)
+
+    class _FakeCompletedProcess:
+        def __init__(self, returncode, err=""):
+            self.returncode = returncode
+            self.stdout = ""
+            self.stderr = err
+
+    calls = {"n": 0}
+
+    class _FakeLab:
+        def __init__(self, tag):
+            pass
+        def build_and_run(self, target, **kw):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return _FakeCompletedProcess(
+                    1, "failed to solve: python:3.9-slim: pull access denied, "
+                       "repository does not exist or may require authorization")
+            return _FakeCompletedProcess(0)
+        def discover_http(self, **kw):
+            return ("fake-container", "8080")
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_GenericLab", _FakeLab)
+    monkeypatch.setattr(gv, "_discover_routes_from_openapi", lambda *a, **kw: [])
+    monkeypatch.setattr(gv, "_discover_graphql_endpoints", lambda *a, **kw: [])
+
+    res = WpVerifyResult()
+    boot = gv._bootstrap_generic_lab(str(tmp_path), lambda _m: None, res, 900.0)
+
+    assert calls["n"] == 2, "debe reintentar build_and_run exactamente una vez tras el pull fallido"
+    assert boot is not None, "el reintento exitoso debe dar un lab arrancado, no abortar la investigacion"
+    assert "no encontrada" not in (res.detail or "")
+
+
 def test_bootstrap_generic_lab_cms_hint_covers_all_ready_signal_cmses(monkeypatch, tmp_path):
     # Bug real: el hint de CMS que se deriva de un docker_image provisto por el analista
     # (para que discover_http aplique el boost de reintentos "heavy_cms" y espere la señal de
@@ -13168,6 +13217,49 @@ def test_fetch_public_poc_source_clones_github_ref_and_reads_text_files(monkeypa
     assert "sorting=-1 UNION SELECT" in text
     assert "custom table" in text
     assert "image.png" not in text
+
+
+def test_fetch_public_poc_source_routes_github_advisory_url_to_api_not_git_clone(monkeypatch):
+    # Bug real (CVE-2026-44881 argo-workflows, CVE-2026-85594 traefik, hallados hoy via
+    # autodiscover kubernetes/nginx): una URL de advisory de GitHub
+    # (github.com/<owner>/<repo>/security/advisories/GHSA-xxxx) NO es un repo clonable -- `git
+    # clone` fallaba siempre ("fallo git clone ...: error"), perdiendo una fuente real de detalle
+    # del CVE. Debe enrutarse a la API de security-advisories (igual que ya se hace para
+    # issues/pull), nunca intentar `git clone`.
+    import json as _json
+    from binoracle.workflows import cve_agent, websource
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    def _boom_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        raise AssertionError(f"git clone no debe intentarse para una URL de advisory: {url}")
+    monkeypatch.setattr(websource, "fetch_git_source", _boom_fetch_git_source)
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+        def read(self, _n=None):
+            return self._payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    advisory_body = {
+        "summary": "Incomplete fix for ArtifactGC PodSpecPatch bypass",
+        "description": "An attacker can bypass Strict/Secure templateReferencing via a crafted podSpecPatch.",
+    }
+
+    def fake_urlopen(req, timeout=None):
+        return _FakeResp(_json.dumps(advisory_body).encode())
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+
+    refs = [ExploitRef(
+        url="https://github.com/argoproj/argo-workflows/security/advisories/GHSA-48p8-g2fx-3wwm",
+        source="github")]
+    text = cve_agent.fetch_public_poc_source(refs)
+    assert text is not None
+    assert "PodSpecPatch bypass" in text
+    assert "Strict/Secure templateReferencing" in text
 
 
 def test_fetch_public_poc_source_returns_none_without_github_refs():

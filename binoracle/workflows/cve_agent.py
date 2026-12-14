@@ -11347,10 +11347,17 @@ def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -
 
     # -- helpers internos ---------------------------------------------------
     # GitHub sub-page URL patterns that are NOT clonable repos.
-    # /issues/, /pull/, /commit/, /releases/ → fetch as HTTP page instead.
+    # /issues/, /pull/, /commit/, /releases/, /security/advisories/ → fetch as HTTP page instead.
     # /blob/ → convert to raw.githubusercontent.com and fetch as HTTP.
+    # Bug real (CVE-2026-44881 argo-workflows, CVE-2026-85594 traefik): el advisory GHSA vive en
+    # una pagina web (github.com/<owner>/<repo>/security/advisories/GHSA-xxxx), no en un repo --
+    # `git clone` de esa URL falla siempre, descartando una fuente real de detalle del CVE.
     _GH_SUBPAGE_RE = re.compile(
-        r"github\.com/[^/]+/[^/]+/(issues|pull|commit|releases|discussions)/",
+        r"github\.com/[^/]+/[^/]+/(issues|pull|commit|releases|discussions|security/advisories)/",
+        re.IGNORECASE,
+    )
+    _GH_ADVISORY_RE = re.compile(
+        r"github\.com/([^/]+)/([^/]+)/security/advisories/(GHSA-[a-z0-9-]+)",
         re.IGNORECASE,
     )
     _GH_BLOB_RE = re.compile(
@@ -11413,6 +11420,29 @@ def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -
         import urllib.request as _ur
         import json as _json
         url = ref.url
+        # GitHub security advisory URLs: use the REST API to get the real description Markdown
+        # (summary + vulnerabilities + patch details) instead of scraping the rendered HTML page.
+        _gh_adv_m = _GH_ADVISORY_RE.search(url)
+        if _gh_adv_m:
+            owner, repo_name, ghsa_id = _gh_adv_m.group(1), _gh_adv_m.group(2), _gh_adv_m.group(3)
+            api_url = f"https://api.github.com/repos/{owner}/{repo_name}/security-advisories/{ghsa_id}"
+            step(f"GitHub security-advisory API ({api_url})...")
+            try:
+                req = _ur.Request(
+                    api_url,
+                    headers={"User-Agent": "binoracle/1.0", "Accept": "application/vnd.github+json"},
+                )
+                with _ur.urlopen(req, timeout=min(timeout, 20)) as resp:
+                    data = _json.loads(resp.read(200_000))
+                summary = (data.get("summary") or "").strip()
+                desc = (data.get("description") or "").strip()
+                body = "\n\n".join(p for p in (summary, desc) if p)
+                if len(body) > 30:
+                    step(f"PoC extraido de GitHub security-advisory: {url}")
+                    return f"# PoC de {url}\n{body[:_POC_MAX_BYTES_PER_FILE]}"
+            except Exception as e:
+                step(f"  fallo GitHub security-advisory API {api_url}: {e}")
+            # fall through to HTML scrape
         # GitHub issue/PR URLs: use the REST API to get the body as Markdown (no HTML).
         _gh_issue_m = re.search(
             r"github\.com/([^/]+)/([^/]+)/(issues|pull)/(\d+)", url, re.IGNORECASE
