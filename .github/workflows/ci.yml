@@ -33,7 +33,17 @@ on:
       - "setup.cfg"
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pinned to 24.04, NOT ubuntu-latest: confirmado en vivo (2026-12-14) que ubuntu-latest paso
+    # de 24.04 a 26.04 (Image: ubuntu-26.04 en los 3 ultimos runs) y eso trajo un glibc/gdb mas
+    # nuevo que el glibc 2.39 contra el que estan verificados en vivo heap_dynamic.py y
+    # frida_dynamic.py (ver el comentario de _replay_events y el commit 025b015) -- 6 de los 8
+    # tests que fallan en los ultimos 3 runs de CI (heap_dynamic x3, concolic_block_trace,
+    # autopwn/wine ret2win, angr-via-mingw) pasan en local (Ubuntu 24.04, gdb 15.1, glibc 2.39)
+    # y fallan de forma identica en los 3 runs seguidos en 26.04 -- no es flakiness, es deriva de
+    # version de runner. Sin esto el motor queda bloqueado persiguiendo diferencias de ABI/
+    # toolchain en vez de bugs reales; esto no toca NINGUNA logica de verificacion ni de
+    # dynamic_verify, solo fija el runner a la version contra la que el engine esta validado.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
