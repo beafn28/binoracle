@@ -19400,6 +19400,36 @@ def test_fetch_source_rewrites_ghsa_advisory_url_to_real_repo(monkeypatch):
     assert called["url"] == "https://github.com/gogs/gogs"
 
 
+def test_fetch_source_rewrites_issue_pr_mr_url_to_real_repo(monkeypatch):
+    # Bug real (CVE-2026-19478, GitLab GraphQL, hallado hoy via autodiscover scope='gitlab'):
+    # el LLM devolvio source_url='https://gitlab.com/gitlab-org/gitlab/-/issues/3926431' (la
+    # PAGINA de un issue, no un repo clonable) -- mismo bug que el de GHSA de arriba, forma
+    # distinta (y en gitlab.com, no solo github.com). `git clone` de esa URL fallaba siempre,
+    # y como `source` quedaba no-vacio el fallback determinista trataba el numero de issue
+    # como si fuera un slug de plugin de WordPress ("resolviendo plugin '3926431' en
+    # WordPress.org..."), una cadena de intentos irrelevantes antes de rendirse. El owner/repo
+    # real ya esta en la propia URL -- se extrae y se reescribe antes de seguir el despacho.
+    from binoracle.workflows import websource
+    called = {}
+
+    def fake_git(url, ref="", dest_dir="", on_step=None, timeout=60.0):
+        called["url"] = url
+        return websource.SourceFetchResult(ok=True, kind="git", source=url)
+
+    monkeypatch.setattr(websource, "fetch_git_source", fake_git)
+
+    res = websource.fetch_source(
+        "https://gitlab.com/gitlab-org/gitlab/-/issues/3926431")
+    assert res.ok is True
+    assert called["url"] == "https://gitlab.com/gitlab-org/gitlab"
+
+    called.clear()
+    res2 = websource.fetch_source(
+        "https://github.com/owner/repo/pull/42")
+    assert res2.ok is True
+    assert called["url"] == "https://github.com/owner/repo"
+
+
 def test_fetch_source_tries_github_fallback_when_hinted_cms_fails(monkeypatch):
     # Bug real (CVE-2026-9082, Drupal core): cuando cms_hint se INFIERE de la forma de una URL
     # (p.ej. una downloads.wordpress.org/plugin/X.zip alucinada por el LLM para un CVE que en

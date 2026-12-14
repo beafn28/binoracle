@@ -1869,6 +1869,28 @@ def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str
              f"usando el repo real que ya cita la propia URL: {_owner}/{_repo}")
         target = f"https://github.com/{_owner}/{_repo}"
 
+    # Una URL de issue/PR/MR/commit de GitHub o GitLab (.../issues/N, .../pull/N,
+    # .../-/issues/N, .../-/merge_requests/N, .../-/commit/sha) es tambien una PAGINA, no un
+    # repo clonable -- mismo bug que el de GHSA de arriba, forma distinta. Confirmado en vivo
+    # (CVE-2026-19478, GitLab GraphQL): el LLM devolvio source_url=
+    # 'https://gitlab.com/gitlab-org/gitlab/-/issues/3926431' (un issue number, no un repo);
+    # `git clone` de esa URL fallo siempre, y como `source` quedaba no-vacio el fallback
+    # determinista (slug WordPress/Drupal/busqueda GitHub) se activaba en su lugar con el
+    # numero de issue como si fuera un slug de plugin -- una cadena de intentos irrelevantes
+    # ("resolviendo plugin '3926431' en WordPress.org...") antes de rendirse. El owner/repo
+    # real ya esta en la propia URL, igual que en el caso de GHSA: extraerlo y reescribir.
+    _issue_m = re.match(
+        r"^https?://(?:github|gitlab)\.com/([^/]+)/([^/]+)/(?:-/)?"
+        r"(?:issues|pull|merge_requests|commit)/",
+        target.strip(), re.IGNORECASE)
+    if _issue_m:
+        _step = on_step or (lambda _m: None)
+        _host = "gitlab.com" if "gitlab.com" in target.lower() else "github.com"
+        _owner, _repo = _issue_m.group(1), _issue_m.group(2)
+        _step(f"'{target}' es la pagina de un issue/PR/commit, no un repo clonable -- "
+             f"usando el repo real que ya cita la propia URL: {_owner}/{_repo}")
+        target = f"https://{_host}/{_owner}/{_repo}"
+
     # Optimización: para cualquier repo GitHub con versión conocida, intentar el tarball
     # del tag exacto (/archive/refs/tags/v<ver>.tar.gz) antes de git clone — mucho más
     # rápido (sólo el snapshot, sin historial git). No requiere tabla hardcodeada: funciona
