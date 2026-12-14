@@ -79,7 +79,16 @@ jobs:
           done
           # Last-resort partial install: if transient mirror failures block all 3 retries,
           # allow apt to skip unfetchable packages rather than failing the whole CI run.
-          dpkg -l radare2 &>/dev/null || timeout 480 sudo apt-get install -y --fix-missing $APT_OPTS radare2 build-essential gdb wine gcc-mingw-w64-x86-64 || true
+          # BUGFIX: this used to gate on `dpkg -l radare2` alone -- if radare2 installed fine in
+          # the loop above but one of the OTHER packages silently failed (apt-get install with
+          # several package args can partially succeed and still return 0 for the ones it DID
+          # get, or return nonzero for a reason the retry loop above swallowed), the fallback
+          # never fired for the missing one: radare2 being present always short-circuited the
+          # `||`. Checking every package individually means any one of them missing re-triggers
+          # the fallback for the whole set, not just the one `dpkg -l` happened to name.
+          for pkg in radare2 build-essential gdb wine gcc-mingw-w64-x86-64; do
+            dpkg -l "$pkg" &>/dev/null || { timeout 480 sudo apt-get install -y --fix-missing $APT_OPTS radare2 build-essential gdb wine gcc-mingw-w64-x86-64 || true; break; }
+          done
       - name: Install binoracle (+ optional oracles, dev tools)
         # pwntools (the 'pwn' extra) was missing here -- real gap, not local noise: confirmed
         # live by reproducing this exact install command and test run outside CI. Several

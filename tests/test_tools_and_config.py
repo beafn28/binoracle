@@ -14258,6 +14258,14 @@ def test_investigate_cves_batch_runs_concurrently_and_isolates_errors(monkeypatc
         return inv
 
     monkeypatch.setattr(cve_agent, "investigate_cve", fake_investigate_cve)
+    # _safe_parallel_limit() caps `parallel` by REAL host RAM (protects against overlapping
+    # Docker labs blowing up a small machine) -- on a runner with <=16GB (CI, and plenty of dev
+    # machines) that silently forces parallel=1 regardless of what's passed in, which would make
+    # this test's own "did it really overlap" assertion fail for a reason that has nothing to do
+    # with investigate_cves_batch's actual concurrency: fake_investigate_cve above never touches
+    # RAM or Docker, so the real-memory throttle doesn't apply to this scenario at all. Use the
+    # engine's own documented override knob instead of letting the host's RAM decide the test.
+    monkeypatch.setenv("BINORACLE_BATCH_MAX_PARALLEL", "3")
 
     events = []
     items = cve_agent.investigate_cves_batch(
