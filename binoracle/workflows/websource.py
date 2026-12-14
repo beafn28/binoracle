@@ -1891,6 +1891,28 @@ def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str
              f"usando el repo real que ya cita la propia URL: {_owner}/{_repo}")
         target = f"https://{_host}/{_owner}/{_repo}"
 
+    # Una URL de GitHub/GitLab '.../tree/<ref>/<path...>' (vista de un SUBDIRECTORIO de un repo
+    # en un ref/branch concreto) tampoco es un repo clonable -- mismo bug que el de issue/PR/
+    # GHSA de arriba, otra forma mas. Confirmado en vivo (CVE-2026-44789, n8n Prototype
+    # Pollution RCE): el LLM devolvio source_url=
+    # 'https://github.com/n8n-io/n8n/tree/main/packages/nodes-base/nodes/HttpRequest/V3/...'
+    # (la ruta exacta del handler vulnerable, util como PISTA pero no como repo); `git clone`
+    # de esa URL falla siempre ("repositorio no encontrado"). El owner/repo real ya esta en la
+    # propia URL -- se extrae y se reescribe, perdiendo el subdirectorio concreto (igual que el
+    # caso de GHSA pierde el aviso concreto): la version/tag YA se resuelve por separado
+    # (parametro `version`, ver la optimizacion de tarball-por-tag justo debajo) sin necesitar
+    # el ref de la URL /tree/.
+    _tree_m = re.match(
+        r"^https?://(?:github|gitlab)\.com/([^/]+)/([^/]+)/tree/",
+        target.strip(), re.IGNORECASE)
+    if _tree_m:
+        _step = on_step or (lambda _m: None)
+        _host = "gitlab.com" if "gitlab.com" in target.lower() else "github.com"
+        _owner, _repo = _tree_m.group(1), _tree_m.group(2)
+        _step(f"'{target}' es la vista de un subdirectorio, no un repo clonable -- "
+             f"usando el repo real que ya cita la propia URL: {_owner}/{_repo}")
+        target = f"https://{_host}/{_owner}/{_repo}"
+
     # Optimización: para cualquier repo GitHub con versión conocida, intentar el tarball
     # del tag exacto (/archive/refs/tags/v<ver>.tar.gz) antes de git clone — mucho más
     # rápido (sólo el snapshot, sin historial git). No requiere tabla hardcodeada: funciona

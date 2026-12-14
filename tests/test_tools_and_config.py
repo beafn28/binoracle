@@ -19815,6 +19815,29 @@ def test_fetch_source_rewrites_issue_pr_mr_url_to_real_repo(monkeypatch):
     assert called["url"] == "https://github.com/owner/repo"
 
 
+def test_fetch_source_rewrites_tree_subdirectory_url_to_real_repo(monkeypatch):
+    # Bug real (CVE-2026-44789, n8n Prototype Pollution RCE, hallado hoy via autodiscover
+    # scope='n8n'): el LLM devolvio source_url=
+    # 'https://github.com/n8n-io/n8n/tree/main/packages/nodes-base/nodes/HttpRequest/V3/...'
+    # (la vista de un SUBDIRECTORIO del repo en un branch concreto, util como pista del handler
+    # vulnerable pero no un repo clonable) -- mismo bug que el de issue/PR/GHSA de arriba, otra
+    # forma de URL mas. `git clone` de una URL '/tree/' falla siempre ("repositorio no
+    # encontrado"). El owner/repo real ya esta en la propia URL -- se extrae y se reescribe.
+    from binoracle.workflows import websource
+    called = {}
+
+    def fake_git(url, ref="", dest_dir="", on_step=None, timeout=60.0):
+        called["url"] = url
+        return websource.SourceFetchResult(ok=True, kind="git", source=url)
+
+    monkeypatch.setattr(websource, "fetch_git_source", fake_git)
+
+    res = websource.fetch_source(
+        "https://github.com/n8n-io/n8n/tree/main/packages/nodes-base/nodes/HttpRequest/V3")
+    assert res.ok is True
+    assert called["url"] == "https://github.com/n8n-io/n8n"
+
+
 def test_fetch_source_tries_github_fallback_when_hinted_cms_fails(monkeypatch):
     # Bug real (CVE-2026-9082, Drupal core): cuando cms_hint se INFIERE de la forma de una URL
     # (p.ej. una downloads.wordpress.org/plugin/X.zip alucinada por el LLM para un CVE que en
