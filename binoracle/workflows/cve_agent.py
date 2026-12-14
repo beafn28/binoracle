@@ -17285,6 +17285,22 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                             step(f"re-fetch WP.org fallido: {_rfe}")
 
             inv.source_fetch["plugin_dir"] = plugin_dir
+            # Ground-truth CMS signal: fr.kind here comes from websource.fetch_source's own
+            # detection (WP.org API response, "Plugin Name:" header found in the downloaded
+            # code, SVN/mirror URL shape, ...) -- never an LLM guess -- so it's safe to persist
+            # it on notes even when the analyst never set cms/docker_image/source_url to
+            # literally contain "wordpress" (the common case: source_url is just a bare plugin
+            # slug like "some-plugin"). Without this, the cross-CMS hallucination guard inside
+            # _run_evidence_retry_loop (which only trusts notes["cms"]/docker_image/source_url)
+            # can't tell a confirmed WordPress investigation is WordPress, and wrongly blocks
+            # EVERY LLM/cheerleader retry suggestion whose endpoint_alternativo looks like a WP
+            # endpoint (admin-ajax.php, wp-json/, wp-admin/, wp-login) -- silently turning the
+            # retry-after-evidence loop into a single dead-end attempt for any WP-plugin vuln
+            # class that hits that guard (command injection, path traversal, SQLi, ...), not
+            # one technique in particular.
+            if fr.kind == "wordpress-plugin" and not notes.get("cms"):
+                notes["cms"] = "wordpress"
+                inv.llm_notes = notes
             # Guaranteed early init: many downstream `elif wr is None and ...` branches
             # (SEXTA-BIS WP-chain at ~16759, the generic request_chain branch, etc.) read
             # `wr` before any branch that assigns it may have run — without this, a CVE whose
