@@ -36,9 +36,19 @@ run(){
     # defecto) una llamada sin declarar es un ERROR duro -- '-w' NO lo silencia porque ya no es
     # un warning. 9 builds fallaban en CI hasta fijar esto. Tambien -fno-stack-protector y
     # -fcf-protection=none para que distro gcc no altere las muestras "sin canary/CET".
+    #
+    # BUGFIX (confirmado en vivo, run 49197083670 y los dos anteriores, 2026-12-14): -std=gnu17
+    # por si solo NO basta -- desde GCC 14, -Wimplicit-function-declaration es un ERROR por
+    # defecto EN TODOS los -std de C (gnu17 incluido), no solo en gnu23 como asumia el fix
+    # anterior. Varias muestras de practica llaman gets()/system() sin declaracion visible
+    # (gets() ya no tiene prototipo en <stdio.h> desde C11, aunque el simbolo sigue linkando; a
+    # otras simplemente les falta el #include) -- hueco intencional del codigo de practica, no
+    # un bug a arreglar fichero por fichero. '-Wno-error=implicit-function-declaration' degrada
+    # ese error concreto de vuelta a warning (que '-w' si silencia) para TODAS las muestras por
+    # igual, sin tocar ningun .c ni dar un pase especial a ninguna.
     local cmd="$1"
     case "$cmd" in
-      gcc\ *) cmd="gcc -std=gnu17 -fno-stack-protector -fcf-protection=none ${cmd#gcc }" ;;
+      gcc\ *) cmd="gcc -std=gnu17 -fno-stack-protector -fcf-protection=none -Wno-error=implicit-function-declaration ${cmd#gcc }" ;;
     esac
     ( cd "$here" && bash -c "$cmd" ) || { echo "  [!] build fallo (host gcc): omitido"; return 0; }
   fi
