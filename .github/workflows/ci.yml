@@ -1,10 +1,17 @@
 name: ci
 # Runs on:
-#   push     — any branch touching binoracle/ code, tests/, or the CI config itself
+#   push     — any branch touching binoracle/ code, tests/, samples/ (the practice-corpus
+#              builder tests/exploit_trainer depend on), or the CI config itself
 #   pull_request — same path filter, so PRs get a gate before merge
 #   workflow_dispatch — manual run from the Actions tab (no-cost on demand)
 #
 # Pushes to branches outside the path filter (docs-only, assets, etc.) still skip CI.
+# BUGFIX (confirmado en vivo, 2026-12-14): samples/** NO estaba en el filtro -- un fix real en
+# samples/build.sh (commit 1625f5f, el flag de gcc que arregla el build de canary/ret2win/etc.
+# bajo GCC 14+) se empujo a main y CI nunca se disparo solo, porque samples/ no coincidia con
+# ningun patron del filtro. Sin esto, un cambio que rompa el corpus de practica (o que lo arregle)
+# puede quedar sin verificar por CI indefinidamente, hasta que por casualidad otro cambio en
+# binoracle/ o tests/ dispare el siguiente run.
 on:
   workflow_dispatch:
   push:
@@ -12,6 +19,7 @@ on:
     paths:
       - "binoracle/**"
       - "tests/**"
+      - "samples/**"
       - ".github/workflows/ci.yml"
       - "pyproject.toml"
       - "setup.cfg"
@@ -19,6 +27,7 @@ on:
     paths:
       - "binoracle/**"
       - "tests/**"
+      - "samples/**"
       - ".github/workflows/ci.yml"
       - "pyproject.toml"
       - "setup.cfg"
