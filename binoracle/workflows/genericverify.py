@@ -19,8 +19,44 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 from typing import Callable, List, Optional, Tuple
+
+# Lock + cooldown COMPARTIDO para cualquier purga GLOBAL de Docker (docker image prune -f,
+# docker system prune -f, docker builder prune -f) disparada por varias investigaciones en
+# paralelo (--parallel N en investigate_cves_batch). Bug real confirmado en vivo
+# (CVE-2026-64854/CVE-2026-43867, scope='vault' autodiscover 2026-12-14): dos workers podian
+# disparar una purga global A LA VEZ, cortandole la cache/capas a medio bajar al `docker build`
+# de un hermano ('golang:1.17'/'node:18-alpine' -- imagenes publicas normales que un `docker
+# pull` manual trajo al instante justo despues del fallo). Vive aqui (no en cve_agent.py) porque
+# HAY DOS sitios distintos que purgan globalmente: cve_agent.py's docker_cleanup.prune_if_needed
+# (una vez por investigacion) Y cleanup_docker_disk_pressure() de mas abajo (una vez por cada
+# intento de build/reintento, osea varias veces por investigacion) -- cve_agent.py importa este
+# mismo lock para que ninguno de los dos sitios pueda purgar mientras el otro ya lo hizo hace
+# poco, en vez de cada uno llevando su propio cooldown independiente (que no evitaria que SE
+# PISEN entre si).
+DOCKER_GLOBAL_PRUNE_LOCK = threading.Lock()
+DOCKER_GLOBAL_PRUNE_LAST: float = 0.0
+DOCKER_GLOBAL_PRUNE_COOLDOWN_S = 60.0
+
+
+def docker_global_prune_gate() -> bool:
+    """True solo si han pasado >= DOCKER_GLOBAL_PRUNE_COOLDOWN_S desde la ultima purga GLOBAL
+    de Docker (de cualquiera de los dos sitios que la disparan) -- y, si es True, marca el
+    cooldown de inmediato (dentro del lock) para que ninguna llamada concurrente lo vea tambien
+    en True. El llamador solo debe ejecutar su purga global cuando esto devuelve True."""
+    global DOCKER_GLOBAL_PRUNE_LAST
+    if not DOCKER_GLOBAL_PRUNE_LOCK.acquire(timeout=5.0):
+        return False   # no se pudo adquirir el lock a tiempo -- mas vale no purgar que bloquear
+    try:
+        now = time.time()
+        if now - DOCKER_GLOBAL_PRUNE_LAST >= DOCKER_GLOBAL_PRUNE_COOLDOWN_S:
+            DOCKER_GLOBAL_PRUNE_LAST = now
+            return True
+        return False
+    finally:
+        DOCKER_GLOBAL_PRUNE_LOCK.release()
 
 from .wpverify import (  # wpverify parchea sys.path para requests si hace falta (ver su try/except)
     WpVerifyResult, _ALPINE_IMAGE, _FILE_UPLOAD_HINTS, _ID_HINTS, _PATH_HINTS,
@@ -1720,26 +1756,36 @@ def cleanup_docker_disk_pressure(
     if _free_gb() >= min_free_gb:
         return {"free_gb_before": free_before, "free_gb_after": _free_gb(), "actions": actions}
 
-    # Step 3: dangling images prune
-    try:
-        subprocess.run(["docker", "image", "prune", "-f"],
-                       capture_output=True, timeout=60)
-        actions.append("docker image prune -f (dangling)")
-        _step("[disk] docker image prune -f ejecutado")
-    except Exception as _e:
-        actions.append(f"image-prune error: {_e}")
+    # Steps 3-4 son GLOBALES (no limitadas a recursos de binoracle) -- con --parallel N, dos
+    # investigaciones con disco igual de ajustado podrian disparar esto A LA VEZ, cortandole la
+    # cache/capas a medio bajar a un `docker build` concurrente de un hermano (mismo bug ya
+    # confirmado en vivo para docker_cleanup.prune_if_needed en cve_agent.py). docker_global_prune_gate()
+    # evita que esto se dispare mas de una vez por cooldown entre AMBOS sitios que purgan global.
+    if docker_global_prune_gate():
+        # Step 3: dangling images prune
+        try:
+            subprocess.run(["docker", "image", "prune", "-f"],
+                           capture_output=True, timeout=60)
+            actions.append("docker image prune -f (dangling)")
+            _step("[disk] docker image prune -f ejecutado")
+        except Exception as _e:
+            actions.append(f"image-prune error: {_e}")
 
-    if _free_gb() >= min_free_gb:
-        return {"free_gb_before": free_before, "free_gb_after": _free_gb(), "actions": actions}
+        if _free_gb() >= min_free_gb:
+            return {"free_gb_before": free_before, "free_gb_after": _free_gb(), "actions": actions}
 
-    # Step 4: full system prune (last resort — no volumes)
-    try:
-        subprocess.run(["docker", "system", "prune", "-f"],
-                       capture_output=True, timeout=120)
-        actions.append("docker system prune -f (containers+networks+dangling)")
-        _step("[disk] docker system prune -f ejecutado")
-    except Exception as _e:
-        actions.append(f"system-prune error: {_e}")
+        # Step 4: full system prune (last resort — no volumes)
+        try:
+            subprocess.run(["docker", "system", "prune", "-f"],
+                           capture_output=True, timeout=120)
+            actions.append("docker system prune -f (containers+networks+dangling)")
+            _step("[disk] docker system prune -f ejecutado")
+        except Exception as _e:
+            actions.append(f"system-prune error: {_e}")
+    else:
+        actions.append("purga global omitida (cooldown activo -- otra purga global reciente)")
+        _step("[disk] purga global omitida: otra purga global de Docker ocurrio hace poco "
+             "(cooldown activo, evita pisar un build concurrente)")
 
     free_after = _free_gb()
     _step(f"[disk] limpieza completada: {free_before:.1f} → {free_after:.1f} GB libres")

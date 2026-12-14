@@ -15368,23 +15368,11 @@ class _ScaffoldCache:
 
 _scaffold_cache: _ScaffoldCache = _ScaffoldCache()
 
-# Cooldown + lock para la limpieza proactiva de Docker (ver investigate_cve mas abajo). Bug real
-# confirmado en vivo (CVE-2026-64854/CVE-2026-43867, scope='vault' autodiscover 2026-12-14):
-# cada llamada a investigate_cve() comprobaba y, si hacia falta, purgaba Docker -- con
-# investigate_cves_batch lanzando varios workers en paralelo (--parallel N), dos o mas hilos
-# podian disparar la limpieza A LA VEZ. `docker image prune -f`/`docker builder prune -f`
-# (dentro de scripts/docker_cleanup.py::prune()) son GLOBALES, no limitados a las imagenes de
-# binoracle -- si el hilo A esta a mitad de un `docker build` tirando de una capa de
-# 'golang:1.17'/'node:18-alpine' (imagenes publicas normales, confirmado `docker pull` manual
-# instantaneo de ambas tras el fallo) y el hilo B dispara la purga global en ese mismo instante,
-# el build de A puede fallar con un "imagen no encontrada" enganoso -- la imagen nunca estuvo
-# rota, la purga concurrente le corto la cache/capas a medio bajar. Un cooldown de 60s + lock
-# evita que dos hilos del MISMO proceso (el caso real de --parallel N) disparen la purga a la
-# vez o se amontonen repitiendola en cada investigacion del lote.
-import threading as _threading_prune_cd
-_DOCKER_PRUNE_LOCK = _threading_prune_cd.Lock()
-_DOCKER_PRUNE_LAST_CHECK: float = 0.0
-_DOCKER_PRUNE_COOLDOWN_S = 60.0
+# La limpieza proactiva de Docker en investigate_cve() (mas abajo) comparte el MISMO lock+
+# cooldown de genericverify.docker_global_prune_gate() que cleanup_docker_disk_pressure() --
+# ver el docstring de ese gate para el por que: hay DOS sitios que purgan Docker globalmente
+# (este, una vez por investigacion; y el de genericverify.py, hasta una vez por cada intento de
+# build/reintento), y ninguno de los dos debe purgar mientras el otro ya lo hizo hace poco.
 
 
 _BIND_HOST_FIX_PATTERNS = [
@@ -26501,23 +26489,14 @@ def investigate_cve(cve_id: str, binary: str = "", config=None, llm=None, fast_l
 
     # Limpieza proactiva de Docker antes de cada investigacion: evita ENOSPC en MySQL cuando
     # el build cache / volumenes huerfanos se acumulan entre labs.
-    # Cooldown + lock (ver _DOCKER_PRUNE_LOCK arriba): evita que varios workers paralelos del
-    # mismo proceso disparen la purga global a la vez, pudiendo cortarle la cache/capas a medio
-    # bajar a un `docker build` concurrente de un hermano (visto en vivo: 'golang:1.17' y
-    # 'node:18-alpine' fallaron con "imagen no encontrada" en scope='vault' pese a ser imagenes
-    # publicas normales -- ambas bajan al instante con un `docker pull` manual).
-    global _DOCKER_PRUNE_LAST_CHECK
-    _run_prune_check = False
-    if _DOCKER_PRUNE_LOCK.acquire(timeout=5.0):
-        try:
-            import time as _time_prune_cd
-            _now_prune = _time_prune_cd.time()
-            if _now_prune - _DOCKER_PRUNE_LAST_CHECK >= _DOCKER_PRUNE_COOLDOWN_S:
-                _DOCKER_PRUNE_LAST_CHECK = _now_prune
-                _run_prune_check = True
-        finally:
-            _DOCKER_PRUNE_LOCK.release()
-    if _run_prune_check:
+    # Gate compartido (ver genericverify.docker_global_prune_gate): evita que varios workers
+    # paralelos del mismo proceso -- o el otro sitio que purga globalmente, en genericverify.py --
+    # disparen la purga global a la vez, pudiendo cortarle la cache/capas a medio bajar a un
+    # `docker build` concurrente de un hermano (visto en vivo: 'golang:1.17' y 'node:18-alpine'
+    # fallaron con "imagen no encontrada" en scope='vault' pese a ser imagenes publicas normales
+    # -- ambas bajan al instante con un `docker pull` manual).
+    from .genericverify import docker_global_prune_gate as _docker_prune_gate
+    if _docker_prune_gate():
         try:
             import sys as _sys, os as _os
             _scripts = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.dirname(

@@ -6786,7 +6786,7 @@ def test_investigate_cve_docker_prune_has_a_cooldown_across_calls(monkeypatch):
     # repitan/amontonen la comprobacion de purga.
     import os
     import sys
-    from binoracle.workflows import cve_agent, cvelookup, websource
+    from binoracle.workflows import cve_agent, cvelookup, websource, genericverify
 
     scripts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(cve_agent.__file__)))), "scripts")
@@ -6805,8 +6805,9 @@ def test_investigate_cve_docker_prune_has_a_cooldown_across_calls(monkeypatch):
 
     monkeypatch.setattr(docker_cleanup, "get_reclaimable_gb", fake_get_reclaimable_gb)
     monkeypatch.setattr(docker_cleanup, "prune_if_needed", fake_prune_if_needed)
-    # Forzar que la proxima llamada SI compruebe (cooldown ya vencido de sesiones previas).
-    monkeypatch.setattr(cve_agent, "_DOCKER_PRUNE_LAST_CHECK", 0.0)
+    # Forzar que la proxima llamada SI compruebe (cooldown ya vencido de sesiones previas). El
+    # gate es COMPARTIDO con genericverify.cleanup_docker_disk_pressure() (ver su docstring).
+    monkeypatch.setattr(genericverify, "DOCKER_GLOBAL_PRUNE_LAST", 0.0)
 
     def fake_fetch_cve(cve_id, timeout=20.0, enrich=True):
         return cvelookup.CVEInfo(cve_id=cve_id, ok=True, has_public_exploit=False,
@@ -8900,6 +8901,44 @@ def test_scaffold_llm_lab_never_overrides_a_locked_real_endpoint(tmp_path):
     # (['password']) tampoco deben perderse ante los que el LLM del scaffold invente (vacios aqui).
     assert result["parameters"] == {"password": ""}, \
         "los parametros REALES del PoC no deben perderse cuando el endpoint esta bloqueado"
+
+
+def test_cleanup_docker_disk_pressure_skips_global_prune_under_cooldown(monkeypatch):
+    # Bug real (hallado hoy via un fork de investigacion dedicado, mismo tipo que
+    # CVE-2026-64854/CVE-2026-43867 arriba): cleanup_docker_disk_pressure() es un SEGUNDO sitio
+    # que purga Docker GLOBALMENTE (docker image prune -f / docker system prune -f), llamado
+    # desde _GenericLab.build_and_run() antes de CADA intento de build -- osea potencialmente
+    # varias veces por investigacion, no solo una. Sin el gate compartido con
+    # docker_global_prune_gate(), dos workers en paralelo con disco igual de ajustado podrian
+    # purgar globalmente a la vez y cortarle la cache a un build hermano concurrente.
+    import shutil
+    from binoracle.workflows import genericverify
+
+    monkeypatch.setattr(genericverify, "DOCKER_GLOBAL_PRUNE_LAST", 0.0)  # gate ya vencido
+    # cleanup_docker_disk_pressure() hace `import shutil as _shutil` LOCALMENTE dentro de la
+    # funcion -- parchear el modulo real (sys.modules['shutil']) cubre tambien ese import local.
+    monkeypatch.setattr(shutil, "disk_usage",
+                        lambda _p: type("D", (), {"free": 1 * 1024 ** 3})())  # 1 GB libre < 2 GB
+
+    calls = []
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        class _R:
+            stdout = ""
+        return _R()
+    monkeypatch.setattr(genericverify.subprocess, "run", fake_run)
+
+    # Primera llamada: el gate esta disponible -> SI debe intentar la purga global (steps 3/4).
+    genericverify.cleanup_docker_disk_pressure(min_free_gb=2.0)
+    assert ["docker", "image", "prune", "-f"] in calls
+    assert ["docker", "system", "prune", "-f"] in calls
+
+    calls.clear()
+    # Segunda llamada inmediata (simula otro worker/build concurrente): el gate sigue en
+    # cooldown -> NO debe repetir la purga global.
+    genericverify.cleanup_docker_disk_pressure(min_free_gb=2.0)
+    assert ["docker", "image", "prune", "-f"] not in calls
+    assert ["docker", "system", "prune", "-f"] not in calls
 
 
 def test_bootstrap_generic_lab_retries_once_on_transient_pull_access_denied(monkeypatch, tmp_path):
