@@ -11360,26 +11360,39 @@ def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -
         r"github\.com/([^/]+)/([^/]+)/security/advisories/(GHSA-[a-z0-9-]+)",
         re.IGNORECASE,
     )
+    # /blob/ y /raw/ son la misma cosa (un fichero concreto de un repo, no el repo entero) con
+    # dos formas de URL distintas -- /blob/ renderiza HTML, /raw/ redirige directo al contenido,
+    # pero ambas llevan owner/repo/ref/path en el mismo orden. Solo /blob/ estaba cubierto;
+    # /raw/ caia al `git clone` final y fallaba igual que el bug de advisory/issue de arriba.
     _GH_BLOB_RE = re.compile(
-        r"github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)",
+        r"github\.com/([^/]+)/([^/]+)/(?:blob|raw)/([^/]+)/(.+)",
         re.IGNORECASE,
+    )
+    # Fichero adjunto a un issue/PR de GitHub (p.ej. un PoC subido como .txt/.zip) -- vive en
+    # github.com/user-attachments/files/<id>/<filename> y redirige a un objeto S3
+    # (objects.githubusercontent.com), NUNCA es un repo clonable aunque empiece por
+    # 'github.com/'. Confirmado en vivo: CVE-2026-25040 (Budibase) trae exactamente esta URL
+    # etiquetada 'Exploit' en NVD; `git clone` de ella falla siempre, un GET HTTP normal
+    # descarga el contenido real sin problema.
+    _GH_ATTACHMENT_RE = re.compile(
+        r"github\.com/user-attachments/(?:files|assets)/", re.IGNORECASE,
     )
 
     def _read_git_ref(ref) -> Optional[str]:
         from .websource import fetch_git_source
         url = ref.url
         # GitHub issue/PR/commit/releases URLs are not repos — route to HTTP fetch.
-        if _GH_SUBPAGE_RE.search(url):
-            step(f"URL de GitHub no-repo (issue/pull/commit) -- intentando fetch HTTP ({url})...")
+        if _GH_SUBPAGE_RE.search(url) or _GH_ATTACHMENT_RE.search(url):
+            step(f"URL de GitHub no-repo (issue/pull/commit/adjunto) -- intentando fetch HTTP ({url})...")
             return _read_http_ref(ref)
-        # GitHub blob URL → convert to raw.githubusercontent.com
+        # GitHub blob/raw URL → convert to raw.githubusercontent.com
         blob_m = _GH_BLOB_RE.search(url)
         if blob_m:
             raw_url = (f"https://raw.githubusercontent.com/"
                        f"{blob_m.group(1)}/{blob_m.group(2)}/{blob_m.group(3)}/{blob_m.group(4)}")
             import types as _types
             raw_ref = _types.SimpleNamespace(url=raw_url, source="github")
-            step(f"GitHub blob URL → raw ({raw_url})...")
+            step(f"GitHub blob/raw URL → raw ({raw_url})...")
             return _read_http_ref(raw_ref)
         step(f"clonando PoC ({url})...")
         fr = fetch_git_source(url, timeout=timeout)

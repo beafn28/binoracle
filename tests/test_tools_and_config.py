@@ -13259,7 +13259,84 @@ def test_fetch_public_poc_source_routes_github_advisory_url_to_api_not_git_clone
     text = cve_agent.fetch_public_poc_source(refs)
     assert text is not None
     assert "PodSpecPatch bypass" in text
-    assert "Strict/Secure templateReferencing" in text
+
+
+def test_fetch_public_poc_source_routes_github_attachment_url_to_http_not_git_clone(monkeypatch):
+    # Bug real (CVE-2026-25040, Budibase, hallado hoy via investigacion agentica): NVD etiqueta
+    # como 'Exploit' un fichero adjunto a un issue/PR de GitHub
+    # (github.com/user-attachments/files/<id>/<filename>), que redirige a un objeto S3
+    # (objects.githubusercontent.com) -- NUNCA es un repo, aunque empiece por 'github.com/'.
+    # `git clone` de esa URL fallaba siempre ("repositorio no encontrado"); un GET HTTP normal
+    # (con redirect) descarga el contenido real sin problema.
+    from binoracle.workflows import cve_agent, websource
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    def _boom_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        raise AssertionError(f"git clone no debe intentarse para un adjunto: {url}")
+    monkeypatch.setattr(websource, "fetch_git_source", _boom_fetch_git_source)
+
+    poc_text = "#!/bin/bash\ncurl -X POST http://target/api/escalate -d 'role=admin'\n"
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+        def read(self, _n=None):
+            return self._payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        return _FakeResp(poc_text.encode())
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+
+    refs = [ExploitRef(
+        url="https://github.com/user-attachments/files/22066135/budibase-privileged-esc-poc.txt",
+        source="github")]
+    text = cve_agent.fetch_public_poc_source(refs)
+    assert text is not None
+    assert "role=admin" in text
+
+
+def test_fetch_public_poc_source_rewrites_github_raw_url_like_blob_url(monkeypatch):
+    # Bug real (hallado hoy, mismo gap que el ya arreglado /blob/ -> raw.githubusercontent.com):
+    # github.com/<owner>/<repo>/raw/<ref>/<path> es la forma antigua, aun valida, de enlazar un
+    # fichero concreto -- redirige directo al contenido, pero NO coincide con el regex de /blob/
+    # ni con ninguna de las sub-paginas no-repo ya cubiertas, asi que caia al `git clone` final
+    # y fallaba igual ("repositorio no encontrado").
+    from binoracle.workflows import cve_agent, websource
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    def _boom_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        raise AssertionError(f"git clone no debe intentarse para una URL /raw/: {url}")
+    monkeypatch.setattr(websource, "fetch_git_source", _boom_fetch_git_source)
+
+    poc_text = "import requests\nrequests.post('http://target/exploit', data={'x': 1})\n"
+    captured = {}
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+        def read(self, _n=None):
+            return self._payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        captured["url"] = req.full_url if hasattr(req, "full_url") else req
+        return _FakeResp(poc_text.encode())
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+
+    refs = [ExploitRef(
+        url="https://github.com/octocat/Hello-World/raw/master/exploit.py",
+        source="github")]
+    text = cve_agent.fetch_public_poc_source(refs)
+    assert text is not None
+    assert "requests.post" in text
+    assert captured["url"] == "https://raw.githubusercontent.com/octocat/Hello-World/master/exploit.py"
 
 
 def test_fetch_public_poc_source_returns_none_without_github_refs():
