@@ -21993,6 +21993,37 @@ def test_find_nested_stack_marker_returns_empty_when_nothing_matches(tmp_path):
     assert _find_nested_stack_marker(tmp_path) == ""
 
 
+def test_detect_lab_tech_stack_prefers_a_stronger_backend_marker_over_package_json(tmp_path):
+    # Bug real (CVE-2026-72898, Metabase SQLi CVSS 10.0, KEV activamente explotado, hallado hoy
+    # via autodiscover scope='metabase'): "nodejs" (package.json) era el PRIMER marcador
+    # comprobado en _LAB_STACK_MARKERS -- cualquier backend (java/go/python/ruby/rust/dotnet)
+    # con un package.json de frontend en la raiz se detectaba como "nodejs" sin mirar marcadores
+    # mas especificos y fuertes como pom.xml/go.mod/requirements.txt, exactamente el mismo
+    # problema ya reconocido y arreglado para PHP ("package.json es ambiguo") pero nunca
+    # generalizado a los demas stacks. "nodejs" ahora va al final de la lista.
+    from binoracle.workflows.cve_agent import _detect_lab_tech_stack
+    (tmp_path / "package.json").write_text('{"name": "frontend-build-tooling"}')
+    (tmp_path / "pom.xml").write_text("<project></project>")
+    assert _detect_lab_tech_stack(str(tmp_path)) == "java"
+
+
+def test_is_recognized_js_framework_false_for_a_non_js_backend_with_frontend_package_json(tmp_path):
+    # Mismo bug real que el test anterior, a nivel del gate que realmente causaba el fallo: el
+    # elif de jsverify (cve_agent.py, el que llama a verify_node_web_cve) entraba con solo
+    # comprobar "hay un package.json en la raiz" -- si detect_js_framework() devolvia 'unknown'
+    # (backend real no-JS), la rama no hacia NADA pero igual consumia el turno del `elif`,
+    # dejando sin intentar el fallback generico de SQLi/SSRF/cmdi para un CVSS 10.0 activamente
+    # explotado con codigo fuente real, endpoint/payload/confirm_string ya extraidos de un PoC
+    # publico. _is_recognized_js_framework() se usa como gate EXTRA para que esto no vuelva a
+    # pasar: solo entra en esa rama cuando SI hay un framework JS de verdad reconocido.
+    from binoracle.workflows.cve_agent import _is_recognized_js_framework
+    # Metabase real: backend Clojure (deps.edn), package.json SOLO para el build del frontend.
+    (tmp_path / "deps.edn").write_text("{:deps {}}")
+    (tmp_path / "package.json").write_text('{"name": "metabase-frontend", "dependencies": {"react": "^18.0.0"}}')
+    assert _is_recognized_js_framework(str(tmp_path)) is False
+    assert _is_recognized_js_framework("") is False
+
+
 def test_railsverify_dispatch_tuple_includes_os_command_injection_alias():
     # Bug real: el elif de dispatch a railsverify (_run_web_investigation) traia
     # "rce"/"command-injection" pero no "os-command-injection" -- el 3er alias canonico de

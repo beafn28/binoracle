@@ -14552,7 +14552,23 @@ def _affected_version_is_exclusive(raw: str) -> bool:
 
 
 _LAB_STACK_MARKERS = (
-    ("nodejs", ("package.json",)),
+    # "nodejs" (package.json) va AL FINAL, no primero -- mismo motivo exacto por el que
+    # composer.json/*.php ya se comprueba ANTES de este bucle (ver el comentario de arriba,
+    # "package.json es ambiguo"), pero generalizado a TODOS los backends, no solo PHP. Bug
+    # real confirmado en vivo (CVE-2026-72898, Metabase SQLi CVSS 10.0, KEV activamente
+    # explotado, hallado hoy via autodiscover scope='metabase'): el repo real de Metabase
+    # (backend Clojure/JVM) trae un package.json en la raiz solo para el tooling de build del
+    # frontend React -- con "nodejs" primero en esta lista, CUALQUIER backend (java/go/python/
+    # ruby/rust/dotnet/clojure) con un package.json de frontend en la raiz se detecta como
+    # "nodejs" sin mirar los marcadores mas especificos y fuertes de mas abajo. Eso enruta el
+    # despacho de verificacion web al bloque especifico de JS (linea ~20846 en este archivo),
+    # que llama a detect_js_framework() -- si esta devuelve "unknown" (backend real no-JS, como
+    # aqui), ese bloque no hace NADA, pero al ser un `elif` consume igualmente el turno de todo
+    # el despacho: el fallback generico de SQLi/SSRF/cmdi (que SI habria intentado algo, aunque
+    # limitado) nunca llega a evaluarse. Resultado real: un CVSS 10.0 activamente explotado
+    # termino sin NINGUN intento de verificacion dinamica, pese a tener codigo fuente real
+    # clonado, endpoint/parametro/payload reales extraidos de un PoC publico, y confirm_string
+    # conocido -- todo listo para probar, pero nunca se llego a intentar.
     ("python", ("requirements.txt", "setup.py", "pyproject.toml")),
     ("go",     ("go.mod",)),
     ("rust",   ("Cargo.toml",)),
@@ -14567,6 +14583,7 @@ _LAB_STACK_MARKERS = (
     # "dotnet" en absoluto y caia en el default "nodejs" para CUALQUIER CVE de .NET sin
     # llm_notes explicito -- aplica a todos los repos C#/.NET por igual, no a un caso.
     ("dotnet", ("*.csproj", "*.sln")),
+    ("nodejs", ("package.json",)),
 )
 
 
@@ -14577,6 +14594,38 @@ def _stack_marker_hit(names, markers) -> bool:
     asi que no hace falta una rama separada por tipo de marcador."""
     import fnmatch as _fnmatch_stack
     return any(_fnmatch_stack.fnmatch(n, m) for n in names for m in markers)
+
+
+def _is_recognized_js_framework(source_dir: str) -> bool:
+    """True solo si jsverify.detect_js_framework reconoce un framework JS de verdad (express,
+    fastify, nestjs...) en source_dir -- no simplemente 'tiene un package.json en la raiz'.
+
+    Bug real confirmado en vivo (CVE-2026-72898, Metabase SQLi CVSS 10.0, KEV activamente
+    explotado, hallado hoy via autodiscover scope='metabase'): el despacho de verificacion web
+    para JS (mas abajo, el elif que llama a verify_node_web_cve) se entraba solo con comprobar
+    "hay un package.json en la raiz" -- aunque el backend real de Metabase es Clojure/JVM (el
+    package.json es solo para el tooling de build del frontend React). Al entrar en ese elif,
+    detect_js_framework() devolvia 'unknown' (no hay ningun framework JS de backend que
+    reconocer), y la rama NO HACIA NADA -- pero al ser un `elif`, igualmente CONSUMIA el turno
+    de despacho entero: el fallback generico de SQLi/SSRF/cmdi (que SI habria intentado algo)
+    nunca llegaba a evaluarse. Resultado real: un CVSS 10.0 activamente explotado, con codigo
+    fuente real, endpoint/parametro/payload reales de un PoC publico y confirm_string conocido
+    -- todo listo para probar -- termino SIN NINGUN intento de verificacion dinamica. Usado como
+    gate EXTRA en la condicion del elif (no solo dentro de su cuerpo) para que, cuando no hay
+    framework JS real que reconocer, el despacho SIGA buscando en los elif siguientes (Rails,
+    Go, Python-generico, y finalmente el fallback de "cualquier entorno") en vez de rendirse."""
+    if not source_dir:
+        return False
+    try:
+        from .jsverify import detect_js_framework
+        # 'generic-node' (package.json existe pero sin dependencias de NINGUN framework de la
+        # lista conocida -- express/fastify/nestjs/koa/hapi/nextjs) es tan ambiguo como
+        # 'unknown' para este proposito: solo significa "hay un package.json", exactamente la
+        # senal debil que causo el bug real (un package.json de frontend puro, sin ninguna
+        # dependencia de servidor, tambien cuenta como 'generic-node', no solo 'unknown').
+        return detect_js_framework(str(source_dir)) not in ("unknown", "generic-node", "")
+    except Exception:
+        return False
 # Directorios pesados/irrelevantes a excluir al buscar manifiestos en subdirectorios --
 # aplica a TODOS los stacks por igual (sin hardcodear ningun proyecto concreto).
 _LAB_STACK_PRUNE_DIRS = frozenset((
@@ -20846,6 +20895,15 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             elif (not plugin_dir and fr.local_path and
                   os.path.isfile(os.path.join(str(fr.local_path), "package.json")) and
                   _detect_lab_tech_stack(str(fr.local_path), notes) not in ("php", "wordpress") and
+                  # Bug real (CVE-2026-72898, Metabase, ver docstring de _is_recognized_js_
+                  # framework arriba): el guard de arriba solo excluye 2 stacks (php/wordpress);
+                  # CUALQUIER OTRO backend (java/go/python/ruby/rust/dotnet/clojure...) con un
+                  # package.json de frontend en la raiz pasaba igual este gate y luego no hacia
+                  # NADA (detect_js_framework devuelve 'unknown'), consumiendo el turno del
+                  # despacho sin intentar siquiera el fallback generico. Exigir aqui mismo que
+                  # SI haya un framework JS de verdad reconocido evita que el `elif` se coma el
+                  # turno cuando no hay nada que esta rama pueda realmente hacer.
+                  _is_recognized_js_framework(str(fr.local_path)) and
                   inv.vuln_class in ("xss", "sqli", "sql-injection", "ssrf", "idor",
                                      "broken-object-level-authorization", "bola",
                                      "missing-authorization", "auth-bypass",
