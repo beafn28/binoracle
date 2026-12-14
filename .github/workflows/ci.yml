@@ -115,7 +115,21 @@ jobs:
         # tests drive real sandboxes/angr/docker). Raise it to the real measured value (rounded
         # down a couple points for headroom) once that run completes, then again over time as
         # coverage grows -- never lower it without a documented reason.
+        # BUGFIX: este paso llevaba meses marcandose "success" aunque pytest fallara de verdad --
+        # confirmado en vivo contra el run 49158328980 (push a main, 2026-12-13): su propio log
+        # imprime "13 failed, 1155 passed..." y aun asi tanto el step como el job aparecen como
+        # success en `gh api .../jobs`. La causa es `pytest ... | tee pytest-report.txt` SIN
+        # `pipefail`: el shell por defecto de `run:` en GitHub Actions no activa pipefail, asi
+        # que el exit code que cuenta es el de `tee` (siempre 0, porque escribir el fichero
+        # siempre tiene exito), nunca el de pytest -- el job "Generate regression summary" de
+        # abajo SI calcula status=FAIL internamente a partir del mismo log, pero solo escribe un
+        # JSON que nadie lee como gate; no falla el job. Resultado: el gate de tests (y el de
+        # cobertura, --cov-fail-under=20, que tiene el mismo problema) nunca pudo fallar la CI
+        # desde que se escribio, pase lo que pase en tests/ -- justo la misma disciplina que
+        # este repo exige para verified=True (nunca fingir un resultado) aplicada a su propio
+        # pipeline. `set -o pipefail` hace que el exit code del pipe sea el de pytest.
         run: |
+          set -o pipefail
           pytest -q tests/ \
             --cov=binoracle \
             --cov-report=term-missing \
