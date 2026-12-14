@@ -116,6 +116,14 @@ class _AllocEntryBP(gdb.Breakpoint):
 class _FreeBP(gdb.Breakpoint):
     def stop(self):
         try:
+            ret_addr = int(gdb.parse_and_eval("*(unsigned long*)$rsp"))
+            if gdb.solib_name(ret_addr) is not None:
+                # Este free() lo invoco libc DESDE SI MISMA (p.ej. atexit/_IO_cleanup liberando
+                # buffers de stdio al salir del proceso) -- bookkeeping interno de glibc, no una
+                # llamada que el codigo del programa instrumentado hizo. Se ignora por completo:
+                # contarla como evento confundiria limpieza de salida con un free() real del
+                # programa (ver docstring de _replay_events).
+                return False
             rdi = int(gdb.parse_and_eval("$rdi")) & 0xffffffffffffffff
             f.write("FREE_ARG 0x%x\\n" % rdi)
         except Exception as e:
@@ -418,7 +426,22 @@ def _replay_events(log_text: str) -> tuple:
     (devueltas por un allocator y no liberadas aun). Devuelve (double_free_addr_or_None,
     timeline) -- timeline es la lista de eventos en orden, para evidencia legible. Se detiene
     en el PRIMER double-free real (free de una direccion no viva y != NULL): es la prueba que
-    hace falta, no hace falta seguir reproduciendo tras confirmarlo."""
+    hace falta, no hace falta seguir reproduciendo tras confirmarlo.
+
+    Solo ve FREE_ARG de llamadas a free() cuyo RETURN ADDRESS cae dentro del binario principal
+    (ver _FreeBP en el script de gdb mas abajo: filtra en el origen las llamadas a free() que
+    libc hace desde DENTRO DE SI MISMA, p.ej. atexit/_IO_cleanup liberando buffers de stdio al
+    salir -- bookkeeping interno, no algo que el programa instrumentado pidio). Sin ese filtro,
+    un free() interno de glibc sobre una direccion reservada ANTES de que _AllocEntryBP se
+    instalara (start para en main(), los breakpoints se ponen despues) se veia identico a un
+    double-free real del programa: "libera algo nunca visto en MALLOC_RET" -- false positive
+    real encontrado en vivo (CI en un runner con glibc mas reciente que el de este sandbox,
+    confirmado por el patron: el 'control negativo' de samples/bin/heapbug, que solo libera cada
+    puntero una vez, se marcaba igualmente DOUBLE-FREE). Con el filtro en el origen, lo que SI
+    llega aqui como FREE_ARG es exclusivamente free() invocado por el CODIGO DEL PROGRAMA -- ahi
+    "direccion nunca vista en MALLOC_RET" sigue siendo una senal valida (free de un puntero que
+    no vino de malloc, p.ej. house-of-spirit) y "direccion ya liberada antes" tambien -- ambas
+    son double-free/invalid-free real del programa, no ruido de glibc."""
     alive = set()
     timeline = []
     double_free_addr = None

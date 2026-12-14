@@ -83,6 +83,14 @@ function ackSend(msg) {
     send(msg);
     recv('ack', function(){}).wait();
 }
+function moduleNameAt(addr) {
+    try {
+        var m = Process.findModuleByAddress(addr);
+        return m ? m.name : null;
+    } catch (e) { return null; }
+}
+
+var MAIN_MODULE = %(main_module)s;
 
 var ALLOC_FUNCS = %(alloc_funcs)s;
 ALLOC_FUNCS.forEach(function(name) {
@@ -99,6 +107,14 @@ var freeAddr = Module.findGlobalExportByName(%(free_func)s);
 if (freeAddr !== null) {
     Interceptor.attach(freeAddr, {
         onEnter: function(args) {
+            // Equivalente de la comprobacion gdb.solib_name(ret_addr) del backend gdb (ver
+            // heap_dynamic._replay_events): si quien LLAMA a free() es la propia libc (p.ej.
+            // atexit/_IO_cleanup liberando buffers de stdio al salir), no es un free() que el
+            // programa instrumentado pidio -- se ignora, nunca se manda como evento. Sin este
+            // filtro, ese free() interno sobre una direccion jamas vista en MALLOC_RET se veia
+            // identico a un double-free real (false positive real encontrado en vivo).
+            var mod = moduleNameAt(this.returnAddress);
+            if (mod !== MAIN_MODULE) return;
             ackSend('FREE_ARG ' + args[0]);
         }
     });
@@ -270,6 +286,7 @@ class FridaDynamicOracle(Oracle):
                 agent_js = _AGENT_JS_TMPL % {
                     "alloc_funcs": json.dumps(list(_ALLOC_FUNCS)),
                     "free_func": json.dumps(_FREE_FUNC),
+                    "main_module": json.dumps(os.path.basename(self.binary)),
                 }
                 script = session.create_script(agent_js)
                 script.on("message", on_message)
