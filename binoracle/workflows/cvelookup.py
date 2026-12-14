@@ -652,9 +652,20 @@ def search_nvd_by_scope(
         # results per keyword (paginating in batches of 100) and apply date and
         # CVSS score filters client-side.  Results are sorted by CVE ID (oldest
         # first), so we reverse-paginate: fetch the LAST pages first.
+        #
+        # severity_filter is applied CLIENT-SIDE below (via extract_cvss_from_nvd_metrics),
+        # never as NVD's own `cvssV3Severity` query param. Bug real confirmado en vivo
+        # (scope='grafana', autodiscover de hoy): `cvssV3Severity=CRITICAL` en el lado del
+        # servidor de NVD solo mira la metrica v3.x marcada "Primary" -- un CVE con v3.1
+        # Secondary=9.8 CRITICAL (p.ej. CVE-2026-63087, cuyo v3.1 viene de un tercero/CNA, no
+        # aun evaluado por NVD) queda FUERA del resultado aunque sea genuinamente CRITICAL. Se
+        # confirmaron 6 CVEs CRITICAL reales (CVSS 9.1-9.8, publicados en los ultimos 365 dias)
+        # para 'grafana' con una consulta NVD directa SIN este parametro; con el parametro
+        # puesto, NVD devuelve 0 de ellos. Mismo bug de fondo (Primary vs Secondary) que el ya
+        # arreglado en extract_cvss_from_nvd_metrics() (48cf9a6d), pero esta vez en el FILTRO
+        # del lado del servidor, no en la extraccion -- por eso el fix de extraccion por si solo
+        # no lo cubria: nunca llega a ver estos CVEs porque NVD los descarta antes de devolverlos.
         base_params = [f"keywordSearch={urllib.parse.quote(kw)}"]
-        if severity_filter:
-            base_params.append(f"cvssV3Severity={severity_filter}")
 
         # Probe first page to get totalResults, then jump to the last pages.
         # NVD's unauthenticated rate limit (5 req/30s) is easy to trip right after a prior
@@ -740,6 +751,8 @@ def search_nvd_by_scope(
             severity = (severity or "").upper()
 
             if score is not None and score < min_cvss:
+                continue
+            if severity_filter and severity != severity_filter.upper():
                 continue
 
             published = (cve.get("published") or "")[:10]

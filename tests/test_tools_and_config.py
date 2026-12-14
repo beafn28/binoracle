@@ -1841,6 +1841,61 @@ def test_search_nvd_by_scope_does_not_discard_cve_with_low_v4_secondary_score(mo
     assert results[0].cvss_score == 9.8
 
 
+def test_search_nvd_by_scope_never_sends_severity_as_an_nvd_query_param(monkeypatch):
+    # Bug real confirmado en vivo (scope='grafana', autodiscover de hoy): NVD's own
+    # `cvssV3Severity` query param only matches a v3.x metric tagged "Primary" -- a CVE whose
+    # only v3.1 entry is "Secondary" (common for very recent CVEs: NVD hasn't published its own
+    # Primary assessment yet, only the CNA's) gets silently dropped by NVD itself BEFORE
+    # search_nvd_by_scope ever sees it, even though it's genuinely CRITICAL (confirmed live:
+    # CVE-2026-63087 has v3.1 Secondary=9.8 CRITICAL, zero Primary v3.x entry -- NVD's own
+    # cvssV3Severity=CRITICAL filter returns 0 results for it). The severity filter must be
+    # applied CLIENT-SIDE (via extract_cvss_from_nvd_metrics, which already handles
+    # Primary/Secondary correctly) and never sent to NVD as a query param.
+    import io as _io
+    import json as _json
+    from binoracle.workflows import cvelookup
+
+    fake_cve = {
+        "id": "CVE-2026-63087",
+        "descriptions": [{"lang": "en", "value": "test desc"}],
+        "published": "2026-07-16T00:00:00.000",
+        "metrics": {
+            "cvssMetricV31": [
+                {"type": "Secondary", "cvssData": {"baseScore": 9.8, "baseSeverity": "CRITICAL"}},
+            ],
+        },
+        "references": [{"url": "https://example.com/poc", "tags": ["Exploit"]}],
+    }
+
+    class _FakeResp(_io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    captured_urls = []
+
+    def fake_urlopen(req, timeout=20.0):
+        url = req.full_url
+        captured_urls.append(url)
+        if "resultsPerPage=1" in url and "startIndex" not in url:
+            body = _json.dumps({"totalResults": 1}).encode()
+        else:
+            body = _json.dumps({"vulnerabilities": [{"cve": fake_cve}]}).encode()
+        return _FakeResp(body)
+
+    monkeypatch.setattr(cvelookup.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(cvelookup.time, "sleep", lambda s: None)
+
+    results = cvelookup.search_nvd_by_scope(
+        scope="grafana", custom_keywords=["grafana"], min_cvss=8.0, days_back=365,
+        require_exploit=True, severity_filter="CRITICAL", enrich=False)
+
+    assert not any("cvssV3Severity" in u for u in captured_urls), \
+        "cvssV3Severity nunca debe enviarse a NVD -- solo filtra sobre Primary y descarta CRITICALs reales"
+    assert len(results) == 1
+    assert results[0].cve_id == "CVE-2026-63087"
+    assert results[0].cvss_severity == "CRITICAL"
+
+
 def test_sft_sample_chat_format():
     from binoracle.workflows.exploit_dataset import Sample
     s = Sample(cls="stack-overflow", arch="x86", facts={"nx": "true", "pie": False, "bits": "64"},
