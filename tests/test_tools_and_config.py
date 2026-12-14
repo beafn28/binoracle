@@ -1896,6 +1896,50 @@ def test_search_nvd_by_scope_never_sends_severity_as_an_nvd_query_param(monkeypa
     assert results[0].cvss_severity == "CRITICAL"
 
 
+def test_fetch_nvd_recent_never_sends_severity_as_an_nvd_query_param(monkeypatch):
+    # Mismo bug que el de search_nvd_by_scope (arriba), encontrado por un segundo fork de
+    # investigacion dedicado en este mismo archivo (cvefeed.py, no cvelookup.py):
+    # fetch_nvd_recent() enviaba `cvssV3Severity=HIGH` a NVD como query param -- ese parametro
+    # del lado del servidor de NVD solo mira la metrica v3.x "Primary", descartando CVEs
+    # genuinamente HIGH/CRITICAL cuya unica puntuacion viene de una entrada "Secondary".
+    # Confirmado en vivo por el fork: CVE-2026-150006 tiene v3.1 Secondary=7.2 HIGH sin ninguna
+    # entrada Primary v3.x -- una consulta NVD directa con el parametro puesto la excluye.
+    import io as _io
+    import json as _json
+    from binoracle.workflows import cvefeed
+
+    fake_cve = {
+        "id": "CVE-2026-150006",
+        "descriptions": [{"lang": "en", "value": "a web app vulnerability"}],
+        "published": "2026-12-01T00:00:00.000",
+        "metrics": {
+            "cvssMetricV31": [
+                {"type": "Secondary", "cvssData": {"baseScore": 7.2, "baseSeverity": "HIGH"}},
+            ],
+        },
+    }
+
+    class _FakeResp(_io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    captured_urls = []
+
+    def fake_urlopen(req, timeout=20.0):
+        captured_urls.append(req.full_url)
+        return _FakeResp(_json.dumps({"vulnerabilities": [{"cve": fake_cve}]}).encode())
+
+    monkeypatch.setattr(cvefeed.urllib.request, "urlopen", fake_urlopen)
+
+    results = cvefeed.fetch_nvd_recent(days_back=3, min_cvss=6.0)
+
+    assert not any("cvssV3Severity" in u for u in captured_urls), \
+        "cvssV3Severity nunca debe enviarse a NVD -- solo filtra sobre Primary y descarta HIGH/CRITICAL reales"
+    assert len(results) == 1
+    assert results[0].cve_id == "CVE-2026-150006"
+    assert results[0].cvss_score == 7.2
+
+
 def test_sft_sample_chat_format():
     from binoracle.workflows.exploit_dataset import Sample
     s = Sample(cls="stack-overflow", arch="x86", facts={"nx": "true", "pie": False, "bits": "64"},
@@ -6669,6 +6713,66 @@ def test_investigate_cve_vuln_class_hint_triggers_web_path_without_nvd_or_llm(mo
     assert not any("falta el binario vulnerable concreto" in b for b in inv.blockers)
 
 
+def test_investigate_cve_php_hook_scan_never_hijacks_endpoint_for_a_non_wordpress_cve(
+        monkeypatch, tmp_path):
+    # Bug real (CVE-2026-46455, Apache Camel Keycloak component -- un CVE 100% Java, hallado
+    # hoy via autodiscover scope='keycloak'): el escaneo estatico de hooks PHP
+    # (add_action('wp_ajax_...')/register_rest_route()) corria SIN ninguna comprobacion de que
+    # el CVE fuera realmente de WordPress -- cualquier .php suelto (vendored/ejemplo/test) en
+    # el codigo descargado que coincidiera con esos patrones hacia que el endpoint real se
+    # sobreescribiera con '/wp-admin/admin-ajax.php', aunque la vulnerabilidad real (una
+    # verificacion de tokens en un metodo Java) no tuviera relacion alguna con WordPress. Mismo
+    # tipo de alucinacion cruzada de CMS que ya se bloquea para las sugerencias de reintento
+    # (el guard de linea ~6310), pero esta derivacion inicial no tenia ningun guard equivalente.
+    from binoracle.workflows import cve_agent, cvelookup, websource
+
+    def fake_fetch_cve(cve_id, timeout=20.0, enrich=True):
+        return cvelookup.CVEInfo(
+            cve_id=cve_id, ok=True, has_public_exploit=False,
+            description=("Insufficient Session Expiration vulnerability in Apache Camel "
+                         "Keycloak Component. KeycloakSecurityHelper.parseAndVerifyAccessToken "
+                         "builds a TokenVerifier that never checks token expiration."),
+            references=[])
+    monkeypatch.setattr(cvelookup, "fetch_cve", fake_fetch_cve)
+
+    # Codigo descargado real: un .php SUELTO (p.ej. una herramienta vendored, sin relacion con
+    # la vulnerabilidad Java real) que coincide con el patron wp_ajax_ -- exactamente la forma
+    # en la que se confirmo el fallo en vivo.
+    stray_php = tmp_path / "vendor" / "some-unrelated-tool.php"
+    stray_php.parent.mkdir(parents=True)
+    stray_php.write_text(
+        "<?php\nadd_action('wp_ajax_nopriv_unrelated_action', 'unrelated_handler');\n")
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(ok=True, kind="git", source=target,
+                                           local_path=str(tmp_path))
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    # No ejercitar la verificacion dinamica real (Docker) -- esta prueba es solo sobre el
+    # escaneo estatico de hooks PHP que corre ANTES de ese despacho; cortar ahi para que la
+    # prueba no dependa de Docker ni tarde minutos. cve_agent importa estas funciones
+    # LOCALMENTE dentro de la funcion (from .genericverify import ...), asi que hay que
+    # parchear el modulo genericverify, no el nombre dentro de cve_agent.
+    from binoracle.workflows import genericverify
+    from binoracle.workflows.wpverify import WpVerifyResult
+    def fake_header_bypass(*a, **kw):
+        return WpVerifyResult(ok=False, available=False, verified=False,
+                              detail="docker no usado en esta prueba")
+    monkeypatch.setattr(genericverify, "verify_generic_header_bypass", fake_header_bypass)
+    monkeypatch.setattr(genericverify, "verify_generic_header_bypass_candidates", fake_header_bypass)
+
+    inv = cve_agent.investigate_cve(
+        "CVE-2099-0005", config=None, llm=None, on_step=lambda m: None, lang="es",
+        hints={"vuln_class": "missing-authorization", "source_url": "camel-keycloak",
+              "endpoint": "/api/camel-keycloak/token", "http_method": "POST",
+              "parameters": ["token"]})
+
+    assert inv.llm_notes.get("endpoint") == "/api/camel-keycloak/token", (
+        "un .php suelto sin relacion no debe pisar el endpoint real de un CVE no-WordPress "
+        f"(quedo: {inv.llm_notes.get('endpoint')!r})")
+
+
 def test_websource_dispatch_recognizes_zip_and_local_paths(tmp_path):
     from binoracle.workflows.websource import (looks_like_zip_url, looks_like_local_zip,
                                                looks_like_git_url, looks_like_wp_slug)
@@ -8735,6 +8839,11 @@ def test_scaffold_llm_lab_never_overrides_a_locked_real_endpoint(tmp_path):
     assert result["endpoint"] == "/upload", \
         "el endpoint REAL bloqueado por el PoC no debe perderse ante la invencion del LLM"
     assert result["confirm_string"] == "binoracle-missing-authorization-secret-CVE-2026-34977"
+    # Mismo mecanismo para 'parameters': los call-sites hacen `if _scf.get("parameters"):
+    # params = _scf["parameters"]` (sustitucion incondicional) -- los parametros reales del PoC
+    # (['password']) tampoco deben perderse ante los que el LLM del scaffold invente (vacios aqui).
+    assert result["parameters"] == {"password": ""}, \
+        "los parametros REALES del PoC no deben perderse cuando el endpoint esta bloqueado"
 
 
 def test_bootstrap_generic_lab_retries_once_on_transient_pull_access_denied(monkeypatch, tmp_path):

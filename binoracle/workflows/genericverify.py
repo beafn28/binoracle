@@ -3264,9 +3264,18 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
         # arreglado para el rate-limit de NVD en cvelookup.search_nvd_by_scope). Un solo reintento
         # tras una pausa corta cubre el caso transitorio sin enmascarar una imagen que de verdad
         # no existe (que volvera a fallar igual en el reintento).
+        #
+        # Guard ampliado (confirmado en vivo, scope='jira' autodiscover 2026-12-14): el fallo de
+        # pull de 'ghcr.io/astral-sh/uv:python3.13-alpine' no disparo este reintento porque GHCR/
+        # buildkit frasean el mismo fallo transitorio de registro distinto a Docker Hub
+        # ("unauthorized", "denied:", en vez de "pull access denied") -- un `docker pull` manual
+        # de esa misma imagen tras el fallo la trajo sin problema, confirmando que tambien era
+        # transitorio.
         _be_low_retry = _build_err.lower()
         if ("pull access denied" in _be_low_retry or "manifest unknown" in _be_low_retry
-                or "toomanyrequests" in _be_low_retry):
+                or "toomanyrequests" in _be_low_retry or "unauthorized" in _be_low_retry
+                or "denied:" in _be_low_retry
+                or "failed to resolve source metadata" in _be_low_retry):
             step("fallo de pull Docker (posible hueco transitorio de red/registry) -- "
                  "reintentando una vez tras pausa...")
             time.sleep(8.0)

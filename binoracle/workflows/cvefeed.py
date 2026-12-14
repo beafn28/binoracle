@@ -247,8 +247,14 @@ def fetch_nvd_recent(days_back: int = 3, min_cvss: float = 6.0,
     now = datetime.now(timezone.utc)
     start = (now - timedelta(days=days_back)).strftime("%Y-%m-%dT%H:%M:%S.000")
     end = now.strftime("%Y-%m-%dT%H:%M:%S.000")
-    url = (f"{_NVD_API}?pubStartDate={start}&pubEndDate={end}"
-           f"&cvssV3Severity=HIGH&resultsPerPage=50")
+    # severity_filter se aplica EN CLIENTE mas abajo (via extract_cvss_from_nvd_metrics), nunca
+    # como el query param `cvssV3Severity` de NVD. Bug real (mismo que cvelookup.
+    # search_nvd_by_scope, confirmado en vivo hoy): `cvssV3Severity=HIGH` en el lado del
+    # servidor de NVD solo mira la metrica v3.x marcada "Primary" -- un CVE con v3.1
+    # Secondary=7.2 HIGH (comun en CVEs muy recientes sin evaluacion propia de NVD aun, p.ej.
+    # CVE-2026-150006) queda descartado por NVD mismo antes de llegar aqui, aunque sea
+    # genuinamente HIGH.
+    url = f"{_NVD_API}?pubStartDate={start}&pubEndDate={end}&resultsPerPage=50"
     try:
         req = urllib.request.Request(url, headers={
             "User-Agent": "binoracle-nvd-feed/1.0 (authorized security research)"})
@@ -271,6 +277,8 @@ def fetch_nvd_recent(days_back: int = 3, min_cvss: float = 6.0,
         score, _sev, _vec = extract_cvss_from_nvd_metrics(cve.get("metrics") or {})
         score = score or 0.0
         if score < min_cvss:
+            continue
+        if (_sev or "").upper() not in ("HIGH", "CRITICAL"):
             continue
         desc_lower = desc.lower()
         web_related = any(kw in desc_lower for kw in _WEB_FILTER_KEYWORDS)

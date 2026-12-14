@@ -15791,6 +15791,18 @@ def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
     # impedir que el endpoint/confirm_string QUE EL PROPIO LLM SE INVENTA para la demo generica
     # pise al real.
     _locked_ep = bool(notes.get("poc_llm_endpoint_lock") or notes.get("analyst_endpoint_lock"))
+    # Mismo mecanismo que endpoint/confirm, para 'parameters': los call-sites hacen
+    # `if _scf.get("parameters"): params = _scf["parameters"]` -- una sustitucion INCONDICIONAL
+    # (ni siquiera un `or`), asi que si el endpoint real esta bloqueado los PARAMETROS reales ya
+    # extraidos del mismo PoC (ej. ['password']) tambien deben sobrevivir, nunca los que el LLM
+    # del scaffold se invente para su demo generica.
+    _real_params_raw = notes.get("parameters")
+    if isinstance(_real_params_raw, dict):
+        _real_params = _real_params_raw
+    elif isinstance(_real_params_raw, (list, tuple, set)):
+        _real_params = {str(_k): "" for _k in _real_params_raw}
+    else:
+        _real_params = {}
 
     # Comprobar cache (tech, vuln_class) — scaffold verificado previo como contexto
     _cache_key = (tech, vuln_class)
@@ -15977,7 +15989,7 @@ def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
         "endpoint":        endpoint if _locked_ep else (data.get("endpoint") or endpoint),
         "confirm_string":  confirm if _locked_ep else (data.get("confirm_string") or confirm),
         "server_port":     int(data.get("server_port") or 3000),
-        "parameters":      data.get("parameters") or {},
+        "parameters":      _real_params if (_locked_ep and _real_params) else (data.get("parameters") or {}),
         # Claves especificas por clase (valor "" si no aplica)
         "path_param":      data.get("path_param") or "",
         "url_param":       data.get("url_param") or "",
@@ -17465,8 +17477,23 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
             # Previously guarded by `not inv.llm_notes.get("endpoint")`, which caused the
             # scan to be skipped whenever the LLM set any endpoint (even a wrong one).
             # Now: scan always, prefer source-derived action/endpoint over LLM guess.
+            #
+            # Bug real (CVE-2026-46455, Apache Camel Keycloak component -- un CVE 100% Java,
+            # hallado hoy via autodiscover scope='keycloak'): este grep corria SIN ninguna
+            # comprobacion de que el CVE fuera realmente de WordPress -- cualquier .php suelto
+            # (vendored/ejemplo/test) en el codigo descargado que matcheara 'wp_ajax_' o
+            # 'register_rest_route' hacia que el endpoint real se sobreescribiera con
+            # '/wp-admin/admin-ajax.php', aunque la vulnerabilidad real fuera un metodo de
+            # verificacion de tokens en Java sin relacion alguna con WordPress. Mismo tipo de
+            # alucinacion cruzada de CMS que ya se bloquea para las SUGERENCIAS de reintento
+            # (linea ~6310, "LLM sugerencia bloqueada -- endpoint WP para CVE no-WordPress"),
+            # pero esta derivacion INICIAL no tenia ningun guard equivalente. Reusa la misma
+            # senal independiente ya validada (_has_wp_ecosystem_signal) en vez de confiar en
+            # que el codigo descargado sea realmente WordPress solo porque contiene algun .php.
             _ep_locked = bool(inv.llm_notes.get("analyst_endpoint_lock"))
-            if fr.ok and fr.local_path and not _ep_locked:
+            _wp_ep_scan_ok = _has_wp_ecosystem_signal(
+                inv.description, getattr(inv, "_cve_info_refs", None))
+            if fr.ok and fr.local_path and not _ep_locked and _wp_ep_scan_ok:
                 _ep_derived = None
                 try:
                     import subprocess as _sp_ep, re as _re_ep
