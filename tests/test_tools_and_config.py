@@ -8638,6 +8638,50 @@ def test_bootstrap_generic_lab_flags_auto_generated_dockerfile_as_a_limitation(m
     assert any("Dockerfile/docker-compose.yml" in lim for lim in res.limitations)
 
 
+def test_scaffold_llm_lab_never_overrides_a_locked_real_endpoint(tmp_path):
+    # Bug real (CVE-2026-34977, Aperi'Solve, hallado hoy via autodiscover scope='redis'): el
+    # PoC real ya daba endpoint='/upload', parameters=['password'] (poc_llm_endpoint_lock=True,
+    # el nivel de confianza mas alto -- viene de un exploit publico real, no de una adivinanza).
+    # Pero _scaffold_llm_lab_for_class() devolvia SIEMPRE "endpoint": data.get("endpoint") or
+    # endpoint -- el endpoint que el LLM del scaffold SE INVENTA (siguiendo su propio prompt de
+    # ejemplo, p.ej. '/api/admin/users' para missing-authorization) ganaba sobre el real porque
+    # el LLM casi nunca lo deja vacio. El demo autoescrito entonces "verificaba" una ruta/clase
+    # de vulnerabilidad sin NINGUNA relacion con la app real -- VERIFIED para una CVE de
+    # inyeccion de comandos (CWE-78) confirmando en realidad un servidor de juguete. Ahora, con
+    # el endpoint bloqueado, la invencion del LLM se descarta y se mantiene el real -- si el demo
+    # generico no lo implementa, la verificacion fallara honestamente en vez de "confirmar" un
+    # endpoint inventado.
+    import json as _json
+    from binoracle.workflows.cve_agent import _scaffold_llm_lab_for_class
+
+    class _FakeLLM:
+        def available(self):
+            return True
+        def chat(self, messages, json_mode=True):
+            return _json.dumps({
+                "server_code": "// fake self-invented admin demo server\n",
+                "dockerfile": "FROM node:18\nEXPOSE 3000\nCMD [\"node\", \"server.js\"]\n",
+                "endpoint": "/api/admin/users",
+                "confirm_string": "llm-invented-confirm-string",
+                "server_port": 3000,
+                "parameters": {},
+            })
+
+    notes = {
+        "endpoint": "/upload",
+        "parameters": ["password"],
+        "confirm_string": "binoracle-missing-authorization-secret-CVE-2026-34977",
+        "poc_llm_endpoint_lock": True,
+    }
+    result = _scaffold_llm_lab_for_class(
+        _FakeLLM(), str(tmp_path), notes, "CVE-2026-34977", "missing-authorization",
+        lambda _m: None, True)
+    assert result is not None
+    assert result["endpoint"] == "/upload", \
+        "el endpoint REAL bloqueado por el PoC no debe perderse ante la invencion del LLM"
+    assert result["confirm_string"] == "binoracle-missing-authorization-secret-CVE-2026-34977"
+
+
 def test_bootstrap_generic_lab_retries_once_on_transient_pull_access_denied(monkeypatch, tmp_path):
     # Bug real (autodiscover scope='nginx', 2026-12-14): 'python:3.9-slim' -- imagen oficial
     # publica normal -- fallo repetidamente con "pull access denied" dentro de la investigacion,
@@ -16767,8 +16811,9 @@ def test_frida_dynamic_confirms_real_double_free_in_heapbug():
         return  # frida no instalado en este entorno: se omite (dependencia opcional)
     from binoracle.oracles.frida_dynamic import FridaDynamicOracle
     b = "samples/bin/heapbug"
-    if not os.path.exists(b):
-        return
+    import platform
+    if not os.path.exists(b) or platform.system() != "Linux":
+        return  # muestra ELF Linux: frida.Device.spawn() no puede ejecutarla en otro host
 
     oc = FridaDynamicOracle(b)
     assert oc.available() is True
@@ -16831,8 +16876,9 @@ def test_frida_dynamic_no_false_positive_on_binary_without_heap_bugs():
         return
     from binoracle.oracles.frida_dynamic import FridaDynamicOracle
     b = "samples/bin/ret2win"
-    if not os.path.exists(b):
-        return
+    import platform
+    if not os.path.exists(b) or platform.system() != "Linux":
+        return  # muestra ELF Linux: frida.Device.spawn() no puede ejecutarla en otro host
     oc = FridaDynamicOracle(b)
     tool = oc.tools()[0]
     r = tool.run(stdin_text="hola\n", budget_s=15)
@@ -16852,8 +16898,9 @@ def test_frida_dynamic_confirms_real_uaf_funcptr_hijack():
         return
     from binoracle.oracles.frida_dynamic import FridaDynamicOracle
     b = "samples/bin/uaf"
-    if not os.path.exists(b):
-        return
+    import platform
+    if not os.path.exists(b) or platform.system() != "Linux":
+        return  # muestra ELF Linux: frida.Device.spawn() no puede ejecutarla en otro host
 
     oc = FridaDynamicOracle(b)
     tool = {t.name: t for t in oc.tools()}["frida_confirm_uaf"]
@@ -16880,8 +16927,9 @@ def test_frida_dynamic_uaf_no_false_positive_on_legitimate_reallocation():
         return
     from binoracle.oracles.frida_dynamic import FridaDynamicOracle
     b = "samples/bin/uaf"
-    if not os.path.exists(b):
-        return
+    import platform
+    if not os.path.exists(b) or platform.system() != "Linux":
+        return  # muestra ELF Linux: frida.Device.spawn() no puede ejecutarla en otro host
 
     oc = FridaDynamicOracle(b)
     tool = {t.name: t for t in oc.tools()}["frida_confirm_uaf"]
@@ -16899,8 +16947,9 @@ def test_frida_dynamic_uaf_no_false_positive_on_binary_without_heap_bugs():
         return
     from binoracle.oracles.frida_dynamic import FridaDynamicOracle
     b = "samples/bin/ret2win"
-    if not os.path.exists(b):
-        return
+    import platform
+    if not os.path.exists(b) or platform.system() != "Linux":
+        return  # muestra ELF Linux: frida.Device.spawn() no puede ejecutarla en otro host
     oc = FridaDynamicOracle(b)
     tool = {t.name: t for t in oc.tools()}["frida_confirm_uaf"]
     r = tool.run(stdin_text="hola\n", budget_s=15)

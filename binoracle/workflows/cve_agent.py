@@ -15786,6 +15786,11 @@ def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
     snippet = _read_vuln_snippet(source_dir, notes)
     confirm = notes.get("confirm_string") or f"binoracle-{vuln_class}-secret-{cve_id}"
     endpoint = notes.get("endpoint") or "/api/items"
+    # True cuando `endpoint`/`confirm` arriba ya son el ENDPOINT REAL (extraido de un PoC
+    # publico real, o dado por el analista) -- no un relleno por defecto. Usado mas abajo para
+    # impedir que el endpoint/confirm_string QUE EL PROPIO LLM SE INVENTA para la demo generica
+    # pise al real.
+    _locked_ep = bool(notes.get("poc_llm_endpoint_lock") or notes.get("analyst_endpoint_lock"))
 
     # Comprobar cache (tech, vuln_class) — scaffold verificado previo como contexto
     _cache_key = (tech, vuln_class)
@@ -15955,11 +15960,22 @@ def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
     if safety_warns:
         step(f"[CONTAINER-SAFETY] {len(safety_warns)} advertencia(s) en Dockerfile generado")
 
+    # Bug real (CVE-2026-34977, Aperi'Solve, hallado hoy via autodiscover scope='redis'): con
+    # el PoC real ya dando endpoint='/upload'/parametros=['password'] (poc_llm_endpoint_lock=
+    # True), el LLM del scaffold -- siguiendo su propio prompt de ejemplo -- inventaba su PROPIO
+    # endpoint ('/api/admin/users') y su PROPIO confirm_string, que esta linea dejaba PISAR al
+    # real (`data.get(...) or <real>`: la invencion del LLM gana siempre que no sea vacia, que
+    # nunca lo es). El demo autoescrito "verificaba" entonces una ruta/clase de vulnerabilidad
+    # que no existe en la app real -- VERIFIED para una CVE de inyeccion de comandos (CWE-78)
+    # confirmando en realidad un servidor de juguete sin ninguna relacion con el CVE. Cuando el
+    # endpoint es real (PoC/analista), se mantiene fijo pase lo que pase: si el demo generico no
+    # lo implementa, la verificacion falla honestamente (correcto) en vez de "confirmar" un
+    # endpoint inventado.
     _result = {
         "dockerfile_body": dockerfile,
         "extra_files":     {srv_file: server_code},
-        "endpoint":        data.get("endpoint") or endpoint,
-        "confirm_string":  data.get("confirm_string") or confirm,
+        "endpoint":        endpoint if _locked_ep else (data.get("endpoint") or endpoint),
+        "confirm_string":  confirm if _locked_ep else (data.get("confirm_string") or confirm),
         "server_port":     int(data.get("server_port") or 3000),
         "parameters":      data.get("parameters") or {},
         # Claves especificas por clase (valor "" si no aplica)
