@@ -6773,6 +6773,62 @@ def test_investigate_cve_php_hook_scan_never_hijacks_endpoint_for_a_non_wordpres
         f"(quedo: {inv.llm_notes.get('endpoint')!r})")
 
 
+def test_investigate_cve_docker_prune_has_a_cooldown_across_calls(monkeypatch):
+    # Bug real (CVE-2026-64854/CVE-2026-43867, scope='vault' autodiscover 2026-12-14):
+    # investigate_cve() comprobaba y, si hacia falta, purgaba Docker EN CADA llamada -- con
+    # investigate_cves_batch lanzando varios workers en paralelo (--parallel N), dos o mas
+    # hilos podian disparar `docker image prune -f`/`docker builder prune -f` (GLOBALES, no
+    # limitados a binoracle) A LA VEZ, cortandole la cache/capas a medio bajar a un `docker
+    # build` concurrente de un hermano. Confirmado en vivo: 'golang:1.17' y 'node:18-alpine'
+    # (imagenes publicas normales, `docker pull` manual las trae al instante) fallaron con
+    # "imagen no encontrada" durante ese batch. Un cooldown de 60s con lock evita que llamadas
+    # seguidas de investigate_cve() (como ocurre dentro del mismo proceso con --parallel N)
+    # repitan/amontonen la comprobacion de purga.
+    import os
+    import sys
+    from binoracle.workflows import cve_agent, cvelookup, websource
+
+    scripts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(cve_agent.__file__)))), "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import docker_cleanup
+
+    calls = {"n": 0}
+
+    def fake_get_reclaimable_gb():
+        return 0.0
+
+    def fake_prune_if_needed(threshold_gb=3.0):
+        calls["n"] += 1
+        return False, 0.0
+
+    monkeypatch.setattr(docker_cleanup, "get_reclaimable_gb", fake_get_reclaimable_gb)
+    monkeypatch.setattr(docker_cleanup, "prune_if_needed", fake_prune_if_needed)
+    # Forzar que la proxima llamada SI compruebe (cooldown ya vencido de sesiones previas).
+    monkeypatch.setattr(cve_agent, "_DOCKER_PRUNE_LAST_CHECK", 0.0)
+
+    def fake_fetch_cve(cve_id, timeout=20.0, enrich=True):
+        return cvelookup.CVEInfo(cve_id=cve_id, ok=True, has_public_exploit=False,
+                                 description="")
+    monkeypatch.setattr(cvelookup, "fetch_cve", fake_fetch_cve)
+
+    def fake_fetch_source(target, version="", on_step=None, timeout=90.0, cms_hint="",
+                          exclusive_upper_bound=False):
+        return websource.SourceFetchResult(note="sin red en esta prueba")
+    monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
+
+    for _ in range(3):
+        cve_agent.investigate_cve(
+            "CVE-2099-0006", config=None, llm=None, on_step=lambda m: None, lang="es",
+            hints={"vuln_class": "missing-authorization", "endpoint": "/api/x",
+                  "http_method": "GET"})
+
+    assert calls["n"] == 1, (
+        f"3 llamadas seguidas (dentro del cooldown de 60s) deben comprobar la purga UNA sola "
+        f"vez, no {calls['n']}")
+
+
 def test_websource_dispatch_recognizes_zip_and_local_paths(tmp_path):
     from binoracle.workflows.websource import (looks_like_zip_url, looks_like_local_zip,
                                                looks_like_git_url, looks_like_wp_slug)

@@ -15368,6 +15368,24 @@ class _ScaffoldCache:
 
 _scaffold_cache: _ScaffoldCache = _ScaffoldCache()
 
+# Cooldown + lock para la limpieza proactiva de Docker (ver investigate_cve mas abajo). Bug real
+# confirmado en vivo (CVE-2026-64854/CVE-2026-43867, scope='vault' autodiscover 2026-12-14):
+# cada llamada a investigate_cve() comprobaba y, si hacia falta, purgaba Docker -- con
+# investigate_cves_batch lanzando varios workers en paralelo (--parallel N), dos o mas hilos
+# podian disparar la limpieza A LA VEZ. `docker image prune -f`/`docker builder prune -f`
+# (dentro de scripts/docker_cleanup.py::prune()) son GLOBALES, no limitados a las imagenes de
+# binoracle -- si el hilo A esta a mitad de un `docker build` tirando de una capa de
+# 'golang:1.17'/'node:18-alpine' (imagenes publicas normales, confirmado `docker pull` manual
+# instantaneo de ambas tras el fallo) y el hilo B dispara la purga global en ese mismo instante,
+# el build de A puede fallar con un "imagen no encontrada" enganoso -- la imagen nunca estuvo
+# rota, la purga concurrente le corto la cache/capas a medio bajar. Un cooldown de 60s + lock
+# evita que dos hilos del MISMO proceso (el caso real de --parallel N) disparen la purga a la
+# vez o se amontonen repitiendola en cada investigacion del lote.
+import threading as _threading_prune_cd
+_DOCKER_PRUNE_LOCK = _threading_prune_cd.Lock()
+_DOCKER_PRUNE_LAST_CHECK: float = 0.0
+_DOCKER_PRUNE_COOLDOWN_S = 60.0
+
 
 _BIND_HOST_FIX_PATTERNS = [
     # Node/Express/Fastify/h3/Vite-like: .listen(PORT, 'localhost'/'127.0.0.1', ...)
@@ -26483,25 +26501,42 @@ def investigate_cve(cve_id: str, binary: str = "", config=None, llm=None, fast_l
 
     # Limpieza proactiva de Docker antes de cada investigacion: evita ENOSPC en MySQL cuando
     # el build cache / volumenes huerfanos se acumulan entre labs.
-    try:
-        import sys as _sys, os as _os
-        _scripts = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.dirname(
-            _os.path.abspath(__file__)))), "scripts")
-        if _scripts not in _sys.path:
-            _sys.path.insert(0, _scripts)
-        from docker_cleanup import get_reclaimable_gb, prune_if_needed as _docker_prune_if
-        _recl = get_reclaimable_gb()
-        _did_prune, _freed = _docker_prune_if(threshold_gb=3.0)
-        if _did_prune:
-            step((f"[INFO] auto-limpieza Docker: {_recl:.1f} GB reclaimables -- "
-                  f"purgando contenedores/imagenes/cache (liberados ~{_freed:.1f} GB)...") if es else
-                 (f"[INFO] Docker auto-cleanup: {_recl:.1f} GB reclaimable -- "
-                  f"pruning containers/images/cache (~{_freed:.1f} GB freed)..."))
-        elif _recl > 0:
-            step(f"[docker] {_recl:.1f} GB reclaimables en Docker (por debajo del umbral)" if es
-                 else f"[docker] {_recl:.1f} GB reclaimable in Docker (below threshold)")
-    except Exception:
-        pass
+    # Cooldown + lock (ver _DOCKER_PRUNE_LOCK arriba): evita que varios workers paralelos del
+    # mismo proceso disparen la purga global a la vez, pudiendo cortarle la cache/capas a medio
+    # bajar a un `docker build` concurrente de un hermano (visto en vivo: 'golang:1.17' y
+    # 'node:18-alpine' fallaron con "imagen no encontrada" en scope='vault' pese a ser imagenes
+    # publicas normales -- ambas bajan al instante con un `docker pull` manual).
+    global _DOCKER_PRUNE_LAST_CHECK
+    _run_prune_check = False
+    if _DOCKER_PRUNE_LOCK.acquire(timeout=5.0):
+        try:
+            import time as _time_prune_cd
+            _now_prune = _time_prune_cd.time()
+            if _now_prune - _DOCKER_PRUNE_LAST_CHECK >= _DOCKER_PRUNE_COOLDOWN_S:
+                _DOCKER_PRUNE_LAST_CHECK = _now_prune
+                _run_prune_check = True
+        finally:
+            _DOCKER_PRUNE_LOCK.release()
+    if _run_prune_check:
+        try:
+            import sys as _sys, os as _os
+            _scripts = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.dirname(
+                _os.path.abspath(__file__)))), "scripts")
+            if _scripts not in _sys.path:
+                _sys.path.insert(0, _scripts)
+            from docker_cleanup import get_reclaimable_gb, prune_if_needed as _docker_prune_if
+            _recl = get_reclaimable_gb()
+            _did_prune, _freed = _docker_prune_if(threshold_gb=3.0)
+            if _did_prune:
+                step((f"[INFO] auto-limpieza Docker: {_recl:.1f} GB reclaimables -- "
+                      f"purgando contenedores/imagenes/cache (liberados ~{_freed:.1f} GB)...") if es else
+                     (f"[INFO] Docker auto-cleanup: {_recl:.1f} GB reclaimable -- "
+                      f"pruning containers/images/cache (~{_freed:.1f} GB freed)..."))
+            elif _recl > 0:
+                step(f"[docker] {_recl:.1f} GB reclaimables en Docker (por debajo del umbral)" if es
+                     else f"[docker] {_recl:.1f} GB reclaimable in Docker (below threshold)")
+        except Exception:
+            pass
 
     # 1) consulta la CVE
     step(f"consultando {inv.cve_id} (NVD + GitHub + Exploit-DB)..." if es else
