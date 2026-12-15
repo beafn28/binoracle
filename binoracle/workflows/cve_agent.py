@@ -14626,6 +14626,39 @@ def _is_recognized_js_framework(source_dir: str) -> bool:
         return detect_js_framework(str(source_dir)) not in ("unknown", "generic-node", "")
     except Exception:
         return False
+
+
+def _dispatch_detector_confirms(module_name: str, func_name: str, source_dir: str) -> bool:
+    """True solo si el detector real <module_name>.<func_name>(source_dir) confirma la
+    tecnologia -- NUNCA uses solo una senal blanda (notes.get('cms')/inv.cms/substring del
+    local_path) para decidir si un elif de despacho entra o no.
+
+    Generalizacion del mismo patron de bug corregido para JS (ver _is_recognized_js_framework
+    arriba, CVE-2026-72898/Metabase) a TODOS los demas verificadores especializados del
+    despacho web (Rails, Strapi, Craft, Payload, Wagtail, Concrete, MODX, Statamic, Kirby,
+    Cockpit, ...): cada uno de esos elif entraba solo con una senal debil (p.ej. "sinatra" en
+    notes['framework'], o "strapi" en el propio local_path de un zip extraido) y SOLO DESPUES,
+    ya dentro del cuerpo del elif, llamaba a su detect_X() real -- si ese detector real
+    devolvia False (framework pariente pero distinto, como Sinatra frente a Rails, que
+    railsverify.detect_rails() nunca reconoce; o un falso positivo de substring), el cuerpo del
+    elif no hacia NADA pero, al ser un `elif`, igual CONSUMIA el turno completo de la cadena de
+    despacho -- ningun elif/fallback posterior (generico SQLi/SSRF/cmdi, u otro verificador)
+    llegaba a evaluarse. Resultado: cualquier CVE de esa combinacion (p.ej. Sinatra clasificado
+    con framework='sinatra') terminaba sin NINGUN intento de verificacion dinamica, en silencio.
+
+    Usado como gate EXTRA dentro de la condicion del propio elif (no solo en su cuerpo) para
+    que, cuando el detector real no confirma la tecnologia, el despacho siga evaluando los
+    elif siguientes en vez de rendirse. Se aplica igual a todos los verificadores del despacho,
+    sin hardcodear ningun caso particular -- solo cambia que modulo/funcion se le pasa."""
+    if not source_dir:
+        return False
+    try:
+        from importlib import import_module
+        mod = import_module(f".{module_name}", package=__package__)
+        fn = getattr(mod, func_name)
+        return bool(fn(str(source_dir)))
+    except Exception:
+        return False
 # Directorios pesados/irrelevantes a excluir al buscar manifiestos en subdirectorios --
 # aplica a TODOS los stacks por igual (sin hardcodear ningun proyecto concreto).
 _LAB_STACK_PRUNE_DIRS = frozenset((
@@ -20958,25 +20991,30 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                          "missing-authorization", "auth-bypass",
                                          "broken-access-control", "ssti", "rce",
                                          "command-injection", "os-command-injection")
-                  and notes.get("endpoint")):
-                from .railsverify import detect_rails, verify_rails_web_cve
-                if detect_rails(str(fr.local_path)):
-                    step(("  railsverify: Rails detectado — iniciando lab" if es else
-                          "  railsverify: Rails detected — starting lab"))
-                    wr = verify_rails_web_cve(
-                        str(fr.local_path),
-                        endpoint=notes.get("endpoint") or "/",
-                        vuln_class=inv.vuln_class,
-                        http_method=notes.get("http_method") or "GET",
-                        parameters=notes.get("parameters") or [],
-                        payload=notes.get("payload") or "",
-                        confirm_string=notes.get("confirm_string") or "",
-                        auth_required=_notes_auth_required(notes),
-                        pkg_version=inv.llm_notes.get("vulnerable_version") or "",
-                        on_step=step,
-                        budget_s=budget_s,
-                    )
-                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+                  and notes.get("endpoint")
+                  # Gate EXTRA: la senal de arriba es blanda ("sinatra" en notes['framework']
+                  # nunca la confirma detect_rails(), que solo reconoce Rails de verdad) --
+                  # sin esto, un CVE de Sinatra (framework hermano, no Rails) se tragaba el
+                  # turno de despacho sin verificar NADA. Ver docstring de
+                  # _dispatch_detector_confirms.
+                  and _dispatch_detector_confirms("railsverify", "detect_rails", str(fr.local_path))):
+                from .railsverify import verify_rails_web_cve
+                step(("  railsverify: Rails detectado — iniciando lab" if es else
+                      "  railsverify: Rails detected — starting lab"))
+                wr = verify_rails_web_cve(
+                    str(fr.local_path),
+                    endpoint=notes.get("endpoint") or "/",
+                    vuln_class=inv.vuln_class,
+                    http_method=notes.get("http_method") or "GET",
+                    parameters=notes.get("parameters") or [],
+                    payload=notes.get("payload") or "",
+                    confirm_string=notes.get("confirm_string") or "",
+                    auth_required=_notes_auth_required(notes),
+                    pkg_version=inv.llm_notes.get("vulnerable_version") or "",
+                    on_step=step,
+                    budget_s=budget_s,
+                )
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Python web frameworks (Django/FastAPI/Flask): verificacion especializada con
             # auto-deteccion de framework, generacion de Dockerfile a medida y setup de
             # autenticacion Django cuando el CVE la requiere -- ver pythonverify.py.
@@ -21186,55 +21224,59 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                          "missing-authorization", "auth-bypass",
                                          "broken-access-control", "ssti", "rce",
                                          "command-injection", "os-command-injection")
-                  and notes.get("endpoint")):
-                from .strapiverify import detect_strapi, verify_strapi_web_cve, verify_strapi_unauth
-                if detect_strapi(str(fr.local_path)):
-                    step(("  strapiverify: Strapi detectado — iniciando lab" if es else
-                          "  strapiverify: Strapi detected — starting lab"))
-                    wr = verify_strapi_web_cve(
+                  and notes.get("endpoint")
+                  # Gate EXTRA: ver _dispatch_detector_confirms -- sin esto, un falso
+                  # positivo de substring ("strapi" en local_path de un zip extraido) o
+                  # una senal de cms incorrecta se tragaba el turno de despacho sin
+                  # verificar nada cuando detect_strapi() da False.
+                  and _dispatch_detector_confirms("strapiverify", "detect_strapi", str(fr.local_path))):
+                from .strapiverify import verify_strapi_web_cve, verify_strapi_unauth
+                step(("  strapiverify: Strapi detectado — iniciando lab" if es else
+                      "  strapiverify: Strapi detected — starting lab"))
+                wr = verify_strapi_web_cve(
+                    str(fr.local_path),
+                    endpoint=notes.get("endpoint") or "/",
+                    vuln_class=inv.vuln_class,
+                    http_method=notes.get("http_method") or "GET",
+                    parameters=notes.get("parameters") or [],
+                    payload=notes.get("payload") or "",
+                    confirm_string=notes.get("confirm_string") or "",
+                    auth_required=_notes_auth_required(notes),
+                    pkg_version=inv.llm_notes.get("vulnerable_version") or "",
+                    injectable_param=(notes.get("sqli_param") or notes.get("xss_param")
+                                      or notes.get("injectable_param") or ""),
+                    on_step=step,
+                    budget_s=budget_s,
+                )
+                # Para missing-authorization/auth-bypass/broken-access-control, el lab
+                # generico de verify_strapi_web_cve solo busca confirm_string en UNA
+                # respuesta (con o sin auth segun auth_required) -- no aporta evidencia
+                # de que el endpoint realmente deberia requerir auth. verify_strapi_unauth
+                # existia ya implementado (lab Docker real + comparacion sin-auth vs
+                # con-auth via Admin API JWT) pero nunca se despachaba desde cve_agent.py.
+                # Se activa como fallback -- igual que verify_generic_missing_authorization
+                # mas abajo -- para TODAS las CVEs de esta clase en Strapi, sin
+                # hardcodear ningun caso particular; solo sustituye wr si su propio
+                # dynamic_verify.verified sale True contra el lab real.
+                if (not wr.verified and (inv.vuln_class or "").lower() in (
+                        "missing-authorization", "auth-bypass", "broken-access-control")):
+                    step(("  strapiverify: sin verificar aun -- probando "
+                          "verificacion de missing-authorization (sin-auth vs con-auth)..."
+                          if es else
+                          "  strapiverify: not yet verified -- trying "
+                          "missing-authorization verification (unauth vs auth)..."))
+                    wr_ext = verify_strapi_unauth(
                         str(fr.local_path),
                         endpoint=notes.get("endpoint") or "/",
-                        vuln_class=inv.vuln_class,
                         http_method=notes.get("http_method") or "GET",
                         parameters=notes.get("parameters") or [],
-                        payload=notes.get("payload") or "",
                         confirm_string=notes.get("confirm_string") or "",
-                        auth_required=_notes_auth_required(notes),
-                        pkg_version=inv.llm_notes.get("vulnerable_version") or "",
-                        injectable_param=(notes.get("sqli_param") or notes.get("xss_param")
-                                          or notes.get("injectable_param") or ""),
                         on_step=step,
                         budget_s=budget_s,
                     )
-                    # Para missing-authorization/auth-bypass/broken-access-control, el lab
-                    # generico de verify_strapi_web_cve solo busca confirm_string en UNA
-                    # respuesta (con o sin auth segun auth_required) -- no aporta evidencia
-                    # de que el endpoint realmente deberia requerir auth. verify_strapi_unauth
-                    # existia ya implementado (lab Docker real + comparacion sin-auth vs
-                    # con-auth via Admin API JWT) pero nunca se despachaba desde cve_agent.py.
-                    # Se activa como fallback -- igual que verify_generic_missing_authorization
-                    # mas abajo -- para TODAS las CVEs de esta clase en Strapi, sin
-                    # hardcodear ningun caso particular; solo sustituye wr si su propio
-                    # dynamic_verify.verified sale True contra el lab real.
-                    if (not wr.verified and (inv.vuln_class or "").lower() in (
-                            "missing-authorization", "auth-bypass", "broken-access-control")):
-                        step(("  strapiverify: sin verificar aun -- probando "
-                              "verificacion de missing-authorization (sin-auth vs con-auth)..."
-                              if es else
-                              "  strapiverify: not yet verified -- trying "
-                              "missing-authorization verification (unauth vs auth)..."))
-                        wr_ext = verify_strapi_unauth(
-                            str(fr.local_path),
-                            endpoint=notes.get("endpoint") or "/",
-                            http_method=notes.get("http_method") or "GET",
-                            parameters=notes.get("parameters") or [],
-                            confirm_string=notes.get("confirm_string") or "",
-                            on_step=step,
-                            budget_s=budget_s,
-                        )
-                        if wr_ext.verified:
-                            wr = wr_ext
-                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+                    if wr_ext.verified:
+                        wr = wr_ext
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Craft CMS: PHP-based CMS with CSRF+cookie session auth
             elif (not plugin_dir and fr.local_path and
                   (any(w in (getattr(inv, "cms", "") or "").lower() for w in ("craft", "craftcms"))
@@ -21246,34 +21288,38 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                          "broken-access-control", "ssti", "rce",
                                          "code-injection", "command-injection",
                                          "os-command-injection", "path-traversal")
-                  and (notes.get("endpoint") or inv.llm_notes.get("endpoint"))):
-                from .craftverify import detect_craft, verify_craft_web_cve
-                # Trust analyst's explicit cms: "craft" designation without requiring detect_craft
-                _analyst_craft = any(w in ((notes.get("cms") or inv.llm_notes.get("cms")) or "").lower()
-                                     for w in ("craft", "craftcms"))
-                if _analyst_craft or detect_craft(str(fr.local_path)):
-                    step(("  craftverify: Craft CMS detectado — iniciando lab" if es else
-                          "  craftverify: Craft CMS detected — starting lab"))
-                    # Si el analista especificó dockerfile_body, inyectarlo antes del lab
-                    _inject_custom_docker_lab(str(fr.local_path), notes, step)
-                    _lln = inv.llm_notes  # analyst notes preserved on inv
-                    wr = verify_craft_web_cve(
-                        str(fr.local_path),
-                        endpoint=(notes.get("endpoint") or _lln.get("endpoint") or "/"),
-                        vuln_class=inv.vuln_class,
-                        http_method=(notes.get("http_method") or _lln.get("http_method") or "GET"),
-                        parameters=(notes.get("parameters") or _lln.get("parameters") or []),
-                        payload=(notes.get("payload") or _lln.get("payload") or ""),
-                        confirm_string=(notes.get("confirm_string") or _lln.get("confirm_string") or ""),
-                        auth_required=_notes_auth_required(notes
-                                           or _lln.get("auth_required")),
-                        pkg_version=(_lln.get("vulnerable_version") or _lln.get("affected_version") or ""),
-                        on_step=step,
-                        budget_s=budget_s,
-                        json_body=bool(notes.get("json_body") or _lln.get("json_body")),
-                        setup_cmds=(notes.get("setup_cmds") or _lln.get("setup_cmds") or None),
-                    )
-                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+                  and (notes.get("endpoint") or inv.llm_notes.get("endpoint"))
+                  # Gate EXTRA: ver _dispatch_detector_confirms -- el analista puede designar
+                  # cms="craft" explicitamente (se confia sin exigir detect_craft, ver abajo),
+                  # pero si esa designacion NO esta presente y el detector real tampoco
+                  # confirma Craft, el elif no debe tragarse el turno de despacho sin verificar
+                  # nada (p.ej. una senal de cms incorrecta o ambigua).
+                  and (any(w in ((notes.get("cms") or inv.llm_notes.get("cms")) or "").lower()
+                           for w in ("craft", "craftcms"))
+                       or _dispatch_detector_confirms("craftverify", "detect_craft", str(fr.local_path)))):
+                from .craftverify import verify_craft_web_cve
+                step(("  craftverify: Craft CMS detectado — iniciando lab" if es else
+                      "  craftverify: Craft CMS detected — starting lab"))
+                # Si el analista especificó dockerfile_body, inyectarlo antes del lab
+                _inject_custom_docker_lab(str(fr.local_path), notes, step)
+                _lln = inv.llm_notes  # analyst notes preserved on inv
+                wr = verify_craft_web_cve(
+                    str(fr.local_path),
+                    endpoint=(notes.get("endpoint") or _lln.get("endpoint") or "/"),
+                    vuln_class=inv.vuln_class,
+                    http_method=(notes.get("http_method") or _lln.get("http_method") or "GET"),
+                    parameters=(notes.get("parameters") or _lln.get("parameters") or []),
+                    payload=(notes.get("payload") or _lln.get("payload") or ""),
+                    confirm_string=(notes.get("confirm_string") or _lln.get("confirm_string") or ""),
+                    auth_required=_notes_auth_required(notes
+                                       or _lln.get("auth_required")),
+                    pkg_version=(_lln.get("vulnerable_version") or _lln.get("affected_version") or ""),
+                    on_step=step,
+                    budget_s=budget_s,
+                    json_body=bool(notes.get("json_body") or _lln.get("json_body")),
+                    setup_cmds=(notes.get("setup_cmds") or _lln.get("setup_cmds") or None),
+                )
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Payload CMS: Node.js headless CMS with JWT admin auth
             elif (not plugin_dir and fr.local_path and
                   (any(w in (getattr(inv, "cms", "") or "").lower() for w in ("payload", "payloadcms"))
@@ -21284,27 +21330,27 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                          "broken-access-control", "ssti", "rce",
                                          "command-injection", "os-command-injection",
                                          "path-traversal")
-                  and notes.get("endpoint")):
-                from .payloadverify import detect_payload, verify_payload_web_cve
-                if detect_payload(str(fr.local_path)):
-                    step(("  payloadverify: Payload CMS detectado — iniciando lab" if es else
-                          "  payloadverify: Payload CMS detected — starting lab"))
-                    wr = verify_payload_web_cve(
-                        str(fr.local_path),
-                        endpoint=notes.get("endpoint") or "/",
-                        vuln_class=inv.vuln_class,
-                        http_method=notes.get("http_method") or "GET",
-                        parameters=notes.get("parameters") or [],
-                        payload=notes.get("payload") or "",
-                        confirm_string=notes.get("confirm_string") or "",
-                        auth_required=_notes_auth_required(notes),
-                        pkg_version=inv.llm_notes.get("vulnerable_version") or "",
-                        injectable_param=(notes.get("sqli_param") or notes.get("xss_param")
-                                          or notes.get("injectable_param") or ""),
-                        on_step=step,
-                        budget_s=budget_s,
-                    )
-                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+                  and notes.get("endpoint")
+                  and _dispatch_detector_confirms("payloadverify", "detect_payload", str(fr.local_path))):
+                from .payloadverify import verify_payload_web_cve
+                step(("  payloadverify: Payload CMS detectado — iniciando lab" if es else
+                      "  payloadverify: Payload CMS detected — starting lab"))
+                wr = verify_payload_web_cve(
+                    str(fr.local_path),
+                    endpoint=notes.get("endpoint") or "/",
+                    vuln_class=inv.vuln_class,
+                    http_method=notes.get("http_method") or "GET",
+                    parameters=notes.get("parameters") or [],
+                    payload=notes.get("payload") or "",
+                    confirm_string=notes.get("confirm_string") or "",
+                    auth_required=_notes_auth_required(notes),
+                    pkg_version=inv.llm_notes.get("vulnerable_version") or "",
+                    injectable_param=(notes.get("sqli_param") or notes.get("xss_param")
+                                      or notes.get("injectable_param") or ""),
+                    on_step=step,
+                    budget_s=budget_s,
+                )
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Wagtail CMS: Django-based CMS with admin/login/ CSRF flow.
             # Same "name appears in local_path" fallback as Strapi above (and Concrete/
             # MODX/Statamic/Kirby/Cockpit below): "wagtail" is specific enough a token
@@ -21319,25 +21365,25 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                          "missing-authorization", "auth-bypass",
                                          "broken-access-control", "ssti", "rce",
                                          "path-traversal")
-                  and notes.get("endpoint")):
-                from .wagtailverify import detect_wagtail, verify_wagtail_web_cve
-                if detect_wagtail(str(fr.local_path)):
-                    step(("  wagtailverify: Wagtail detectado — iniciando lab" if es else
-                          "  wagtailverify: Wagtail detected — starting lab"))
-                    wr = verify_wagtail_web_cve(
-                        str(fr.local_path),
-                        endpoint=notes.get("endpoint") or "/",
-                        vuln_class=inv.vuln_class,
-                        http_method=notes.get("http_method") or "GET",
-                        parameters=notes.get("parameters") or [],
-                        payload=notes.get("payload") or "",
-                        confirm_string=notes.get("confirm_string") or "",
-                        auth_required=_notes_auth_required(notes),
-                        pkg_version=inv.llm_notes.get("vulnerable_version") or "",
-                        on_step=step,
-                        budget_s=budget_s,
-                    )
-                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+                  and notes.get("endpoint")
+                  and _dispatch_detector_confirms("wagtailverify", "detect_wagtail", str(fr.local_path))):
+                from .wagtailverify import verify_wagtail_web_cve
+                step(("  wagtailverify: Wagtail detectado — iniciando lab" if es else
+                      "  wagtailverify: Wagtail detected — starting lab"))
+                wr = verify_wagtail_web_cve(
+                    str(fr.local_path),
+                    endpoint=notes.get("endpoint") or "/",
+                    vuln_class=inv.vuln_class,
+                    http_method=notes.get("http_method") or "GET",
+                    parameters=notes.get("parameters") or [],
+                    payload=notes.get("payload") or "",
+                    confirm_string=notes.get("confirm_string") or "",
+                    auth_required=_notes_auth_required(notes),
+                    pkg_version=inv.llm_notes.get("vulnerable_version") or "",
+                    on_step=step,
+                    budget_s=budget_s,
+                )
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Directus headless CMS: Node.js with Bearer JWT auth and REST/GraphQL API.
             # Accepts: local source path OR docker_image "directus/directus:..." OR target_binary "directus"
             # Also accepts "directus" appearing in fr.local_path itself (same fallback as
@@ -21360,32 +21406,38 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                                          "path-traversal", "file-upload",
                                          "arbitrary-file-upload", "file-write",
                                          "arbitrary-file-write")
-                  and notes.get("endpoint")):
-                from .directusverify import detect_directus, verify_directus_web_cve
+                  and notes.get("endpoint")
+                  # Gate EXTRA: ver _dispatch_detector_confirms -- sin local_path (solo
+                  # docker_image/target_binary) no hay nada que detectar, se confia en la
+                  # senal; CON local_path, si detect_directus() no lo confirma, el elif no
+                  # debe tragarse el turno de despacho sin verificar nada.
+                  and ((not fr.local_path) or
+                       _dispatch_detector_confirms("directusverify", "detect_directus",
+                                                    str(fr.local_path)))):
+                from .directusverify import verify_directus_web_cve
                 _directus_path = str(fr.local_path) if fr.local_path else ""
-                if (not _directus_path) or detect_directus(_directus_path):
-                    step(("  directusverify: Directus detectado — iniciando lab" if es else
-                          "  directusverify: Directus detected — starting lab"))
-                    _directus_ver = (notes.get("affected_version") or
-                                     inv.llm_notes.get("vulnerable_version") or "")
-                    wr = verify_directus_web_cve(
-                        _directus_path,
-                        endpoint=notes.get("endpoint") or "/",
-                        vuln_class=inv.vuln_class,
-                        http_method=notes.get("http_method") or "GET",
-                        parameters=notes.get("parameters") or [],
-                        payload=notes.get("payload") or "",
-                        confirm_string=notes.get("confirm_string") or "",
-                        auth_required=_notes_auth_required(notes),
-                        pkg_version=_directus_ver,
-                        docker_image=notes.get("docker_image") or "",
-                        request_chain=notes.get("request_chain") or None,
-                        injectable_param=(notes.get("sqli_param") or notes.get("xss_param")
-                                          or notes.get("injectable_param") or ""),
-                        on_step=step,
-                        budget_s=budget_s,
-                    )
-                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+                step(("  directusverify: Directus detectado — iniciando lab" if es else
+                      "  directusverify: Directus detected — starting lab"))
+                _directus_ver = (notes.get("affected_version") or
+                                 inv.llm_notes.get("vulnerable_version") or "")
+                wr = verify_directus_web_cve(
+                    _directus_path,
+                    endpoint=notes.get("endpoint") or "/",
+                    vuln_class=inv.vuln_class,
+                    http_method=notes.get("http_method") or "GET",
+                    parameters=notes.get("parameters") or [],
+                    payload=notes.get("payload") or "",
+                    confirm_string=notes.get("confirm_string") or "",
+                    auth_required=_notes_auth_required(notes),
+                    pkg_version=_directus_ver,
+                    docker_image=notes.get("docker_image") or "",
+                    request_chain=notes.get("request_chain") or None,
+                    injectable_param=(notes.get("sqli_param") or notes.get("xss_param")
+                                      or notes.get("injectable_param") or ""),
+                    on_step=step,
+                    budget_s=budget_s,
+                )
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Ghost CMS: Node.js with Admin/Content APIs and SQLite — SSE, SSRF, XSS
             elif (not plugin_dir and
                   ("ghost" in (notes.get("docker_image") or "").lower()
@@ -21444,123 +21496,123 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
                   (("concrete" in (notes.get("cms") or "").lower() or
                     "concrete" in (getattr(inv, "cms", "") or "").lower() or
                     "concrete5" in (notes.get("cms") or "").lower()) or
-                   "concretecms" in str(fr.local_path).lower())):
-                from .concreteverify import detect_concrete, verify_concrete_web_cve
-                if detect_concrete(str(fr.local_path)):
-                    step(("  concreteverify: Concrete CMS detectado — iniciando lab" if es else
-                          "  concreteverify: Concrete CMS detected — starting lab"))
-                    wr = verify_concrete_web_cve(
-                        str(fr.local_path),
-                        endpoint=notes.get("endpoint") or "/",
-                        vuln_class=inv.vuln_class,
-                        http_method=notes.get("http_method") or "GET",
-                        parameters=notes.get("parameters") or [],
-                        payload=notes.get("payload") or "",
-                        confirm_string=notes.get("confirm_string") or "",
-                        auth_required=_notes_auth_required(notes),
-                        pkg_version=inv.llm_notes.get("vulnerable_version") or "",
-                        on_step=step,
-                        budget_s=budget_s,
-                    )
-                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+                   "concretecms" in str(fr.local_path).lower())
+                  and _dispatch_detector_confirms("concreteverify", "detect_concrete", str(fr.local_path))):
+                from .concreteverify import verify_concrete_web_cve
+                step(("  concreteverify: Concrete CMS detectado — iniciando lab" if es else
+                      "  concreteverify: Concrete CMS detected — starting lab"))
+                wr = verify_concrete_web_cve(
+                    str(fr.local_path),
+                    endpoint=notes.get("endpoint") or "/",
+                    vuln_class=inv.vuln_class,
+                    http_method=notes.get("http_method") or "GET",
+                    parameters=notes.get("parameters") or [],
+                    payload=notes.get("payload") or "",
+                    confirm_string=notes.get("confirm_string") or "",
+                    auth_required=_notes_auth_required(notes),
+                    pkg_version=inv.llm_notes.get("vulnerable_version") or "",
+                    on_step=step,
+                    budget_s=budget_s,
+                )
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # MODX Revolution: PHP CMS with connector-based token auth
             elif (not plugin_dir and fr.local_path and
                   ("modx" in (notes.get("cms") or "").lower() or
                    "modx" in (getattr(inv, "cms", "") or "").lower() or
-                   "modx" in str(fr.local_path).lower())):
-                from .modxverify import detect_modx, verify_modx_web_cve
-                if detect_modx(str(fr.local_path)):
-                    step(("  modxverify: MODX Revolution detectado — iniciando lab" if es else
-                          "  modxverify: MODX Revolution detected — starting lab"))
-                    wr = verify_modx_web_cve(
-                        str(fr.local_path),
-                        endpoint=notes.get("endpoint") or "/",
-                        vuln_class=inv.vuln_class,
-                        http_method=notes.get("http_method") or "GET",
-                        parameters=notes.get("parameters") or [],
-                        payload=notes.get("payload") or "",
-                        confirm_string=notes.get("confirm_string") or "",
-                        auth_required=_notes_auth_required(notes),
-                        pkg_version=inv.llm_notes.get("vulnerable_version") or "",
-                        on_step=step,
-                        budget_s=budget_s,
-                    )
-                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+                   "modx" in str(fr.local_path).lower())
+                  and _dispatch_detector_confirms("modxverify", "detect_modx", str(fr.local_path))):
+                from .modxverify import verify_modx_web_cve
+                step(("  modxverify: MODX Revolution detectado — iniciando lab" if es else
+                      "  modxverify: MODX Revolution detected — starting lab"))
+                wr = verify_modx_web_cve(
+                    str(fr.local_path),
+                    endpoint=notes.get("endpoint") or "/",
+                    vuln_class=inv.vuln_class,
+                    http_method=notes.get("http_method") or "GET",
+                    parameters=notes.get("parameters") or [],
+                    payload=notes.get("payload") or "",
+                    confirm_string=notes.get("confirm_string") or "",
+                    auth_required=_notes_auth_required(notes),
+                    pkg_version=inv.llm_notes.get("vulnerable_version") or "",
+                    on_step=step,
+                    budget_s=budget_s,
+                )
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Statamic CMS: Laravel-based PHP CMS (statamic/cms)
             elif (not plugin_dir and fr.local_path and
                   ("statamic" in (notes.get("cms") or "").lower() or
                    "statamic" in (getattr(inv, "cms", "") or "").lower() or
-                   "statamic" in str(fr.local_path).lower())):
-                from .statamicverify import detect_statamic, verify_statamic_cve
-                if detect_statamic(str(fr.local_path)):
-                    step(("  statamicverify: Statamic CMS detectado — iniciando lab" if es else
-                          "  statamicverify: Statamic CMS detected — starting lab"))
-                    wr = verify_statamic_cve(
-                        str(fr.local_path),
-                        cve_id=inv.cve_id,
-                        endpoint=notes.get("endpoint") or "/cp",
-                        vuln_class=inv.vuln_class,
-                        http_method=notes.get("http_method") or "GET",
-                        payload=notes.get("payload") or "",
-                        confirm_string=notes.get("confirm_string") or "",
-                        auth_required=_notes_auth_required(notes),
-                        bypass_header=notes.get("bypass_header") or "",
-                        bypass_value=notes.get("bypass_value") or "",
-                        pkg_version=inv.llm_notes.get("vulnerable_version") or "",
-                        on_step=step,
-                        budget_s=budget_s,
-                    )
-                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+                   "statamic" in str(fr.local_path).lower())
+                  and _dispatch_detector_confirms("statamicverify", "detect_statamic", str(fr.local_path))):
+                from .statamicverify import verify_statamic_cve
+                step(("  statamicverify: Statamic CMS detectado — iniciando lab" if es else
+                      "  statamicverify: Statamic CMS detected — starting lab"))
+                wr = verify_statamic_cve(
+                    str(fr.local_path),
+                    cve_id=inv.cve_id,
+                    endpoint=notes.get("endpoint") or "/cp",
+                    vuln_class=inv.vuln_class,
+                    http_method=notes.get("http_method") or "GET",
+                    payload=notes.get("payload") or "",
+                    confirm_string=notes.get("confirm_string") or "",
+                    auth_required=_notes_auth_required(notes),
+                    bypass_header=notes.get("bypass_header") or "",
+                    bypass_value=notes.get("bypass_value") or "",
+                    pkg_version=inv.llm_notes.get("vulnerable_version") or "",
+                    on_step=step,
+                    budget_s=budget_s,
+                )
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Kirby CMS: flat-file PHP CMS (getkirby/cms)
             elif (not plugin_dir and fr.local_path and
                   ("kirby" in (notes.get("cms") or "").lower() or
                    "kirby" in (getattr(inv, "cms", "") or "").lower() or
-                   "kirby" in str(fr.local_path).lower())):
-                from .kirbyverify import detect_kirby, verify_kirby_cve
-                if detect_kirby(str(fr.local_path)):
-                    step(("  kirbyverify: Kirby CMS detectado — iniciando lab" if es else
-                          "  kirbyverify: Kirby CMS detected — starting lab"))
-                    wr = verify_kirby_cve(
-                        str(fr.local_path),
-                        cve_id=inv.cve_id,
-                        endpoint=notes.get("endpoint") or "/panel",
-                        vuln_class=inv.vuln_class,
-                        http_method=notes.get("http_method") or "GET",
-                        payload=notes.get("payload") or "",
-                        confirm_string=notes.get("confirm_string") or "",
-                        auth_required=_notes_auth_required(notes),
-                        bypass_header=notes.get("bypass_header") or "",
-                        bypass_value=notes.get("bypass_value") or "",
-                        pkg_version=inv.llm_notes.get("vulnerable_version") or "",
-                        on_step=step,
-                        budget_s=budget_s,
-                    )
-                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+                   "kirby" in str(fr.local_path).lower())
+                  and _dispatch_detector_confirms("kirbyverify", "detect_kirby", str(fr.local_path))):
+                from .kirbyverify import verify_kirby_cve
+                step(("  kirbyverify: Kirby CMS detectado — iniciando lab" if es else
+                      "  kirbyverify: Kirby CMS detected — starting lab"))
+                wr = verify_kirby_cve(
+                    str(fr.local_path),
+                    cve_id=inv.cve_id,
+                    endpoint=notes.get("endpoint") or "/panel",
+                    vuln_class=inv.vuln_class,
+                    http_method=notes.get("http_method") or "GET",
+                    payload=notes.get("payload") or "",
+                    confirm_string=notes.get("confirm_string") or "",
+                    auth_required=_notes_auth_required(notes),
+                    bypass_header=notes.get("bypass_header") or "",
+                    bypass_value=notes.get("bypass_value") or "",
+                    pkg_version=inv.llm_notes.get("vulnerable_version") or "",
+                    on_step=step,
+                    budget_s=budget_s,
+                )
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Cockpit CMS: headless PHP CMS (cockpit-hq/cockpit)
             elif (not plugin_dir and fr.local_path and
                   ("cockpit" in (notes.get("cms") or "").lower() or
                    "cockpit" in (getattr(inv, "cms", "") or "").lower() or
-                   "cockpit" in str(fr.local_path).lower())):
-                from .cockpitverify import detect_cockpit, verify_cockpit_cve
-                if detect_cockpit(str(fr.local_path)):
-                    step(("  cockpitverify: Cockpit CMS detectado — iniciando lab" if es else
-                          "  cockpitverify: Cockpit CMS detected — starting lab"))
-                    wr = verify_cockpit_cve(
-                        str(fr.local_path),
-                        cve_id=inv.cve_id,
-                        endpoint=notes.get("endpoint") or "/api",
-                        vuln_class=inv.vuln_class,
-                        http_method=notes.get("http_method") or "GET",
-                        payload=notes.get("payload") or "",
-                        confirm_string=notes.get("confirm_string") or "",
-                        auth_required=_notes_auth_required(notes),
-                        bypass_header=notes.get("bypass_header") or "",
-                        bypass_value=notes.get("bypass_value") or "",
-                        pkg_version=inv.llm_notes.get("vulnerable_version") or "",
-                        on_step=step,
-                        budget_s=budget_s,
-                    )
-                    _apply_wpverify_result(inv, wr, es, llm, fast_llm)
+                   "cockpit" in str(fr.local_path).lower())
+                  and _dispatch_detector_confirms("cockpitverify", "detect_cockpit", str(fr.local_path))):
+                from .cockpitverify import verify_cockpit_cve
+                step(("  cockpitverify: Cockpit CMS detectado — iniciando lab" if es else
+                      "  cockpitverify: Cockpit CMS detected — starting lab"))
+                wr = verify_cockpit_cve(
+                    str(fr.local_path),
+                    cve_id=inv.cve_id,
+                    endpoint=notes.get("endpoint") or "/api",
+                    vuln_class=inv.vuln_class,
+                    http_method=notes.get("http_method") or "GET",
+                    payload=notes.get("payload") or "",
+                    confirm_string=notes.get("confirm_string") or "",
+                    auth_required=_notes_auth_required(notes),
+                    bypass_header=notes.get("bypass_header") or "",
+                    bypass_value=notes.get("bypass_value") or "",
+                    pkg_version=inv.llm_notes.get("vulnerable_version") or "",
+                    on_step=step,
+                    budget_s=budget_s,
+                )
+                _apply_wpverify_result(inv, wr, es, llm, fast_llm)
             # Go / Rust web frameworks: verificacion especializada con auto-deteccion de
             # framework (Gin/Echo/Fiber/Chi/Gorilla/Actix/Axum), JWT auto-auth y API key
             # scan -- ver goverify.py.

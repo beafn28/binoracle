@@ -22035,7 +22035,7 @@ def test_railsverify_dispatch_tuple_includes_os_command_injection_alias():
     import inspect
     from binoracle.workflows import cve_agent
     src = inspect.getsource(cve_agent._run_web_investigation)
-    idx = src.index("from .railsverify import detect_rails")
+    idx = src.index("from .railsverify import verify_rails_web_cve")
     block = src[max(0, idx - 900):idx]
     assert '"os-command-injection"' in block
     assert '"command-injection"' in block
@@ -22072,3 +22072,39 @@ def test_scaffold_php_lab_controller_branch_includes_os_command_injection_alias(
         php_src = f.read()
     assert "Input received" in php_src
     assert "Reflected:" not in php_src
+
+
+def test_dispatch_detector_confirms_generalizes_the_js_framework_fix_to_other_verifiers(tmp_path):
+    # Generalizacion del mismo patron de bug que _is_recognized_js_framework corrigio para JS
+    # (CVE-2026-72898/Metabase) a TODOS los demas verificadores especializados del despacho web
+    # (Rails, Strapi, Craft, Payload, Wagtail, Directus, Concrete, MODX, Statamic, Kirby,
+    # Cockpit): cada uno de esos elif en cve_agent.py entraba solo con una senal blanda
+    # (notes.get('cms')/inv.cms/substring del local_path) y SOLO DESPUES, ya dentro del cuerpo
+    # del elif, llamaba a su detect_X() real -- si ese detector real devolvia False, el cuerpo
+    # del elif no hacia NADA pero igual CONSUMIA el turno completo de la cadena de despacho
+    # (al ser un `elif`), dejando la investigacion sin ningun intento de verificacion dinamica
+    # para cualquier CVE con esa combinacion de senales. _dispatch_detector_confirms() ahora se
+    # usa como gate EXTRA en la condicion de cada uno de esos elif (en vez de solo en su
+    # cuerpo), para que el despacho siga evaluando los elif siguientes cuando el detector real
+    # no confirma la tecnologia.
+    from binoracle.workflows.cve_agent import _dispatch_detector_confirms
+
+    # Caso real que disparo este fix: un CVE clasificado con framework='sinatra' (un framework
+    # Ruby hermano de Rails, pero DISTINTO) entraba al elif de Rails (que acepta "sinatra" como
+    # senal de entrada) -- railsverify.detect_rails() nunca reconoce Sinatra (solo busca
+    # `gem 'rails'` en el Gemfile), asi que el elif se tragaba el despacho sin verificar nada.
+    (tmp_path / "Gemfile").write_text("source 'https://rubygems.org'\ngem 'sinatra'\n")
+    assert _dispatch_detector_confirms("railsverify", "detect_rails", str(tmp_path)) is False
+
+    # Caso positivo real: un Gemfile que SI declara Rails confirma correctamente.
+    rails_dir = tmp_path / "real_rails_app"
+    rails_dir.mkdir()
+    (rails_dir / "Gemfile").write_text("source 'https://rubygems.org'\ngem 'rails'\n")
+    assert _dispatch_detector_confirms("railsverify", "detect_rails", str(rails_dir)) is True
+
+    # source_dir vacio/None nunca debe lanzar -- debe degradar a False, igual que
+    # _is_recognized_js_framework hace para su propio caso.
+    assert _dispatch_detector_confirms("railsverify", "detect_rails", "") is False
+    # Modulo/funcion inexistentes tambien degradan a False en vez de propagar la excepcion --
+    # un typo en el nombre del modulo/funcion no debe tumbar la investigacion entera.
+    assert _dispatch_detector_confirms("no_such_verify_module", "detect_nothing", str(tmp_path)) is False
