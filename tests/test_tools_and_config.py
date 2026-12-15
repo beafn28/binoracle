@@ -13755,6 +13755,55 @@ def test_extract_hints_from_real_poc_parses_endpoint_payload_and_setup_options()
     assert "custom usermeta table" in out["poc_notes"]
 
 
+def test_extract_hints_from_real_poc_falls_back_to_regex_when_llm_json_is_unparseable():
+    # Bug real (CVE-2026-72898, Metabase unauthenticated SQLi CVSS 10.0, EN CISA KEV con
+    # explotacion activa -- hallado re-verificando en vivo el fix de hoy del bug #13): el
+    # README del PoC publico daba el endpoint real en texto llano, en su propia linea dentro
+    # de un bloque de codigo bajo "Affected Endpoint" ("POST /api/session/reset_password"),
+    # pero la extraccion dependia 100% de que el LLM local devolviera JSON valido. El LLM
+    # fallo a parsear ("LLM returned unparseable response") y se perdio un dato que no
+    # necesitaba ningun LLM para leerse. Ahora un fallback deterministico por regex rescata
+    # el metodo+endpoint cuando el LLM no da JSON valido.
+    from binoracle.workflows.cve_agent import _extract_hints_from_real_poc
+
+    class _FakeLLMBadJSON:
+        def available(self):
+            return True
+        def chat(self, messages, json_mode=True):
+            return "esto no es JSON en absoluto, el modelo se confundio"
+
+    poc_text = (
+        "# README.md\n"
+        "## Affected Endpoint\n\n"
+        "```\n"
+        "POST /api/session/reset_password\n"
+        "```\n\n"
+        "An unauthenticated attacker can send a crafted request to this endpoint.\n")
+    out = _extract_hints_from_real_poc(_FakeLLMBadJSON(), poc_text)
+    assert out is not None, "debe rescatar el endpoint via regex en vez de rendirse del todo"
+    assert out["http_method"] == "POST"
+    assert out["endpoint"] == "/api/session/reset_password"
+
+
+def test_extract_hints_from_real_poc_fills_missing_endpoint_from_regex_when_llm_omits_it():
+    import json as _json
+    from binoracle.workflows.cve_agent import _extract_hints_from_real_poc
+
+    class _FakeLLMNoEndpoint:
+        def available(self):
+            return True
+        def chat(self, messages, json_mode=True):
+            # el LLM extrajo otros campos pero no el endpoint/metodo
+            return _json.dumps({"affected_version": "0.62.7"})
+
+    poc_text = "## Affected Endpoint\n```\nPOST /api/session/reset_password\n```\n"
+    out = _extract_hints_from_real_poc(_FakeLLMNoEndpoint(), poc_text)
+    assert out is not None
+    assert out["http_method"] == "POST"
+    assert out["endpoint"] == "/api/session/reset_password"
+    assert out["affected_version"] == "0.62.7"
+
+
 def test_extract_hints_from_real_poc_returns_none_without_llm_or_text():
     from binoracle.workflows.cve_agent import _extract_hints_from_real_poc
     assert _extract_hints_from_real_poc(None, "some poc text") is None

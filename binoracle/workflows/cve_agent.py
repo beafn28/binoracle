@@ -11968,9 +11968,19 @@ def _extract_hints_from_real_poc(llm, poc_text: str) -> Optional[dict]:
                        json_mode=True)
         data = json.loads(_strip_json_fences(raw))
     except Exception:
-        return None
+        # Bug real (CVE-2026-72898, Metabase SQLi CVSS 10.0 EN CISA KEV, hallado hoy via
+        # scouting dirigido a re-verificar el fix anterior): el README del PoC daba el
+        # endpoint real EN TEXTO LLANO ("POST /api/session/reset_password", en su propia
+        # linea dentro de un bloque de codigo "Affected Endpoint"), pero la extraccion
+        # dependia 100% de que el LLM local devolviera JSON valido -- aqui lo hizo mal
+        # ("LLM returned unparseable response") y se perdio un dato que ya estaba ahi
+        # explicito, sin necesidad de ningun LLM. Fallback deterministico: si el LLM
+        # fallo al parsear, intenta un regex simple para METODO+RUTA en su propia linea
+        # (patron comun en secciones "Affected Endpoint"/"Vulnerable Endpoint" de READMEs
+        # y advisories) antes de rendirse del todo.
+        return _regex_endpoint_fallback_from_poc(poc_text)
     if not isinstance(data, dict):
-        return None
+        return _regex_endpoint_fallback_from_poc(poc_text)
     out = {}
     for key in ("source_url", "affected_version", "http_method", "endpoint", "path_param"):
         v = str(data.get(key) or "").strip()
@@ -12002,7 +12012,29 @@ def _extract_hints_from_real_poc(llm, poc_text: str) -> Optional[dict]:
             cleaned.append(entry)
         if cleaned:
             out["setup_options"] = cleaned
+    if not out.get("endpoint") or not out.get("http_method"):
+        _regex_fallback = _regex_endpoint_fallback_from_poc(poc_text)
+        if _regex_fallback:
+            out.setdefault("endpoint", _regex_fallback.get("endpoint", ""))
+            out.setdefault("http_method", _regex_fallback.get("http_method", ""))
+            out = {k: v for k, v in out.items() if v}
     return out or None
+
+
+_HTTP_METHOD_LINE_RE = re.compile(
+    r"^\s*(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(/[^\s`]+)\s*$", re.MULTILINE)
+
+
+def _regex_endpoint_fallback_from_poc(poc_text: str) -> Optional[dict]:
+    """Ultimo recurso deterministico cuando la extraccion via LLM falla del todo (JSON
+    invalido) o no dio endpoint/metodo: busca una linea que sea SOLO "METODO /ruta" --
+    patron comun en secciones "Affected Endpoint"/"Vulnerable Endpoint" de READMEs de PoC
+    y advisories GHSA, que no requiere ningun LLM para leerse. No inventa nada, solo
+    transcribe lo que el texto ya dice literalmente."""
+    m = _HTTP_METHOD_LINE_RE.search(poc_text or "")
+    if not m:
+        return None
+    return {"http_method": m.group(1).upper(), "endpoint": m.group(2)}
 
 
 # ---------------------------------------------------------------------------
