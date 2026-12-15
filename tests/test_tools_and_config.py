@@ -6749,6 +6749,13 @@ def test_investigate_cve_php_hook_scan_never_hijacks_endpoint_for_a_non_wordpres
                                            local_path=str(tmp_path))
     monkeypatch.setattr(websource, "fetch_source", fake_fetch_source)
 
+    # investigate_cve llama a correlate_cve() (NVD/GitHub reales) muy temprano, antes de
+    # llegar siquiera al escaneo de hooks PHP que esta prueba ejercita -- sin mockear, un
+    # CVE inventado como CVE-2099-0005 puede colgarse en red real bajo contencion (confirmado
+    # en vivo: la prueba tardaba minutos / colgaba del todo durante scouting concurrente).
+    from binoracle.workflows import cve_correlate
+    monkeypatch.setattr(cve_correlate, "correlate_cve", lambda *a, **kw: [])
+
     # No ejercitar la verificacion dinamica real (Docker) -- esta prueba es solo sobre el
     # escaneo estatico de hooks PHP que corre ANTES de ese despacho; cortar ahi para que la
     # prueba no dependa de Docker ni tarde minutos. cve_agent importa estas funciones
@@ -6761,9 +6768,31 @@ def test_investigate_cve_php_hook_scan_never_hijacks_endpoint_for_a_non_wordpres
                               detail="docker no usado en esta prueba")
     monkeypatch.setattr(genericverify, "verify_generic_header_bypass", fake_header_bypass)
     monkeypatch.setattr(genericverify, "verify_generic_header_bypass_candidates", fake_header_bypass)
+    # Mockear tambien el bootstrap compartido por TODOS los verify_generic_* -- el vuln_class
+    # "missing-authorization" de este hint despacha a verify_generic_missing_authorization (no
+    # a header_bypass), que tiene su propia llamada real a Docker via _bootstrap_generic_lab.
+    # Mockear ahi, en el punto comun, evita que la prueba dependa de saber exactamente que
+    # verify_generic_* se invoca para cada vuln_class (y el hang real que esto causaba, visto
+    # en vivo: tardaba minutos esperando discover_http contra un lab real).
+    def fake_bootstrap(*a, **kw):
+        res_arg = a[2] if len(a) > 2 else kw.get("res")
+        if res_arg is not None:
+            res_arg.detail = "docker no usado en esta prueba"
+        return None
+    monkeypatch.setattr(genericverify, "_bootstrap_generic_lab", fake_bootstrap)
 
+    # llm=None NO desactiva el LLM -- investigate_cve lo trata como "usar el backend por
+    # defecto" y llama a make_backend(config), lo que hace peticiones de red REALES al
+    # Ollama local. Bajo contencion (otros scouts/investigaciones corriendo a la vez) esto
+    # colgaba la prueba durante minutos esperando una respuesta del servidor ocupado. Un
+    # objeto fake con available()=False desactiva limpiamente todos los pasos guardados por
+    # `llm and llm.available()` sin tocar red alguna.
+    class _FakeLLMUnavailable:
+        def available(self):
+            return False
     inv = cve_agent.investigate_cve(
-        "CVE-2099-0005", config=None, llm=None, on_step=lambda m: None, lang="es",
+        "CVE-2099-0005", config=None, llm=_FakeLLMUnavailable(), on_step=lambda m: None,
+        lang="es",
         hints={"vuln_class": "missing-authorization", "source_url": "camel-keycloak",
               "endpoint": "/api/camel-keycloak/token", "http_method": "POST",
               "parameters": ["token"]})
@@ -8988,6 +9017,57 @@ def test_bootstrap_generic_lab_retries_once_on_transient_pull_access_denied(monk
     assert calls["n"] == 2, "debe reintentar build_and_run exactamente una vez tras el pull fallido"
     assert boot is not None, "el reintento exitoso debe dar un lab arrancado, no abortar la investigacion"
     assert "no encontrada" not in (res.detail or "")
+
+
+def test_bootstrap_generic_lab_npm_404_is_not_misreported_as_missing_base_image(monkeypatch, tmp_path):
+    # Bug real (autodiscover scope='gitlab', CVE-2026-72867, 2026-12-15): un fallo de npm
+    # (paquete con 404, nada que ver con la imagen base) contenia tanto "error" (de "npm error")
+    # como "not found" (de "404 Not Found") en el mismo texto. La condicion
+    # `"not found" in err and "error" in err` clasificaba esto como image_pull_failure y
+    # reportaba "imagen Docker 'node:18-alpine' no encontrada en Docker Hub" -- una imagen que
+    # SI existe y se descarga sin problema con un `docker pull` manual. El LLM entonces
+    # "diagnosticaba" cambiar la imagen base, lo cual nunca arregla un 404 de npm, agotando
+    # reintentos y devolviendo [not confirmed] con un diagnostico falso. El fallo real de
+    # imagen-no-existe de BuildKit siempre incluye "failed to resolve source metadata"; un 404
+    # de npm/pip nunca lo incluye.
+    import binoracle.workflows.genericverify as gv
+    from binoracle.workflows.wpverify import WpVerifyResult
+
+    (tmp_path / "requirements.txt").write_text("some-unrecognized-lib==1.0\n")
+
+    monkeypatch.setattr(gv.time, "sleep", lambda *_a, **_kw: None)
+
+    class _FakeCompletedProcess:
+        def __init__(self, returncode, err=""):
+            self.returncode = returncode
+            self.stdout = ""
+            self.stderr = err
+
+    class _FakeLab:
+        def __init__(self, tag):
+            pass
+        def build_and_run(self, target, **kw):
+            return _FakeCompletedProcess(
+                1, "npm error code E404\n"
+                   "npm error 404 Not Found - GET https://registry.npmjs.org/some-internal-pkg\n"
+                   "npm error 404  'some-internal-pkg@^2.0.0' is not in this registry.")
+        def discover_http(self, **kw):
+            return ("fake-container", "8080")
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_GenericLab", _FakeLab)
+    monkeypatch.setattr(gv, "_discover_routes_from_openapi", lambda *a, **kw: [])
+    monkeypatch.setattr(gv, "_discover_graphql_endpoints", lambda *a, **kw: [])
+
+    res = WpVerifyResult()
+    boot = gv._bootstrap_generic_lab(str(tmp_path), lambda _m: None, res, 900.0)
+
+    assert boot is None
+    assert "no encontrada" not in (res.detail or ""), (
+        "un 404 de npm no debe reportarse como 'imagen Docker no encontrada'")
+    assert "npm error 404" in (res.detail or ""), (
+        "el detalle debe mostrar el error real de npm, no un diagnostico de imagen inventado")
 
 
 def test_bootstrap_generic_lab_cms_hint_covers_all_ready_signal_cmses(monkeypatch, tmp_path):

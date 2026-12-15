@@ -3387,7 +3387,8 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
                 "pull access denied" in _be_low
                 or "repository does not exist" in _be_low
                 or "manifest unknown" in _be_low
-                or "not found" in _be_low and "error" in _be_low
+                or "failed to resolve source metadata" in _be_low
+                or ("load metadata for" in _be_low and "not found" in _be_low)
             )
             if _is_image_missing:
                 _img_in_err = re.search(r'for\s+([\w./-]+:\S+)', _build_err)
