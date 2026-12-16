@@ -5570,6 +5570,33 @@ def test_import_availability_probes_are_not_silently_broken():
         _os.path.join(root, "binoracle", "workflows", "autopoc.py"), "angr", "_HAVE_ANGR")
 
 
+def test_wpverify_lab_has_no_exec_method_and_no_caller_assumes_it_does():
+    # Regresion especifica (bug real, hallado via mypy attr-defined): dos sitios en
+    # wpverify.py (la tecnica de weaponization "[url-fetch upload]") llamaban a `lab.exec(...)`
+    # pero `_Lab` NUNCA tuvo ese metodo -- solo `sh(*args)` (que antepone "docker" crudo; el
+    # patron real en >8 sitios de este mismo fichero es `lab.sh("exec", lab.wp, ...)`). Las dos
+    # llamadas rotas siempre lanzaban AttributeError, tragado por un `except Exception` que solo
+    # lo loggeaba como "[url-fetch] attempt failed" -- la tecnica llevaba muerta en silencio.
+    # Este test fija el contrato: _Lab sigue sin metodo 'exec' (si alguna vez se anade uno de
+    # verdad, borrar este test), Y ningun `lab.exec(` sobrevive en el fichero.
+    import ast
+    import os as _os
+    from binoracle.workflows.wpverify import _Lab
+
+    assert not hasattr(_Lab, "exec"), (
+        "_Lab ahora SI tiene un metodo 'exec' -- este test ya no aplica, borrarlo")
+
+    root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+    path = _os.path.join(root, "binoracle", "workflows", "wpverify.py")
+    with open(path, "r", encoding="utf-8") as f:
+        tree = ast.parse(f.read(), filename=path)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            assert node.func.attr != "exec", (
+                f"wpverify.py:{node.lineno}: llamada a '.exec(' -- _Lab no tiene ese metodo, "
+                f"usar lab.sh(\"exec\", lab.wp, ...) como en el resto del fichero")
+
+
 def test_quiet_angr_silences_all_three_loggers_and_is_shared():
     # "Quieter optional dependencies (pwntools/angr logging)" del ROADMAP.md. angr SI se importa
     # directo en este proceso (symbolic_angr.py, concolic.py, autopoc.py) -- ahi la duplicacion
