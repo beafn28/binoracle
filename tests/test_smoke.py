@@ -5570,6 +5570,38 @@ def test_import_availability_probes_are_not_silently_broken():
         _os.path.join(root, "binoracle", "workflows", "autopoc.py"), "angr", "_HAVE_ANGR")
 
 
+def test_auto_chain_patchdiff_block_uses_diffresult_changed_not_hunks():
+    # Regresion especifica (bug real, hallado via mypy attr-defined): el bloque "patchdiff v2"
+    # de run_full_chain (auto_chain.py) leia dr.security_score y dr.hunks directamente --
+    # DiffResult NUNCA tuvo esos campos (es 'changed: List[ChangedFunc]'; 'security_score' es
+    # una propiedad POR FUNCION de ChangedFunc, no un agregado). dr.security_score crasheaba
+    # con AttributeError, atrapado en silencio por un 'except Exception' que caia siempre al
+    # resumen crudo basado en regex -- la correlacion B10 (GitHub issues con el nombre de la
+    # funcion vulnerable) nunca se ejecutaba. Fija el contrato con un DiffResult real (no un
+    # mock) replicando exactamente el calculo que hace auto_chain.py.
+    from binoracle.workflows.patchdiff import DiffResult, ChangedFunc, PatchType
+
+    dr = DiffResult(
+        old="a", new="b", cve_id="CVE-TEST",
+        changed=[
+            ChangedFunc(name="vuln_func", old_size=100, new_size=120, similarity=0.7, kind="CHANGE"),
+            ChangedFunc(name="other_func", old_size=50, new_size=52, similarity=0.99, kind="CHANGE"),
+        ],
+        patch_type=PatchType.UNKNOWN,
+    )
+    assert not hasattr(dr, "security_score"), "DiffResult ya tiene security_score -- revisar este test"
+    assert not hasattr(dr, "hunks"), "DiffResult ya tiene hunks -- revisar este test"
+
+    # Mismo calculo que auto_chain.py tras el fix: no debe lanzar AttributeError.
+    best_sec_score = max((f.security_score for f in dr.changed), default=0.0)
+    assert dr and dr.changed
+    best = max(dr.changed, key=lambda h: getattr(h, "security_score", 0), default=None)
+    vuln_fn = getattr(best, "name", "") or ""
+
+    assert best_sec_score > 0.0
+    assert vuln_fn == "vuln_func"  # el de menor similarity/mayor size_delta -> mayor score
+
+
 def test_wpverify_lab_has_no_exec_method_and_no_caller_assumes_it_does():
     # Regresion especifica (bug real, hallado via mypy attr-defined): dos sitios en
     # wpverify.py (la tecnica de weaponization "[url-fetch upload]") llamaban a `lab.exec(...)`

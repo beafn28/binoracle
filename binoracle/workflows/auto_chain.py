@@ -1171,19 +1171,30 @@ def _run_patch_stage(cve_id: str, cve_info, result: ChainResult,
             dr = run_patchdiff(old_path, old_path)
             dr.cve_id = cve_id
             summary = render_patchdiff(dr)
+            # Confirmado en vivo (mypy attr-defined): DiffResult no tiene 'security_score' ni
+            # 'hunks' -- NUNCA los tuvo (ver patchdiff.py: es 'changed: List[ChangedFunc]', y
+            # 'security_score' es una propiedad POR FUNCION de ChangedFunc, no un agregado del
+            # DiffResult). dr.security_score crasheaba siempre con AttributeError, atrapado por
+            # el 'except Exception' de mas abajo -- la rama "patchdiff v2" entera (con su score
+            # real y la correlacion B10 de GitHub issues con el nombre de la funcion vulnerable)
+            # nunca completaba una sola vez; todo caia siempre al resumen crudo basado en regex
+            # del fallback. render_patchdiff(dr) (una linea arriba) SI usa la API real
+            # (dr.changed, f.security_score, f.name) y por eso nunca fallaba -- de ahi que el
+            # bug pasara desapercibido (el resumen SI se generaba, solo el resto del bloque no).
+            _best_sec_score = max((f.security_score for f in dr.changed), default=0.0)
             step(f"  patchdiff: tipo={dr.patch_type.value}, "
-                 f"score_seguridad={dr.security_score:.1f}")
+                 f"score_seguridad={_best_sec_score:.1f}")
             result.add_step("patch_diff", "ok",
                             f"type={dr.patch_type.value} +{added}/-{removed}",
                             elapsed=t())
             # B10: search for related GitHub issues/PRs (non-fatal, opt-in via env)
             if os.environ.get("BINORACLE_GITHUB_ISSUES", "1").strip() not in ("0", "false", "no"):
                 _vuln_fn = ""
-                if dr and dr.hunks:
-                    # Pick function name from highest-confidence hunk
-                    _best = max(dr.hunks, key=lambda h: getattr(h, "security_score", 0), default=None)
+                if dr and dr.changed:
+                    # Pick function name from highest-confidence changed function
+                    _best = max(dr.changed, key=lambda h: getattr(h, "security_score", 0), default=None)
                     if _best:
-                        _vuln_fn = getattr(_best, "function_name", "") or ""
+                        _vuln_fn = getattr(_best, "name", "") or ""
                 _issues = _find_related_github_issues(
                     repo_url=patch_url, vuln_function=_vuln_fn, cve_id=cve_id)
                 if _issues:
