@@ -1913,6 +1913,30 @@ def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str
              f"usando el repo real que ya cita la propia URL: {_owner}/{_repo}")
         target = f"https://{_host}/{_owner}/{_repo}"
 
+    # Una URL de GitHub/GitLab '.../blob/<ref>/<path>' o '.../raw/<ref>/<path>' (vista de un
+    # FICHERO concreto de un repo en un ref/branch dado) tampoco es un repo clonable -- mismo
+    # bug que el de issue/PR/GHSA/tree de arriba, otra forma mas, y de hecho la MAS comun de
+    # citar "el fichero vulnerable esta en ..." en un writeup de CVE o en el propio aviso de
+    # NVD. `looks_like_git_url` solo mira que empiece por 'github.com/'/'gitlab.com/', asi
+    # que esta forma pasaba igual y `git clone` de la URL de un fichero concreto falla siempre
+    # ("repositorio no encontrado") -- el mismo bug ya estaba detectado y arreglado para
+    # fetch_public_poc_source en cve_agent.py (otra funcion, otro proposito: esa trae texto de
+    # un PoC, no el codigo fuente para el lab) pero nunca se porto aqui, que es la funcion que
+    # de verdad importa para la verificacion dinamica. El owner/repo real ya esta en la propia
+    # URL -- se extrae y se reescribe, perdiendo la ruta concreta del fichero (igual que el
+    # caso de /tree/ pierde el subdirectorio concreto): grep_vulnerable_functions ya busca en
+    # todo el arbol clonado, no necesita la ruta exacta.
+    _blob_m = re.match(
+        r"^https?://(?:github|gitlab)\.com/([^/]+)/([^/]+)/(?:blob|raw)/",
+        target.strip(), re.IGNORECASE)
+    if _blob_m:
+        _step = on_step or (lambda _m: None)
+        _host = "gitlab.com" if "gitlab.com" in target.lower() else "github.com"
+        _owner, _repo = _blob_m.group(1), _blob_m.group(2)
+        _step(f"'{target}' es la vista de un fichero concreto, no un repo clonable -- "
+             f"usando el repo real que ya cita la propia URL: {_owner}/{_repo}")
+        target = f"https://{_host}/{_owner}/{_repo}"
+
     # Optimización: para cualquier repo GitHub con versión conocida, intentar el tarball
     # del tag exacto (/archive/refs/tags/v<ver>.tar.gz) antes de git clone — mucho más
     # rápido (sólo el snapshot, sin historial git). No requiere tabla hardcodeada: funciona

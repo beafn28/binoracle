@@ -19967,6 +19967,36 @@ def test_fetch_source_rewrites_tree_subdirectory_url_to_real_repo(monkeypatch):
     assert called["url"] == "https://github.com/n8n-io/n8n"
 
 
+def test_fetch_source_rewrites_blob_raw_file_url_to_real_repo(monkeypatch):
+    # Bug real: una URL de GitHub/GitLab '.../blob/<ref>/<path>' o '.../raw/<ref>/<path>'
+    # (vista de UN FICHERO concreto del repo, la forma mas comun de citar "el fichero
+    # vulnerable esta en ..." en un writeup de CVE o aviso de NVD) coincide con
+    # looks_like_git_url (empieza por 'github.com/'/'gitlab.com/') igual que las PAGINAS de
+    # GHSA/issue/tree de arriba, y 'git clone' de la URL de un fichero concreto falla siempre
+    # ("repositorio no encontrado"). Mismo bug, otra forma de URL mas -- ya estaba arreglado
+    # para fetch_public_poc_source en cve_agent.py pero nunca se habia portado aqui. El
+    # owner/repo real ya esta en la propia URL -- se extrae y se reescribe.
+    from binoracle.workflows import websource
+    called = {}
+
+    def fake_git(url, ref="", dest_dir="", on_step=None, timeout=60.0):
+        called["url"] = url
+        return websource.SourceFetchResult(ok=True, kind="git", source=url)
+
+    monkeypatch.setattr(websource, "fetch_git_source", fake_git)
+
+    res = websource.fetch_source(
+        "https://github.com/owner/repo/blob/main/src/VulnController.php")
+    assert res.ok is True
+    assert called["url"] == "https://github.com/owner/repo"
+
+    called.clear()
+    res2 = websource.fetch_source(
+        "https://gitlab.com/group/project/raw/master/lib/handler.rb")
+    assert res2.ok is True
+    assert called["url"] == "https://gitlab.com/group/project"
+
+
 def test_fetch_source_tries_github_fallback_when_hinted_cms_fails(monkeypatch):
     # Bug real (CVE-2026-9082, Drupal core): cuando cms_hint se INFIERE de la forma de una URL
     # (p.ej. una downloads.wordpress.org/plugin/X.zip alucinada por el LLM para un CVE que en
