@@ -268,6 +268,14 @@ class Investigation:
     reproduce_sh: str = ""  # script reproduce.sh generado tras verified=True, listo para correr
     confidence: str = "none"  # confirmed | probable | inconclusive | not_reproducible | none
     static_analysis: dict = field(default_factory=dict)  # deterministic pre-LLM static analysis results
+    # Las tres siguientes se escribian/leian via setattr/getattr dinamico sin estar nunca
+    # declaradas (dataclass no-slotted: funciona en runtime, pero mypy no podia saber que
+    # existen -- ~15 avisos attr-defined). Declararlas aqui no cambia comportamiento, solo
+    # documenta lo que el codigo ya hacia.
+    diff_analysis: dict = field(default_factory=dict)      # señales extraidas del diff real del
+                                                             # parche (rest_routes, sinks, etc.)
+    _cve_info_refs: list = field(default_factory=list)      # referencias NVD (incl. patch_intel)
+    _correlation: dict = field(default_factory=dict)        # CVEs relacionadas (cve_correlate)
     # Clasificacion ESTRUCTURADA (enum fijo, ver _BLOCKER_TAXONOMY_VALUES) de la causa de un
     # verified=False, derivada de senales que el motor YA calcula en otros puntos del pipeline
     # (confidence/dynamic_verify de WpVerifyResult, rediagnosis de adversarial_agent, maxiter_summary
