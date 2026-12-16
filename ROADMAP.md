@@ -788,6 +788,31 @@ The flagship direction: prove impact end to end.
 
 Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it. Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose.
 
+- **[KNOWN GAP, honestly labelled] No dynamic verification for raw-socket/binary-protocol
+  PoCs.** Found live investigating CVE-2026-127507 (Oracle XML DB pre-auth RCE, "Oracle24Shell",
+  CVSS 9.8, real vendor advisory + ZDI-26-1268 + a detailed public PoC --
+  `github.com/Masriyan/CVE-2026-127507`, `oracle24shell.py`). The real exploit speaks Oracle
+  Net/TNS over a raw TCP socket (hand-built TNS CONNECT handshake, `struct.pack`/`unpack`
+  binary framing), not HTTP -- binoracle's web/HTTP investigation path assumed every public PoC
+  is HTTP and, reading the PoC's `Authorization` field (a value quoted *inside* the binary TNS
+  payload, not a real HTTP header), fabricated `endpoint='/' parameters=['Authorization']` out
+  of thin air, then rendered a fabricated HTTP PoC plus a generic PHP/`eval()` remediation
+  paragraph with zero relation to the real vulnerability. Fixed the fabrication itself (commit
+  `3f6de7a9`): `_poc_is_raw_socket_protocol()` in `cve_agent.py` detects this PoC shape
+  (builds its own TCP socket + binary framing, no real HTTP client) and short-circuits hint
+  extraction instead of guessing; `report_generator.py` now renders an honest "not reproducible
+  by this pipeline" notice instead of a fabricated HTTP block. What's still NOT done, on
+  purpose, instead of faking it: an actual dynamic-verification route for this PoC shape (spin
+  up a target-specific Docker lab -- here, Oracle Database Free 23.26.3.0.0 -- and drive the
+  PoC's own script against it the way `cliverify.py` already drives third-party CLI tools for
+  argv-injection CVEs, just over a raw socket instead of argv). Separately confirmed by reading
+  `oracle24shell.py` in full: even with that lab running, its own author marks the callback
+  function address (the piece that actually reaches `system()`) as an unverified "placeholder
+  region" requiring its own `--brute` address-range search to confirm -- so a lab-based run of
+  this exact CVE would need to let the PoC's own brute-forcing finish, not something binoracle
+  should special-case for one CVE. Next CVE of this shape should build the generic raw-socket
+  lab route, not an Oracle-specific one.
+
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
   construction. Two real false-positive patterns were found and fixed this sprint, both by the
