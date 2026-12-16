@@ -664,10 +664,18 @@ def fetch_osv_related(package: str, ecosystem: str = "npm",
                 cve_id=cve_id,
                 description=summary,
                 cvss_score=cvss_score,
-                cvss_vector="",
-                cwes=[],
                 published="",
-                modified="",
+                # Confirmado en vivo: NVDCVEEntry no tiene campos 'cvss_vector'/'cwes'/
+                # 'modified' (no existen en el dataclass) y SI exige 'web_related' (sin
+                # default) -- la construccion anterior pasaba los tres primeros (inexistentes)
+                # y omitia el cuarto (requerido), asi que SIEMPRE lanzaba TypeError. El
+                # try/except Exception: return [] de esta funcion (mas el de su propio llamador
+                # en auto_chain.py, D20) lo tragaba en silencio: 'fetch_osv_related' nunca
+                # devolvio un resultado real, la funcion de "CVEs hermanas en el mismo paquete"
+                # llevaba siempre muerta sin ningun error visible. web_related=True sigue el
+                # mismo criterio que la linea 543 de este fichero (ya filtrado por ecosistema
+                # de paquetes web: npm/pypi/packagist/rubygems/go/maven/nuget).
+                web_related=True,
                 source="osv-related",
             )
             e.references = vuln.get("references") or []
