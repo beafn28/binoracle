@@ -1357,6 +1357,31 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
   only reference is a bare vendor homepage -- the latter is a strong signal that no public
   technical detail or source will exist, no matter how real the CVE itself is.
 
+  **Follow-up search (2026-12-16), still no second candidate -- widened the search axis
+  instead of giving up on a narrower one.** Searched specifically for a second cookie-based
+  SQLi in a legacy (pre-4.0) Joomla extension with real public detail + source. None found:
+  CVE-2026-49048 (JoomCCK, `task=tags.save` param, modern Joomla-4/5-compatible API -- wrong
+  shape on two counts) and CVE-2026-57832 (EDocman, mySites.guru's writeup explicitly withholds
+  the PoC/request, and the extension targets Joomla 4.3/3.9 generation, not legacy) were the
+  closest hits and both ruled out. The whole 2026 wave of mySites.guru Joomla-extension
+  disclosures (AcyMailing, DPCalendar, Quix, SP Page Builder, SP Property Finder, JCTables,
+  ochSubscriptions, Events Booking) is parameter/form-based, none cookie-based, and all appear
+  to target current (Joomla 4/5-compatible) extensions, not the legacy JDatabaseDriver API this
+  verifier exists for. Reframe for next time: the technique's real generalization axis isn't
+  "cookie" -- it's the PHP-CLI harness that stubs back in the *legacy JDatabaseDriver method
+  names* (`query()`/`Quote()`/`getErrorNum()`/`getErrorMsg()`, deleted by Joomla 4/5's
+  `joomla/database` package) so pre-4.0-only extension code can run its real SQL against a bare
+  MySQL container without a full Joomla install. A legacy extension with the SAME API-generation
+  problem but a GET/POST-param (not cookie) injection point would still validate this harness
+  fine -- `cookie_name` just needs generalizing to an input-channel hint, a small change, once a
+  real candidate shows up. One concrete lead worth re-checking later, NOT yet a candidate:
+  CVE-2025-25226, a SQLi in `quoteNameStr()` of Joomla's own `joomla/database` package itself
+  (framework code, 3.0.0-3.3.1, patched 3.4.0) -- Joomla's own advisory notes the method is
+  unused by stock 2.x/3.x code but "extending classes that call it may be" exploitable, which
+  means some legacy extension out there DOES call it directly. No such extension identified yet;
+  finding one would be a third-party-extension CVE of exactly the right generation, just not via
+  a cookie.
+
 - Investigated a real, current, non-CMS CVE to exercise `genericverify.py`'s own
   (un-CMS-specific) lab bootstrap for the first time against a real target: **CVE-2026-9469**
   (`yashpokharna2555/StudentManagementSystem`, GitHub, plain PHP, commit
