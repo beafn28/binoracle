@@ -11936,6 +11936,45 @@ def _drop_placeholder_poc_hints(poc_hints: dict) -> tuple:
     return poc_hints, None
 
 
+_HTTP_CLIENT_MARKERS_RE = re.compile(
+    r"\brequests\.(get|post|put|patch|delete|session)\s*\(|"
+    r"\burllib\.request\.(urlopen|Request)\s*\(|"
+    r"\bhttp\.client\.HTTPS?Connection\s*\(|\baiohttp\.ClientSession\s*\(",
+)
+_RAW_SOCKET_BINARY_RE = re.compile(r"\bstruct\.(pack|unpack)\s*\(")
+_RAW_SOCKET_SOCK_RE = re.compile(r"\bsocket\.socket\s*\(")
+
+
+def _poc_is_raw_socket_protocol(poc_text: str) -> bool:
+    """Detecta un PoC en Python que habla un protocolo binario propio sobre un socket TCP
+    crudo (Oracle Net/TNS, un RPC binario a medida, SMB hecho a mano, etc.) en vez de HTTP.
+
+    Confirmado en vivo (CVE-2026-127507, 'oracle24shell.py', pre-auth RCE real en Oracle XML DB
+    via Oracle Net/TNS en TCP/1521): _extract_hints_from_real_poc asume SIEMPRE que el PoC es
+    HTTP (su prompt pide 'endpoint'/'http_method'/'parameters' como si fuera una peticion web).
+    Contra este PoC extrajo endpoint='/' y parameters=['Authorization'] -- leyo literalmente la
+    cadena `Authorization: aws ":credential` que el script usa como VALOR de un campo binario
+    dentro del framing TNS, y la confundio con una cabecera HTTP real. Esos hints fabricados
+    bajaron en cascada hasta el pipeline web/HTTP (que probo un POST / contra el host equivocado,
+    el repo del PoC en GitHub) y hasta el informe final (una remediacion generica de PHP/eval()
+    sin relacion alguna con Oracle). Nunca se llego ni a intentar levantar un lab de Oracle
+    Database -- la ruta web/HTTP no es la correcta para este PoC, y hoy no existe otra.
+
+    Senal deliberadamente generica (no especifica de Oracle/TNS, para generalizar a SMB/RPC/
+    otros protocolos binarios futuros): el PoC construye su propio socket TCP (`socket.socket(`)
+    Y empaqueta/desempaqueta framing binario (`struct.pack`/`struct.unpack`) Y NO usa ningun
+    cliente HTTP real para el flujo principal del exploit. Devuelve False (deja seguir por la
+    ruta normal) ante cualquier duda -- no bloquea PoCs HTTP legitimos que, de paso, usen struct
+    para otra cosa."""
+    if not poc_text:
+        return False
+    return bool(
+        _RAW_SOCKET_SOCK_RE.search(poc_text)
+        and _RAW_SOCKET_BINARY_RE.search(poc_text)
+        and not _HTTP_CLIENT_MARKERS_RE.search(poc_text)
+    )
+
+
 def _extract_hints_from_real_poc(llm, poc_text: str) -> Optional[dict]:
     """Analogo a _refine_web_hints_from_source, pero a partir del PoC REAL ya publicado (traido por
     fetch_public_poc_source), no del codigo del plugin ni de la descripcion de la CVE -- el autor
@@ -26768,7 +26807,19 @@ def investigate_cve(cve_id: str, binary: str = "", config=None, llm=None, fast_l
             _github_ref_early = next((r for r in info.exploit_refs if r.source == "github"), None)
             if _github_ref_early:
                 inv.poc_source_used = _github_ref_early.url
-            poc_hints = _extract_hints_from_real_poc(llm, poc_text)
+            if _poc_is_raw_socket_protocol(poc_text):
+                step("el PoC publico habla un protocolo binario propio sobre un socket TCP "
+                     "crudo (no HTTP) -- el pipeline web/HTTP no puede verificarlo hoy; se "
+                     "reporta como hueco conocido en vez de fabricar un endpoint HTTP "
+                     "inexistente leyendo cabeceras citadas dentro del payload binario" if es else
+                     "the public PoC speaks its own binary protocol over a raw TCP socket "
+                     "(not HTTP) -- the web/HTTP pipeline can't verify this today; reporting "
+                     "as a known gap instead of fabricating a nonexistent HTTP endpoint by "
+                     "misreading headers quoted inside the binary payload")
+                inv.llm_notes["raw_socket_protocol_unsupported"] = True
+                poc_hints = None
+            else:
+                poc_hints = _extract_hints_from_real_poc(llm, poc_text)
             if poc_hints:
                 poc_hints, dropped_version = _drop_unreliable_poc_version(
                     poc_hints, inv.llm_notes.get("affected_version") or "")
