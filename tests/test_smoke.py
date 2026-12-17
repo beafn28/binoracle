@@ -5570,6 +5570,35 @@ def test_import_availability_probes_are_not_silently_broken():
         _os.path.join(root, "binoracle", "workflows", "autopoc.py"), "angr", "_HAVE_ANGR")
 
 
+def test_auto_chain_auto_learn_web_signal_does_not_undo_strong_native_classification():
+    # Regresion real (la mas sutil de la sesion): _classify() ya devolvia correctamente
+    # "native" para CVE-2026-127507 (Oracle XML DB, via el signal "oracle database" anadido
+    # en 9ec7aab4), pero el pipeline SEGUIA acabando en "web" -- _auto_learn_web_signal() se
+    # llama automaticamente tras cualquier clasificacion binary/native/unknown, y "Oracle
+    # Database Server" contiene la palabra generica "server" (quitada de _QUICK_WEB_HINTS) Y
+    # "https" (que sigue matcheando el substring "http", imposible de evitar sin romper CVEs
+    # web reales) -- asi que el heuristico rapido igual llegaba a preguntarle al LLM, que
+    # reclasificaba a "web". La guarda real: si la CVE ya matcheo un signal MULTI-PALABRA
+    # especifico de _NATIVE_SIGNALS (no una palabra ambigua suelta), _auto_learn_web_signal
+    # ni siquiera debe intentar preguntarle nada al LLM.
+    from binoracle.workflows.auto_chain import _auto_learn_web_signal
+
+    class _FailIfCalledLLM:
+        def available(self):
+            return True
+
+        def chat(self, *a, **k):
+            raise AssertionError("no deberia llamarse al LLM: el signal nativo ya es fuerte")
+
+    class _Info:
+        description = (
+            "Vulnerability in the XML Database component of Oracle Database Server. Easily "
+            "exploitable vulnerability allows unauthenticated attacker with network access "
+            "via HTTPS to compromise XML Database.")
+
+    assert _auto_learn_web_signal(_Info(), {}, _FailIfCalledLLM(), lambda m: None) is False
+
+
 def test_auto_chain_known_docker_image_path_exists_for_proprietary_packages():
     # Regresion real: CVE-2026-127507 (Oracle Database, software propietario) siempre fallaba
     # en el auto-lab porque este SOLO sabia construir un Dockerfile con "apt-get install

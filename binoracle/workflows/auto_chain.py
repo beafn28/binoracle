@@ -842,9 +842,33 @@ def _auto_learn_web_signal(cve_info, llm_notes: dict, llm, step) -> bool:
     if llm is None or not getattr(llm, "available", lambda: False)():
         return False
     desc = ((getattr(cve_info, "description", "") or "") + " " + str(llm_notes)).lower()
+    # Confirmado en vivo (CVE-2026-127507, Oracle XML DB): quitar "server" de
+    # _QUICK_WEB_HINTS (ver mas abajo) no bastaba por si solo -- la misma descripcion tambien
+    # contiene "https", que sigue matcheando "http" como subcadena (cualquier CVE que mencione
+    # TLS/HTTPS como protocolo de transporte lo contiene, sea o no una app web real), asi que
+    # el heuristico rapido igual pasaba a preguntarle al LLM, que SI extrajo un "signal" valido
+    # y reclasifico de todos modos. Guarda mas robusta: si la CVE ya matcheo un signal
+    # MULTI-PALABRA de _NATIVE_SIGNALS (p.ej. "oracle database" -- especifico, no una palabra
+    # ambigua suelta como "server"/"linux"), esta funcion NUNCA existio para segundas-adivinar
+    # esa clasificacion; su proposito real es solo rescatar casos donde NINGUNA senal fuerte
+    # matcheo y la clasificacion native/binary fue un default debil.
+    _strong_native_hit = any(" " in s and s in desc for s in _NATIVE_SIGNALS)
+    if _strong_native_hit:
+        return False
     # Quick heuristic: if any generic web indicator is present in the raw description
     # but _WEB_SIGNALS didn't score it, the specific product name is likely missing.
-    _QUICK_WEB_HINTS = ["http", "web", "api", "rest", "endpoint", "request", "server",
+    #
+    # Confirmado en vivo (CVE-2026-127507, Oracle XML DB pre-auth RCE): la descripcion dice
+    # literalmente "Oracle Database Server" -- "server" bastaba para disparar este heuristico
+    # y la CVE, YA correctamente clasificada "native" (via el signal especifico "oracle
+    # database" en _NATIVE_SIGNALS), se reclasificaba a "web" acto seguido, deshaciendo esa
+    # clasificacion. "server" es demasiado generico para esta señal: practicamente cualquier
+    # daemon/servicio NATIVO se describe a si mismo como "a server" (FTP server, DNS server,
+    # SSH server, Oracle Net listener...) sin que eso implique una app web real -- a diferencia
+    # de "endpoint"/"rest"/"dashboard"/"login" (contexto de aplicacion web real), que se
+    # mantienen. Quitado para que esta funcion no siga desarmando clasificaciones nativas ya
+    # correctas basadas en una palabra que no distingue nada.
+    _QUICK_WEB_HINTS = ["http", "web", "api", "rest", "endpoint", "request",
                         "authentication", "authorization", "login", "admin", "dashboard"]
     if not any(h in desc for h in _QUICK_WEB_HINTS):
         return False  # genuinely not a web CVE
