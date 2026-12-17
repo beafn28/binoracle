@@ -1360,9 +1360,13 @@ def _pkg_name_grounded_in_text(pkg_name: str, text: str) -> bool:
     conocida, no dos valores distintos -- por eso un chequeo mas permisivo aqui no reabre el
     riesgo de alucinacion que _value_grounded_in_text existe para cerrar. Solo tolera, en ese
     orden: coincidencia exacta (delega en _value_grounded_in_text), quitar un sufijo numerico
-    final (sqlite3->sqlite), o quitar un prefijo 'lib' (libxml2->xml2->xml tras tambien quitar
-    el sufijo). Un nombre sin relacion real (p.ej. 'lodash' propuesto para un CVE de SQLite)
-    sigue sin pasar ninguna de las tres variantes."""
+    final (sqlite3->sqlite), quitar un prefijo 'lib' (libxml2->xml2->xml tras tambien quitar
+    el sufijo), o cambiar guiones por espacios (oracle-database->oracle database -- confirmado
+    en vivo, CVE-2026-127507: la NVD dice 'Oracle Database' con espacio, pero el nombre de
+    paquete/slug que cualquier LLM propondria es 'oracle-database' con guion, la convencion
+    universal de nombres de paquete/URL/slug frente a un nombre de producto en prosa). Un
+    nombre sin relacion real (p.ej. 'lodash' propuesto para un CVE de SQLite) sigue sin pasar
+    ninguna de las variantes."""
     from .cve_agent import _value_grounded_in_text
     if _value_grounded_in_text(pkg_name, text):
         return True
@@ -1371,6 +1375,9 @@ def _pkg_name_grounded_in_text(pkg_name: str, text: str) -> bool:
         return True
     no_lib = re.sub(r"^lib", "", stripped or pkg_name or "", flags=re.I)
     if no_lib and no_lib != stripped and _value_grounded_in_text(no_lib, text):
+        return True
+    unhyphenated = (pkg_name or "").replace("-", " ").replace("_", " ")
+    if unhyphenated and unhyphenated != pkg_name and _value_grounded_in_text(unhyphenated, text):
         return True
     return False
 

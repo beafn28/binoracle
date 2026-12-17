@@ -5727,10 +5727,20 @@ def test_auto_chain_pkg_name_grounding_tolerates_distro_naming_but_not_unrelated
     assert _pkg_name_grounded_in_text("zlib1g", "a bug in zlib compression")
     assert _pkg_name_grounded_in_text("openssl", "OpenSSL before 1.0.1g is affected")
 
+    # Regresion real, encontrada DESPUES de este test (CVE-2026-127507, Oracle XML DB): la
+    # variante de guion<->espacio tampoco estaba cubierta -- 'oracle-database' (el slug/nombre
+    # de paquete que cualquier LLM propondria) no pasaba contra 'Oracle Database' (la NVD usa
+    # espacio, no guion).
+    oracle_desc = ("Vulnerability in the XML Database component of Oracle Database Server. "
+                   "Easily exploitable vulnerability allows unauthenticated attacker with "
+                   "network access via HTTPS to compromise XML Database.")
+    assert _pkg_name_grounded_in_text("oracle-database", oracle_desc)
+
     # Un paquete SIN relacion real con el CVE debe seguir rechazandose -- la proteccion
     # contra alucinacion sigue intacta para esta superficie.
     assert not _pkg_name_grounded_in_text("lodash", sqlite_desc)
     assert not _pkg_name_grounded_in_text("express", sqlite_desc)
+    assert not _pkg_name_grounded_in_text("lodash", oracle_desc)
 
 
 def test_binaryverify_rejects_overly_generic_crash_patterns():
