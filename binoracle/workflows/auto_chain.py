@@ -1386,6 +1386,29 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     pkg_version = (llm_notes.get("vulnerable_version") or
                    llm_notes.get("affected_version") or "")
 
+    # Leer el PoC publico real ANTES de pedirle nada al LLM -- mismo principio que ya usa el
+    # motor web (_extract_hints_from_real_poc: "el autor del PoC ya resolvio como explotarla de
+    # verdad, asi que pesa mas que una hipotesis generada solo desde el resumen de la CVE"),
+    # pero esta ruta binaria nunca lo aplicaba: pedia poc_cmd/setup_cmds al LLM a partir de
+    # str(cve_info)[:2000] (solo la descripcion de la NVD) sin mirar si ya existia un exploit
+    # publico real con el comando/payload exacto. Confirmado en vivo (CVE-2018-20346, SQLite
+    # 'Magellan'): el motor WEB si encontro y leyo un PoC real para esta misma CVE un paso antes
+    # (log: "el exploit publico existe: descargando y leyendo el PoC real"), pero esa lectura se
+    # tiraba -- la rama binaria generaba su propio 'sqlite3 -init poc.sql :memory:' sin ningun
+    # 'poc.sql' real, porque nunca vio el contenido SQL real del exploit que el PoC publico ya
+    # traia. Pedir a un modelo local de 7B que INVENTE SQL tecnicamente correcto para un bug de
+    # integer overflow en FTS3 desde una frase de la NVD es pedirle mucho mas de lo que un
+    # modelo asi puede dar de forma fiable -- transcribir/adaptar el PoC REAL es la via realista.
+    _real_poc_text = ""
+    if getattr(cve_info, "has_public_exploit", False) and getattr(cve_info, "exploit_refs", None):
+        step("  exploit publico existe: descargando y leyendo el PoC real para el lab de "
+             "binario (antes de pedir poc_cmd/setup_cmds al LLM)...")
+        try:
+            from .cve_agent import fetch_public_poc_source
+            _real_poc_text = fetch_public_poc_source(cve_info.exploit_refs, on_step=step) or ""
+        except Exception as _e_poc:
+            step(f"  no se pudo leer el PoC publico: {_e_poc}")
+
     if not pkg_name:
         step("  sin nombre de paquete en llm_notes — infiriendo del CVE...")
         try:
@@ -1414,8 +1437,22 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                 "setup_cmds entry that backgrounds a process should end with '& sleep 1' (the "
                 "'&' detaches it inside that single docker exec, the sleep gives the port time "
                 "to come up before the next command runs); leave setup_cmds empty ([]) for CVEs "
-                "that don't need a running service."),
-                Message("user", str(cve_info)[:2000])],
+                "that don't need a running service. "
+                + ("If a REAL PUBLIC PoC's source is included below (between ---POC--- markers), "
+                   "it already contains the exact working command/payload -- DERIVE poc_cmd/"
+                   "setup_cmds/crash_pattern from its ACTUAL content (reuse its real file "
+                   "contents, SQL, shell commands, or expected error text verbatim/adapted), "
+                   "don't invent a generic one from scratch when the real one is right there. "
+                   "If poc_cmd needs an input FILE (not just a shell one-liner), add a "
+                   "setup_cmds entry that writes that file's REAL content via a heredoc "
+                   "('cat > name <<'EOF'\\n<real content from the PoC>\\nEOF'), then poc_cmd "
+                   "reads it."
+                   if _real_poc_text else
+                   "No real public PoC source was found for this CVE -- derive poc_cmd/"
+                   "setup_cmds from the CVE description as a best-effort fallback.")),
+                Message("user", str(cve_info)[:2000] +
+                       (f"\n\n---POC---\n{_real_poc_text[:4000]}\n---END POC---"
+                        if _real_poc_text else ""))],
                 json_mode=True)
             import json as _j
             from ._llm_json import strip_json_fences as _strip_json_fences
@@ -1540,8 +1577,15 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                 "localhost on the real port the service listens on -- write concrete, directly-"
                 "executable values (a literal host:port if needed), never angle-bracket "
                 "placeholders like '<target_host>' (the shell would try to parse that as real "
-                "syntax, not substitute it). Reply with ONLY the shell command, no explanation."),
-                Message("user", f"CVE: {cve_id}\n{str(cve_info)[:1500]}")], json_mode=False)
+                "syntax, not substitute it). "
+                + ("A real public PoC's source is included below (between ---POC--- markers) -- "
+                   "base this command on its actual working command/payload, don't invent a "
+                   "generic one."
+                   if _real_poc_text else "") +
+                " Reply with ONLY the shell command, no explanation."),
+                Message("user", f"CVE: {cve_id}\n{str(cve_info)[:1500]}" +
+                       (f"\n\n---POC---\n{_real_poc_text[:4000]}\n---END POC---"
+                        if _real_poc_text else ""))], json_mode=False)
             poc_cmd = resp2.strip().split("\n")[0][:200]
         except Exception:
             poc_cmd = f"{pkg_name} --version"
