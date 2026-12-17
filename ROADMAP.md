@@ -879,6 +879,24 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
 
 ## Cross-cutting quality (ongoing)
 
+- **Confirmed dev-environment limitation (not a code bug): ptrace/gdb-based dynamic
+  verification is unreliable under Docker's x86_64 emulation on Apple Silicon.** Found testing
+  the memory-corruption-CVE gap above, on THIS dev machine (Apple Silicon Mac, Docker Desktop,
+  `--platform linux/amd64` containers running under Rosetta 2). Three independent real tests
+  all hit the same root cause: `autopoc`'s ret2win PoC failed at the actual `execve` with
+  `rosetta error: mmap_anonymous_rw mmap failed`; a corefile captured after a deliberate crash
+  showed `Exe: /run/rosetta/rosetta` instead of the real x86-64 process state, making
+  `cyclic_find` return garbage; and `heap_dynamic.HeapDynamicOracle._confirm()` against a real
+  double-free binary failed at the gdb layer itself with
+  `Cannot PTRACE_GETREGS: Input/output error` / `Couldn't get CS register: Input/output error`.
+  ptrace attaches at a level (CPU register state, hardware watchpoints) that binary translation
+  doesn't transparently support -- this is a known class of Rosetta/qemu-style emulation gap,
+  not something to "fix" in binoracle's own gdb-scripting code. The engine itself ran correctly
+  up to that point every time (found `win`, built the right payload, correctly intercepted
+  malloc/free hooks setup) -- the hard dynamic-confirmation step is what needs genuine x86-64
+  hardware (bare metal, a cloud VM, or this project's own CI on GitHub's `ubuntu-latest`
+  runners) to actually exercise. Anyone validating the heap/ROP dynamic engine from an Apple
+  Silicon laptop should expect this and not mistake it for a regression.
 - ~~Type hints + mypy, `ruff` lint, and a coverage gate in CI.~~ First increment shipped.
   `[tool.ruff]`/`[tool.mypy]` added to `pyproject.toml`: the ruff gate is deliberately narrow --
   `select = ["F"]` (pyflakes only: unused imports, undefined names, unused variables, pointless
