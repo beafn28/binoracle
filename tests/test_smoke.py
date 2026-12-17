@@ -5570,6 +5570,38 @@ def test_import_availability_probes_are_not_silently_broken():
         _os.path.join(root, "binoracle", "workflows", "autopoc.py"), "angr", "_HAVE_ANGR")
 
 
+def test_auto_chain_classify_ignores_llm_notes_entirely_even_when_fully_poisoned():
+    # Regresion real, la causa raiz FINAL tras 3 intentos previos sobre la misma CVE
+    # (9ec7aab4, c8a86580, dea96f06 -- este ultimo filtraba claves/valores concretos pero no
+    # bastaba). CVE-2026-127507 (Oracle XML DB, RCE via protocolo TNS binario) adivino mal
+    # vuln_class='sqli' en la hipotesis inicial del LLM (stage 2) -- y _RESEARCH_SYS
+    # (cve_agent.py) pide explicitamente que http_method/endpoint/parameters/trigger sean
+    # COHERENTES con esa hipotesis, asi que TODO el dict llm_notes salio con prosa de sabor
+    # web, no solo la clave vuln_class. Ningun filtrado selectivo de claves/valores es
+    # suficiente: la unica fuente fiable, no circular, es cve_info.description por si sola.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        description = (
+            "Vulnerability in the XML Database component of Oracle Database Server. Easily "
+            "exploitable vulnerability allows unauthenticated attacker with network access "
+            "via HTTPS to compromise XML Database.")
+
+    # llm_notes realista y COMPLETAMENTE envenenado por la hipotesis equivocada del LLM --
+    # cada campo coherente con 'sqli', ninguna clave ya cubierta por el fix anterior sola.
+    poisoned = {
+        "vuln_class": "sqli", "endpoint": "?", "auth_required": "?",
+        "http_method": "POST", "trigger": "peticion HTTP al endpoint",
+        "parameters": ["id", "query"],
+    }
+    assert _classify(_Info(), poisoned) == "native"
+
+    class _WPInfo:
+        description = ("A WordPress plugin REST API endpoint allows SQL injection via the "
+                        "id parameter.")
+    assert _classify(_WPInfo(), {"vuln_class": "sqli"}) == "web"
+
+
 def test_auto_chain_classify_ignores_llm_notes_dict_keys_and_own_vuln_class_guess():
     # Regresion real, la causa raiz final tras 3 intentos previos (9ec7aab4, c8a86580): aun
     # con "oracle database" en _NATIVE_SIGNALS y _auto_learn_web_signal arreglado,
