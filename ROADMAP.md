@@ -788,6 +788,31 @@ The flagship direction: prove impact end to end.
 
 Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it. Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose.
 
+- **Memory-corruption/native CVE corpus is still at zero.** All 107+ verified CVEs to date are
+  web (WordPress, Drupal, Joomla, Django, Flask, Ghost, Strapi, Directus, Ruby, Rack...) -- the
+  heap/ROP dynamic-verification engine (`heap_dynamic.py`, `autopoc.py`, `dynamic_dbg.py`) was
+  built and tested only against synthetic/CTF-style sample binaries, never a real CVE with a
+  public PoC. Investigated CVE-2014-0160 (Heartbleed) end-to-end through `investigate
+  --vuln-class memory-disclosure` as the first real attempt, inside an actual Linux container
+  (gdb + radare2 built from source + pwntools, `platform=linux/amd64` under Rosetta on this
+  Apple Silicon dev machine, with the host's Ollama reachable via
+  `--add-host=host.docker.internal:host-gateway` and nested Docker via the mounted host socket
+  -- reusable as `binoracle-dev:latest`, see Dockerfile in session scratch). Found and fixed a
+  real bug along the way (`_sanitize_poc_cmd_placeholders`, see commit `3caa70e0`): the binary
+  auto-lab's LLM-generated `poc_cmd` came back with literal `<target_host>:<target_port>`
+  placeholders the shell choked on, so `binary_auto_lab` had silently never worked for this CVE
+  shape. After that fix, hit a DEEPER, still-open gap: `verify_binary_crash_via_dockerfile()`
+  (the Dockerfile-building entry point `_auto_binary_stage` uses) has no way to start a
+  background network SERVICE before running a client-style PoC against it -- it only knows "apt-
+  get install the package, then run a command that crashes it directly" (a CLI-tool/parser
+  shape), not "start a daemon (openssl s_server, any TLS/network service) in the background,
+  THEN attack it over a socket" (confirmed: `openssl s_client -connect 127.0.0.1:443 ...` got
+  `Connection refused` -- nothing was ever listening). Its sibling `verify_binary_crash_in_docker`
+  (pre-built image, not generated-Dockerfile) DOES have a `setup_cmds` loop for exactly this;
+  `verify_binary_crash_via_dockerfile` needs the same, plus a Dockerfile `CMD`/background-start
+  convention the LLM prompt can target. Next CVE of this shape should add that, not special-case
+  Heartbleed.
+
 - **[KNOWN GAP, honestly labelled] No dynamic verification for raw-socket/binary-protocol
   PoCs.** Found live investigating CVE-2026-127507 (Oracle XML DB pre-auth RCE, "Oracle24Shell",
   CVSS 9.8, real vendor advisory + ZDI-26-1268 + a detailed public PoC --
