@@ -5570,6 +5570,31 @@ def test_import_availability_probes_are_not_silently_broken():
         _os.path.join(root, "binoracle", "workflows", "autopoc.py"), "angr", "_HAVE_ANGR")
 
 
+def test_auto_chain_pkg_name_grounding_tolerates_distro_naming_but_not_unrelated_packages():
+    # Regresion de un bug real: investigando CVE-2018-20346 (SQLite 'Magellan', heap overflow
+    # real), el LLM propuso correctamente 'sqlite3' (el paquete Debian/Ubuntu real) pero
+    # _value_grounded_in_text lo descarto como alucinacion porque la NVD describe el producto
+    # como 'SQLite' (sin el '3') -- bloqueando sistematicamente cualquier CVE de libreria C
+    # cuyo nombre de paquete de distro normalice el nombre del producto (sufijo de version,
+    # prefijo 'lib'). _pkg_name_grounded_in_text() es mas permisivo SOLO para esta superficie
+    # (nombres de producto/paquete son el mismo objeto real bajo una convencion de
+    # nomenclatura, a diferencia de un payload citado), sin reabrir el riesgo de alucinacion
+    # para paquetes genuinamente sin relacion.
+    from binoracle.workflows.auto_chain import _pkg_name_grounded_in_text
+
+    sqlite_desc = ("SQLite before 3.25.3, when the FTS3 extension is enabled, encounters an "
+                   "integer overflow (and resultant buffer overflow) for FTS3 queries...")
+    assert _pkg_name_grounded_in_text("sqlite3", sqlite_desc)        # el caso real de hoy
+    assert _pkg_name_grounded_in_text("libxml2", "a bug in XML parsing via libxml")
+    assert _pkg_name_grounded_in_text("zlib1g", "a bug in zlib compression")
+    assert _pkg_name_grounded_in_text("openssl", "OpenSSL before 1.0.1g is affected")
+
+    # Un paquete SIN relacion real con el CVE debe seguir rechazandose -- la proteccion
+    # contra alucinacion sigue intacta para esta superficie.
+    assert not _pkg_name_grounded_in_text("lodash", sqlite_desc)
+    assert not _pkg_name_grounded_in_text("express", sqlite_desc)
+
+
 def test_binaryverify_rejects_overly_generic_crash_patterns():
     # Regresion de un FALSO POSITIVO real (no un crash perdido -- el tipo de bug mas grave para
     # este proyecto): investigando CVE-2014-0160 (Heartbleed) end-to-end, el LLM devolvio

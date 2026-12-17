@@ -1287,6 +1287,41 @@ def _run_binary_stage(cve_id: str, binary_path: str,
     return "\n\n".join(parts)
 
 
+def _pkg_name_grounded_in_text(pkg_name: str, text: str) -> bool:
+    """Variante de _value_grounded_in_text (cve_agent.py) especifica para nombres de paquete
+    apt/apk, NO para payloads/valores citados -- NO la sustituye, es un chequeo adicional mas
+    permisivo solo para esta superficie concreta.
+
+    Confirmado en vivo (CVE-2018-20346, SQLite 'Magellan'): la NVD describe el producto como
+    'SQLite' (sin el '3'), pero el nombre REAL del paquete Debian/Ubuntu es 'sqlite3' -- el LLM
+    acerto el nombre de paquete correcto, pero _value_grounded_in_text lo descarto como
+    'alucinacion' porque 'sqlite3' no es una subcadena literal de 'sqlite'. Esto bloquea
+    sistematicamente CUALQUIER CVE de libreria C cuyo nombre de paquete normalice el nombre del
+    producto de la forma habitual en distros Linux (sufijo de version: sqlite3, zlib1g,
+    libpng16-16; prefijo 'lib': libxml2, libcurl4) -- exactamente la mayoria de CVEs de memoria
+    reales en librerias del sistema, el tipo de CVE que este auto-lab existe para cubrir.
+
+    A diferencia de un payload/valor citado (donde CUALQUIER desviacion es senal real de
+    alucinacion -- ver el docstring de _value_grounded_in_text), un nombre de producto en prosa
+    y su paquete de distro son el MISMO objeto real bajo una convencion de nomenclatura
+    conocida, no dos valores distintos -- por eso un chequeo mas permisivo aqui no reabre el
+    riesgo de alucinacion que _value_grounded_in_text existe para cerrar. Solo tolera, en ese
+    orden: coincidencia exacta (delega en _value_grounded_in_text), quitar un sufijo numerico
+    final (sqlite3->sqlite), o quitar un prefijo 'lib' (libxml2->xml2->xml tras tambien quitar
+    el sufijo). Un nombre sin relacion real (p.ej. 'lodash' propuesto para un CVE de SQLite)
+    sigue sin pasar ninguna de las tres variantes."""
+    from .cve_agent import _value_grounded_in_text
+    if _value_grounded_in_text(pkg_name, text):
+        return True
+    stripped = re.sub(r"\d+[a-z]?$", "", pkg_name or "", flags=re.I)
+    if stripped and stripped != pkg_name and _value_grounded_in_text(stripped, text):
+        return True
+    no_lib = re.sub(r"^lib", "", stripped or pkg_name or "", flags=re.I)
+    if no_lib and no_lib != stripped and _value_grounded_in_text(no_lib, text):
+        return True
+    return False
+
+
 _POC_CMD_HOST_PLACEHOLDER_RE = re.compile(
     r"<\s*(?:target[_-]?host|host|ip|target[_-]?ip|server|hostname)\s*>", re.I)
 _POC_CMD_PORT_PLACEHOLDER_RE = re.compile(r"<\s*(?:target[_-]?port|port)\s*>", re.I)
@@ -1407,8 +1442,7 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             # SOLO "package" (cae en la rama "sin paquete determinado" de mas abajo), nunca
             # se inventa ni se bloquea poc_cmd/crash_pattern por esto.
             if pkg_name:
-                from .cve_agent import _value_grounded_in_text
-                if not _value_grounded_in_text(pkg_name, str(cve_info)[:2000]):
+                if not _pkg_name_grounded_in_text(pkg_name, str(cve_info)[:2000]):
                     step(f"  paquete '{pkg_name}' propuesto por el LLM NO aparece en el texto "
                          f"del CVE dado -- descartado (posible alucinacion)")
                     pkg_name = ""
