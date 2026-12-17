@@ -1359,18 +1359,27 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                 "Extract the vulnerable package name and version from this CVE. "
                 "Reply JSON: {\"package\": \"<apt/apk name>\", \"version\": \"<version>\", "
                 "\"os\": \"ubuntu|debian|alpine|centos|generic\", "
+                "\"setup_cmds\": [\"<optional shell command(s) to run BEFORE poc_cmd, e.g. to "
+                "start a background service>\"], "
                 "\"poc_cmd\": \"<a REAL, directly runnable shell command that triggers the bug>\", "
                 "\"crash_pattern\": \"<string in stderr/stdout that confirms crash>\"}. "
-                "poc_cmd runs via 'docker exec' INSIDE THE SAME container as the installed "
-                "vulnerable package (not a separate client machine): if the PoC needs a network "
-                "target, that target is always 127.0.0.1/localhost on whatever port the "
-                "vulnerable service actually listens on -- write that literal host and the real "
-                "port number directly in poc_cmd. Confirmed live (CVE-2014-0160, Heartbleed): an "
-                "earlier version of this prompt let the model write angle-bracket placeholders "
-                "like '<target_host>:<target_port>' into poc_cmd itself, which the shell then "
-                "tried to parse as real syntax ('<target_host>' as input redirection) instead of "
-                "a real address -- always emit concrete, directly-executable values, never "
-                "placeholder/template notation of any kind in poc_cmd."),
+                "poc_cmd (and each setup_cmds entry) runs via 'docker exec' INSIDE THE SAME "
+                "container as the installed vulnerable package (not a separate client machine): "
+                "if the PoC needs a network target, that target is always 127.0.0.1/localhost on "
+                "whatever port the vulnerable service actually listens on -- write that literal "
+                "host and the real port number directly in poc_cmd. Confirmed live (CVE-2014-"
+                "0160, Heartbleed): an earlier version of this prompt let the model write angle-"
+                "bracket placeholders like '<target_host>:<target_port>' into poc_cmd itself, "
+                "which the shell then tried to parse as real syntax ('<target_host>' as input "
+                "redirection) instead of a real address -- always emit concrete, directly-"
+                "executable values, never placeholder/template notation of any kind in poc_cmd. "
+                "If the vulnerability is in a NETWORK SERVICE/daemon (e.g. a TLS server, not a "
+                "CLI parser/tool that crashes on a local input file), setup_cmds MUST start that "
+                "service listening in the background before poc_cmd connects to it -- each "
+                "setup_cmds entry that backgrounds a process should end with '& sleep 1' (the "
+                "'&' detaches it inside that single docker exec, the sleep gives the port time "
+                "to come up before the next command runs); leave setup_cmds empty ([]) for CVEs "
+                "that don't need a running service."),
                 Message("user", str(cve_info)[:2000])],
                 json_mode=True)
             import json as _j
@@ -1407,6 +1416,9 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             poc_cmd = data.get("poc_cmd") or ""
             crash_pattern = data.get("crash_pattern") or ""
             os_hint = data.get("os") or "ubuntu"
+            _setup_cmds_raw = data.get("setup_cmds")
+            setup_cmds = ([str(c) for c in _setup_cmds_raw if str(c).strip()]
+                          if isinstance(_setup_cmds_raw, list) else [])
         except Exception as e:
             step(f"  LLM error extrayendo paquete: {e}")
             result.add_step("binary_auto_lab", "error", str(e)[:100])
@@ -1415,6 +1427,9 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
         poc_cmd = llm_notes.get("poc_cmd") or llm_notes.get("command") or ""
         crash_pattern = llm_notes.get("crash_pattern") or llm_notes.get("confirm_string") or ""
         os_hint = llm_notes.get("os") or "ubuntu"
+        _setup_cmds_raw = llm_notes.get("setup_cmds")
+        setup_cmds = ([str(c) for c in _setup_cmds_raw if str(c).strip()]
+                      if isinstance(_setup_cmds_raw, list) else [])
 
     if not pkg_name:
         step("  no se pudo determinar el paquete — saltando lab de binario")
@@ -1502,6 +1517,18 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
         step(f"  {_poc_cmd_blocked}")
         result.add_step("binary_auto_lab", "skip", _poc_cmd_blocked, elapsed=t())
         return ""
+    # setup_cmds corre por el mismo 'docker exec' que poc_cmd (ver verify_binary_crash_in_docker)
+    # -- mismo riesgo de placeholder sin resolver (p.ej. 'openssl s_server -accept <port> &'),
+    # misma red de seguridad.
+    _clean_setup_cmds = []
+    for _sc in setup_cmds:
+        _sc_clean, _sc_blocked = _sanitize_poc_cmd_placeholders(_sc, dockerfile_body)
+        if _sc_blocked:
+            step(f"  {_sc_blocked} (setup_cmds: {_sc[:60]!r})")
+            result.add_step("binary_auto_lab", "skip", _sc_blocked, elapsed=t())
+            return ""
+        _clean_setup_cmds.append(_sc_clean)
+    setup_cmds = _clean_setup_cmds
 
     step(f"  levantando lab efímero Docker para {pkg_name}...")
     try:
@@ -1515,6 +1542,7 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             dockerfile_body=dockerfile_body,
             poc_cmd=poc_cmd,
             crash_patterns=[crash_pattern] if crash_pattern else [],
+            setup_cmds=setup_cmds,
             on_step=step,
             timeout_seconds=30,
         )

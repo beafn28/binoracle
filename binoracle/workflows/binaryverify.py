@@ -304,6 +304,7 @@ def verify_binary_crash_via_dockerfile(
     poc_cmd: str,
     crash_patterns: Optional[List[str]] = None,
     patched_patterns: Optional[List[str]] = None,
+    setup_cmds: Optional[List[str]] = None,
     privileged: bool = False,
     timeout_seconds: int = 30,
     timeout_means_vulnerable: bool = False,
@@ -318,6 +319,18 @@ def verify_binary_crash_via_dockerfile(
     dockerfile_body: contenido COMPLETO del Dockerfile (sin las instrucciones FROM iniciales --
                      debe incluir FROM). Por ejemplo:
                      'FROM ubuntu:20.04\\nRUN apt-get update && apt-get install -y sudo=1.8.31p1-1ubuntu1'
+
+    setup_cmds: ver verify_binary_crash_in_docker -- esta funcion lo delega tal cual a esa, pero
+                     antes NO lo exponia en absoluto (bug real, confirmado en vivo investigando
+                     CVE-2014-0160/Heartbleed): para una CVE con forma de SERVICIO de red (no un
+                     parser/CLI que crashea con un fichero de entrada), poc_cmd necesita algo
+                     YA escuchando a lo que conectarse -- sin setup_cmds no habia forma de
+                     arrancar ese servicio en background ANTES del PoC, asi que
+                     'openssl s_client -connect 127.0.0.1:443 ...' siempre fallaba con
+                     Connection refused (nada escuchaba). Patron esperado en setup_cmds para
+                     arrancar un servicio: `comando & sleep 1` (el '&' lo manda a background
+                     DENTRO del mismo `docker exec`, que por lo demas es sincrono; el sleep da
+                     tiempo a que el puerto este listo antes del siguiente comando/del PoC).
     """
     step = on_step or (lambda _m: None)
     res = WpVerifyResult()
@@ -358,6 +371,7 @@ def verify_binary_crash_via_dockerfile(
             poc_cmd=poc_cmd,
             crash_patterns=crash_patterns,
             patched_patterns=patched_patterns,
+            setup_cmds=setup_cmds,
             privileged=privileged,
             timeout_seconds=timeout_seconds,
             timeout_means_vulnerable=timeout_means_vulnerable,
