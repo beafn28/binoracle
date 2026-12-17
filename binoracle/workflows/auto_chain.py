@@ -31,7 +31,7 @@ import tempfile
 import time
 import traceback
 from dataclasses import dataclass, field
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, List, Optional, Tuple
 
 # ── Data model ────────────────────────────────────────────────────────────────
 
@@ -1287,6 +1287,46 @@ def _run_binary_stage(cve_id: str, binary_path: str,
     return "\n\n".join(parts)
 
 
+_POC_CMD_HOST_PLACEHOLDER_RE = re.compile(
+    r"<\s*(?:target[_-]?host|host|ip|target[_-]?ip|server|hostname)\s*>", re.I)
+_POC_CMD_PORT_PLACEHOLDER_RE = re.compile(r"<\s*(?:target[_-]?port|port)\s*>", re.I)
+_POC_CMD_GENERIC_PLACEHOLDER_RE = re.compile(r"<[A-Za-z_][A-Za-z0-9_-]*>")
+
+
+def _sanitize_poc_cmd_placeholders(poc_cmd: str, dockerfile_body: str) -> Tuple[str, str]:
+    """Red de seguridad determinista para el bug real de CVE-2014-0160 (Heartbleed, confirmado
+    en vivo): el LLM, pese al prompt ya corregido, puede seguir escribiendo notacion de
+    placeholder tipo '<target_host>:<target_port>' DENTRO de poc_cmd en vez de un valor real --
+    el shell la interpreta como sintaxis real ('<target_host>' como redireccion de entrada), no
+    como algo a sustituir, y el PoC nunca llega a ejecutarse de verdad. poc_cmd corre siempre via
+    'docker exec' DENTRO del mismo contenedor que el paquete vulnerable (ver
+    verify_binary_crash_via_dockerfile) -- eso hace que el host sea SIEMPRE 127.0.0.1, un hecho
+    arquitectonico de este pipeline, no una suposicion, asi que los placeholders de host se
+    sustituyen sin mas. El puerto NO es deducible con la misma certeza (depende del servicio
+    real) -- se intenta leer de un 'EXPOSE <puerto>' real en el propio Dockerfile generado; si no
+    aparece ninguno, se devuelve el motivo para que el caller decline ejecutar un PoC roto en vez
+    de fingir un resultado. Devuelve (poc_cmd_limpio, motivo_de_bloqueo_o_""); el PoC solo debe
+    ejecutarse cuando el motivo esta vacio."""
+    if not poc_cmd:
+        return poc_cmd, ""
+    cleaned = _POC_CMD_HOST_PLACEHOLDER_RE.sub("127.0.0.1", poc_cmd)
+    if _POC_CMD_PORT_PLACEHOLDER_RE.search(cleaned):
+        _expose_m = re.search(r"^\s*EXPOSE\s+(\d+)", dockerfile_body or "", re.M | re.I)
+        if _expose_m:
+            cleaned = _POC_CMD_PORT_PLACEHOLDER_RE.sub(_expose_m.group(1), cleaned)
+        else:
+            return cleaned, (
+                "poc_cmd trae un placeholder de puerto (<target_port>/<port>) sin un 'EXPOSE "
+                "<puerto>' real en el Dockerfile del que deducirlo -- no se ejecuta un comando "
+                "con un puerto adivinado")
+    if _POC_CMD_GENERIC_PLACEHOLDER_RE.search(cleaned):
+        _leftover = _POC_CMD_GENERIC_PLACEHOLDER_RE.search(cleaned).group(0)
+        return cleaned, (
+            f"poc_cmd trae un placeholder sin resolver ({_leftover!r}) que no es de "
+            f"host/puerto conocido -- no se ejecuta a ciegas")
+    return cleaned, ""
+
+
 def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                         result: "ChainResult", step: Callable, llm=None) -> str:
     """Auto-investigate a binary CVE when no --binary path was provided.
@@ -1319,8 +1359,18 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                 "Extract the vulnerable package name and version from this CVE. "
                 "Reply JSON: {\"package\": \"<apt/apk name>\", \"version\": \"<version>\", "
                 "\"os\": \"ubuntu|debian|alpine|centos|generic\", "
-                "\"poc_cmd\": \"<shell command to trigger the bug>\", "
-                "\"crash_pattern\": \"<string in stderr/stdout that confirms crash>\"}"),
+                "\"poc_cmd\": \"<a REAL, directly runnable shell command that triggers the bug>\", "
+                "\"crash_pattern\": \"<string in stderr/stdout that confirms crash>\"}. "
+                "poc_cmd runs via 'docker exec' INSIDE THE SAME container as the installed "
+                "vulnerable package (not a separate client machine): if the PoC needs a network "
+                "target, that target is always 127.0.0.1/localhost on whatever port the "
+                "vulnerable service actually listens on -- write that literal host and the real "
+                "port number directly in poc_cmd. Confirmed live (CVE-2014-0160, Heartbleed): an "
+                "earlier version of this prompt let the model write angle-bracket placeholders "
+                "like '<target_host>:<target_port>' into poc_cmd itself, which the shell then "
+                "tried to parse as real syntax ('<target_host>' as input redirection) instead of "
+                "a real address -- always emit concrete, directly-executable values, never "
+                "placeholder/template notation of any kind in poc_cmd."),
                 Message("user", str(cve_info)[:2000])],
                 json_mode=True)
             import json as _j
@@ -1436,11 +1486,22 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             from ..llm.base import Message
             resp2 = llm.chat([Message("system",
                 "Write a minimal shell command to trigger this vulnerability in a Docker container. "
-                "Reply with ONLY the shell command, no explanation."),
+                "This command runs via 'docker exec' INSIDE THE SAME container as the installed "
+                "vulnerable package: if it needs a network target, that is always 127.0.0.1/"
+                "localhost on the real port the service listens on -- write concrete, directly-"
+                "executable values (a literal host:port if needed), never angle-bracket "
+                "placeholders like '<target_host>' (the shell would try to parse that as real "
+                "syntax, not substitute it). Reply with ONLY the shell command, no explanation."),
                 Message("user", f"CVE: {cve_id}\n{str(cve_info)[:1500]}")], json_mode=False)
             poc_cmd = resp2.strip().split("\n")[0][:200]
         except Exception:
             poc_cmd = f"{pkg_name} --version"
+
+    poc_cmd, _poc_cmd_blocked = _sanitize_poc_cmd_placeholders(poc_cmd, dockerfile_body)
+    if _poc_cmd_blocked:
+        step(f"  {_poc_cmd_blocked}")
+        result.add_step("binary_auto_lab", "skip", _poc_cmd_blocked, elapsed=t())
+        return ""
 
     step(f"  levantando lab efímero Docker para {pkg_name}...")
     try:
