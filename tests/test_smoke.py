@@ -5570,6 +5570,30 @@ def test_import_availability_probes_are_not_silently_broken():
         _os.path.join(root, "binoracle", "workflows", "autopoc.py"), "angr", "_HAVE_ANGR")
 
 
+def test_binaryverify_rejects_overly_generic_crash_patterns():
+    # Regresion de un FALSO POSITIVO real (no un crash perdido -- el tipo de bug mas grave para
+    # este proyecto): investigando CVE-2014-0160 (Heartbleed) end-to-end, el LLM devolvio
+    # crash_pattern='error'. El PoC fallo por una razon de infraestructura totalmente AJENA a
+    # la vulnerabilidad (el servicio nunca se arranco -> 'Connection refused'), pero OpenSSL
+    # emite sus propios mensajes de error con el formato literal 'error:8000006F:...' -- la
+    # palabra generica 'error' matcheo ese texto y el motor marco VERIFICADO con 100% de
+    # confianza una CVE que en realidad ni se pudo intentar de verdad. _is_crash_pattern_too_
+    # generic() es la guarda que lo impide: un patron candidato a prueba de vulnerabilidad debe
+    # ser ESPECIFICO (no necesariamente "real" -- eso es ingroundable por diseño), nunca una
+    # palabra que cualquier fallo de infraestructura tambien contendria.
+    from binoracle.workflows.binaryverify import _is_crash_pattern_too_generic
+
+    # El caso real exacto de hoy, y sus primos obvios: deben rechazarse.
+    for bad in ("error", "Error", "  ERROR  ", "fail", "failed", "invalid", "refused",
+                "Connection refused", "timeout", "cannot"):
+        assert _is_crash_pattern_too_generic(bad), f"{bad!r} deberia rechazarse por generico"
+
+    # Patrones REALES de corrupcion de memoria (la razon de ser de esta funcion) deben pasar.
+    for good in ("heap-buffer-overflow", "malloc(): invalid pointer",
+                 "double free or corruption", "AddressSanitizer", "corrupted double-linked list"):
+        assert not _is_crash_pattern_too_generic(good), f"{good!r} NO deberia rechazarse"
+
+
 def test_auto_chain_patchdiff_block_uses_diffresult_changed_not_hunks():
     # Regresion especifica (bug real, hallado via mypy attr-defined): el bloque "patchdiff v2"
     # de run_full_chain (auto_chain.py) leia dr.security_score y dr.hunks directamente --

@@ -73,6 +73,31 @@ _GENERIC_CRASH_PATTERNS: tuple[str, ...] = (
     "realloc(): invalid next size",
 )
 
+# Confirmado en vivo (CVE-2014-0160/Heartbleed, investigacion real de hoy): un crash_pattern
+# generado por el LLM puede venir como una palabra suelta y generica ('error', 'fail',
+# 'failed', 'invalid', 'denied', 'refused'...) -- exactamente el tipo de palabra que CUALQUIER
+# fallo de infraestructura ajeno a la vulnerabilidad (aqui, 'Connection refused' porque
+# setup_cmds no arranco ningun servicio) tambien contiene. El PoC fallo por "nada escuchaba en
+# el puerto", no por la vulnerabilidad, y aun asi el motor marco VERIFICADO con 100% de
+# confianza en el patron 'error' dentro de 'error:8000006F:...BIO_connect:Connection
+# refused'. poc_cmd/crash_pattern son deliberadamente INGROUNDABLES (ver el comentario en
+# auto_chain.py sobre por que no hay "verdad de terreno" contra la que comprobarlos) -- pero
+# "ingroundable" no es lo mismo que "aceptar cualquier cosa": esto no comprueba si el patron es
+# REAL (no se puede), comprueba si es lo bastante ESPECIFICO como para significar algo por si
+# solo. Cualquier palabra de esta lista, o un patron de menos de 6 caracteres tras strip(), se
+# descarta de los crash_patterns SUMINISTRADOS POR EL CALLER (nunca de
+# _GENERIC_CRASH_PATTERNS arriba, que ya estan curados a mano) antes de usarse como prueba.
+_CRASH_PATTERN_TOO_GENERIC: frozenset[str] = frozenset({
+    "error", "errors", "fail", "fails", "failed", "failure", "exception", "warning", "fatal",
+    "cannot", "can't", "denied", "refused", "invalid", "unable", "no such file", "not found",
+    "timeout", "timed out", "connection refused", "connection reset",
+})
+
+
+def _is_crash_pattern_too_generic(pattern: str) -> bool:
+    p = (pattern or "").strip().lower()
+    return (not p) or p in _CRASH_PATTERN_TOO_GENERIC or len(p) < 6
+
 
 def is_image_not_found(res: "WpVerifyResult") -> bool:
     """True when `res` (the return of `verify_binary_crash_in_docker`) represents a genuine
@@ -132,7 +157,12 @@ def verify_binary_crash_in_docker(
         res.limitations.append("se necesita Docker para verificar CVEs de binarios nativos")
         return res
 
-    _crash_pats = list(crash_patterns or []) + list(_GENERIC_CRASH_PATTERNS)
+    _caller_pats = list(crash_patterns or [])
+    _rejected_generic = [p for p in _caller_pats if _is_crash_pattern_too_generic(p)]
+    if _rejected_generic:
+        step(f"crash_pattern descartado por demasiado generico (coincidiria con cualquier "
+             f"fallo de infraestructura ajeno a la vulnerabilidad): {_rejected_generic!r}")
+    _crash_pats = [p for p in _caller_pats if p not in _rejected_generic] + list(_GENERIC_CRASH_PATTERNS)
     _patched_pats = list(patched_patterns or [])
 
     # -- Arrancar contenedor en background para poder hacer exec de setup --
