@@ -1665,8 +1665,15 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
 
     poc_cmd, _poc_cmd_blocked = _sanitize_poc_cmd_placeholders(poc_cmd, dockerfile_body)
     if _poc_cmd_blocked:
+        # Bug real (confirmado en vivo, CVE-2026-127507): 'elapsed=t()' -- 't' NUNCA se define
+        # dentro de esta funcion (es una variable local de OTRAS funciones de este fichero,
+        # asignada via 't = _t()'), asi que esto lanzaba NameError en cuanto el sanitizador de
+        # placeholders bloqueaba algo de verdad, tragado por el except generico de mas arriba
+        # ("error inesperado: name 't' is not defined") -- el "decline honesto" nunca
+        # completaba limpio. add_step() ya tiene elapsed=0.0 por defecto; no hace falta medir
+        # tiempo aqui.
         step(f"  {_poc_cmd_blocked}")
-        result.add_step("binary_auto_lab", "skip", _poc_cmd_blocked, elapsed=t())
+        result.add_step("binary_auto_lab", "skip", _poc_cmd_blocked)
         return ""
     # setup_cmds corre por el mismo 'docker exec' que poc_cmd (ver verify_binary_crash_in_docker)
     # -- mismo riesgo de placeholder sin resolver (p.ej. 'openssl s_server -accept <port> &'),
@@ -1676,7 +1683,7 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
         _sc_clean, _sc_blocked = _sanitize_poc_cmd_placeholders(_sc, dockerfile_body)
         if _sc_blocked:
             step(f"  {_sc_blocked} (setup_cmds: {_sc[:60]!r})")
-            result.add_step("binary_auto_lab", "skip", _sc_blocked, elapsed=t())
+            result.add_step("binary_auto_lab", "skip", _sc_blocked)
             return ""
         _clean_setup_cmds.append(_sc_clean)
     setup_cmds = _clean_setup_cmds
