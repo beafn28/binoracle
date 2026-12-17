@@ -717,7 +717,19 @@ _BIN_SIGNALS = [
 _CLI_SIGNALS = ["cli", "command line", "npm package", "pip package", "gem ",
                 "tool", "utility", "argument", "command injection via flag"]
 _NATIVE_SIGNALS = ["sudo", "openssl", "curl", "bash", "zip", "gzip", "tar",
-                   "kernel", "linux", "windows", "macos", "firmware"]
+                   "kernel", "linux", "windows", "macos", "firmware",
+                   # Confirmado en vivo (CVE-2026-127507, Oracle XML DB pre-auth RCE): la NVD
+                   # (y en general los avisos tipo Oracle CPU) jamas menciona vocabulario de
+                   # memoria (buffer overflow, integer underflow...) en su texto -- esos
+                   # avisos son deliberadamente genericos, el detalle real de CWE solo vive en
+                   # el PoC/advisory del investigador, nunca en la descripcion de NVD. Sin
+                   # ninguna senal de _BIN_SIGNALS que matchear, esta CVE NUNCA se clasificaba
+                   # como native/binary pasara lo que pasara por --vuln-class (que solo
+                   # alimenta inv.vuln_class, NO esta clasificacion de alto nivel). "oracle
+                   # database" (dos palabras, no "oracle" a secas) para no arrastrar productos
+                   # Oracle que SI son web/Java reales (WebLogic, E-Business Suite, PeopleSoft)
+                   # hacia la ruta binaria por error.
+                   "oracle database"]
 
 # Library-level CVEs: affect a package/library that needs a wrapper app to exploit via HTTP
 _LIBRARY_PACKAGES = [

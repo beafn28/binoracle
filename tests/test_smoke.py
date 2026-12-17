@@ -5570,6 +5570,31 @@ def test_import_availability_probes_are_not_silently_broken():
         _os.path.join(root, "binoracle", "workflows", "autopoc.py"), "angr", "_HAVE_ANGR")
 
 
+def test_auto_chain_classifies_oracle_database_native_but_not_weblogic():
+    # Regresion real: CVE-2026-127507 (Oracle XML DB pre-auth RCE) nunca se clasificaba como
+    # native/binary -- la NVD (y los avisos tipo Oracle CPU en general) jamas mencionan
+    # vocabulario de memoria (buffer overflow, integer underflow...) en su texto, asi que
+    # ninguna senal de _BIN_SIGNALS matcheaba nunca, pasara lo que pasara por --vuln-class
+    # (que solo alimenta inv.vuln_class, NO esta clasificacion de alto nivel _classify()).
+    # "oracle database" (dos palabras, no "oracle" a secas) evita arrastrar otros productos
+    # Oracle que SI son web/Java real (WebLogic, E-Business Suite) hacia la ruta binaria.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        def __init__(self, description):
+            self.description = description
+
+    oracle_db_desc = (
+        "Vulnerability in the XML Database component of Oracle Database Server. Easily "
+        "exploitable vulnerability allows unauthenticated attacker with network access via "
+        "HTTPS to compromise XML Database.")
+    assert _classify(_Info(oracle_db_desc), {}) == "native"
+
+    weblogic_desc = ("Vulnerability in the Oracle WebLogic Server component allows remote "
+                      "attackers via HTTP to take over the application server.")
+    assert _classify(_Info(weblogic_desc), {}) != "native"
+
+
 def test_auto_chain_pkg_name_grounding_tolerates_distro_naming_but_not_unrelated_packages():
     # Regresion de un bug real: investigando CVE-2018-20346 (SQLite 'Magellan', heap overflow
     # real), el LLM propuso correctamente 'sqlite3' (el paquete Debian/Ubuntu real) pero
