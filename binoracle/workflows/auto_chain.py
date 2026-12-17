@@ -811,7 +811,28 @@ def _signal_match(signal: str, text: str) -> bool:
 
 
 def _classify(cve_info, llm_notes: dict) -> str:
-    text = ((getattr(cve_info, "description", "") or "") + " " + str(llm_notes)).lower()
+    # Confirmado en vivo (CVE-2026-127507, Oracle XML DB -- un RCE por protocolo binario crudo
+    # TNS, no SQLi): esta funcion usaba str(llm_notes) entero, sin filtrar, como parte del
+    # texto a puntuar contra _WEB_SIGNALS/_BIN_SIGNALS/etc. Dos problemas distintos, ambos
+    # reales:
+    #  1) str({"endpoint": "", ...}) incluye el NOMBRE DE LA CLAVE "endpoint" aunque su VALOR
+    #     este vacio -- y "endpoint" es un _WEB_SIGNALS literal. Cualquier CVE (web o no) que
+    #     llegue aqui con 'endpoint' en llm_notes (practicamente todas, lo trae la hipotesis
+    #     inicial del LLM en stage 2 independientemente de la clase real) suma puntos a "web"
+    #     por la mera PRESENCIA de esa clave, nunca por contenido real.
+    #  2) llm_notes['vuln_class'] es la propia HIPOTESIS (sin validar aun) del LLM del stage 2
+    #     anterior -- aqui, 'sqli' (adivinanza incorrecta: esta CVE es RCE via TNS binario).
+    #     'sqli' tambien es un _WEB_SIGNALS literal. Alimentar esa adivinanza de vuelta a la
+    #     funcion que decide independientemente si esto es web o nativo es razonamiento
+    #     circular -- si el LLM ya adivino mal la clase, esta funcion hereda el mismo error en
+    #     vez de corregirlo.
+    # Ambos casos juntos bastaban para que "oracle database" (1 punto, native) perdiera contra
+    # "sqli"+"endpoint" (2 puntos, web) pese a que la CVE real es nativa. Fix: usar solo los
+    # VALORES de llm_notes (nunca sus claves), y excluir explicitamente 'vuln_class'/
+    # 'technique' (la propia hipotesis de clase, no contenido descriptivo real).
+    _llm_notes_values = " ".join(
+        str(v) for k, v in (llm_notes or {}).items() if k not in ("vuln_class", "technique") and v)
+    text = ((getattr(cve_info, "description", "") or "") + " " + _llm_notes_values).lower()
     scores = {
         "web":    sum(1 for s in _WEB_SIGNALS    if _signal_match(s, text)),
         "binary": sum(1 for s in _BIN_SIGNALS    if _signal_match(s, text)),

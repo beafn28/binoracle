@@ -5570,6 +5570,38 @@ def test_import_availability_probes_are_not_silently_broken():
         _os.path.join(root, "binoracle", "workflows", "autopoc.py"), "angr", "_HAVE_ANGR")
 
 
+def test_auto_chain_classify_ignores_llm_notes_dict_keys_and_own_vuln_class_guess():
+    # Regresion real, la causa raiz final tras 3 intentos previos (9ec7aab4, c8a86580): aun
+    # con "oracle database" en _NATIVE_SIGNALS y _auto_learn_web_signal arreglado,
+    # CVE-2026-127507 SEGUIA clasificandose "web". Motivo real: _classify() metia
+    # str(llm_notes) ENTERO (no solo sus valores) en el texto a puntuar -- str({"endpoint":
+    # "", ...}) incluye el NOMBRE de la clave "endpoint" aunque su valor este vacio, y
+    # "endpoint" es un _WEB_SIGNALS literal; y llm_notes["vuln_class"] es la propia hipotesis
+    # (aqui incorrecta: "sqli") del LLM del stage anterior, TAMBIEN un _WEB_SIGNALS literal --
+    # alimentar esa adivinanza de vuelta a la funcion que decide la clase es circular. Juntos
+    # bastaban para que "sqli"+"endpoint" (2 puntos web) le ganara a "oracle database" (1
+    # punto native).
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        description = (
+            "Vulnerability in the XML Database component of Oracle Database Server. Easily "
+            "exploitable vulnerability allows unauthenticated attacker with network access "
+            "via HTTPS to compromise XML Database.")
+
+    # El llm_notes real de hoy: vuln_class='sqli' (adivinanza equivocada) + endpoint='' vacio.
+    assert _classify(_Info(), {"vuln_class": "sqli", "endpoint": ""}) == "native"
+    assert _classify(_Info(), {}) == "native"
+
+    # Negativo: una CVE web real con un endpoint REAL (no vacio) debe seguir detectandose web
+    # -- el fix no debe dejar de usar el CONTENIDO real de llm_notes, solo sus claves/el
+    # campo vuln_class.
+    class _WPInfo:
+        description = ("A WordPress plugin REST API endpoint allows SQL injection via the "
+                        "id parameter.")
+    assert _classify(_WPInfo(), {"vuln_class": "sqli", "endpoint": "/wp-json/x/v1/y"}) == "web"
+
+
 def test_auto_chain_auto_learn_web_signal_does_not_undo_strong_native_classification():
     # Regresion real (la mas sutil de la sesion): _classify() ya devolvia correctamente
     # "native" para CVE-2026-127507 (Oracle XML DB, via el signal "oracle database" anadido
