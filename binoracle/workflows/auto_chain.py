@@ -1429,6 +1429,12 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                 "Extract the vulnerable package name and version from this CVE. "
                 "Reply JSON: {\"package\": \"<apt/apk name>\", \"version\": \"<version>\", "
                 "\"os\": \"ubuntu|debian|alpine|centos|generic\", "
+                "\"docker_image\": \"<a REAL, publicly pullable Docker Hub or vendor-registry "
+                "image:tag for this EXACT vulnerable version, ONLY if the package is "
+                "proprietary/commercial software that is NOT installable via apt/apk (e.g. "
+                "Oracle Database, a specific commercial appliance) -- otherwise null/omit. "
+                "Example: 'gvenzl/oracle-free:23-slim' for Oracle Database Free 23. Must be a "
+                "real image you know actually exists and is pullable, never invented.\", "
                 "\"setup_cmds\": [\"<optional shell command(s) to run BEFORE poc_cmd, e.g. to "
                 "start a background service>\"], "
                 "\"poc_cmd\": \"<a REAL, directly runnable shell command that triggers the bug>\", "
@@ -1499,6 +1505,12 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             poc_cmd = data.get("poc_cmd") or ""
             crash_pattern = data.get("crash_pattern") or ""
             os_hint = data.get("os") or "ubuntu"
+            # Tercera estrategia de lab (ver docstring de _auto_binary_stage): software
+            # propietario (Oracle Database, etc.) nunca es un paquete apt/apk -- si el LLM dio
+            # una imagen Docker real conocida, se usa DIRECTAMENTE (verify_binary_crash_in_
+            # docker) en vez de intentar generar un Dockerfile con apt-get install, que para
+            # este tipo de software no tiene ningun paquete que instalar.
+            known_docker_image = (data.get("docker_image") or "").strip()
             _setup_cmds_raw = data.get("setup_cmds")
             setup_cmds = ([str(c) for c in _setup_cmds_raw if str(c).strip()]
                           if isinstance(_setup_cmds_raw, list) else [])
@@ -1510,6 +1522,7 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
         poc_cmd = llm_notes.get("poc_cmd") or llm_notes.get("command") or ""
         crash_pattern = llm_notes.get("crash_pattern") or llm_notes.get("confirm_string") or ""
         os_hint = llm_notes.get("os") or "ubuntu"
+        known_docker_image = (llm_notes.get("docker_image") or "").strip()
         _setup_cmds_raw = llm_notes.get("setup_cmds")
         setup_cmds = ([str(c) for c in _setup_cmds_raw if str(c).strip()]
                       if isinstance(_setup_cmds_raw, list) else [])
@@ -1620,22 +1633,42 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
         _clean_setup_cmds.append(_sc_clean)
     setup_cmds = _clean_setup_cmds
 
-    step(f"  levantando lab efímero Docker para {pkg_name}...")
     try:
-        from .binaryverify import verify_binary_crash_via_dockerfile
-        # Bug real: poc_command/timeout_s no son los parametros reales de esta funcion
-        # (son poc_cmd/timeout_seconds) -- TypeError inmediato, tragado por el except
-        # generico de mas abajo. Este paso "binary_auto_lab" (auto-genera un laboratorio
-        # Docker para un paquete, verifica el crash y extrae el binario para el analisis
-        # completo con ROP) nunca se habia ejecutado con exito.
-        wr = verify_binary_crash_via_dockerfile(
-            dockerfile_body=dockerfile_body,
-            poc_cmd=poc_cmd,
-            crash_patterns=[crash_pattern] if crash_pattern else [],
-            setup_cmds=setup_cmds,
-            on_step=step,
-            timeout_seconds=30,
-        )
+        # Tercera estrategia de lab -- ver docstring de _auto_binary_stage y el comentario
+        # junto a 'known_docker_image' mas arriba: software propietario (Oracle Database
+        # confirmado en vivo, CVE-2026-127507) no tiene NINGUN paquete apt/apk que instalar,
+        # asi que generar un Dockerfile con apt-get install siempre fallaria para este tipo de
+        # CVE -- se usa en su lugar la imagen Docker REAL conocida directamente, sin generar
+        # ningun Dockerfile.
+        if known_docker_image:
+            from .binaryverify import verify_binary_crash_in_docker
+            step(f"  levantando lab efímero Docker para {pkg_name} desde la imagen conocida "
+                 f"{known_docker_image!r} (software propietario, sin paquete apt/apk)...")
+            wr = verify_binary_crash_in_docker(
+                docker_image=known_docker_image,
+                poc_cmd=poc_cmd,
+                crash_patterns=[crash_pattern] if crash_pattern else [],
+                setup_cmds=setup_cmds,
+                on_step=step,
+                timeout_seconds=30,
+                budget_s=180.0,
+            )
+        else:
+            from .binaryverify import verify_binary_crash_via_dockerfile
+            step(f"  levantando lab efímero Docker para {pkg_name}...")
+            # Bug real: poc_command/timeout_s no son los parametros reales de esta funcion
+            # (son poc_cmd/timeout_seconds) -- TypeError inmediato, tragado por el except
+            # generico de mas abajo. Este paso "binary_auto_lab" (auto-genera un laboratorio
+            # Docker para un paquete, verifica el crash y extrae el binario para el analisis
+            # completo con ROP) nunca se habia ejecutado con exito.
+            wr = verify_binary_crash_via_dockerfile(
+                dockerfile_body=dockerfile_body,
+                poc_cmd=poc_cmd,
+                crash_patterns=[crash_pattern] if crash_pattern else [],
+                setup_cmds=setup_cmds,
+                on_step=step,
+                timeout_seconds=30,
+            )
         if wr.verified:
             step(f"  BINARIO VERIFICADO: {pkg_name} crash confirmado")
             result.verified = True

@@ -5570,6 +5570,26 @@ def test_import_availability_probes_are_not_silently_broken():
         _os.path.join(root, "binoracle", "workflows", "autopoc.py"), "angr", "_HAVE_ANGR")
 
 
+def test_auto_chain_known_docker_image_path_exists_for_proprietary_packages():
+    # Regresion real: CVE-2026-127507 (Oracle Database, software propietario) siempre fallaba
+    # en el auto-lab porque este SOLO sabia construir un Dockerfile con "apt-get install
+    # <paquete>" -- Oracle Database no tiene NINGUN paquete apt/apk, nunca lo tendra. La
+    # tercera estrategia (known_docker_image) usa una imagen Docker REAL conocida
+    # directamente via verify_binary_crash_in_docker, sin generar ningun Dockerfile. Este test
+    # fija el contrato minimo: el parametro existe y _auto_binary_stage sabe leerlo de
+    # llm_notes sin romperse (la ejecucion real necesita Docker + LLM, fuera de alcance aqui).
+    import inspect
+    from binoracle.workflows.binaryverify import verify_binary_crash_in_docker
+    sig = inspect.signature(verify_binary_crash_in_docker)
+    assert "docker_image" in sig.parameters
+    assert "setup_cmds" in sig.parameters
+
+    import binoracle.workflows.auto_chain as _ac
+    src = inspect.getsource(_ac._auto_binary_stage)
+    assert "known_docker_image" in src
+    assert "verify_binary_crash_in_docker" in src
+
+
 def test_auto_chain_classifies_oracle_database_native_but_not_weblogic():
     # Regresion real: CVE-2026-127507 (Oracle XML DB pre-auth RCE) nunca se clasificaba como
     # native/binary -- la NVD (y los avisos tipo Oracle CPU en general) jamas mencionan
