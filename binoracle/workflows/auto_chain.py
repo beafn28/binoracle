@@ -31,7 +31,10 @@ import tempfile
 import time
 import traceback
 from dataclasses import dataclass, field
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .wpverify import WpVerifyResult
 
 # ── Data model ────────────────────────────────────────────────────────────────
 
@@ -1576,7 +1579,7 @@ def _build_from_source_dockerfile(repo_url: str, commit_hash: str) -> str:
 
 def _try_build_from_source_strategy(
         cve_info, poc_cmd: str, crash_pattern: str, setup_cmds: List[str],
-        step: Callable) -> Optional["WpVerifyResult"]:
+        step: Callable) -> Optional[WpVerifyResult]:
     """Estrategia de lab PREFERIDA sobre el apt-install/harness-inventado de abajo, cuando
     (y SOLO cuando) ambas piezas estan disponibles: el commit git EXACTO donde vive el bug
     (de la propia descripcion de la CVE, ver _extract_vulnerable_commit_hash) y el commit del
@@ -2074,10 +2077,10 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
         # cuando hubo que instalar un toolchain de compilacion), un crash NUNCA se acepta
         # como prueba suficiente por si solo.
         if wr.verified and _moved_installs:
-            step(f"  crash SIGSEGV detectado, pero el PoC compilo un harness C PROPIO (no un "
-                 f"binario real conocido) -- un crash alli no distingue la vulnerabilidad real "
-                 f"de un bug del propio harness; NO se marca verificado sin evidencia mas "
-                 f"fuerte (p.ej. un crash_pattern especifico, no solo el exit code de señal)")
+            step("  crash SIGSEGV detectado, pero el PoC compilo un harness C PROPIO (no un "
+                 "binario real conocido) -- un crash alli no distingue la vulnerabilidad real "
+                 "de un bug del propio harness; NO se marca verificado sin evidencia mas "
+                 "fuerte (p.ej. un crash_pattern especifico, no solo el exit code de señal)")
             result.add_step("binary_auto_lab", "unconfirmed",
                             f"{pkg_name}: crash en harness compilado, evidencia insuficiente "
                             f"para distinguirlo de un bug del harness")
