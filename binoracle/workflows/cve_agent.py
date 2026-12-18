@@ -11378,6 +11378,13 @@ def fetch_public_poc_binary_files(
     que reconstruya bytes binarios dentro de un heredoc de texto -- algo que nunca puede hacer
     de forma fiable (un heredoc es para texto, no para bytes arbitrarios de imagen/CAD/etc.).
 
+    Tambien resuelve URLs que YA apuntan a un fichero suelto (no a un repo entero) -- blob/raw
+    de GitHub, o un adjunto de issue/PR (github.com/user-attachments/files|assets/...) -- via
+    GET HTTP directo en binario, sin pasar por `git clone` (que fallaria para esas URLs igual
+    que ya documenta fetch_public_poc_source) ni por ninguna decodificacion de texto. Mismo
+    patron real usado a mano esta sesion para traer el .dwg real de CVE-2026-9502 directamente
+    desde su URL raw de GitHub.
+
     Best-effort: nunca lanza, devuelve [] si no hay git, si el clone falla, o si no hay ningun
     fichero con una extension de _POC_BINARY_EXT en el repo."""
     step = on_step or (lambda _m: None)
@@ -11385,13 +11392,60 @@ def fetch_public_poc_binary_files(
     if not refs:
         return []
     from .websource import fetch_git_source
+    _GH_BLOB_RE = re.compile(
+        r"github\.com/([^/]+)/([^/]+)/(?:blob|raw)/([^/]+)/(.+)", re.IGNORECASE)
+    _GH_ATTACHMENT_RE = re.compile(
+        r"github\.com/user-attachments/(?:files|assets)/", re.IGNORECASE)
     found: List[Tuple[str, bytes]] = []
     for ref in refs:
         if len(found) >= _POC_BINARY_MAX_FILES:
             break
         url = getattr(ref, "url", "") or ""
-        if "github.com" not in url or "/blob/" in url or "/raw/" in url:
-            continue  # solo repos clonables aqui; blob/raw ya los cubre fetch_public_poc_source
+        if not url:
+            continue
+
+        # Caso 1: la URL ya apunta a UN fichero suelto (blob/raw/adjunto), no a un repo --
+        # GET HTTP directo, sin git clone.
+        blob_m = _GH_BLOB_RE.search(url)
+        is_attachment = bool(_GH_ATTACHMENT_RE.search(url))
+        if blob_m or is_attachment:
+            fetch_url = url
+            fallback_name = url.rsplit("/", 1)[-1] or "poc.bin"
+            if blob_m:
+                fetch_url = (f"https://raw.githubusercontent.com/"
+                             f"{blob_m.group(1)}/{blob_m.group(2)}/{blob_m.group(3)}/"
+                             f"{blob_m.group(4)}")
+                fallback_name = blob_m.group(4).rsplit("/", 1)[-1]
+            if not fallback_name.lower().endswith(_POC_BINARY_EXT) and not is_attachment:
+                continue  # blob a un fichero de texto -- ya lo cubre fetch_public_poc_source
+            try:
+                import urllib.request as _ur
+                req = _ur.Request(fetch_url, headers={"User-Agent": "binoracle/1.0"})
+                with _ur.urlopen(req, timeout=timeout) as r:
+                    data = r.read(_POC_BINARY_MAX_BYTES_PER_FILE + 1)
+            except Exception as e:
+                step(f"  fallo al descargar PoC binario directo {fetch_url}: {e}")
+                continue
+            if not data or len(data) > _POC_BINARY_MAX_BYTES_PER_FILE:
+                continue
+            # Un adjunto no lleva extension fiable en la URL en si -- aceptar su contenido tal
+            # cual (el nombre es solo para la ruta donde se escribira luego), pero solo si no
+            # es obviamente texto (un adjunto de attachment SI puede ser un .py/.md real, que
+            # fetch_public_poc_source ya cubre mejor como texto).
+            if is_attachment:
+                try:
+                    data.decode("utf-8")
+                    continue  # decodifica limpio como UTF-8 -- probablemente texto, no binario
+                except UnicodeDecodeError:
+                    pass
+            found.append((fallback_name, data))
+            step(f"  PoC binario real encontrado (descarga directa): {fallback_name} "
+                 f"({len(data)} bytes) en {url}")
+            continue
+
+        # Caso 2: repo clonable entero -- recorrer su arbol buscando ficheros binarios.
+        if "github.com" not in url:
+            continue
         try:
             fr = fetch_git_source(url, timeout=timeout)
         except Exception:

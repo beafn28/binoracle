@@ -13652,6 +13652,110 @@ def test_fetch_public_poc_binary_files_skips_oversized_files(monkeypatch, tmp_pa
     assert cve_agent.fetch_public_poc_binary_files(refs) == []
 
 
+def test_fetch_public_poc_binary_files_downloads_raw_blob_url_directly(monkeypatch):
+    # Un PoC real a veces se referencia como un solo fichero suelto (blob/raw de GitHub), no
+    # como un repo entero a clonar -- mismo patron usado a mano esta sesion para traer el .dwg
+    # real de CVE-2026-9502 directamente desde su URL raw. git clone fallaria siempre para esta
+    # URL (no es un repo), asi que debe resolverse via GET HTTP directo en binario.
+    import urllib.request as _ur
+    from binoracle.workflows import cve_agent, websource
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    real_bytes = b"AC1015" + bytes(range(256)) * 3  # payload binario real, deliberadamente
+
+    def _boom_fetch_git_source(*a, **kw):
+        raise AssertionError("git clone no debe intentarse para una URL de blob/raw")
+    monkeypatch.setattr(websource, "fetch_git_source", _boom_fetch_git_source)
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+        def read(self, _n=None):
+            return self._payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        assert "raw.githubusercontent.com" in req.full_url
+        assert req.full_url.endswith("poc.dwg")
+        return _FakeResp(real_bytes)
+    monkeypatch.setattr(_ur, "urlopen", fake_urlopen)
+
+    refs = [ExploitRef(
+        url="https://github.com/HackC0der/CVE-Repos/blob/main/CVE-2026-9502/poc.dwg",
+        source="github")]
+    found = cve_agent.fetch_public_poc_binary_files(refs)
+    assert len(found) == 1
+    name, data = found[0]
+    assert name == "poc.dwg"
+    assert data == real_bytes
+
+
+def test_fetch_public_poc_binary_files_downloads_attachment_url_directly(monkeypatch):
+    # github.com/user-attachments/files/<id>/<name> redirige a un objeto S3 -- nunca un repo
+    # clonable aunque empiece por 'github.com/' (mismo patron ya documentado para la via de
+    # texto en fetch_public_poc_source/CVE-2026-25040 Budibase). Un adjunto binario real
+    # (contenido que no decodifica como UTF-8 limpio) debe aceptarse.
+    import urllib.request as _ur
+    from binoracle.workflows import cve_agent, websource
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    real_bytes = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 2
+
+    def _boom_fetch_git_source(*a, **kw):
+        raise AssertionError("git clone no debe intentarse para un adjunto")
+    monkeypatch.setattr(websource, "fetch_git_source", _boom_fetch_git_source)
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+        def read(self, _n=None):
+            return self._payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(_ur, "urlopen", lambda req, timeout=None: _FakeResp(real_bytes))
+
+    refs = [ExploitRef(
+        url="https://github.com/user-attachments/files/12345/crash.poc", source="github")]
+    found = cve_agent.fetch_public_poc_binary_files(refs)
+    assert len(found) == 1
+    assert found[0][1] == real_bytes
+
+
+def test_fetch_public_poc_binary_files_skips_attachment_that_is_actually_text(monkeypatch):
+    # Un adjunto SI puede ser texto real (un .py/.md) -- fetch_public_poc_source ya lo cubre
+    # mejor como texto; esta via binaria no debe duplicarlo.
+    import urllib.request as _ur
+    from binoracle.workflows import cve_agent, websource
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    monkeypatch.setattr(
+        websource, "fetch_git_source",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("no deberia clonarse")))
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+        def read(self, _n=None):
+            return self._payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(
+        _ur, "urlopen", lambda req, timeout=None: _FakeResp(b"print('hello world')"))
+
+    refs = [ExploitRef(
+        url="https://github.com/user-attachments/files/999/exploit.py", source="github")]
+    assert cve_agent.fetch_public_poc_binary_files(refs) == []
+
+
 def test_fetch_public_poc_source_routes_github_advisory_url_to_api_not_git_clone(monkeypatch):
     # Bug real (CVE-2026-44881 argo-workflows, CVE-2026-85594 traefik, hallados hoy via
     # autodiscover kubernetes/nginx): una URL de advisory de GitHub
