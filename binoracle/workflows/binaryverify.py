@@ -379,11 +379,21 @@ def verify_binary_crash_via_dockerfile(
 
         step(f"construyendo imagen Docker con el binario vulnerable ({image_tag})...")
         try:
+            # Confirmado en vivo (CVE-2026-15520, LibreDWG, estrategia de build-desde-fuente
+            # real de auto_chain.py): el techo fijo de 300s aqui era correcto para un
+            # Dockerfile de apt-install (rapido), pero demasiado estrecho para clonar +
+            # autoconf/automake + ./configure + make -j4 un proyecto C real bajo emulacion
+            # linux/amd64 (QEMU en Apple Silicon) -- un build real que SI habria terminado
+            # (confirmado a mano, ~200-250s) aborto aqui por TimeoutExpired. Subido a 900s de
+            # techo: nunca reduce el comportamiento para un caller con budget_s pequeno (sigue
+            # acotado por budget_s * 0.5 igual que antes), solo deja que un caller que
+            # explicitamente pasa un budget_s mayor (como la estrategia de build-desde-fuente,
+            # que SABE que un build real puede tardar varios minutos) aproveche mas tiempo.
             r_build = subprocess.run(
                 ["docker", "build", "--platform", "linux/amd64",
                  "-t", image_tag, build_dir],
                 capture_output=True, text=True,
-                timeout=min(300, budget_s * 0.5),
+                timeout=min(900, budget_s * 0.5),
             )
         except (subprocess.SubprocessError, OSError) as e:
             step(f"build abortado: {type(e).__name__}")

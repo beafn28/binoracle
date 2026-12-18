@@ -5634,6 +5634,30 @@ def test_auto_chain_classify_ignores_llm_notes_dict_keys_and_own_vuln_class_gues
     assert _classify(_WPInfo(), {"vuln_class": "sqli", "endpoint": "/wp-json/x/v1/y"}) == "web"
 
 
+def test_auto_chain_classify_breaks_binary_web_ties_toward_binary():
+    # Bug real, encontrado corriendo `investigate CVE-2022-37434` (zlib, heap-based buffer
+    # over-read/overflow REAL en inflate.c via inflateGetHeader) de punta a punta: se
+    # clasificaba "web" pese a que la descripcion real de la NVD dice literalmente "buffer
+    # overflow". Causa raiz: la NVD agrega una NOTA lateral ("Some common applications bundle
+    # the affected zlib source code... see the nodejs/node reference") que menciona "nodejs"
+    # -- un _WEB_SIGNALS literal -- como simple CONTEXTO de que' consumidores empaquetan este
+    # codigo, no como el objetivo vulnerable. Eso empataba 1-1 con "binary" (via "buffer
+    # overflow"), y max(scores, key=scores.get) con un empate siempre devolvia la primera
+    # clave del dict segun orden de insercion -- "web" estaba definida primero. Texto real,
+    # verbatim de NVD (fetch_cve('CVE-2022-37434') en vivo).
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        description = (
+            "zlib through 1.2.12 has a heap-based buffer over-read or buffer overflow in "
+            "inflate in inflate.c via a large gzip header extra field. NOTE: only "
+            "applications that call inflateGetHeader are affected. Some common applications "
+            "bundle the affected zlib source code but may be unable to call "
+            "inflateGetHeader (e.g., see the nodejs/node reference).")
+
+    assert _classify(_Info(), {}) == "binary"
+
+
 def test_auto_chain_auto_learn_web_signal_does_not_undo_strong_native_classification():
     # Regresion real (la mas sutil de la sesion): _classify() ya devolvia correctamente
     # "native" para CVE-2026-127507 (Oracle XML DB, via el signal "oracle database" anadido
@@ -5706,6 +5730,58 @@ def test_auto_chain_classifies_oracle_database_native_but_not_weblogic():
     weblogic_desc = ("Vulnerability in the Oracle WebLogic Server component allows remote "
                       "attackers via HTTP to take over the application server.")
     assert _classify(_Info(weblogic_desc), {}) != "native"
+
+
+def test_auto_chain_classify_matches_hyphenated_memory_signals_and_double_free():
+    # Bug real encontrado auditando _BIN_SIGNALS contra el fraseo REAL de NVD (busqueda en
+    # vivo sobre varias CVEs de memoria de 2024, no inventado): dos gaps distintos.
+    #
+    # 1) "double free" (CWE-415) no tenia NINGUNA senal en _BIN_SIGNALS -- ni generica -- asi
+    #    que una CVE que describe un double-free sin mencionar ademas "heap"/"corruption" en
+    #    el mismo parrafo (p.ej. CVE-2024-2002/libdwarf: "a heavily corrupted DWARF object can
+    #    make the library free the same allocation twice"; CVE-2024-3446/QEMU: "A double free
+    #    vulnerability was found in QEMU virtio devices") nunca puntuaba binary/native.
+    #
+    # 2) El fraseo real de NVD usa GUION tan a menudo como espacio para los signals
+    #    multi-palabra ya existentes -- "use-after-free"/"heap-use-after-free" (confirmado:
+    #    CVE-2024-22956/CVE-2024-22920, swftools) y "double-free" (CVE-2024-2002) -- pero
+    #    "use after free"/"double free" en la lista solo matcheaban la variante con ESPACIO,
+    #    perdiendo la mitad de las CVEs reales de cada clase por puro formato del texto, el
+    #    mismo tipo de gap guion-vs-espacio ya arreglado para nombres de paquete en
+    #    _pkg_name_grounded_in_text.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        def __init__(self, description):
+            self.description = description
+
+    double_free_hyphen = (
+        "swftools contains a heap-use-after-free vulnerability in rfxswf.c that could lead "
+        "to a double-free condition when processing a crafted SWF file.")
+    assert _classify(_Info(double_free_hyphen), {}) == "binary"
+
+    double_free_space_no_other_bin_word = (
+        "A double free vulnerability was found in QEMU virtio devices (virtio-gpu, "
+        "virtio-serial-bus, virtio-crypto), tied to insufficient DMA reentrancy protection.")
+    assert _classify(_Info(double_free_space_no_other_bin_word), {}) == "binary"
+
+
+def test_auto_chain_classify_matches_null_pointer_dereference_real_nvd_phrasing():
+    # Bug real: "null deref" (ya en _BIN_SIGNALS) es substring literal de "null dereference"
+    # pero NO de "null pointer dereference" / "NULL-pointer dereference" -- el fraseo oficial
+    # de CWE-476 ("Null Pointer Dereference", tres palabras) que usa la inmensa mayoria de
+    # CVEs reales (confirmado en vivo: CVE-2024-0075/NVIDIA "NULL-pointer dereference",
+    # CVE-2024-24194/robdns "a null pointer dereference"). Sin ninguna otra palabra de
+    # _BIN_SIGNALS en el mismo parrafo, estas CVEs nunca puntuaban binary/native.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        def __init__(self, description):
+            self.description = description
+
+    desc = ("robdns contains a null pointer dereference in the item->tokens component at "
+            "/src/conf-parse.c, which can be triggered by a crafted configuration file.")
+    assert _classify(_Info(desc), {}) == "binary"
 
 
 def test_auto_chain_pkg_name_grounding_tolerates_distro_naming_but_not_unrelated_packages():

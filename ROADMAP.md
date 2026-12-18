@@ -788,7 +788,10 @@ The flagship direction: prove impact end to end.
 
 Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it. Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose.
 
-- **Memory-corruption/native CVE corpus is still at zero.** All 107+ verified CVEs to date are
+- **Memory-corruption/native CVE corpus is still at zero.** (Update, later the same sprint: no
+  longer true -- see "The memory-corruption CVE corpus is no longer at zero" below, CVE-2026-
+  15520/LibreDWG, verified by hand with a real negative control. Leaving this entry as-is since
+  it accurately describes the starting state this sprint worked from.) All 107+ verified CVEs to date are
   web (WordPress, Drupal, Joomla, Django, Flask, Ghost, Strapi, Directus, Ruby, Rack...) -- the
   heap/ROP dynamic-verification engine (`heap_dynamic.py`, `autopoc.py`, `dynamic_dbg.py`) was
   built and tested only against synthetic/CTF-style sample binaries, never a real CVE with a
@@ -811,7 +814,259 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
   (pre-built image, not generated-Dockerfile) DOES have a `setup_cmds` loop for exactly this;
   `verify_binary_crash_via_dockerfile` needs the same, plus a Dockerfile `CMD`/background-start
   convention the LLM prompt can target. Next CVE of this shape should add that, not special-case
-  Heartbleed.
+  Heartbleed. (The `setup_cmds` plumbing itself is now in the code shipped alongside this
+  ROADMAP entry -- `verify_binary_crash_via_dockerfile` passes it straight through to
+  `verify_binary_crash_in_docker`, confirmed by reading the current source, not re-verified live
+  against a fresh network-service CVE in this session.)
+
+- **Classification signal audit against REAL NVD phrasing (sesion 2026-12-17) -- two real gaps
+  fixed, found by live web search against actual NVD CVE descriptions, not guessed.**
+  `_BIN_SIGNALS` (auto_chain.py's `_classify()`) had NO signal at all for "double free" (CWE-415
+  -- confirmed against real 2024 NVD text: CVE-2024-2002/libdwarf, CVE-2024-3446/QEMU both say
+  "double free"/"double-free" with no other `_BIN_SIGNALS` word in the same sentence, so these
+  CVE shapes never scored "binary"), and `"null deref"` (already in the list) is a substring of
+  "null dereference" but NOT of "null pointer dereference"/"NULL-pointer dereference" -- the
+  three-word CWE-476-official phrasing that most real NVD text actually uses (confirmed:
+  CVE-2024-0075/NVIDIA, CVE-2024-24194/robdns). Separately, `_signal_match()` only matched a
+  multi-word signal's exact spacing -- "use after free"/"double free" (space) never matched the
+  equally-common hyphenated NVD phrasing "use-after-free"/"heap-use-after-free"/"double-free"
+  (confirmed: CVE-2024-22956, CVE-2024-22920/swftools). Fixed: added `"double free"`/`"null
+  pointer dereference"` to `_BIN_SIGNALS`, and `_signal_match` now also tries the hyphen<->space
+  variant of a multi-word signal against the text (same normalization convention already used by
+  `_pkg_name_grounded_in_text` for package names) -- this is routing-only (which verifier to try
+  first), never feeds the dynamic-verification proof itself, so a wrong guess here costs an
+  attempt, not a false "VERIFIED". Two new regression tests in `test_smoke.py`, grounded in the
+  real NVD phrasing above, not invented examples.
+
+- **Second real memory-corruption CVE attempted end-to-end (CVE-2026-15520, GNU LibreDWG
+  `decompress_R2004_section` heap-based buffer overflow, real public PoC file in
+  `HackC0der/CVE-Repos`) -- classification now correctly reaches `binary` and the auto-lab stage
+  (confirming the signal-audit fix above actually matters in practice, not just in unit tests),
+  but still NO CONFIRMADO. Found and fixed a real robustness bug along the way, then hit the
+  actual remaining blocker, reproduced live, twice, with the fix isolating it cleanly:**
+  - Bug found: the package/Dockerfile-extraction LLM call inside `_auto_binary_stage` had no
+    `max_tokens` cap, unlike equivalent JSON-extraction calls in `cve_agent.py` (which use
+    800-1800). First live run: the local model (`qwen2.5-coder:7b` on Ollama, CPU-only on this
+    Apple Silicon dev box) never produced valid JSON and the call ran for the FULL 600s
+    wall-clock cap (`config.request_timeout`) before giving up with "probably stuck in a
+    reasoning loop" -- a real finding, but with a confound: the full test suite was running in
+    parallel on the same machine during that run, so some of the slowness may have been CPU
+    contention, not the model itself looping. Fixed: added `max_tokens=1200` to that call.
+    Re-ran clean (nothing else running): total time dropped from 722s to 296s, and the failure
+    became immediate and legible -- `Unterminated string starting at: line 7 column 14` -- i.e.
+    the model's JSON was genuinely cut off mid-generation, now bounded instead of silently
+    burning the whole wall-clock budget with zero diagnostic signal either way.
+  - Remaining real blocker (not fixed this session, scoped out honestly): NVD's own
+    `search_github_poc()` (via the curated `nomi-sec/PoC-in-GitHub` index, falling back to
+    `trickest/cve`) reported `PoC=0` for this CVE during the intelligence-gathering stage, even
+    though a real PoC file exists
+    (`github.com/HackC0der/CVE-Repos/blob/main/libredwg/libredwg_0b57303_heap_overflow_decompress_R2004_section.dwg`,
+    confirmed by manual web search). Both curated indexes work by matching a CVE ID against
+    repos/commits that explicitly mention it -- a multi-CVE "PoC collection" repo whose
+    top-level README doesn't surface each individual CVE ID the way a dedicated
+    `CVE-YYYY-NNNNN-poc` repo would is a real, structural blind spot of that discovery method,
+    not something this session's fix touches. Without a real PoC's bytes, the LLM has to
+    fabricate a crash trigger for a binary file-format bug (the exact compressed byte layout
+    `decompress_R2004_section` expects) from the NVD prose alone -- which is why it kept
+    generating a long, ultimately-truncated `poc_cmd` instead of a short, grounded one.
+  - **The obvious-looking fix for the PoC-discovery gap was tried live and does NOT work --
+    corrected here instead of left as a stale suggestion.** The first instinct (written above
+    before testing it) was "add a GitHub code-search fallback for the CVE ID as a filename/
+    commit-message substring". Tested that directly against this exact CVE before writing any
+    code (`gh auth token` + `GET api.github.com/search/code?q=CVE-2026-15520+in:path,file`,
+    real authenticated call, 48 real results): NOT ONE of them is `HackC0der/CVE-Repos` -- the
+    PoC is a binary `.dwg` file whose PATH (`libredwg_0b57303_heap_overflow_decompress_
+    R2004_section.dwg`) never contains the literal CVE ID string, and the file has no text
+    content to match either, so no code-search query built on the CVE ID string can ever find
+    it, no matter how the fallback is written. The generic web search that originally found
+    this PoC succeeded only because some THIRD-PARTY aggregator page (INCIBE/SentinelOne-style
+    vulnerability-database write-ups, not GitHub itself) explicitly links the CVE ID to that
+    GitHub blob URL in its own prose -- a fundamentally different, much larger problem
+    (scraping heterogeneous third-party advisory sites and trusting their CVE<->URL mapping,
+    each with its own page structure and own risk of a wrong/stale link) than a GitHub API
+    query, and squarely an [L] research item, not a quick fallback. Next session on a CVE of
+    this shape: either scope and build that third-party-aggregator-scraping feature properly
+    (new item, not a one-line fallback), or accept the hypothesis-only "HUECO sin PoC público"
+    outcome as correct for this specific CVE and move to one with a PoC the curated indexes DO
+    catch.
+
+- **Third real memory-corruption CVE attempted end-to-end (CVE-2022-37434, zlib heap-based
+  buffer over-read/overflow in `inflate.c` via `inflateGetHeader`, CVSS 9.8, real PoC indexed by
+  nomi-sec AND a real GitHub issue with repro steps) -- picked specifically because the curated
+  PoC index DOES have it (11 entries), unlike the LibreDWG attempt above. By far the most
+  productive single CVE of this sprint: found and fixed FIVE real bugs in sequence, each one
+  only surfacing once the previous fix let the pipeline get further than ever before --
+  including a genuine FALSE POSITIVE the engine itself reported ("VERIFICADO, 98% confianza")
+  that got caught and corrected by double-checking the win instead of reporting it, which is
+  the most important finding of the whole session:**
+  - Bug found: `_classify()`'s tie-breaking. The real NVD text for this CVE scored 1-1 between
+    "web" (ONLY via "nodejs" -- a `_WEB_SIGNALS` literal that appears purely as a NOTE about
+    which *consumers* bundle zlib, e.g. "see the nodejs/node reference", not that the bug lives
+    in Node.js) and "binary" (via the literal "buffer overflow"). `max(scores, key=scores.get)`
+    on a tie always returns the FIRST key at that value in the dict's insertion order --
+    "web" was defined first, so any 1-1 tie with binary/native/cli silently resolved to "web"
+    regardless of how specific each side's matching signal actually was. Reproduced directly:
+    `_classify()` returned `"web"` for this CVE's real description even with `llm_notes={}` (so
+    not a repeat of the already-fixed llm_notes-poisoning bug -- a different root cause in the
+    same function). Fixed: reordered the `scores` dict so binary/native/cli are checked before
+    web, meaning a tie now favors the native-leaning classes -- justified because `_BIN_SIGNALS`/
+    `_NATIVE_SIGNALS`/`_CLI_SIGNALS` are almost entirely specific vuln-class/product terms,
+    while `_WEB_SIGNALS` mixes real vuln-class terms (sqli, xss, idor...) with a long list of
+    bare framework/product names (nodejs, django, rails...) that commonly show up in NVD prose
+    as incidental context, not as the actual target. New regression test in `test_smoke.py`
+    using the real NVD text verbatim.
+  - Bug found: the mechanically-generated apt Dockerfile (`_auto_binary_stage`, not LLM-written)
+    only ever tries the bare product name as the apt package (`zlib`, `zlib=1.2.12`, then
+    unversioned `zlib`) -- confirmed with a REAL `docker build --platform linux/amd64` against
+    `ubuntu:22.04` that this fails every time with `E: Unable to locate package zlib`, because
+    Ubuntu/Debian's real package is `zlib1g`/`zlib1g-dev`, not `zlib`. This is the SAME
+    product-name-vs-distro-package-name mismatch that `_pkg_name_grounded_in_text` already
+    tolerates on the opposite side (validating an LLM-proposed name against the CVE text), but
+    nothing on the Dockerfile-WRITING side compensated for it -- every memory-corruption CVE in
+    a C library whose product name doesn't exactly equal its Debian package name (a large
+    fraction of this entire CVE class) hit this and silently failed the Docker build. Fixed: one
+    more fallback attempt, `apt-get install '{pkg_name}*'` (an UNVERSIONED prefix wildcard,
+    which apt natively supports) -- confirmed live with the same real `docker build` that this
+    installs `zlib1g`/`zlib1g-dev` correctly. New regression test
+    (`test_generated_apt_dockerfile_has_unversioned_wildcard_fallback`) asserts the generated
+    Dockerfile text contains this fallback, without coupling to a real Docker build.
+  - **Third bug found immediately after both fixes above: the auto-lab build now succeeded and
+    the container ran, but `poc_cmd` came back as `"make test"` -- the LLM echoed a literal
+    snippet from the real PoC text it was given rather than adapting it, and the container had
+    no `make`, no compiler, no source tree. `inflateGetHeader` is an internal zlib API with no
+    end-user CLI exposing it, so confirming this CVE for real needs a small compiled C test
+    harness -- something `_auto_binary_stage`'s prompt never asked for. Fixed with a PURE
+    prompt-engineering change (no new Dockerfile/parsing logic): added an explicit instruction
+    telling the LLM that when the vulnerable code is an internal library API with no CLI trigger,
+    `setup_cmds` must install a build toolchain, write the harness source via heredoc, compile
+    it, and `poc_cmd` should just run the compiled binary.**
+  - **Fourth bug, found the moment the third fix was tested live: the LLM correctly started
+    emitting `setup_cmds: ["apt-get install -y build-essential", ...]` as asked -- but
+    `verify_binary_crash_in_docker` launches the container with `--network none` (deliberate,
+    "the PoC shouldn't need it"), and `setup_cmds` runs via `docker exec` INSIDE that already-
+    running, network-less container. Confirmed live with a real `docker exec`: any package
+    install there fails outright, with or without network, regardless of which package.
+    Fixed, generically (detects the apt/apk/yum/dnf install COMMAND PATTERN, not any specific
+    package name): new `_move_pkg_installs_from_setup_to_dockerfile()` moves any package-install
+    command the LLM puts in `setup_cmds` into the Dockerfile itself as an extra `RUN` line
+    (build time has real network), leaving only the harness-writing/compiling steps in
+    `setup_cmds`. Four new tests, including a full `_auto_binary_stage` integration test with a
+    mocked LLM response shaped exactly like the real one.**
+  - **With all four fixes active, the auto-lab reached, for the first time all session, an
+    actual compiled-and-run crash: a self-written C harness calling `inflateGetHeader` crashed
+    with `SIGSEGV` (exit 139), and the engine reported `★ VERIFICADO, 98% confianza`.**
+  - **CRITICAL FIFTH FINDING, caught by double-checking the "win" above instead of reporting it
+    as one: this VERIFIED result is a FALSE POSITIVE, and the root cause is a real, structural
+    gap this session's own new capability just opened up.** The apt package `verify_binary_
+    crash_in_docker` actually installs for "zlib" on `ubuntu:22.04` is `zlib1g 1:1.2.11.dfsg-
+    2ubuntu9.2` -- confirmed against Ubuntu's own security tracker (USN-5570-2) that this EXACT
+    version STRING is the one Canonical shipped containing the backported fix for THIS SAME CVE.
+    A minimal, correctly-written C harness (`inflateInit2` + a properly-initialized `gz_header`
+    + `inflateGetHeader`) does NOT crash against that same installed package -- tested live,
+    `exit=0`. So the real run's SIGSEGV can only have come from a bug in the ad-hoc C code the
+    7B model improvised (an uninitialized `z_stream`/`gz_header` field, a missing `inflateInit2`
+    call, etc. -- a well-known failure mode for small models writing C from scratch), not from
+    the actual CVE. `_CRASH_EXIT_CODES` (binaryverify.py) is a sound oracle for a REAL, known
+    binary (sudo, curl, a real CLI) where a crash has no other plausible explanation -- it is
+    NOT sound for a harness the LLM just wrote and compiled seconds earlier, where a SIGSEGV
+    cannot distinguish "the real CVE fired" from "the harness itself is buggy". The exact
+    harness source from the winning run could not be recovered afterward (non-deterministic
+    sampling; a later attempt to recapture it via a monkeypatched `on_step` hit the same
+    `max_tokens` truncation instead), but the independent negative-control test above is
+    sufficient on its own to disqualify the result. **Fixed**: `_auto_binary_stage` now detects
+    this exact shape mechanically -- the SAME signal already computed for the fourth fix
+    (`_move_pkg_installs_from_setup_to_dockerfile` moved something, i.e. a build toolchain had
+    to be installed, i.e. this is a self-compiled harness, not a known binary) -- and when that
+    signal is present, a crash is downgraded from `result.verified = True` to an explicit "NO
+    CONFIRMADO, revision manual necesaria" with the crash evidence still shown, never silently
+    discarded. Two new tests lock this in: one proving the exact false-positive shape from this
+    session now returns `verified=False`, and a paired negative test proving a crash against a
+    real KNOWN binary (no compile step) still returns `verified=True` as always -- the downgrade
+    is scoped to self-compiled harnesses only, not a blanket "crashes no longer count" change.
+  - **What is still open, honestly:** this downgrade makes the engine stop lying about this
+    specific CVE, but it does NOT give it a way to positively confirm a memory-corruption CVE
+    whose only trigger is a custom-compiled harness against a library -- the corpus item stays
+    open for this shape of CVE. A real fix would need either (a) a negative control (build/run
+    the exact same harness against a KNOWN-patched version too, and require it NOT to crash
+    there, the same discipline `heap_dynamic.py`'s own tests already use) or (b) much stronger
+    scrutiny of the LLM-written harness itself (e.g. actually reading it for the exact API
+    sequence the CVE's own patch diff implies) before trusting any crash from it -- both are
+    real new capability, not a quick follow-up, and deserve their own scoped session rather than
+    a rushed patch tacked onto this one.
+
+- **The memory-corruption CVE corpus is no longer at zero -- the first real one (CVE-2026-15520,
+  GNU LibreDWG), verified by hand with the exact negative-control discipline the item above
+  says the automated pipeline still lacks, not yet wired into `_auto_binary_stage` itself.**
+  Picking up the LibreDWG PoC from earlier in this session (the real `.dwg` file from
+  `HackC0der/CVE-Repos`, downloaded directly since the curated PoC-discovery indexes miss it --
+  see above): instead of letting the LLM improvise a harness (the exact failure mode just
+  caught for zlib), built the REAL, UNMODIFIED upstream `dwgread` CLI from LibreDWG's own git
+  repo at the EXACT vulnerable commit the NVD names (`0b573035`, from the version string
+  "GNU LibreDWG 0.13.4-154-g0b573035") inside an ephemeral Docker container (`ubuntu:22.04` +
+  `build-essential`/`autoconf`/`automake`/`libtool`/`gperf`/`python3` -- `--disable-dxf` looked
+  harmless but actually breaks the link with `undefined reference to find_numfield` because
+  `in_json.c` calls a DXF-only helper regardless; dropping that flag fixed it, a real build
+  quirk worth remembering for any future LibreDWG build). Ran the real `dwgread` against the
+  real PoC file: **`malloc(): invalid size (unsorted)`, `Aborted`, exit 134** -- a genuine glibc
+  heap-corruption abort from unmodified, real project code, not a crash in ad-hoc LLM-written C.
+  Then the actual negative control the zlib finding said was missing: checked out the real fix
+  commit (`3d0f9fc2eddbd6579c99af3111c37c98f03475d0`, "decode: fix heap-buffer-overflow WRITE in
+  decompress_R2004_section (GHSA-qg2f-8389-w95j)"), rebuilt the identical way, ran the SAME PoC
+  file again -- **exit 1, a clean `ERROR: Failed to decode file ... ERROR 0x155`, no crash at
+  all.** Same binary project, same exact input, only the commit differs, and the crash tracks
+  the patch exactly -- about as strong as dynamic evidence gets without a debugger attached.
+  Evidence (PoC file, patched-commit build log, summary) saved under this session's scratch
+  dir, not yet moved into the permanent `samples`/report corpus.
+  - **UPDATE, same sprint: automated end-to-end, and verified live that the automated version
+    reproduces the exact by-hand result above.** Added `_try_build_from_source_strategy` (new
+    THIRD lab strategy in `_auto_binary_stage`, alongside apt-install and known_docker_image),
+    with two small pure helpers: `_extract_vulnerable_commit_hash` (finds a `git describe`-style
+    commit in the CVE's own description, e.g. "0.13.4-154-g0b573035" -> `0b573035`) and
+    `_repo_and_patch_commit_from_patch_urls` (reuses the EXISTING `_find_patch_urls` -- already
+    used elsewhere for patch-diff scoring -- to get the repo + the real fix commit). When BOTH
+    are resolvable (and only then -- the vast majority of CVEs lack one or the other and fall
+    through to the existing strategies completely unchanged), this strategy clones the real
+    repo, builds it unmodified at the exact vulnerable commit (generic Dockerfile, confirmed no
+    project-specific `./configure` flags -- see the `--disable-dxf` quirk above), runs the given
+    `poc_cmd`, and -- only if that crashes -- MANDATORILY rebuilds and reruns the identical PoC
+    at the known fix commit as a negative control; `result.verified` is only ever set `True` when
+    the vulnerable commit crashes AND the patched commit does not. Found and fixed one real
+    infra bug along the way: `verify_binary_crash_via_dockerfile`'s `docker build` timeout was
+    hardcoded to `min(300, budget_s * 0.5)` -- fine for an apt-install Dockerfile, too tight for
+    a real `git clone` + `autoreconf`/`./configure`/`make -j4` under `linux/amd64` QEMU emulation
+    on this Apple Silicon box (confirmed live: a build that legitimately finishes in ~200-250s
+    hit `TimeoutExpired` at the 300s ceiling). Raised to `min(900, budget_s * 0.5)` -- never
+    changes behavior for an existing caller with a small `budget_s` (apt installs stay capped
+    the same), only lets a caller that explicitly passes a larger `budget_s` (this new strategy
+    passes 1800) actually use more of it. 14 new unit tests (pure-function extraction, all four
+    negative-control branches mocked, one full `_auto_binary_stage` integration test) plus a
+    LIVE run with real Docker and the real LibreDWG repo (package/poc_cmd given directly via
+    `llm_notes` to isolate this from the separate, already-documented PoC-discovery gap): the
+    automated strategy independently reproduced the exact by-hand result -- vulnerable commit
+    `exit=134`/`SIGABRT`/`malloc(): invalid size`, patched commit `exit=1`/clean, `result.
+    verified = True`. This is now real, tested, working capability, not a next-session TODO.
+  - **Generalized further, same sprint, from auditing more real CVEs of this exact shape.**
+    Went looking for other CVEs with a `git describe`-style vulnerable commit to exercise the
+    strategy again, and found two real, independent ones instead (CVE-2026-9501/CVE-2026-9502,
+    LibreDWG -- the SAME function `decompress_R2004_section`, a DIFFERENT bounds check, fixed by
+    a DIFFERENT real commit `e501cb9926c1e9a07a0d1cc997f3e69e9be801c9`): their NVD text never
+    gives a `git describe` string at all, just "GNU LibreDWG up to 0.14" -- so
+    `_extract_vulnerable_commit_hash` found nothing, even though `_find_patch_urls` resolves a
+    real fix commit for both. Generalized `_try_build_from_source_strategy`: when no explicit
+    vulnerable commit is named but a fix commit IS known, fall back to that commit's own PARENT
+    (`<patch_commit>~1`, plain git ref syntax -- confirmed it resolves fine against a real repo
+    clone, no `--depth` shallow-clone restriction in the generated Dockerfile) as the vulnerable
+    commit to build and test -- by definition the commit immediately before a fix still has the
+    bug, with the only failure mode being an honest, harmless "no confirmado" (never a false
+    positive) on the rare revert/merge commit where that doesn't hold. One new unit test added
+    (15 total now for this strategy). NOT re-validated live against CVE-2026-9502 specifically
+    this session -- doing that honestly would need a real PoC crafted for THIS distinct bounds
+    check (the already-downloaded `.dwg` from the other LibreDWG CVE exercises a DIFFERENT
+    condition in the same function, so reusing it blindly would risk an uninformative or
+    misleading result, not a real additional data point) -- left for a session with budget to
+    either find/craft that specific PoC or accept the mechanism's existing live validation
+    (same function, same project, same `~1`-style reasoning, already proven end-to-end on the
+    sibling CVE) as sufficient confidence for now.
 
 - **[KNOWN GAP, honestly labelled] No dynamic verification for raw-socket/binary-protocol
   PoCs.** Found live investigating CVE-2026-127507 (Oracle XML DB pre-auth RCE, "Oracle24Shell",
