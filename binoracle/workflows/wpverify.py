@@ -3711,9 +3711,27 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
         if slug not in _ap_out:
             step("WP-CLI murio en el hook de activacion antes de escribir active_plugins -- "
                  "forzando activacion via eval (el plugin SI esta en el volumen)...")
+            # Discover the real main plugin file instead of assuming slug/slug.php -- that
+            # assumption fails whenever the main file has a different name (e.g.
+            # sms-alert/sms-alert-main.php), which would make this force-write target a path
+            # WordPress never recognizes and abort a lab whose actual exploit code is fine.
+            _r_find_main_se = lab.wp_cli("eval",
+                f"$dir = WP_PLUGIN_DIR . '/{slug}'; "
+                f"$found = ''; "
+                f"if (is_dir($dir)) {{ "
+                f"  foreach (glob($dir . '/*.php') as $f) {{ "
+                f"    $h = @file_get_contents($f, false, null, 0, 8192); "
+                f"    if ($h && preg_match('/Plugin Name\\s*:/i', $h)) {{ "
+                f"      $found = basename(dirname($f)) . '/' . basename($f); break; "
+                f"    }} "
+                f"  }} "
+                f"}} "
+                f"echo $found ?: '{slug}/{slug}.php';",
+                "--skip-plugins", "--skip-themes", timeout=15)
+            _main_file_se = ((_r_find_main_se.stdout or "").strip() or f"{slug}/{slug}.php")
             _r_force = lab.wp_cli("eval",
                 f"$current = (array)get_option('active_plugins'); "
-                f"$s = '{slug}/{slug}.php'; "
+                f"$s = '{_main_file_se}'; "
                 f"if (!in_array($s, $current)) {{ $current[] = $s; sort($current); "
                 f"update_option('active_plugins', $current); }} "
                 f"echo in_array($s, (array)get_option('active_plugins')) ? 'OK' : 'FAIL';",
