@@ -11877,6 +11877,34 @@ def verify_generic_http_confirm(
                 _alt_resp = _http_request(m, _alt_url, **_alt_kwargs)
                 _alt_body = _alt_resp.text if hasattr(_alt_resp, "text") else ""
                 if confirm_string.lower() in _alt_body.lower():
+                    # Same baseline/negative-control guard as the primary endpoint match
+                    # above (~linea 11698-11746): this alt-endpoint variant (trailing-slash
+                    # toggle or parent-path truncation) can land on a totally different page
+                    # (directory index, default error page, install-wizard redirect target)
+                    # that coincidentally contains confirm_string as boilerplate -- and this
+                    # request still carries the ORIGINAL exploit's query_params/post_data, so
+                    # it is not even a "clean" request on its own. Without this check, a
+                    # non-exploit-specific confirm_string reached verified=True here with
+                    # weaker evidence standards than the sibling branch a few lines above.
+                    _alt_had_payload = bool(
+                        (m == "GET" and query_params) or (m != "GET" and post_data))
+                    try:
+                        if _alt_had_payload:
+                            _alt_baseline_hit = _confirm_string_in_baseline(
+                                confirm_string, base_url, _alt_ep, method=m, headers=hdrs,
+                                target_url=_alt_url)
+                        else:
+                            _alt_baseline_hit = _confirm_string_in_baseline(
+                                confirm_string, base_url, "/", method=m, headers=hdrs,
+                                fallback_to_root=False, target_url=_alt_url)
+                    except Exception:
+                        _alt_baseline_hit = None
+
+                    if _alt_baseline_hit is True:
+                        step(f"endpoint alternativo {_alt_ep}: confirm_string tambien en "
+                             f"baseline -- descartado como inconcluso, no verificado")
+                        continue
+
                     res.verified = True
                     res.ok = True
                     res.detail = (f"confirm_string {confirm_string!r} encontrado en la respuesta "
@@ -11886,6 +11914,7 @@ def verify_generic_http_confirm(
                         "confirm_string": confirm_string,
                         "status_code": _alt_resp.status_code if hasattr(_alt_resp, "status_code") else 200,
                         "url": _alt_url, "metodo": m, "endpoint_alt": _alt_ep,
+                        "baseline_checked": _alt_baseline_hit is False,
                     }
                     _add_exploit_evidence(
                         res=res, method=m, url=_alt_url, resp_or_body=_alt_resp,
