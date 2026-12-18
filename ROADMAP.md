@@ -1157,6 +1157,45 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
      vocabulary. With all three fixed: `_classify()` now correctly returns `binary` for this
      CVE's real description, verified directly (not just inferred from the pipeline's exit
      status). 4 new regression tests (`test_smoke.py`), one per bug plus the combined case.
+
+- **Third independent real memory-corruption CVE validated end to end through
+  `_try_build_from_source_strategy`: CVE-2026-84383 (libheif, CVSS 9.8, heap buffer overflow
+  in `scale_nearest_neighbor()` via duplicate Alpha planes from nested `iden`/`auxl` items,
+  GHSA-g89c-p67h-r497), fixing a real and generalizable gap in the generic build Dockerfile.**
+  Unlike the two LibreDWG CVEs (9501/9502, same codebase), this is a different real project
+  entirely, chosen specifically to stress a different part of the strategy: `_classify()`
+  correctly returned `binary` on the real NVD text on the first try (no new classification
+  bug here), and `_find_patch_urls` correctly resolved the real patch commit
+  (`f4fb8bde4704ebb46e46ff9fb94407c9774153b2`, confirmed against the NVD REST API's own
+  `references` field) without needing the GHSA-API fallback. The real PoC is the exact
+  generator script (`gen_poc.py`) published in the GitHub Security Advisory itself (not
+  reconstructed or guessed): it shells out to `ffmpeg`/`libx265` to build three raw HEVC
+  bitstreams, then hand-builds the HEIF box structure (`ftyp`/`mdat`/`meta` with `iinf`/
+  `iref`/`iprp`/`iloc`) encoding the advisory's exact 5-item attack graph. Running it for real
+  surfaced a genuine infra bug: the generic `_build_from_source_dockerfile` installs no
+  optional codec/parsing libraries, so cmake silently builds libheif WITHOUT HEVC decode
+  support -- the binary builds cleanly (no build failure to notice), but the real PoC then
+  fails with `"No decoding plugin installed for this compression format"` before ever
+  reaching the vulnerable alpha-plane-scaling code, which would have produced a false
+  "no confirmado" on a CVE that is, in fact, real and reproducible. Confirmed by hand first
+  (a one-off Dockerfile with `libde265-dev libx265-dev libjpeg-dev libpng-dev` added): the
+  SAME PoC then crashes the vulnerable commit (`free(): corrupted unsorted chunks`/
+  `double free or corruption (!prev)`, SIGABRT, exit 134) and does NOT crash the patched
+  commit (clean `"Invalid input: ... Destination image already has a plane for this
+  channel"` rejection, exit 1) -- textbook negative-control behavior on a real, independently
+  sourced bug. Fixed generically (commit touches only `_build_from_source_dockerfile`): added
+  `libde265-dev libx265-dev libjpeg-dev libpng-dev zlib1g-dev libxml2-dev libssl-dev` to the
+  apt install line. This is NOT a project-specific flag (the rule this Dockerfile must never
+  break, per the LibreDWG `--disable-dxf` regression above) -- these are optional dependencies
+  common across real-world file-format/codec-parsing C/C++ libraries in general; cmake/
+  autotools auto-detects them via pkg-config when a project uses them and silently ignores
+  them when it doesn't, so adding them only ever gains coverage, never changes behavior for a
+  project that doesn't use them. Re-ran `_try_build_from_source_strategy` itself (not the
+  manual Dockerfile) after the fix: `verified=True`, same crash signature, same correct
+  negative control, fully automated. One new regression test
+  (`test_build_from_source_dockerfile_includes_common_optional_codec_libs`, `tests/
+  test_build_from_source_negative_control.py`) pins the 7 packages in the generic
+  Dockerfile's apt install line.
   PoCs.** Found live investigating CVE-2026-127507 (Oracle XML DB pre-auth RCE, "Oracle24Shell",
   CVSS 9.8, real vendor advisory + ZDI-26-1268 + a detailed public PoC --
   `github.com/Masriyan/CVE-2026-127507`, `oracle24shell.py`). The real exploit speaks Oracle

@@ -90,6 +90,19 @@ def test_build_from_source_dockerfile_has_no_project_specific_flags():
     assert "build-essential" in body and "cmake" in body
 
 
+def test_build_from_source_dockerfile_includes_common_optional_codec_libs():
+    # Regresion real: validando CVE-2026-84383 (libheif) a mano, el Dockerfile generico sin
+    # libde265-dev/libx265-dev construia bien pero SIN el plugin de decodificacion HEVC -- el
+    # PoC real fallaba con "No decoding plugin installed" en vez de llegar a la ruta vulnerable
+    # y crashear. Confirmado a mano: anadiendo estas librerias opcionales (genericas, ningun
+    # proyecto concreto las exige via bandera), el mismo PoC SI crashea en el commit vulnerable
+    # y no crashea (rechazo limpio) en el commit parcheado.
+    body = _build_from_source_dockerfile("https://github.com/strukturag/libheif", "abc1234")
+    for pkg in ("libde265-dev", "libx265-dev", "libjpeg-dev", "libpng-dev",
+                "zlib1g-dev", "libxml2-dev", "libssl-dev"):
+        assert pkg in body
+
+
 def test_strategy_not_applicable_without_vulnerable_commit_nor_patch_commit():
     # Sin ningun commit (ni vulnerable exacto en la descripcion, ni de parche resoluble --
     # la inmensa mayoria de CVEs reales), la estrategia ni siquiera se intenta.

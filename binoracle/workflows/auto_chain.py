@@ -1623,13 +1623,31 @@ def _build_from_source_dockerfile(repo_url: str, commit_hash: str) -> str:
     'undefined reference to find_numfield' porque otro fichero (in_json.c) llama a un helper
     que solo existe con DXF activado -- confirma por que este Dockerfile NO debe pasar ninguna
     bandera de ./configure especifica de un proyecto concreto: la configuracion por defecto
-    (sin banderas) es la unica que generaliza a un proyecto cualquiera."""
+    (sin banderas) es la unica que generaliza a un proyecto cualquiera.
+
+    Bug real encontrado en vivo (validando CVE-2026-84383, libheif, con el PoC .heic real del
+    GitHub Security Advisory GHSA-g89c-p67h-r497): sin las librerias de codec/parsing de
+    desarrollo instaladas, cmake detecta su ausencia y construye el binario SIN el plugin
+    correspondiente -- no es un fallo de build, el build termina bien, pero el PoC real falla
+    con 'No decoding plugin installed for this compression format' en vez de crashear, porque
+    la ruta vulnerable (dentro del decoder HEVC) nunca se alcanza. Esto degradaria el pipeline
+    a un falso negativo silencioso ("no confirmado") en cualquier CVE de un formato de
+    fichero/codec cuyo soporte sea opcional en tiempo de build (HEIF/AVIF, JPEG, PNG, XML, TLS,
+    etc. son todos asi en bibliotecas C/C++ reales). Confirmado a mano: anadiendo
+    libde265-dev/libx265-dev/libjpeg-dev/libpng-dev, el mismo PoC SI crashea (free(): corrupted
+    unsorted chunks, SIGABRT) en el commit vulnerable y NO crashea (rechazo limpio) en el commit
+    parcheado. Estas son dependencias opcionales ampliamente comunes en bibliotecas de parsing
+    de formato -- anadirlas no es una bandera especifica de ningun proyecto, sigue siendo
+    generico: cmake/configure simplemente las detecta via pkg-config si el proyecto las usa, y
+    las ignora si no."""
     return (
         f"FROM ubuntu:22.04\n"
         f"ENV DEBIAN_FRONTEND=noninteractive\n"
         f"RUN apt-get update -qq && apt-get install -y --no-install-recommends "
         f"git build-essential autoconf automake libtool pkg-config cmake "
-        f"texinfo perl ca-certificates python3 gperf\n"
+        f"texinfo perl ca-certificates python3 gperf "
+        f"libde265-dev libx265-dev libjpeg-dev libpng-dev zlib1g-dev "
+        f"libxml2-dev libssl-dev\n"
         f"WORKDIR /src\n"
         f"RUN git clone {repo_url}.git . || git clone {repo_url} .\n"
         f"RUN git checkout {commit_hash}\n"
