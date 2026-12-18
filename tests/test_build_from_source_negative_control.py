@@ -303,16 +303,29 @@ def test_chunked_base64_write_cmds_round_trips_arbitrary_binary_data():
     # long" via docker exec. El helper trocea en comandos cortos; aqui se confirma el
     # round-trip completo EJECUTANDO los comandos de verdad en un shell real (no solo
     # inspeccionando el texto generado).
+    #
+    # Bug real DEL PROPIO TEST, encontrado en vivo en CI (GitHub Actions, no reproducia en
+    # este Mac): la version original unia los ~3130 comandos generados (chunk_size=64,
+    # deliberadamente pequeno para forzar muchos fragmentos) en UN SOLO string de script y lo
+    # pasaba como UN SOLO argumento de 'sh -c <script>' -- exactamente el mismo "argument list
+    # too long" (OSError errno 7) que esta funcion existe para evitar, solo que aqui lo
+    # disparaba el propio metodo de prueba, no el codigo bajo prueba: en produccion
+    # (binaryverify.py) cada comando de setup_cmds se pasa a un 'docker exec' SEPARADO, nunca
+    # unidos en un solo argv -- el limite real de ARG_MAX varia por maquina (mas bajo en el
+    # runner de GitHub Actions que en este Mac, que no lo disparaba). Arreglado para invocar
+    # cada comando por separado (un 'sh -c <cmd>' por elemento), igual que hace produccion --
+    # cada fragmento individual es corto (chunk_size=64 base64 == unas pocas decenas de bytes)
+    # y nunca se acerca a ningun limite de ARG_MAX real.
     import subprocess as _sp
     import os as _os
 
     data = _os.urandom(200003)  # tamano deliberadamente no multiplo de nada "bonito"
     cmds = _chunked_base64_write_cmds("/tmp/_binoracle_test_chunked.bin", data, chunk_size=64)
     assert len(cmds) > 100, "con chunk_size pequeno debe generar muchos comandos cortos"
-    script = "#!/bin/sh\n" + "\n".join(cmds) + "\n"
     try:
-        r = _sp.run(["sh", "-c", script], capture_output=True, timeout=30)
-        assert r.returncode == 0
+        for cmd in cmds:
+            r = _sp.run(["sh", "-c", cmd], capture_output=True, timeout=10)
+            assert r.returncode == 0, f"comando fallo: {cmd!r}: {r.stderr!r}"
         with open("/tmp/_binoracle_test_chunked.bin", "rb") as fh:
             assert fh.read() == data
     finally:
