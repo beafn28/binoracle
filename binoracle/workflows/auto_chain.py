@@ -681,7 +681,14 @@ _WEB_SIGNALS = [
     # ── .NET ─────────────────────────────────────────────────────────────────
     "asp.net", "aspnet", ".net core", "blazor", "razor pages",
     # ── Collaboration / communication ────────────────────────────────────────
-    "mattermost", "rocket.chat", "matrix", "element", "zulip", "discourse",
+    "mattermost", "rocket.chat", "matrix", "element web", "element desktop",
+    "element android", "zulip", "discourse",
+    # "element" a secas (sin "web"/"desktop"/"android") fue quitado: regresion real encontrada
+    # en vivo (CVE-2026-9501, LibreDWG) -- la palabra generica "element" aparece en el
+    # boilerplate de NVD de CUALQUIER CVE ("the impacted/affected element is..."), sin relacion
+    # con el cliente de Matrix llamado Element. Confirmado con busqueda real: los avisos reales
+    # de Element siempre dicen "Element Web"/"Element Desktop"/"Element Android" (CVE-2024-47779,
+    # CVE-2024-51749/51750, CVE-2025-32026/59161, CVE-2026-55850), nunca "Element" a secas.
     "wiki.js", "bookstack", "outline", "confluence", "xwiki", "dokuwiki",
     "mediawiki", "tiddlywiki",
     # ── File / cloud storage ─────────────────────────────────────────────────
@@ -727,9 +734,34 @@ _BIN_SIGNALS = [
     # siempre dice "Null Pointer Dereference", tres palabras) -- asi que casi ninguna CVE de
     # CWE-476 real matcheaba con la senal existente.
     "double free", "null pointer dereference",
+    # Confirmado en vivo (CVE-2026-9501, LibreDWG, CWE-617): el fraseo estandar de CWE-617 es
+    # literalmente "reachable assertion" -- sin ninguna otra senal de esta lista presente (no
+    # dice "buffer"/"heap"/"overflow"), esta CVE puntuaba 0 en 'binary' y caia a 'unknown',
+    # que el pipeline enruta a WEB INVESTIGATION igual que 'cli'/'web' (ver run_full_chain) en
+    # vez de a _auto_binary_stage -- confirmado en vivo: el motor completo gasto ~600s
+    # inventando un endpoint HTTP ficticio para un parser de ficheros local. "assert(" y
+    # "assertion failure" cubren las variantes de fraseo en C/C++ real (vs. el termino CWE
+    # formal "reachable assertion" que la NVD usa en su resumen).
+    "reachable assertion", "assertion failure", "assert(",
 ]
 _CLI_SIGNALS = ["cli", "command line", "npm package", "pip package", "gem ",
-                "tool", "utility", "argument", "command injection via flag"]
+                "argument", "command injection via flag"]
+# "tool"/"utility" fueron quitados de aqui: regresion real encontrada en vivo (CVE-2026-9501,
+# LibreDWG, CWE-617 reachable assertion por una lectura fuera de limites en
+# decompress_R2004_section -- memoria, no CLI). La NVD describe CASI cualquier binario nativo
+# como "the component X Utility" o "X tool" en su propio boilerplate generico (asi describe el
+# propio dwgread: "the component Dwgread Utility") sin que eso implique NADA sobre si el vector
+# de ataque real es un argv controlado por una app web (lo que esta clase 'cli' SI necesita
+# distinguir -- ver cliverify.py) o un fichero local corrompiendo memoria. Con ambas palabras
+# presentes, cualquier CVE de memoria sin vocabulario especifico de _BIN_SIGNALS en su
+# descripcion (CWE-617 reachable assertion no usa palabras como "buffer"/"heap"/"overflow")
+# ganaba por defecto la clase 'cli', que el pipeline enruta a WEB INVESTIGATION (ver
+# run_full_chain: cve_class in ("web","unknown","cli") -> _web_investigation_stage), NUNCA a
+# _auto_binary_stage -- confirmado en vivo: el motor completo gasto ~600s inventando un
+# endpoint HTTP ficticio ('POST /api/v2/decode') para un parser de ficheros local, en vez de
+# construir el binario real como ya sabe hacer. Las palabras que quedan ("command line",
+# "argument", "command injection via flag"...) siguen cubriendo el caso real que esta clase
+# existe para distinguir -- una app web pasando entrada de usuario como argv a un binario.
 _NATIVE_SIGNALS = ["sudo", "openssl", "curl", "bash", "zip", "gzip", "tar",
                    "kernel", "linux", "windows", "macos", "firmware",
                    # Confirmado en vivo (CVE-2026-127507, Oracle XML DB pre-auth RCE): la NVD

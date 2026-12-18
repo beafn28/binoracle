@@ -1119,7 +1119,44 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
       the actual result of this validation pass -- CVE-2026-9502 itself stays unconfirmed by
       this specific PoC, honestly reported as such.
 
-- **[KNOWN GAP, honestly labelled] No dynamic verification for raw-socket/binary-protocol
+- **Chain of three real classification bugs found running CVE-2026-9501 (the SIBLING CVE of
+  9502 above, LibreDWG, CWE-617 reachable assertion -- same function, different bug) through
+  the FULL automated `binoracle cve` pipeline end to end (no manual `llm_notes` shortcut this
+  time).** The goal was to see whether the engine finds the package/PoC on its own; instead it
+  surfaced a real, serious misrouting bug, found by watching the live log rather than assuming
+  success from a clean exit code: `[3/8] CLASSIFY` printed `CVE class: cli`, the pipeline then
+  spent ~600s in `[5/8] WEB INVESTIGATION` making the LLM invent a fictitious HTTP endpoint
+  (`POST /api/v2/decode`) and a fake Dockerfile-based web server for what is actually a local
+  file-format parser bug -- `_auto_binary_stage` was never even tried. Root-caused by testing
+  `_classify()` directly against the real NVD text instead of guessing, which uncovered THREE
+  separate bugs, each masking the next:
+  1. `_CLI_SIGNALS` had bare `"utility"` and `"tool"` -- the NVD's own generic boilerplate
+     calls the vulnerable program "the component Dwgread **Utility**", so ANY native binary
+     described this way outscores binary/native by default by matching these two
+     words alone, with zero relation to this class's real purpose (a web app passing
+     user-controlled argv to a CLI tool -- see `cliverify.py`). Removed both; the remaining
+     signals (`"command line"`, `"argument"`, `"command injection via flag"`, ...) still
+     correctly classify a real argv-injection CVE as `cli` (new test).
+  2. Removing bug 1 unmasked a SECOND real bug it had been hiding: with `cli` no longer
+     scoring, this CVE classified `web` -- via the single generic English word `"element"`
+     in `_WEB_SIGNALS`, matching the NVD's own boilerplate ("the impacted **element** is the
+     function..."). That entry existed to catch the Matrix chat client "Element", not the
+     word "element" in general. Confirmed via live search that real Element CVEs always say
+     "Element Web"/"Element Desktop"/"Element Android" (CVE-2024-47779, CVE-2024-51749/51750,
+     CVE-2025-32026/59161, CVE-2026-55850) -- replaced the bare word with those three
+     multi-word forms, same "specific multi-word signal beats a generic single word" principle
+     already applied earlier this session to "oracle database" vs bare "oracle".
+  3. With both 1 and 2 fixed, the CVE correctly scored 0 everywhere and classified `unknown` --
+     which the pipeline routes to WEB INVESTIGATION exactly like `cli`/`web` (same root problem
+     by a different path). The real root cause: CWE-617's own standard NVD phrasing is
+     literally "**reachable assertion**", a real memory-safety bug class with zero representation
+     in `_BIN_SIGNALS` (no `"buffer"`/`"heap"`/`"overflow"` anywhere in a CWE-617 description).
+     Added `"reachable assertion"`, `"assertion failure"`, `"assert("` to `_BIN_SIGNALS` --
+     same pattern as the `"double free"`/`"null pointer dereference"` additions from earlier
+     this session for CWE classes NVD describes without ever using "generic memory-bug"
+     vocabulary. With all three fixed: `_classify()` now correctly returns `binary` for this
+     CVE's real description, verified directly (not just inferred from the pipeline's exit
+     status). 4 new regression tests (`test_smoke.py`), one per bug plus the combined case.
   PoCs.** Found live investigating CVE-2026-127507 (Oracle XML DB pre-auth RCE, "Oracle24Shell",
   CVSS 9.8, real vendor advisory + ZDI-26-1268 + a detailed public PoC --
   `github.com/Masriyan/CVE-2026-127507`, `oracle24shell.py`). The real exploit speaks Oracle

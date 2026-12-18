@@ -5784,6 +5784,88 @@ def test_auto_chain_classify_matches_null_pointer_dereference_real_nvd_phrasing(
     assert _classify(_Info(desc), {}) == "binary"
 
 
+def test_auto_chain_classify_matches_reachable_assertion_cwe_617_phrasing():
+    # Bug real en vivo (CVE-2026-9501, LibreDWG, CWE-617): el fraseo estandar de la NVD para
+    # esta clase es literalmente "reachable assertion", que no tenia NINGUNA senal propia en
+    # _BIN_SIGNALS. Sin "buffer"/"heap"/"overflow" en el mismo parrafo, la CVE puntuaba 0 en
+    # binary y caia a 'unknown' -- que el pipeline enruta a WEB INVESTIGATION igual que 'cli',
+    # nunca a _auto_binary_stage. Confirmado en vivo: el motor completo gasto ~600s inventando
+    # un endpoint HTTP ficticio ('POST /api/v2/decode') para un parser de ficheros local.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        def __init__(self, description):
+            self.description = description
+
+    desc = ("A vulnerability was determined in GNU LibreDWG up to 0.14. The impacted element "
+            "is the function decompress_R2004_section of the file src/decode.c of the "
+            "component Dwgread Utility. Executing a manipulation can lead to reachable "
+            "assertion. The attack is restricted to local execution.")
+    assert _classify(_Info(desc), {}) == "binary"
+
+
+def test_auto_chain_classify_does_not_route_memory_cve_to_cli_via_generic_utility_word():
+    # Mismo caso real que arriba, pero exercitando especificamente la regresion previa de
+    # _CLI_SIGNALS: "utility"/"tool" matcheaban el boilerplate GENERICO de la NVD ("the
+    # component X Utility") para CUALQUIER binario nativo, sin relacion con si el vector de
+    # ataque real es un argv controlado por una app web (lo que la clase 'cli' existe para
+    # distinguir, ver cliverify.py). Confirmado en vivo que esto causaba exactamente la misma
+    # ruta incorrecta a WEB INVESTIGATION que el caso de 'unknown' de arriba.
+    from binoracle.workflows.auto_chain import _classify, _CLI_SIGNALS
+
+    assert "utility" not in _CLI_SIGNALS and "tool" not in _CLI_SIGNALS
+
+    class _Info:
+        def __init__(self, description):
+            self.description = description
+
+    # Un CVE real de argv-injection (app web pasa entrada de usuario como argumento de linea
+    # de comandos a un binario) debe seguir clasificando 'cli' con las senales que quedan.
+    cli_desc = ("A command injection vulnerability exists where user input is passed "
+                "unsanitized as a command line argument to an external conversion utility, "
+                "allowing an attacker to inject arbitrary command line flags.")
+    assert _classify(_Info(cli_desc), {}) == "cli"
+
+    # El CVE de memoria real (CWE-617, "Dwgread Utility") ya NO debe caer en 'cli' solo por
+    # la palabra generica "utility".
+    mem_desc = ("A vulnerability was determined in GNU LibreDWG up to 0.14. The impacted "
+                "element is the function decompress_R2004_section of the file src/decode.c "
+                "of the component Dwgread Utility. Executing a manipulation can lead to "
+                "reachable assertion.")
+    assert _classify(_Info(mem_desc), {}) == "binary"
+
+
+def test_auto_chain_classify_element_signal_requires_web_desktop_android_suffix():
+    # Bug real en vivo, encontrado AL arreglar el de arriba (enmascarado hasta entonces por
+    # el bug de 'utility'/'tool'): "element" a secas en _WEB_SIGNALS existia para detectar el
+    # cliente de Matrix llamado Element, pero como palabra inglesa generica aparece en el
+    # boilerplate de la NVD de CUALQUIER CVE ("the impacted/affected element is..."). Sin la
+    # palabra "utility" ya quitada de _CLI_SIGNALS enmascarando el resultado, esta CVE de
+    # LibreDWG clasificaba 'web' SOLO por esa coincidencia generica. Confirmado con busqueda
+    # real: los avisos reales de Element siempre dicen "Element Web"/"Element Desktop"/
+    # "Element Android" (CVE-2024-47779, CVE-2024-51749/51750, CVE-2025-32026/59161).
+    from binoracle.workflows.auto_chain import _classify, _WEB_SIGNALS
+
+    assert "element" not in _WEB_SIGNALS
+    assert "element web" in _WEB_SIGNALS
+
+    class _Info:
+        def __init__(self, description):
+            self.description = description
+
+    # Boilerplate generico de NVD que menciona "element" sin ser el cliente Element real.
+    generic_desc = ("A vulnerability was determined in GNU LibreDWG up to 0.14. The impacted "
+                     "element is the function decompress_R2004_section of the file "
+                     "src/decode.c. Executing a manipulation can lead to reachable "
+                     "assertion.")
+    assert _classify(_Info(generic_desc), {}) != "web"
+
+    # El cliente Element real SI debe seguir clasificando 'web'.
+    real_element_desc = ("Element Web before 1.11.81 can expose an access token to third "
+                          "parties under specially crafted conditions involving widgets.")
+    assert _classify(_Info(real_element_desc), {}) == "web"
+
+
 def test_auto_chain_pkg_name_grounding_tolerates_distro_naming_but_not_unrelated_packages():
     # Regresion de un bug real: investigando CVE-2018-20346 (SQLite 'Magellan', heap overflow
     # real), el LLM propuso correctamente 'sqlite3' (el paquete Debian/Ubuntu real) pero
