@@ -1059,14 +1059,65 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
     commit to build and test -- by definition the commit immediately before a fix still has the
     bug, with the only failure mode being an honest, harmless "no confirmado" (never a false
     positive) on the rare revert/merge commit where that doesn't hold. One new unit test added
-    (15 total now for this strategy). NOT re-validated live against CVE-2026-9502 specifically
-    this session -- doing that honestly would need a real PoC crafted for THIS distinct bounds
-    check (the already-downloaded `.dwg` from the other LibreDWG CVE exercises a DIFFERENT
-    condition in the same function, so reusing it blindly would risk an uninformative or
-    misleading result, not a real additional data point) -- left for a session with budget to
-    either find/craft that specific PoC or accept the mechanism's existing live validation
-    (same function, same project, same `~1`-style reasoning, already proven end-to-end on the
-    sibling CVE) as sufficient confidence for now.
+    (15 total now for this strategy).
+  - **Re-validated live against CVE-2026-9502 specifically, later the same session, with a REAL
+    third-party PoC file (not a mocked one): found two new real infra bugs along the way,
+    both fixed, and the negative-control discipline itself held up correctly on a genuinely
+    ambiguous real case.** Found the real `.dwg` PoC at
+    `github.com/HackC0der/CVE-Repos/.../libredwg_6d6a339_heap_overflow_decompress_R2004_section.dwg`
+    (confirmed via live web search, not guessed) and ran it through the automated strategy
+    end to end (package/poc_cmd given directly via `llm_notes`, same isolation technique as the
+    first live run, to separate this from the already-documented PoC-discovery gap):
+    - **Infra bug 1 (fixed): "argument list too long" injecting a real binary PoC file.** The
+      ~188KB real `.dwg` base64-encodes to ~250KB; a single `setup_cmd` of the form
+      `echo <all-the-base64> | base64 -d > file` failed with
+      `exec /usr/bin/sh: argument list too long` -- `docker exec` passes the setup command as
+      ONE process argument, and the kernel's argv length ceiling is hit long before 250KB. Not
+      a one-off: ANY file-format-parser CVE (image/document/archive) with a PoC published as a
+      binary file rather than a script would hit the identical wall past a few KB. Added
+      `_chunked_base64_write_cmds(dest_path, data, chunk_size=65536)` in `auto_chain.py`: splits
+      the base64 string into chunk-size-divisible-by-4 pieces (so each piece decodes
+      independently and correctly -- the real padding `=` characters can only ever land in the
+      LAST piece), each written with its own short `echo ... | base64 -d >>` command. Verified
+      with a real round-trip test (200003 random bytes, chunk_size=64 to stress it harder than
+      the default, actually executed through a real `sh` subprocess, not just inspected as
+      text) before trusting it against Docker. 4 new unit tests.
+    - **Infra bug 2 (fixed), found by the first retry of the fix above: the PoC DID crash the
+      real binary (confirmed by the raw Docker log: `double free or corruption (out)`, exit
+      134/SIGABRT), but the verifier itself crashed with an uncaught `UnicodeDecodeError`
+      instead of reporting it.** `subprocess.run(..., text=True)` decodes stdout/stderr as
+      UTF-8 in "strict" mode by default; a REAL memory-corruption crash routinely dumps raw
+      heap/stack bytes to stderr, which is not valid UTF-8 (confirmed: byte `0x9b` at a fixed
+      offset in the real captured output). This is about as bad a failure mode as this project
+      can have: the exact moment the tool is confirming the crash it exists to confirm is the
+      moment it instead throws an unhandled exception and loses the result. Fixed at the root
+      (`wpverify._run`, shared by 98 call sites across the codebase including every `*verify.py`
+      module) and at the two direct `subprocess.run(..., text=True)` calls in
+      `binaryverify.py` (PoC execution, docker build) by adding `errors="replace"` -- invalid
+      bytes become `U+FFFD`, normal UTF-8 output is completely unaffected. Scoped deliberately
+      to the binary/memory-CVE verification path (`wpverify._run` + `binaryverify.py`) rather
+      than the many other unrelated `text=True` call sites across `web_cve.py`/`web.py`/
+      `cli.py` (HTTP/web-CVE paths, far less likely to ever see raw binary crash output, and
+      touching them is a separate, unrelated cleanup -- not done here to avoid scope creep).
+      2 new unit tests (one exercises `_run` directly with a byte that is genuinely invalid
+      UTF-8, built with `printf`, not a mock).
+    - **The actual verification result, with both bugs fixed: NOT confirmed -- and this is the
+      correct, honest outcome, not a bug.** The same PoC crashes BOTH the vulnerable commit
+      (`e501cb9926c1...~1`) AND the patch commit (`e501cb9926c1...` itself) with the identical
+      `double free or corruption (out)` signature. Read the real patch diff to understand why
+      instead of assuming the mechanism is broken: the patch adds exactly one bounds check
+      before a `memmove` (`if (end > dec->size || ...) return DWG_ERR_VALUEOUTOFBOUNDS;`) --
+      it's plausible this specific third-party PoC (built, per its own filename, against a
+      DIFFERENT base commit, `6d6a339`) trips a different/additional bug path in the same
+      function that this one bounds check doesn't cover, so "both commits crash" is a genuine,
+      correct observation about this PoC/commit-pair combination, not a mechanism failure. This
+      is exactly the designed-for degrade-to-"no confirmado" case the code's own comments
+      describe (previously only exercised by mocked tests) -- now proven for real: the
+      negative-control discipline refused to claim `verified=True` on real, live, ambiguous
+      Docker output instead of pattern-matching the crash string and declaring victory. The
+      mechanism's correctness (never a false positive, even under a real confusing input) is
+      the actual result of this validation pass -- CVE-2026-9502 itself stays unconfirmed by
+      this specific PoC, honestly reported as such.
 
 - **[KNOWN GAP, honestly labelled] No dynamic verification for raw-socket/binary-protocol
   PoCs.** Found live investigating CVE-2026-127507 (Oracle XML DB pre-auth RCE, "Oracle24Shell",

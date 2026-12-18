@@ -231,9 +231,14 @@ def verify_binary_crash_in_docker(
         poc_start = time.time()
 
         try:
+            # errors="replace": bug real encontrado en vivo validando CVE-2026-9502 (LibreDWG) --
+            # el PoC SI crasheo el binario, pero su salida (heap/stack sin formato) traia bytes
+            # no-UTF8, y el "strict" por defecto de text=True lanzaba UnicodeDecodeError, TUMBANDO
+            # esta misma funcion justo al confirmar el crash que se queria detectar. Ver el mismo
+            # fix, con el detalle completo, en wpverify._run.
             r_poc = subprocess.run(
                 ["docker", "exec", container_id, "sh", "-c", poc_cmd],
-                capture_output=True, text=True,
+                capture_output=True, text=True, errors="replace",
                 timeout=poc_timeout,
             )
             poc_elapsed = time.time() - poc_start
@@ -392,7 +397,7 @@ def verify_binary_crash_via_dockerfile(
             r_build = subprocess.run(
                 ["docker", "build", "--platform", "linux/amd64",
                  "-t", image_tag, build_dir],
-                capture_output=True, text=True,
+                capture_output=True, text=True, errors="replace",
                 timeout=min(900, budget_s * 0.5),
             )
         except (subprocess.SubprocessError, OSError) as e:

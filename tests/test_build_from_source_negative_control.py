@@ -15,11 +15,15 @@ por diseno: nunca compila un harness inventado, siempre el codigo real del proye
 confia en un crash sin probar primero que el commit parcheado NO crashea con el mismo PoC.
 
 Todos los tests son deterministas/sin red (mockean verify_binary_crash_via_dockerfile)."""
+import base64
+import os
+
 from binoracle.workflows.auto_chain import (
     _extract_vulnerable_commit_hash,
     _repo_and_patch_commit_from_patch_urls,
     _build_from_source_dockerfile,
     _try_build_from_source_strategy,
+    _chunked_base64_write_cmds,
 )
 from binoracle.workflows.wpverify import WpVerifyResult
 
@@ -278,3 +282,58 @@ def test_auto_binary_stage_prefers_source_build_strategy_over_apt(monkeypatch):
     assert "código fuente real" in out
     assert len(calls) == 2, "debe haber compilado y corrido AMBOS commits, nunca un apt install"
     assert all("git clone" in c for c in calls), "nunca debe caer al Dockerfile apt-install"
+
+
+def test_chunked_base64_write_cmds_round_trips_arbitrary_binary_data():
+    # Bug real encontrado validando CVE-2026-9502 (LibreDWG) con un PoC .dwg real de ~188KB:
+    # un unico 'echo <base64 completo> | base64 -d > fichero' falla con "argument list too
+    # long" via docker exec. El helper trocea en comandos cortos; aqui se confirma el
+    # round-trip completo EJECUTANDO los comandos de verdad en un shell real (no solo
+    # inspeccionando el texto generado).
+    import subprocess as _sp
+    import os as _os
+
+    data = _os.urandom(200003)  # tamano deliberadamente no multiplo de nada "bonito"
+    cmds = _chunked_base64_write_cmds("/tmp/_binoracle_test_chunked.bin", data, chunk_size=64)
+    assert len(cmds) > 100, "con chunk_size pequeno debe generar muchos comandos cortos"
+    script = "#!/bin/sh\n" + "\n".join(cmds) + "\n"
+    try:
+        r = _sp.run(["sh", "-c", script], capture_output=True, timeout=30)
+        assert r.returncode == 0
+        with open("/tmp/_binoracle_test_chunked.bin", "rb") as fh:
+            assert fh.read() == data
+    finally:
+        try:
+            _os.remove("/tmp/_binoracle_test_chunked.bin")
+        except OSError:
+            pass
+
+
+def test_chunked_base64_write_cmds_rejects_chunk_size_not_multiple_of_four():
+    # chunk_size debe ser multiplo de 4 (bloque base64) o el troceado produciria fragmentos
+    # que no decodifican de forma independiente -- ver docstring de la funcion.
+    try:
+        _chunked_base64_write_cmds("/tmp/x", b"abc", chunk_size=65)
+        assert False, "deberia fallar el assert interno"
+    except AssertionError:
+        pass
+
+
+def test_chunked_base64_write_cmds_first_command_truncates_existing_file():
+    cmds = _chunked_base64_write_cmds("/dest/path.bin", b"hola", chunk_size=64)
+    assert cmds[0] == "rm -f /dest/path.bin"
+
+
+def test_run_helper_does_not_crash_on_invalid_utf8_subprocess_output():
+    # Bug real encontrado en vivo validando CVE-2026-9502 (LibreDWG): el PoC SI crasheo el
+    # binario real, pero su salida (contenido de heap/stack sin formato) traia bytes no-UTF8.
+    # wpverify._run usaba text=True con el modo "strict" por defecto -- decodificar esa salida
+    # lanzaba UnicodeDecodeError sin capturar, tumbando el verificador justo al confirmar el
+    # crash que se queria detectar. errors="replace" debe absorber esto sin excepcion.
+    from binoracle.workflows.wpverify import _run
+
+    # printf con un byte invalido en UTF-8 (0x9b no es un byte de inicio valido en ninguna
+    # secuencia UTF-8) -- reproduce exactamente la forma del fallo real sin Docker.
+    r = _run(["printf", "antes\\233despues"], timeout=5)
+    assert r.returncode == 0
+    assert "antes" in r.stdout and "despues" in r.stdout

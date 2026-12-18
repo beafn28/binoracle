@@ -391,7 +391,16 @@ def _stamp_result(res: "WpVerifyResult") -> None:
 
 
 def _run(cmd: List[str], timeout: float = 60.0, input_text: str = None) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=input_text)
+    # errors="replace" (no el default "strict"): confirmado en vivo validando CVE-2026-9502
+    # (LibreDWG) que un binario REALMENTE corrompiendose en memoria (el objetivo exacto de este
+    # proyecto) puede volcar bytes no-UTF8 por stdout/stderr -- contenido de heap/stack sin
+    # formato, no texto. Con el "strict" por defecto, decodificar esa salida lanza
+    # UnicodeDecodeError y TUMBA el propio verificador con una excepcion sin capturar, justo en
+    # el momento en que el crash real que se queria confirmar ya ocurrio -- el peor momento
+    # posible para perder el resultado. "replace" sustituye los bytes invalidos por U+FFFD y
+    # deja seguir: no cambia nada para la salida UTF-8 normal (el caso comun en 98 call sites).
+    return subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                           timeout=timeout, input=input_text)
 
 
 def _docker_daemon_ok(timeout: float = 8.0) -> bool:

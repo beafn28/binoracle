@@ -1542,6 +1542,38 @@ def _repo_and_patch_commit_from_patch_urls(patch_urls: List[str]) -> Tuple[str, 
     return "", ""
 
 
+def _chunked_base64_write_cmds(dest_path: str, data: bytes, chunk_size: int = 65536) -> List[str]:
+    """Genera una lista de comandos de shell (para usar como `setup_cmds` de
+    verify_binary_crash_in_docker/via_dockerfile) que escriben `data` -- bytes arbitrarios, p.ej.
+    un fichero PoC binario real como un .dwg/.png/.zip -- en `dest_path` dentro del contenedor.
+
+    Bug real encontrado en vivo (validando CVE-2026-9502, LibreDWG, con el PoC .dwg real de
+    ~188KB de un repo de terceros): un unico setup_cmd de la forma
+    'echo <todo-el-base64-de-una-vez> | base64 -d > fichero' falla con
+    'exec /usr/bin/sh: argument list too long' -- docker exec pasa el comando de setup como UN
+    SOLO argumento de proceso, y el limite de longitud de argv del kernel (no de Docker) salta
+    mucho antes de llegar a los ~250KB de base64 que produce un fichero binario de 188KB. Esto no
+    es un caso raro: cualquier CVE de parser de formato de fichero (imagen, documento, archivo)
+    con un PoC publicado como fichero binario (no como script) pegaria el mismo fallo en cuanto
+    el PoC supere unos pocos KB.
+
+    Troceado en fragmentos de como mucho `chunk_size` caracteres base64 (por defecto 65536, muy
+    por debajo de cualquier limite de argv real), cada uno decodificado y anadido por separado.
+    `chunk_size` debe ser multiplo de 4 (tamano de bloque base64): asi cada fragmento, salvo el
+    ultimo, decodifica de forma independiente y correcta sin depender de donde cae el padding
+    '=' real (que solo puede aparecer al final de la cadena base64 completa, es decir, dentro del
+    ultimo fragmento) -- confirmado con round-trip real (encode -> trocear -> decodificar cada
+    trozo por separado -> concatenar bytes -> comparar con el original)."""
+    import base64 as _b64
+    assert chunk_size % 4 == 0, "chunk_size debe ser multiplo de 4 (bloque base64)"
+    encoded = _b64.b64encode(data).decode()
+    cmds = [f"rm -f {dest_path}"]
+    for i in range(0, len(encoded), chunk_size):
+        chunk = encoded[i:i + chunk_size]
+        cmds.append(f"echo {chunk} | base64 -d >> {dest_path}")
+    return cmds
+
+
 def _build_from_source_dockerfile(repo_url: str, commit_hash: str) -> str:
     """Dockerfile GENERICO (sin ninguna bandera de ./configure especifica de un proyecto) que
     clona el repo real y hace checkout al commit EXACTO dado, con un toolchain amplio y una
