@@ -126,7 +126,8 @@ def _ghost_get_content_api_key(base_url: str, auth_cookie: str, step) -> str:
 
 def _ghost_run_request_chain(base_url: str, chain: list,
                               auth_cookie: str, step,
-                              network: str = "") -> tuple:
+                              network: str = "",
+                              deadline: Optional[float] = None) -> tuple:
     """Execute a multi-step request chain against Ghost.
 
     Each step dict: method, endpoint, body (JSON string), headers, extract, confirm_string.
@@ -134,6 +135,12 @@ def _ghost_run_request_chain(base_url: str, chain: list,
     '{{var}}' placeholders in endpoint/body are substituted with extracted values.
     ssrf_url_param: when set, starts an internal SSRF listener and substitutes
       {{ssrf_callback_url}} in the body; verification is based on callback receipt.
+    deadline: absolute time.time() value past which the SSRF async wait below must stop,
+      instead of always running the fixed 120s wait -- mismo patron de budget_s ya
+      corregido para el resto de esperas SSRF de este mismo fichero (linea ~628) y de
+      pythonverify/directusverify: sin esto, un chain SSRF podia agotar por si solo todo
+      el presupuesto restante del caller sin que este bucle lo supiera. None (caller sin
+      presupuesto conocido) preserva el comportamiento anterior de esperar los 120s fijos.
     Returns (verified: bool, detail: str, evidence: dict).
     """
     import re as _re
@@ -275,8 +282,13 @@ def _ghost_run_request_chain(base_url: str, chain: list,
             if step_def.get("ssrf_url_param") and _ssrf_listener_name and _ssrf_token:
                 import time as _t_wait
                 _got_cb = False
-                # Ghost 6.x processes webmentions asynchronously; wait up to 120s
+                # Ghost 6.x processes webmentions asynchronously; wait up to 120s,
+                # acotado por deadline (budget_s del caller) si se proporciono.
                 for _w in range(120):
+                    if deadline is not None and _t_wait.time() >= deadline:
+                        step("  ghost chain: presupuesto de tiempo agotado esperando "
+                             "callback SSRF asincrono -- se deja de esperar.")
+                        break
                     _t_wait.sleep(1)
                     try:
                         _logs = subprocess.run(
@@ -542,7 +554,8 @@ def verify_ghost_cve(
         # Multi-step chain takes priority
         if request_chain:
             verified, detail, evidence = _ghost_run_request_chain(
-                base_url, request_chain, auth_cookie, step, network=network)
+                base_url, request_chain, auth_cookie, step, network=network,
+                deadline=t0 + budget_s)
             res.verified = verified
             res.ok = verified
             res.confidence = "confirmed" if verified else "failed"
