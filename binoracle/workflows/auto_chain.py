@@ -1776,6 +1776,9 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     # integer overflow en FTS3 desde una frase de la NVD es pedirle mucho mas de lo que un
     # modelo asi puede dar de forma fiable -- transcribir/adaptar el PoC REAL es la via realista.
     _real_poc_text = ""
+    _real_poc_binary_name = ""
+    _real_poc_binary_bytes = b""
+    _real_poc_binary_path = ""
     if getattr(cve_info, "has_public_exploit", False) and getattr(cve_info, "exploit_refs", None):
         step("  exploit publico existe: descargando y leyendo el PoC real para el lab de "
              "binario (antes de pedir poc_cmd/setup_cmds al LLM)...")
@@ -1784,6 +1787,29 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             _real_poc_text = fetch_public_poc_source(cve_info.exploit_refs, on_step=step) or ""
         except Exception as _e_poc:
             step(f"  no se pudo leer el PoC publico: {_e_poc}")
+        # Bug real encontrado en vivo (CVE-2026-9501/9502 LibreDWG, CVE-2026-84383 libheif):
+        # fetch_public_poc_source de arriba SOLO lee ficheros de _POC_TEXT_EXT (.py/.sh/.md/...)
+        # -- un .dwg/.heic/.png real manipulado (el payload que de verdad dispara el crash en
+        # CUALQUIER CVE de parser de formato/memoria) es invisible para esa funcion por completo,
+        # asi que el LLM de abajo nunca ve el payload real y tiene que inventarlo desde cero
+        # dentro de un heredoc de texto -- algo que no puede hacer de forma fiable para bytes
+        # binarios arbitrarios (la causa raiz real del falso positivo de CVE-2022-37434/zlib,
+        # aplicada aqui a una clase de CVE distinta: no "harness C inventado", sino "payload de
+        # fichero inventado"). fetch_public_poc_binary_files SI trae esos bytes crudos, sin pasar
+        # por ninguna decodificacion de texto que los corrompa.
+        try:
+            from .cve_agent import fetch_public_poc_binary_files
+            _bin_files = fetch_public_poc_binary_files(cve_info.exploit_refs, on_step=step)
+            if _bin_files:
+                _real_poc_binary_name, _real_poc_binary_bytes = _bin_files[0]
+                _ext = os.path.splitext(_real_poc_binary_name)[1] or ".bin"
+                _real_poc_binary_path = f"/tmp/poc{_ext}"
+                step(f"  payload binario real encontrado ({_real_poc_binary_name}, "
+                     f"{len(_real_poc_binary_bytes)} bytes) -- se inyectara tal cual en "
+                     f"{_real_poc_binary_path} dentro del contenedor, sin pedirle al LLM que "
+                     f"reconstruya su contenido")
+        except Exception as _e_bin:
+            step(f"  no se pudo buscar PoC binario real: {_e_bin}")
 
     if not pkg_name:
         step("  sin nombre de paquete en llm_notes — infiriendo del CVE...")
@@ -1846,7 +1872,15 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                    "reads it."
                    if _real_poc_text else
                    "No real public PoC source was found for this CVE -- derive poc_cmd/"
-                   "setup_cmds from the CVE description as a best-effort fallback.")),
+                   "setup_cmds from the CVE description as a best-effort fallback.")
+                + (f" A REAL crafted input file for this exact PoC was already found and will "
+                   f"be written automatically (with its real, unmodified bytes) at "
+                   f"'{_real_poc_binary_path}' BEFORE poc_cmd runs -- do NOT add any setup_cmds "
+                   f"entry to create, write, or heredoc that file yourself (you cannot "
+                   f"reconstruct real binary bytes in a text heredoc anyway), just write poc_cmd "
+                   f"to invoke the vulnerable tool/binary with '{_real_poc_binary_path}' as its "
+                   f"input argument."
+                   if _real_poc_binary_path else "")),
                 Message("user", str(cve_info)[:2000] +
                        (f"\n\n---POC---\n{_real_poc_text[:4000]}\n---END POC---"
                         if _real_poc_text else ""))],
@@ -2011,7 +2045,13 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                 + ("A real public PoC's source is included below (between ---POC--- markers) -- "
                    "base this command on its actual working command/payload, don't invent a "
                    "generic one."
-                   if _real_poc_text else "") +
+                   if _real_poc_text else "")
+                + (f" A REAL crafted input file for this exact PoC will be written "
+                   f"automatically at '{_real_poc_binary_path}' before this command runs -- "
+                   f"just write a command that invokes the vulnerable tool/binary with "
+                   f"'{_real_poc_binary_path}' as its input argument, don't try to create that "
+                   f"file yourself."
+                   if _real_poc_binary_path else "") +
                 " Reply with ONLY the shell command, no explanation."),
                 Message("user", f"CVE: {cve_id}\n{str(cve_info)[:1500]}" +
                        (f"\n\n---POC---\n{_real_poc_text[:4000]}\n---END POC---"
@@ -2044,6 +2084,17 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             return ""
         _clean_setup_cmds.append(_sc_clean)
     setup_cmds = _clean_setup_cmds
+
+    # Inyecta el payload binario REAL (ver fetch_public_poc_binary_files mas arriba) tal cual,
+    # en bytes, ANTES de cualquier otro setup_cmd -- generados con _chunked_base64_write_cmds
+    # (ya usado y confirmado en vivo validando CVE-2026-9502/84383), no por el LLM, que nunca
+    # podria reconstruir bytes binarios arbitrarios de forma fiable dentro de un heredoc de
+    # texto. Se antepone (no se deja que el LLM decida el orden) porque poc_cmd ya referencia
+    # la ruta fija '_real_poc_binary_path' por instruccion del propio prompt de arriba -- el
+    # fichero tiene que existir antes de que poc_cmd lo lea.
+    if _real_poc_binary_path and _real_poc_binary_bytes:
+        setup_cmds = (_chunked_base64_write_cmds(_real_poc_binary_path, _real_poc_binary_bytes)
+                       + setup_cmds)
 
     # Estrategia PREFERIDA cuando aplica -- ver _try_build_from_source_strategy: clonar y
     # compilar el proyecto REAL en el commit exacto que la CVE nombra, con control negativo

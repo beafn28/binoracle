@@ -13602,6 +13602,56 @@ def test_fetch_public_poc_source_clones_github_ref_and_reads_text_files(monkeypa
     assert "image.png" not in text
 
 
+def test_fetch_public_poc_binary_files_extracts_raw_bytes_unmangled(monkeypatch, tmp_path):
+    # Bug real encontrado en vivo validando CVE-2026-9501/9502 (LibreDWG, .dwg real) y
+    # CVE-2026-84383 (libheif, .heic real): fetch_public_poc_source solo lee _POC_TEXT_EXT
+    # (.py/.sh/.md/...) -- un payload binario real de parser de formato (el .dwg/.heic/.png
+    # que de verdad dispara el crash) es invisible para esa funcion, y si se intentara leer
+    # como texto (open(..., "r", errors="replace")) sus bytes quedarian corrompidos. Esta
+    # funcion debe traer esos bytes TAL CUAL, byte a byte, sin pasar por ninguna decodificacion.
+    from binoracle.workflows import cve_agent
+    from binoracle.workflows.cvelookup import ExploitRef
+    from binoracle.workflows import websource
+
+    repo_dir = tmp_path / "cloned_repo"
+    repo_dir.mkdir()
+    # bytes deliberadamente no validos como UTF-8 (0x80-0xBF son bytes de continuacion
+    # inválidos al principio de una secuencia) -- si algo los decodificara como texto en
+    # cualquier punto del camino, el roundtrip fallaria o los mutaria.
+    payload = bytes(range(256)) * 10
+    (repo_dir / "poc.dwg").write_bytes(payload)
+    (repo_dir / "README.md").write_text("how to run the PoC")
+    (repo_dir / "exploit.py").write_text("print('not the real payload')")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=str(repo_dir))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    refs = [ExploitRef(url="https://github.com/someone/CVE-2026-9502", source="github")]
+    found = cve_agent.fetch_public_poc_binary_files(refs)
+    assert len(found) == 1
+    name, data = found[0]
+    assert name == "poc.dwg"
+    assert data == payload  # byte-perfecto, ninguna mutacion
+
+
+def test_fetch_public_poc_binary_files_skips_oversized_files(monkeypatch, tmp_path):
+    from binoracle.workflows import cve_agent
+    from binoracle.workflows.cvelookup import ExploitRef
+    from binoracle.workflows import websource
+
+    repo_dir = tmp_path / "cloned_repo"
+    repo_dir.mkdir()
+    (repo_dir / "huge.png").write_bytes(b"\x00" * (cve_agent._POC_BINARY_MAX_BYTES_PER_FILE + 1))
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=str(repo_dir))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    refs = [ExploitRef(url="https://github.com/someone/CVE-2026-1", source="github")]
+    assert cve_agent.fetch_public_poc_binary_files(refs) == []
+
+
 def test_fetch_public_poc_source_routes_github_advisory_url_to_api_not_git_clone(monkeypatch):
     # Bug real (CVE-2026-44881 argo-workflows, CVE-2026-85594 traefik, hallados hoy via
     # autodiscover kubernetes/nginx): una URL de advisory de GitHub

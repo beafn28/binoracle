@@ -308,3 +308,84 @@ def test_auto_binary_stage_known_binary_crash_still_trusted_without_compile(monk
     )
     assert result.verified is True
     assert "VERIFICADO" in out
+
+
+class _InfoWithPublicExploit:
+    """cve_info minimo con has_public_exploit/exploit_refs, lo que dispara el intento de leer
+    el PoC publico real (texto Y binario) antes de pedirle nada al LLM."""
+
+    def __init__(self, description, exploit_refs):
+        self.description = description
+        self.has_public_exploit = True
+        self.exploit_refs = exploit_refs
+
+    def __str__(self):
+        return self.description
+
+
+def test_auto_binary_stage_injects_real_binary_poc_payload_before_llm_setup_cmds(monkeypatch):
+    """Regresion real (CVE-2026-9501/9502 LibreDWG, CVE-2026-84383 libheif, ver ROADMAP.md):
+    cuando el PoC publico de un CVE de memoria es un fichero BINARIO real (.dwg/.heic/.png...),
+    el motor no tenia forma de traer esos bytes al pipeline -- fetch_public_poc_source solo lee
+    texto, y pedirle al LLM que reconstruya bytes binarios arbitrarios en un heredoc nunca
+    produce el payload real. _auto_binary_stage debe: (1) encontrar el payload binario real via
+    fetch_public_poc_binary_files, (2) decirle al LLM la ruta fija donde se escribira (para que
+    poc_cmd la referencie), y (3) anteponer los comandos _chunked_base64_write_cmds reales a
+    setup_cmds -- ANTES de cualquier setup_cmd que el LLM haya propuesto -- sin pedirle nunca al
+    LLM que reconstruya el contenido del fichero el mismo."""
+    from binoracle.workflows import binaryverify, cve_agent
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    real_payload = b"\x41\x43\x31\x30\x31\x35" + bytes(range(256)) * 5  # bytes binarios reales
+
+    def fake_fetch_binary_files(exploit_refs, on_step=None, timeout=60.0):
+        return [("poc.dwg", real_payload)]
+
+    monkeypatch.setattr(cve_agent, "fetch_public_poc_binary_files", fake_fetch_binary_files)
+    monkeypatch.setattr(cve_agent, "fetch_public_poc_source", lambda *a, **kw: None)
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["poc_cmd"] = poc_cmd
+        captured["setup_cmds"] = setup_cmds or []
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="CRASH confirmado: exit_code=134 (SIGABRT)",
+                              evidence={"run_returncode": 134})
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    cve_info = _InfoWithPublicExploit(
+        "LibreDWG before 0.14 has a heap-based buffer overflow in decompress_R2004_section "
+        "when parsing a crafted DWG file.",
+        exploit_refs=[ExploitRef(url="https://github.com/someone/CVE-2026-9502", source="github")])
+    llm = _FakePackageInferLLM({
+        "package": "libredwg",
+        "version": "0.13",
+        "os": "ubuntu",
+        "setup_cmds": ["echo not the real payload > /tmp/poc.dwg"],
+        "poc_cmd": "dwgread /tmp/poc.dwg",
+        "crash_pattern": "malloc",
+    })
+    result = ChainResult(cve_id="CVE-2026-9502", cve_class="native")
+    out = _auto_binary_stage(
+        "CVE-2026-9502", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+
+    assert result.verified is True
+    assert "VERIFICADO" in out
+    # El payload real base64 debe estar entre los setup_cmds que de verdad se pasaron al lab,
+    # ANTES del setup_cmd inventado por el LLM, y debe decodificar byte a byte al original.
+    import base64 as _b64
+    setup_cmds = captured["setup_cmds"]
+    assert setup_cmds[0] == "rm -f /tmp/poc.dwg"
+    b64_cmds = [c for c in setup_cmds if c.startswith("echo ") and "base64 -d >>" in c]
+    assert b64_cmds, f"no se encontraron comandos de escritura base64: {setup_cmds}"
+    decoded = b"".join(
+        _b64.b64decode(c.split("echo ", 1)[1].split(" | base64 -d >>", 1)[0])
+        for c in b64_cmds)
+    assert decoded == real_payload
+    llm_fake_cmd_idx = setup_cmds.index("echo not the real payload > /tmp/poc.dwg")
+    assert llm_fake_cmd_idx > setup_cmds.index(b64_cmds[-1]), (
+        "el setup_cmd inventado por el LLM debe ir DESPUES de la escritura del payload real")

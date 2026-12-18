@@ -23,7 +23,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, List, Optional, Tuple
 
 _B64_PNG_PREFIX = "data:image/png;base64,"
 
@@ -11341,6 +11341,86 @@ _POC_TEXT_EXT = (".py", ".php", ".js", ".sh", ".md", ".txt", ".rb", ".pl", ".jso
 _POC_MAX_FILES = 12
 _POC_MAX_BYTES_PER_FILE = 20_000
 _POC_MAX_TOTAL_BYTES = 60_000
+
+# Extensiones de fichero de payload REAL (binario, no texto) para CVEs de parser de
+# formato/memoria -- justo la clase de bug que `_POC_TEXT_EXT` de arriba NUNCA puede capturar
+# (decodificar estos bytes como UTF-8 con errors="replace", como hace fetch_public_poc_source,
+# corrompe el payload: un .dwg/.heic real deja de reproducir el crash en cuanto se le aplica
+# ese roundtrip). Confirmado en vivo validando CVE-2026-9501/9502 (LibreDWG, .dwg real de
+# ~188KB) y CVE-2026-84383 (libheif, .heic real generado por el gen_poc.py del propio GitHub
+# Security Advisory): en los tres casos, el motor automatico no tenia forma de traer estos
+# bytes -- hubo que descargarlos/generarlos a mano fuera del pipeline. Esta lista cubre los
+# formatos de fichero mas comunes en CVEs reales de memoria (imagen, documento, archivo,
+# fuente, CAD/diseno, multimedia); deliberadamente NO incluye .xml/.svg (son texto, ya los
+# cubriria _POC_TEXT_EXT si hiciera falta anadirlos ahi, sin riesgo de corrupcion binaria).
+_POC_BINARY_EXT = (
+    ".dwg", ".dxf", ".heic", ".heif", ".avif", ".png", ".jpg", ".jpeg", ".gif", ".bmp",
+    ".tiff", ".tif", ".webp", ".ico", ".psd", ".pdf", ".doc", ".docx", ".xls", ".xlsx",
+    ".ppt", ".pptx", ".rtf", ".zip", ".rar", ".7z", ".tar", ".gz", ".ttf", ".otf", ".woff",
+    ".woff2", ".mp3", ".mp4", ".avi", ".mkv", ".wav", ".flac", ".ogg", ".webm", ".class",
+    ".wasm", ".bin", ".dat",
+)
+_POC_BINARY_MAX_FILES = 3
+_POC_BINARY_MAX_BYTES_PER_FILE = 3_000_000
+
+
+def fetch_public_poc_binary_files(
+        exploit_refs, on_step=None, timeout: float = 60.0) -> List[Tuple[str, bytes]]:
+    """Clona el/los repo(s) de PoC publico de `exploit_refs` (mismas refs que usa
+    fetch_public_poc_source) y devuelve los ficheros de PAYLOAD BINARIO REAL que encuentre --
+    p.ej. el .dwg/.heic/.png manipulado que de verdad dispara el crash -- como lista de
+    (nombre_fichero, bytes_crudos), SIN pasar por ninguna decodificacion de texto.
+
+    Complementaria a fetch_public_poc_source, nunca la sustituye: esa funcion sigue siendo la
+    via para el CODIGO del exploit (script Python/shell que explica COMO usar el payload);
+    esta es la via para el payload EN SI, que _auto_binary_stage puede inyectar directamente
+    en el contenedor via _chunked_base64_write_cmds (auto_chain.py) en vez de pedirle al LLM
+    que reconstruya bytes binarios dentro de un heredoc de texto -- algo que nunca puede hacer
+    de forma fiable (un heredoc es para texto, no para bytes arbitrarios de imagen/CAD/etc.).
+
+    Best-effort: nunca lanza, devuelve [] si no hay git, si el clone falla, o si no hay ningun
+    fichero con una extension de _POC_BINARY_EXT en el repo."""
+    step = on_step or (lambda _m: None)
+    refs = list(exploit_refs or [])
+    if not refs:
+        return []
+    from .websource import fetch_git_source
+    found: List[Tuple[str, bytes]] = []
+    for ref in refs:
+        if len(found) >= _POC_BINARY_MAX_FILES:
+            break
+        url = getattr(ref, "url", "") or ""
+        if "github.com" not in url or "/blob/" in url or "/raw/" in url:
+            continue  # solo repos clonables aqui; blob/raw ya los cubre fetch_public_poc_source
+        try:
+            fr = fetch_git_source(url, timeout=timeout)
+        except Exception:
+            continue
+        if not fr.ok or not fr.local_path:
+            continue
+        for dirpath, _dirs, files in os.walk(fr.local_path):
+            if "/.git" in dirpath:
+                continue
+            if len(found) >= _POC_BINARY_MAX_FILES:
+                break
+            for fn in sorted(files):
+                if len(found) >= _POC_BINARY_MAX_FILES:
+                    break
+                if not fn.lower().endswith(_POC_BINARY_EXT):
+                    continue
+                fp = os.path.join(dirpath, fn)
+                try:
+                    if os.path.getsize(fp) > _POC_BINARY_MAX_BYTES_PER_FILE:
+                        continue
+                    with open(fp, "rb") as fh:
+                        data = fh.read()
+                except OSError:
+                    continue
+                if not data:
+                    continue
+                found.append((fn, data))
+                step(f"  PoC binario real encontrado: {fn} ({len(data)} bytes) en {url}")
+    return found
 
 
 def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -> Optional[str]:

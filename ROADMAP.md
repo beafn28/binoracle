@@ -1196,6 +1196,35 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
   (`test_build_from_source_dockerfile_includes_common_optional_codec_libs`, `tests/
   test_build_from_source_negative_control.py`) pins the 7 packages in the generic
   Dockerfile's apt install line.
+
+- **Real binary PoC payloads (the actual crafted `.dwg`/`.heic`/`.png`/... file that triggers a
+  memory CVE) can now be discovered and injected automatically -- previously invisible to the
+  whole engine.** Direct consequence of validating CVE-2026-9501/9502/84383 by hand this
+  session: every single time, the real published PoC was a crafted BINARY file, and every
+  single time the engine's existing `fetch_public_poc_source` (cve_agent.py) came back empty
+  for it, because it only ever reads files matching `_POC_TEXT_EXT`
+  (`.py`/`.php`/`.js`/`.sh`/`.md`/`.txt`/...) -- a `.dwg`/`.heic` is invisible to it, and even
+  if it weren't, reading it with `open(..., "r", errors="replace")` would corrupt the exact
+  bytes that make it crash. Without the real payload, `_auto_binary_stage` had no choice but
+  to ask the LLM to reconstruct the file's content itself inside a shell heredoc -- something
+  no model can do reliably for arbitrary binary bytes (same root cause as the CVE-2022-37434/
+  zlib fabricated-harness false positive, applied here to "fabricated file payload" instead of
+  "fabricated C harness"). Added `fetch_public_poc_binary_files` (cve_agent.py): clones the
+  same PoC repo refs, walks the tree, and returns any file matching a curated list of ~35 real
+  binary file-format extensions (image/document/archive/font/CAD/media) as raw
+  `(filename, bytes)` -- no text decoding anywhere in the path. Wired into `_auto_binary_stage`:
+  when found, the LLM is told the exact fixed path (`/tmp/poc<ext>`) the real file will be
+  written to and instructed to reference it in `poc_cmd`/not invent its own write command; the
+  real bytes are then prepended to `setup_cmds` via the already-existing
+  `_chunked_base64_write_cmds` (built and proven in vivo earlier this session for exactly this
+  purpose) BEFORE whatever `setup_cmds` the LLM proposed, so the real file always exists by the
+  time `poc_cmd` runs regardless of what the LLM did. This feeds both remaining binary-lab
+  strategies (`known_docker_image` and the apt-install Dockerfile), not just
+  `_try_build_from_source_strategy` -- all three consume `setup_cmds` through the same
+  `docker exec` path. Three new regression tests: two unit tests for the discovery function
+  (byte-perfect round-trip on non-UTF-8 data; oversized-file skip) and one integration test on
+  `_auto_binary_stage` proving the real payload's base64-write commands land BEFORE the LLM's
+  own (fake) setup_cmd in the final list actually passed to the Docker verifier.
   PoCs.** Found live investigating CVE-2026-127507 (Oracle XML DB pre-auth RCE, "Oracle24Shell",
   CVSS 9.8, real vendor advisory + ZDI-26-1268 + a detailed public PoC --
   `github.com/Masriyan/CVE-2026-127507`, `oracle24shell.py`). The real exploit speaks Oracle
