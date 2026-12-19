@@ -19818,11 +19818,27 @@ def test_run_request_chain_bare_2xx_without_any_assertion_is_not_verified(monkey
 
     # Sanity: el mismo HTTP 200, pero con un confirm_string que SI aparece en el cuerpo, debe
     # seguir contando como verificado -- no se ha roto el caso legitimo.
+    # Only the exploit request (POST with body) carries the string; bare baseline fetches don't.
+    def fake_http_request_specific(method, url, **kw):
+        class _R:
+            status_code = 200
+            text = ("<html>pagina generica</html>" if (kw.get("data") or kw.get("json"))
+                    else "<html>otra cosa</html>")
+            headers = {}
+            cookies = {}
+        return _R()
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request_specific)
     steps_con_confirm = [{"endpoint": "/oauth2/token", "method": "POST",
                           "body": '{"client_secret":""}', "is_final": True,
                           "confirm_string": "pagina generica"}]
     res2 = gv.run_request_chain(str(tmp_path), steps_con_confirm)
     assert res2.verified is True
+
+    # Same string already on the bare baseline -> boilerplate, must NOT verify.
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+    res3 = gv.run_request_chain(str(tmp_path), steps_con_confirm)
+    assert res3.verified is False
 
 
 # ── websource.py: Go vanity imports, GHSA advisory URLs, Drupal-core fallback symmetry ──────
