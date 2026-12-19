@@ -9371,6 +9371,13 @@ def verify_generic_header_bypass(
                           any(c in confirm_string for c in ("<", "alert(", "onerror")) and
                           _check_xss_reflected(body_bypass, confirm_string))
         string_ok = (not confirm_string) or (confirm_string in body_bypass) or _xss_reflected
+        # Negative control: the un-bypassed (blocked) response is already in hand. If it ALREADY
+        # contains confirm_string (generic error/login-page text), the string says nothing about
+        # the bypass -- it must not count as exploit-specific confirmation.
+        if confirm_string and string_ok and confirm_string in (body_normal or ""):
+            step(f"confirm_string '{confirm_string}' ya presente en la respuesta SIN bypass "
+                 f"-- no es especifico del bypass, se ignora como evidencia")
+            string_ok = False
 
         if blocked_normally and bypassed and string_ok:
             res.ok = True
@@ -9456,7 +9463,7 @@ def verify_generic_header_bypass(
                 elif status_bypass in range(200, 300) and confirm_string and not string_ok:
                     _diag.append(
                         f"bypass llego al endpoint (status {status_bypass}) pero confirm_string "
-                        f"'{confirm_string}' no aparece en la respuesta -- el lab puede no estar "
+                        f"'{confirm_string}' no aparece en la respuesta con bypass (o ya estaba sin bypass) -- el lab puede no estar "
                         f"sirviendo el recurso esperado en '{endpoint}'"
                     )
                     # Semantic analysis: even without confirm_string, check if
@@ -10512,6 +10519,11 @@ def verify_generic_header_bypass_candidates(
             blocked = status_normal not in range(200, 300)
             bypassed = status_bypass in range(200, 300) or _cand_redirect_bypass
             string_ok = (not confirm_string) or (confirm_string in body_bypass)
+            # Negative control: a confirm_string already in the blocked (un-bypassed) response
+            # is generic page text, not evidence the bypass reached protected content.
+            if confirm_string and string_ok and confirm_string in body_normal:
+                step(f"  confirm_string '{confirm_string}' ya presente SIN bypass -- ignorado")
+                string_ok = False
 
             cand_res = WpVerifyResult()
             cand_res.evidence = {
