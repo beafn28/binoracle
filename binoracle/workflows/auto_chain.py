@@ -1659,6 +1659,51 @@ def _build_from_source_dockerfile(repo_url: str, commit_hash: str) -> str:
     )
 
 
+def _capture_binary_verify_screenshot(
+        result: "ChainResult", cve_id: str, title_suffix: str, content: str,
+        highlight: str, step: Callable) -> None:
+    """Anade una captura visual (estilo terminal) de la evidencia REAL de una verificacion
+    binaria a `result.evidence['screenshots']`, para que _run_report_stage la incruste en el
+    informe final como imagen -- exactamente el mismo mecanismo que ya usa el camino web
+    (wpverify._screenshot_terminal_step + cve_agent.render_investigation, con
+    `inv.verified_evidence['screenshots']`), que hasta ahora nunca se alcanzaba para una CVE
+    de memoria/binario: _auto_binary_stage nunca crea un objeto Investigation (`result.inv`
+    se queda en None), asi que _run_report_stage ni intenta generate_report ni
+    render_investigation para este camino, y el motor nunca producia NINGUNA captura para un
+    CVE de memoria pese a producirlas de forma rutinaria para uno web. No anade evidencia
+    nueva: solo renderiza como imagen la MISMA salida (wr.detail/stdout/stderr del contenedor)
+    que el informe ya muestra como bloque de codigo de texto.
+
+    Best-effort con timeout corto (igual que el sitio ya existente en cve_agent.py que hace
+    esto para el camino web): Playwright/Chromium puede colgarse con contencion de recursos
+    (Docker ya activo), nunca debe bloquear ni hacer fallar la verificacion en si."""
+    try:
+        import concurrent.futures as _cf_bin
+        from .wpverify import _screenshot_terminal_step
+        with _cf_bin.ThreadPoolExecutor(max_workers=1) as _ex_bin:
+            _fut_bin = _ex_bin.submit(
+                _screenshot_terminal_step,
+                title=f"{cve_id} · {title_suffix}",
+                content=content,
+                highlight=highlight,
+                lang="es",
+            )
+            try:
+                png = _fut_bin.result(timeout=15)
+            except Exception:
+                png = None
+        if png:
+            result.evidence.setdefault("screenshots", [])
+            result.evidence["screenshots"].append({
+                "png_b64": png,
+                "caption_es": f"{cve_id}: {title_suffix}",
+                "caption_en": f"{cve_id}: {title_suffix}",
+            })
+            step(f"  captura de evidencia visual anadida ({title_suffix})")
+    except Exception:
+        pass
+
+
 def _try_build_from_source_strategy(
         cve_info, poc_cmd: str, crash_pattern: str, setup_cmds: List[str],
         step: Callable) -> Optional[WpVerifyResult]:
@@ -2125,6 +2170,10 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                 f"el commit vulnerable exacto que nombra la CVE, sin crash en el commit del "
                 f"parche con el mismo PoC (control negativo)\n\n"
                 f"```\n{wr.detail}\n```")
+            _capture_binary_verify_screenshot(
+                result, cve_id, "VERIFICADO (build desde fuente + control negativo)",
+                f"Proyecto: {pkg_name}\nPoC: {poc_cmd}\n\n{wr.detail}",
+                "VERIFICADO", step)
         else:
             step(f"  build-desde-fuente-real no confirmó: "
                  f"{wr.detail[:150] if wr.detail else '?'}")
@@ -2235,6 +2284,10 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                          f"**PoC**: `{poc_cmd}`  \n"
                          f"**Resultado**: VERIFICADO — crash confirmado en Docker\n\n"
                          f"```\n{wr.detail}\n```")
+            _capture_binary_verify_screenshot(
+                result, cve_id, "VERIFICADO (lab Docker)",
+                f"Paquete: {pkg_name}=={pkg_version}\nPoC: {poc_cmd}\n\n{wr.detail}",
+                "VERIFICADO", step)
             # Try to extract the binary from the container and run full analysis
             # (triage + mitigations + ROP chain via _run_binary_stage)
             _container_id = getattr(wr, "container_id", "") or getattr(wr, "evidence", {}).get("container", "")
@@ -3660,6 +3713,26 @@ def _run_report_stage(result: ChainResult, step: Callable,
             (_ywh_note if _ywh_es else _ywh_note_en),
         ]
         md_parts.append("\n".join(_ywh_lines))
+
+    # Visual evidence (screenshots) from the binary/memory-CVE auto-lab
+    # (_capture_binary_verify_screenshot) -- result.inv stays None for this path, so
+    # generate_report/render_investigation above never ran and never rendered the
+    # inv.verified_evidence["screenshots"] section a web CVE gets; this is the equivalent
+    # section for the binary path, same embed mechanism (base64 PNG data URI).
+    _bin_shots = (result.evidence or {}).get("screenshots") or []
+    if _bin_shots:
+        _bs_es = lang == "es"
+        _bs_lines = ["## " + ("Evidencia visual (capturas)" if _bs_es else
+                              "Visual evidence (screenshots)"), ""]
+        for _sh in _bin_shots:
+            _cap = _sh.get("caption_es" if _bs_es else "caption_en") or ""
+            _png = _sh.get("png_b64")
+            if not _png:
+                continue
+            _bs_lines.append(f"_{_cap}_")
+            _bs_lines.append(f"![evidencia](data:image/png;base64,{_png})")
+        if len(_bs_lines) > 2:
+            md_parts.append("\n".join(_bs_lines))
 
     # Mitigation bypass
     if result.mitigation_report:

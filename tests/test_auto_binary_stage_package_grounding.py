@@ -389,3 +389,72 @@ def test_auto_binary_stage_injects_real_binary_poc_payload_before_llm_setup_cmds
     llm_fake_cmd_idx = setup_cmds.index("echo not the real payload > /tmp/poc.dwg")
     assert llm_fake_cmd_idx > setup_cmds.index(b64_cmds[-1]), (
         "el setup_cmd inventado por el LLM debe ir DESPUES de la escritura del payload real")
+
+
+def test_auto_binary_stage_captures_visual_evidence_screenshot_on_verified(monkeypatch):
+    """Gap real: una CVE web verificada produce capturas de pantalla paso a paso
+    (wpverify._screenshot_terminal_step -> inv.verified_evidence['screenshots'], rendered por
+    cve_agent.render_investigation) -- pero _auto_binary_stage nunca crea un objeto
+    Investigation (result.inv se queda en None), asi que _run_report_stage ni siquiera
+    intenta ese camino para una CVE de memoria/binario: CERO capturas, pese a verificarse el
+    crash exactamente igual que una CVE web. Este test fija que un crash VERIFICADO en el
+    lab binario SI anade una captura (via _capture_binary_verify_screenshot, mismo
+    _screenshot_terminal_step probado en el camino web, aqui mockeado para no lanzar
+    Playwright/Chromium real) a result.evidence['screenshots'], en el mismo formato
+    (png_b64/caption_es/caption_en) que ya consume render_investigation."""
+    from binoracle.workflows import binaryverify, wpverify
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="CRASH confirmado: exit_code=139 (SIGSEGV)",
+                              evidence={"run_returncode": 139})
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    _FAKE_PNG_B64 = "ZmFrZS1wbmctYnl0ZXM="  # "fake-png-bytes" en base64, solo para el test
+
+    def fake_screenshot(title, content, highlight="", lang="es"):
+        assert "CVE-2026-TEST3" in title
+        assert "curl" in content
+        return _FAKE_PNG_B64
+    monkeypatch.setattr(wpverify, "_screenshot_terminal_step", fake_screenshot)
+
+    cve_info = ("Heap buffer overflow in curl's URL parser when handling a crafted "
+                "redirect, allowing remote attackers to crash the client.")
+    llm = _FakePackageInferLLM({
+        "package": "curl",
+        "version": "7.68.0",
+        "os": "ubuntu",
+        "poc_cmd": "curl --url http://evil/",
+        "crash_pattern": "Segmentation fault",
+    })
+    result = ChainResult(cve_id="CVE-2026-TEST3", cve_class="native")
+    out = _auto_binary_stage(
+        "CVE-2026-TEST3", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    assert "VERIFICADO" in out
+    assert result.verified is True
+    shots = result.evidence.get("screenshots")
+    assert shots and len(shots) == 1
+    assert shots[0]["png_b64"] == _FAKE_PNG_B64
+    assert "CVE-2026-TEST3" in shots[0]["caption_es"]
+
+
+def test_run_report_stage_embeds_binary_screenshots_as_markdown_images():
+    """El consumidor de result.evidence['screenshots'] -- el informe final tiene que
+    incrustar la captura como imagen (mismo `![...](data:image/png;base64,...)` que ya usa
+    cve_agent.render_investigation para el camino web), no solo dejarla sin usar en
+    evidence. result.inv se queda en None para el camino binario (ver el test de arriba), asi
+    que generate_report/render_investigation nunca corren -- esta es la seccion equivalente
+    que SI corre para este camino."""
+    from binoracle.workflows.auto_chain import _run_report_stage
+
+    result = ChainResult(cve_id="CVE-2026-TEST4", cve_class="native")
+    result.evidence["screenshots"] = [{
+        "png_b64": "ZmFrZS1wbmctYnl0ZXM=",
+        "caption_es": "CVE-2026-TEST4: VERIFICADO (lab Docker)",
+        "caption_en": "CVE-2026-TEST4: VERIFIED (Docker lab)",
+    }]
+    md = _run_report_stage(result, step=lambda m: None, lang="es", save=False)
+    assert "data:image/png;base64,ZmFrZS1wbmctYnl0ZXM=" in md
+    assert "CVE-2026-TEST4: VERIFICADO (lab Docker)" in md

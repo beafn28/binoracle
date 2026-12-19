@@ -1235,6 +1235,33 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
   and silently failed), same direct-GET handling but still filtered by `_POC_BINARY_EXT` since
   a release asset's filename, unlike an attachment's, is real and reliable. Five more
   regression tests across both extensions, all passing.
+
+- **A verified memory/binary CVE produced zero visual evidence (screenshots) in the final
+  report, unlike a verified web CVE.** Raised directly by the user after reviewing this
+  session's work: "si ponemos un cve de memoria sabes en binoracle saque el poc y lo revise
+  con capturas y todo como hicimos con web". Root cause: a verified web CVE goes through
+  `investigate_cve` (cve_agent.py), which at the very end calls
+  `wpverify._screenshot_terminal_step` and stores the PNG in
+  `inv.verified_evidence["screenshots"]`; `_run_report_stage` (auto_chain.py) then calls
+  `report_generator.generate_report`/`cve_agent.render_investigation`, both of which embed
+  those screenshots as `![...](data:image/png;base64,...)` markdown images -- but ONLY when
+  `result.inv is not None`. `_auto_binary_stage` (the memory/native CVE path) never creates an
+  `Investigation` object at all (`result.inv` stays `None` for this entire class of CVE), so
+  neither generator ever ran for it, and the engine never produced a single screenshot for a
+  memory CVE even when fully verified with a real crash + negative control. Fixed with the
+  equivalent mechanism for this path: new `_capture_binary_verify_screenshot()`
+  (auto_chain.py) reuses the SAME already-proven `_screenshot_terminal_step` helper (no new
+  Playwright/Chromium code, same 15s best-effort timeout pattern already used for the web
+  path) to render the already-displayed text evidence (`wr.detail`, the exact crash output
+  already shown as a text code block) as a terminal-style PNG, stored in
+  `result.evidence["screenshots"]`; called at both places `_auto_binary_stage` marks
+  `result.verified = True` (the build-from-source-plus-negative-control strategy and the
+  known-image/apt-Dockerfile strategy). `_run_report_stage` gained a new section that embeds
+  these the same way the web path's generators already do. No new evidence is fabricated --
+  it's a visual rendering of evidence the report already showed as text. Two new regression
+  tests: one confirms the screenshot gets captured and stored on a verified crash (mocking
+  `_screenshot_terminal_step`, no real Playwright/Docker), the other confirms
+  `_run_report_stage` actually embeds it as a markdown image in the final report.
   PoCs.** Found live investigating CVE-2026-127507 (Oracle XML DB pre-auth RCE, "Oracle24Shell",
   CVSS 9.8, real vendor advisory + ZDI-26-1268 + a detailed public PoC --
   `github.com/Masriyan/CVE-2026-127507`, `oracle24shell.py`). The real exploit speaks Oracle
