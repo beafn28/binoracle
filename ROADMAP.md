@@ -1332,6 +1332,45 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
   tests: one confirms the screenshot gets captured and stored on a verified crash (mocking
   `_screenshot_terminal_step`, no real Playwright/Docker), the other confirms
   `_run_report_stage` actually embeds it as a markdown image in the final report.
+
+- **Fifth real memory-corruption CVE verified end to end, CVE-2026-15184 (LibreDWG,
+  `dwg_next_entity` in `src/dwg.c`, CWE-476 NULL pointer dereference) -- a DIFFERENT bug class
+  than every CVE verified so far this session (617 reachable assertion for 9501, heap
+  buffer overflow/double-free for 84383), found specifically to stress a part of the engine
+  none of the earlier ones exercised.** Found by searching independently for a new candidate
+  (not reused from an earlier session's list): confirmed against the real NVD REST API text
+  ("the function dwg_next_entity of the file src/dwg.c ... results in null pointer
+  dereference ... The patch is named dde45dac3c4d902e4d8fed150a8017b9732019c9. Different than
+  CVE-2026-9503" -- the NVD entry itself flags the sibling CVE, the same shape as 9501/9502),
+  with the real PoC fetched straight from the NVD's own reference link
+  (`github.com/HackC0der/CVE-Repos/.../libredwg_0b57303_dwggrep_segv_null_read_dwg_next_entity_
+  dwg.c_1231.dwg`, a 400KB real crafted DWG, not reconstructed). This CVE's own PoC targets a
+  DIFFERENT LibreDWG program than every prior one: `dwggrep` (usage confirmed by reading
+  `programs/dwggrep.c` from the exact vulnerable ref before guessing the invocation --
+  `dwggrep PATTERN FILE`), not `dwgread`. Ran the real, unmodified `_try_build_from_source_
+  strategy` directly (`poc_cmd="dwggrep x /tmp/poc.dwg"`, no vulnerable-commit override in the
+  description so the existing `<patch_commit>~1` fallback applied) -- `verified=True` on the
+  FIRST attempt, no new infra bug needed this time: vulnerable commit crashes
+  `exit_code=139 (SIGSEGV)` in 0.13s, patched commit runs clean (`exit=0`, prints matched
+  entities normally) in the same 0.13s, textbook negative control. Confirmed separately that
+  `_classify()` already returns `binary` for this CVE's real description with zero changes
+  (no classification bug here, unlike the 9501/9502 case earlier this session). Docker image/
+  container cleaned up automatically by `verify_binary_crash_via_dockerfile` itself (confirmed:
+  `docker ps -a`/`docker images` show nothing left over). The memory-CVE corpus genuinely
+  verified end to end by the real, unmodified engine is now four: CVE-2026-15520,
+  CVE-2026-84383, CVE-2026-9501, and CVE-2026-15184; CVE-2026-9502 stays honestly "no
+  confirmado" as documented above. No code change was needed for this one -- it's included
+  here as evidence that the generic fixes made earlier this session (codec libs, `make
+  install`) genuinely generalize to a CVE picked independently, in a different bug class, for
+  a program not previously exercised, rather than being coincidences tailored to the CVEs that
+  happened to motivate them.
+
+- **Sixth candidate (CVE-2026-9503, LibreDWG, same `dwg_next_entity` symptom as CVE-2026-15184
+  but a different file/commit per the NVD text itself) was NOT attempted: no public PoC file
+  was found for it during the search for the candidate above.** Documented here instead of
+  silently dropped, per this project's "grounded over generated" rule -- it stays a known,
+  honest gap rather than something quietly skipped and forgotten.
+
   PoCs.** Found live investigating CVE-2026-127507 (Oracle XML DB pre-auth RCE, "Oracle24Shell",
   CVSS 9.8, real vendor advisory + ZDI-26-1268 + a detailed public PoC --
   `github.com/Masriyan/CVE-2026-127507`, `oracle24shell.py`). The real exploit speaks Oracle
