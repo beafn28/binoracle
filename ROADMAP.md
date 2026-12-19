@@ -1371,6 +1371,28 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
   silently dropped, per this project's "grounded over generated" rule -- it stays a known,
   honest gap rather than something quietly skipped and forgotten.
 
+- **Seventh and eighth candidates (CVE-2026-9605, `bit_read_RC`/bits.c, Dwgbmp Utility, heap
+  overflow; and CVE-2026-9529, `match_BLOCK_HEADER`/dwggrep.c, NULL deref) were both found with
+  a real PoC in the same `HackC0der/CVE-Repos` collection, via `services.nvd.nist.gov` keyword
+  search on the exact function names from two more PoC `.md` writeups that had no CVE ID
+  attached in that repo's own listing.** CVE-2026-9529 was NOT attempted: its NVD description
+  gives no patch commit, and the GitHub issue it links (`LibreDWG/libredwg#1247`) was closed
+  with no commit linked in its timeline (confirmed via the GitHub API, not assumed) -- without
+  a real patch commit, `_try_build_from_source_strategy`'s negative control has nothing to run
+  against, so this stays an honest gap rather than a fabricated verification. CVE-2026-9605 WAS
+  attempted, through the real, unmodified engine, with its own confirmed patch commit
+  (`8f03865f37f5d4ffd616fef802acc980be54d300`, confirmed via the GitHub commits API: message
+  "decode: fix decompression overflow ... Fixes GH #1245, #1248") -- but came back `no
+  confirmado`, correctly: the exact same PoC file crashes BOTH the vulnerable and the patched
+  commit with the identical assertion (`decode.c:1293: decompress_R2004_section: Assertion
+  '(long)pos >= (long)comp_offset' failed`) -- the SAME assertion CVE-2026-9501 fixes, at a
+  LATER commit than the one tested here, so at this point in LibreDWG's history the file still
+  trips that earlier, unrelated bug before ever reaching `bit_read_RC`. Exactly the same
+  ambiguous-negative-control shape as CVE-2026-9502 earlier this session: the engine correctly
+  refused to call it verified rather than attribute a non-version-specific crash to this CVE.
+  Not an engine bug -- a correct degrade, and evidence the ambiguity-detection logic keeps
+  working on a CVE picked independently of the one that originally motivated it.
+
   PoCs.** Found live investigating CVE-2026-127507 (Oracle XML DB pre-auth RCE, "Oracle24Shell",
   CVSS 9.8, real vendor advisory + ZDI-26-1268 + a detailed public PoC --
   `github.com/Masriyan/CVE-2026-127507`, `oracle24shell.py`). The real exploit speaks Oracle
