@@ -1365,11 +1365,26 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
   a program not previously exercised, rather than being coincidences tailored to the CVEs that
   happened to motivate them.
 
-- **Sixth candidate (CVE-2026-9503, LibreDWG, same `dwg_next_entity` symptom as CVE-2026-15184
-  but a different file/commit per the NVD text itself) was NOT attempted: no public PoC file
-  was found for it during the search for the candidate above.** Documented here instead of
-  silently dropped, per this project's "grounded over generated" rule -- it stays a known,
-  honest gap rather than something quietly skipped and forgotten.
+- **Correction to the entry above (CVE-2026-9503): a real PoC and a real patch commit DO exist
+  for it -- the first search (done quickly, in the middle of the other candidates below) missed
+  them; found on a second, more careful pass over the NVD reference list itself.** NVD's own
+  text names patch commit `8f03865f37f5d4ffd616fef802acc980be54d300` (the SAME commit that
+  fixes CVE-2026-9605 below, confirmed via its own commit message: "Fixes GH #1245, #1248" --
+  #1245 is this CVE's own issue). The real PoC for issue #1245
+  (`libredwg_6d6a339_segv_nullread_dwg_next_entity.dwg`, confirmed via the GitHub issue body
+  itself, tool `dwg2SVG`) was run through the real, unmodified `_try_build_from_source_strategy`
+  -- but it ALSO came back `no confirmado`: the exact same PoC crashes `dwg2SVG` with
+  `SIGSEGV` (exit 139) on BOTH the vulnerable commit (`8f03865f...~1`) and the patched commit
+  (`8f03865f...` itself), so the crash cannot be attributed specifically to this CVE at this
+  patch boundary -- either the patch didn't fully fix issue #1245's own symptom (the commit
+  message claims it fixes both #1245 and #1248, but the engine's own evidence says otherwise
+  for #1245), or the `<patch_commit>~1` fallback landed on the wrong vulnerable reference point
+  for this specific issue. Not investigated further (out of scope for a "verify this exact CVE"
+  task -- a real discrepancy between a commit message's own claim and what the engine actually
+  observes is worth a note, not a guess at which one is wrong). The honest result stands:
+  CVE-2026-9503 is NOT part of the verified corpus, same as CVE-2026-9502 and CVE-2026-9605
+  above, for the same reason -- an ambiguous negative control, correctly refused rather than
+  forced.
 
 - **Seventh and eighth candidates (CVE-2026-9605, `bit_read_RC`/bits.c, Dwgbmp Utility, heap
   overflow; and CVE-2026-9529, `match_BLOCK_HEADER`/dwggrep.c, NULL deref) were both found with
