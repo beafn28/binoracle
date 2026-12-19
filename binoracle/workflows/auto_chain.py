@@ -1656,6 +1656,22 @@ def _build_from_source_dockerfile(repo_url: str, commit_hash: str) -> str:
         f"RUN (test -x ./configure && ./configure) || "
         f"(test -f CMakeLists.txt && cmake -B build .) || true\n"
         f"RUN make -j4 || (test -d build && cmake --build build -j4) || true\n"
+        # Bug real encontrado en vivo validando CVE-2026-9501 (LibreDWG, decompress_R2004_section,
+        # reachable assertion): sin esto, el binario compilado se queda dentro del arbol de build
+        # (p.ej. /src/programs/dwgread), NUNCA en el PATH -- un poc_cmd razonable como
+        # "dwgread /tmp/poc.dwg" (la forma que el LLM genera normalmente, el nombre del programa
+        # tal cual, sin adivinar la ruta interna de build de cada proyecto) falla con
+        # "dwgread: not found" (exit 127) ANTES de llegar siquiera a ejecutar el binario -- un
+        # falso negativo silencioso de infraestructura, no una propiedad real del proyecto.
+        # Confirmado a mano: el mismo binario, invocado por su ruta real de build
+        # (/src/programs/dwgread), SI dispara la assertion exacta que nombra la CVE
+        # ("decompress_R2004_section: Assertion '(long)pos >= (long)comp_offset' failed").
+        # `make install` (prefix por defecto /usr/local, ya en el PATH de ubuntu:22.04) + ldconfig
+        # resuelve esto genericamente para CUALQUIER proyecto autotools/cmake que soporte el
+        # target estandar 'install' -- no es una ruta ni un nombre de binario especifico de
+        # LibreDWG. `|| true`: un proyecto sin target 'install' (o que falle por permisos) no
+        # debe romper el build, simplemente se queda igual que antes de este fix.
+        f"RUN (make install || (test -d build && cmake --install build) || true) && ldconfig || true\n"
     )
 
 

@@ -103,6 +103,21 @@ def test_build_from_source_dockerfile_includes_common_optional_codec_libs():
         assert pkg in body
 
 
+def test_build_from_source_dockerfile_runs_make_install():
+    # Regresion real, confirmada en vivo validando CVE-2026-9501 (LibreDWG,
+    # decompress_R2004_section, reachable assertion): sin `make install`, el binario
+    # compilado se queda dentro del arbol de build (p.ej. /src/programs/dwgread) y NUNCA en el
+    # PATH -- un poc_cmd razonable como "dwgread /tmp/poc.dwg" (la forma que el LLM genera
+    # normalmente, el nombre del programa tal cual) falla con "dwgread: not found" (exit 127)
+    # ANTES de ejecutar el binario, un falso negativo silencioso de infraestructura. Confirmado
+    # a mano: el mismo binario invocado por su ruta real de build SI dispara la assertion
+    # exacta que nombra la CVE; con este fix, `_try_build_from_source_strategy` llega a
+    # verified=True con el poc_cmd simple, sin necesitar ninguna ruta manual.
+    body = _build_from_source_dockerfile("https://github.com/LibreDWG/libredwg", "0b573035")
+    assert "make install" in body
+    assert "ldconfig" in body
+
+
 def test_strategy_not_applicable_without_vulnerable_commit_nor_patch_commit():
     # Sin ningun commit (ni vulnerable exacto en la descripcion, ni de parche resoluble --
     # la inmensa mayoria de CVEs reales), la estrategia ni siquiera se intenta.
