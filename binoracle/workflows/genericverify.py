@@ -4438,6 +4438,19 @@ def verify_generic_path_traversal(
                      f"({'URL_PATH' if cand_up else 'query'})")
             cand_path_p = _resolve_param_placeholder(
                 path_param_hint or _pick_param(cand_params, _PATH_HINTS) or "")
+            # Baseline/boilerplate guard for the confirm_string fallback below: the secret
+            # canary is a random per-run nonce (safe to match with no baseline), but
+            # confirm_string is analyst-provided and may be generic page content (nav text,
+            # error page, banner) present on every response to cand_ep regardless of whether
+            # traversal actually happened -- same false-positive class already fixed for
+            # verify_generic_jwt_bypass/nosql_injection/csrf (see _confirm_string_in_baseline
+            # docstring). Computed once per candidate endpoint, not per payload, to avoid
+            # firing an extra HTTP request on every one of the ~100 traversal attempts.
+            _cand_confirm_baseline_hit = (
+                _confirm_string_in_baseline(confirm_string, base_url, cand_ep,
+                                             method=cand_meth, headers=custom_headers)
+                if confirm_string else None
+            )
             tried: list = []
             for payload_value in attempts:
                 try:
@@ -4503,7 +4516,12 @@ def verify_generic_path_traversal(
                                 continue
                     # Also check analyst-provided confirm_string (e.g. root:x:0:0 for apps that
                     # don't serve arbitrary canary files but DO serve /etc/passwd via traversal).
-                    if not present and confirm_string and confirm_string.lower() in _resp_body.lower():
+                    # Guarded against the baseline computed above: a confirm_string that is
+                    # ALSO present on a bare, non-traversal request to this same endpoint is
+                    # boilerplate, not proof the traversal payload reached the filesystem.
+                    if (not present and confirm_string
+                            and confirm_string.lower() in _resp_body.lower()
+                            and _cand_confirm_baseline_hit is not True):
                         present = True
                 tried.append({"payload": payload_value, "status": resp.status_code,
                               "secreto_presente": present,
