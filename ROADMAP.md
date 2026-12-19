@@ -1224,7 +1224,17 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
   `docker exec` path. Three new regression tests: two unit tests for the discovery function
   (byte-perfect round-trip on non-UTF-8 data; oversized-file skip) and one integration test on
   `_auto_binary_stage` proving the real payload's base64-write commands land BEFORE the LLM's
-  own (fake) setup_cmd in the final list actually passed to the Docker verifier.
+  own (fake) setup_cmd in the final list actually passed to the Docker verifier. Extended twice
+  more this session: first so `fetch_public_poc_binary_files` also resolves a single-file URL
+  directly (GitHub blob/raw, converted to `raw.githubusercontent.com`; and
+  `github.com/user-attachments/files|assets/...` issue/PR attachments, accepted as binary only
+  when the content does NOT decode as clean UTF-8) via direct `urllib.request` GET rather than
+  `git clone`, which fails for either shape; then a third regex for
+  `github.com/<owner>/<repo>/releases/download/<tag>/<file>` (a release asset matched neither
+  the blob/raw nor the attachment pattern, so it fell through to the whole-repo-clone branch
+  and silently failed), same direct-GET handling but still filtered by `_POC_BINARY_EXT` since
+  a release asset's filename, unlike an attachment's, is real and reliable. Five more
+  regression tests across both extensions, all passing.
   PoCs.** Found live investigating CVE-2026-127507 (Oracle XML DB pre-auth RCE, "Oracle24Shell",
   CVSS 9.8, real vendor advisory + ZDI-26-1268 + a detailed public PoC --
   `github.com/Masriyan/CVE-2026-127507`, `oracle24shell.py`). The real exploit speaks Oracle

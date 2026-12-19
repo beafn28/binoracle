@@ -11379,11 +11379,12 @@ def fetch_public_poc_binary_files(
     de forma fiable (un heredoc es para texto, no para bytes arbitrarios de imagen/CAD/etc.).
 
     Tambien resuelve URLs que YA apuntan a un fichero suelto (no a un repo entero) -- blob/raw
-    de GitHub, o un adjunto de issue/PR (github.com/user-attachments/files|assets/...) -- via
-    GET HTTP directo en binario, sin pasar por `git clone` (que fallaria para esas URLs igual
-    que ya documenta fetch_public_poc_source) ni por ninguna decodificacion de texto. Mismo
-    patron real usado a mano esta sesion para traer el .dwg real de CVE-2026-9502 directamente
-    desde su URL raw de GitHub.
+    de GitHub, un adjunto de issue/PR (github.com/user-attachments/files|assets/...), o un
+    asset de release (github.com/<owner>/<repo>/releases/download/<tag>/<file>) -- via GET
+    HTTP directo en binario, sin pasar por `git clone` (que fallaria para esas URLs igual que
+    ya documenta fetch_public_poc_source) ni por ninguna decodificacion de texto. Mismo patron
+    real usado a mano esta sesion para traer el .dwg real de CVE-2026-9502 directamente desde
+    su URL raw de GitHub.
 
     Best-effort: nunca lanza, devuelve [] si no hay git, si el clone falla, o si no hay ningun
     fichero con una extension de _POC_BINARY_EXT en el repo."""
@@ -11396,6 +11397,13 @@ def fetch_public_poc_binary_files(
         r"github\.com/([^/]+)/([^/]+)/(?:blob|raw)/([^/]+)/(.+)", re.IGNORECASE)
     _GH_ATTACHMENT_RE = re.compile(
         r"github\.com/user-attachments/(?:files|assets)/", re.IGNORECASE)
+    # github.com/<owner>/<repo>/releases/download/<tag>/<file> es YA una URL de descarga
+    # directa de un asset (no una pagina HTML, a diferencia de /releases/ sin /download/, que
+    # fetch_public_poc_source trata como subpagina de texto) -- mismo trato que blob/raw: GET
+    # HTTP directo, sin git clone. Gap real: antes de esto, un PoC binario publicado como asset
+    # de release (en vez de commiteado en el repo o adjunto a un issue) no se encontraba nunca.
+    _GH_RELEASE_ASSET_RE = re.compile(
+        r"github\.com/[^/]+/[^/]+/releases/download/[^/]+/.+", re.IGNORECASE)
     found: List[Tuple[str, bytes]] = []
     for ref in refs:
         if len(found) >= _POC_BINARY_MAX_FILES:
@@ -11404,11 +11412,12 @@ def fetch_public_poc_binary_files(
         if not url:
             continue
 
-        # Caso 1: la URL ya apunta a UN fichero suelto (blob/raw/adjunto), no a un repo --
-        # GET HTTP directo, sin git clone.
+        # Caso 1: la URL ya apunta a UN fichero suelto (blob/raw/adjunto/release-asset), no a
+        # un repo -- GET HTTP directo, sin git clone.
         blob_m = _GH_BLOB_RE.search(url)
         is_attachment = bool(_GH_ATTACHMENT_RE.search(url))
-        if blob_m or is_attachment:
+        is_release_asset = bool(_GH_RELEASE_ASSET_RE.search(url))
+        if blob_m or is_attachment or is_release_asset:
             fetch_url = url
             fallback_name = url.rsplit("/", 1)[-1] or "poc.bin"
             if blob_m:
@@ -11417,7 +11426,10 @@ def fetch_public_poc_binary_files(
                              f"{blob_m.group(4)}")
                 fallback_name = blob_m.group(4).rsplit("/", 1)[-1]
             if not fallback_name.lower().endswith(_POC_BINARY_EXT) and not is_attachment:
-                continue  # blob a un fichero de texto -- ya lo cubre fetch_public_poc_source
+                # blob/release-asset a un fichero de texto -- ya lo cubre
+                # fetch_public_poc_source. Un release-asset SI lleva nombre fiable en la URL
+                # (a diferencia de un adjunto), asi que tambien se filtra por extension aqui.
+                continue
             try:
                 import urllib.request as _ur
                 req = _ur.Request(fetch_url, headers={"User-Agent": "binoracle/1.0"})

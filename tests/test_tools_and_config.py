@@ -13693,6 +13693,66 @@ def test_fetch_public_poc_binary_files_downloads_raw_blob_url_directly(monkeypat
     assert data == real_bytes
 
 
+def test_fetch_public_poc_binary_files_downloads_release_asset_url_directly(monkeypatch):
+    # Un PoC real a veces se publica como asset de una release de GitHub
+    # (github.com/<owner>/<repo>/releases/download/<tag>/<file>), no commiteado en el repo ni
+    # adjunto a un issue/PR -- gap real: antes de esto, esta forma de URL no la resolvia ni el
+    # caso blob/raw (no tiene ese patron en la ruta) ni el de adjunto (no es user-attachments),
+    # asi que caia en el caso "repo clonable entero" e intentaba un git clone que siempre
+    # fallaria (no es una URL de repo). Debe descargarse via GET HTTP directo, igual que blob.
+    import urllib.request as _ur
+    from binoracle.workflows import cve_agent, websource
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    real_bytes = b"PK\x03\x04" + bytes(range(256)) * 5  # payload binario real (zip-like)
+
+    def _boom_fetch_git_source(*a, **kw):
+        raise AssertionError("git clone no debe intentarse para un asset de release")
+    monkeypatch.setattr(websource, "fetch_git_source", _boom_fetch_git_source)
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+        def read(self, _n=None):
+            return self._payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        assert req.full_url.endswith("poc.zip")
+        return _FakeResp(real_bytes)
+    monkeypatch.setattr(_ur, "urlopen", fake_urlopen)
+
+    refs = [ExploitRef(
+        url="https://github.com/HackC0der/CVE-Repos/releases/download/v1.0/poc.zip",
+        source="github")]
+    found = cve_agent.fetch_public_poc_binary_files(refs)
+    assert len(found) == 1
+    name, data = found[0]
+    assert name == "poc.zip"
+    assert data == real_bytes
+
+
+def test_fetch_public_poc_binary_files_skips_release_asset_with_text_extension(monkeypatch):
+    # A diferencia de un adjunto (nombre no fiable en la URL), un asset de release SI lleva su
+    # nombre real en la propia ruta -- si es un .md/.py/.sh, ya lo cubre fetch_public_poc_source
+    # como texto y no debe tratarse aqui como binario (ni siquiera intentar descargarlo).
+    from binoracle.workflows import cve_agent, websource
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    def _boom(*a, **kw):
+        raise AssertionError("no debe intentarse clonar ni descargar un asset de texto")
+    monkeypatch.setattr(websource, "fetch_git_source", _boom)
+
+    refs = [ExploitRef(
+        url="https://github.com/HackC0der/CVE-Repos/releases/download/v1.0/README.md",
+        source="github")]
+    found = cve_agent.fetch_public_poc_binary_files(refs)
+    assert found == []
+
+
 def test_fetch_public_poc_binary_files_downloads_attachment_url_directly(monkeypatch):
     # github.com/user-attachments/files/<id>/<name> redirige a un objeto S3 -- nunca un repo
     # clonable aunque empiece por 'github.com/' (mismo patron ya documentado para la via de
