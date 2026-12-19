@@ -1686,6 +1686,50 @@ def _build_from_source_dockerfile(repo_url: str, commit_hash: str) -> str:
     )
 
 
+def _build_from_source_dockerfile_asan(repo_url: str, commit_hash: str) -> str:
+    """Variante del Dockerfile generico de arriba, con AddressSanitizer activado via
+    CFLAGS/CXXFLAGS/LDFLAGS (autoconf y cmake leen ambas variables de entorno como valor
+    inicial de sus propias flags de compilacion, sin tocar ningun ./configure ni CMakeLists.txt
+    especifico del proyecto -- sigue siendo generico).
+
+    Motivacion real (CVE-2026-9504, LibreDWG, bit_convert_TU, heap-buffer-overflow READ de 1-2
+    bytes): confirmado en vivo que el build SIN ASan de `_build_from_source_dockerfile` no
+    crashea con este PoC real -- exit=0, pero la salida contiene texto visiblemente corrupto
+    (mojibake) exactamente donde el read fuera de limites aterriza. Un OOB read de pocos bytes
+    casi nunca pisa una pagina no mapeada sin instrumentacion, asi que el pipeline normal
+    degrada esto a 'no confirmado' pese a que el bug es real y se esta ejercitando. Esta es la
+    clase ENTERA de CVEs que un fuzzer con ASan encuentra (el origen de casi todos los PoCs de
+    este proyecto): sin esta variante, el motor nunca podra confirmarlos.
+
+    Usada como SEGUNDO intento, no como reemplazo: `_try_build_from_source_strategy` solo la
+    prueba cuando el build normal SI compilo y corrio pero no encontro ningun crash -- nunca
+    cuando el build normal ya fallo por otra razon (ASan no arregla un Dockerfile invalido)."""
+    return (
+        f"FROM ubuntu:22.04\n"
+        f"ENV DEBIAN_FRONTEND=noninteractive\n"
+        f"RUN apt-get update -qq && apt-get install -y --no-install-recommends "
+        f"git build-essential autoconf automake libtool pkg-config cmake "
+        f"texinfo perl ca-certificates python3 gperf "
+        f"libde265-dev libx265-dev libjpeg-dev libpng-dev zlib1g-dev "
+        f"libxml2-dev libssl-dev libpcre2-dev\n"
+        f"ENV CFLAGS=\"-fsanitize=address -g -O0 -fno-omit-frame-pointer\"\n"
+        f"ENV CXXFLAGS=\"-fsanitize=address -g -O0 -fno-omit-frame-pointer\"\n"
+        f"ENV LDFLAGS=\"-fsanitize=address\"\n"
+        f"ENV ASAN_OPTIONS=\"abort_on_error=1:detect_leaks=0\"\n"
+        f"WORKDIR /src\n"
+        f"RUN git clone {repo_url}.git . || git clone {repo_url} .\n"
+        f"RUN git checkout {commit_hash}\n"
+        f"RUN (test -x ./autogen.sh && ./autogen.sh) || "
+        f"(test -f configure.ac && autoreconf -fi) || true\n"
+        f"RUN (test -x ./configure && ./configure) || "
+        f"(test -f CMakeLists.txt && cmake -DCMAKE_C_FLAGS=\"$CFLAGS\" "
+        f"-DCMAKE_CXX_FLAGS=\"$CXXFLAGS\" -DCMAKE_EXE_LINKER_FLAGS=\"$LDFLAGS\" "
+        f"-B build .) || true\n"
+        f"RUN make -j4 || (test -d build && cmake --build build -j4) || true\n"
+        f"RUN (make install || (test -d build && cmake --install build) || true) && ldconfig || true\n"
+    )
+
+
 def _capture_binary_verify_screenshot(
         result: "ChainResult", cve_id: str, title_suffix: str, content: str,
         highlight: str, step: Callable) -> None:
@@ -1772,20 +1816,45 @@ def _try_build_from_source_strategy(
          f"commit del parche conocido ({patch_commit[:12]}) en {repo_url} -- construyendo el "
          f"proyecto REAL desde el codigo fuente en vez de un paquete apt o un harness C "
          f"inventado por el LLM...")
+    dockerfile_fn = _build_from_source_dockerfile
+    crash_patterns = [crash_pattern] if crash_pattern else []
     wr_vuln = verify_binary_crash_via_dockerfile(
-        dockerfile_body=_build_from_source_dockerfile(repo_url, vulnerable_commit),
-        poc_cmd=poc_cmd, crash_patterns=[crash_pattern] if crash_pattern else [],
+        dockerfile_body=dockerfile_fn(repo_url, vulnerable_commit),
+        poc_cmd=poc_cmd, crash_patterns=crash_patterns,
         setup_cmds=setup_cmds, on_step=step, timeout_seconds=30, budget_s=1800.0)
     if not wr_vuln.verified:
-        step(f"  build-desde-fuente (commit vulnerable) no confirmo crash: "
-             f"{(wr_vuln.detail or '')[:150]}")
-        return wr_vuln
+        # CVE-2026-9504 real (LibreDWG, bit_convert_TU, heap-OOB-read de 1-2 bytes): el build
+        # normal compilo y corrio el PoC real sin problema (no es un fallo de Dockerfile), pero
+        # no crasheo -- un OOB read de pocos bytes casi nunca pisa una pagina no mapeada sin
+        # instrumentacion. Antes de rendirse, reintenta UNA vez con AddressSanitizer (ver
+        # _build_from_source_dockerfile_asan): si el build SIN ASan fallo por otra razon
+        # ("docker build fallo" en el detail), ASan no la arregla, no tiene sentido reintentar.
+        if "docker build fallo" not in (wr_vuln.detail or ""):
+            step(f"  build-desde-fuente (commit vulnerable, sin ASan) no confirmo crash: "
+                 f"{(wr_vuln.detail or '')[:150]} -- reintentando con AddressSanitizer (algunos "
+                 f"bugs de memoria reales no pisan pagina no mapeada sin instrumentacion)...")
+            dockerfile_fn = _build_from_source_dockerfile_asan
+            crash_patterns = crash_patterns + ["AddressSanitizer"]
+            wr_vuln_asan = verify_binary_crash_via_dockerfile(
+                dockerfile_body=dockerfile_fn(repo_url, vulnerable_commit),
+                poc_cmd=poc_cmd, crash_patterns=crash_patterns,
+                setup_cmds=setup_cmds, on_step=step, timeout_seconds=30, budget_s=1800.0)
+            if wr_vuln_asan.verified:
+                wr_vuln = wr_vuln_asan
+            else:
+                step(f"  build-desde-fuente (commit vulnerable, con ASan) tampoco confirmo "
+                     f"crash: {(wr_vuln_asan.detail or '')[:150]}")
+                return wr_vuln_asan
+        else:
+            step(f"  build-desde-fuente (commit vulnerable) no confirmo crash: "
+                 f"{(wr_vuln.detail or '')[:150]}")
+            return wr_vuln
 
     step(f"  crash confirmado en el commit vulnerable -- CONTROL NEGATIVO obligatorio: mismo "
          f"PoC contra el commit del parche ({patch_commit[:12]})...")
     wr_patched = verify_binary_crash_via_dockerfile(
-        dockerfile_body=_build_from_source_dockerfile(repo_url, patch_commit),
-        poc_cmd=poc_cmd, crash_patterns=[crash_pattern] if crash_pattern else [],
+        dockerfile_body=dockerfile_fn(repo_url, patch_commit),
+        poc_cmd=poc_cmd, crash_patterns=crash_patterns,
         setup_cmds=setup_cmds, on_step=step, timeout_seconds=30, budget_s=1800.0)
 
     if "docker build fallo" in (wr_patched.detail or ""):

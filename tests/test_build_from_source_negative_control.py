@@ -22,6 +22,7 @@ from binoracle.workflows.auto_chain import (
     _extract_vulnerable_commit_hash,
     _repo_and_patch_commit_from_patch_urls,
     _build_from_source_dockerfile,
+    _build_from_source_dockerfile_asan,
     _try_build_from_source_strategy,
     _chunked_base64_write_cmds,
 )
@@ -253,8 +254,9 @@ def test_strategy_not_verified_when_negative_control_build_fails(monkeypatch):
 
 
 def test_strategy_returns_unconfirmed_when_vulnerable_commit_does_not_even_crash(monkeypatch):
-    # El commit "vulnerable" ni siquiera crashea con este PoC -- nunca se intenta el control
-    # negativo (no hay nada que confirmar), se devuelve el resultado tal cual, no verificado.
+    # El commit "vulnerable" no crashea ni siquiera con ASan (ver el fallback de ASan abajo) --
+    # nunca se intenta el control negativo (no hay nada que confirmar), se devuelve no
+    # verificado.
     from binoracle.workflows import binaryverify
     calls = []
 
@@ -268,7 +270,47 @@ def test_strategy_returns_unconfirmed_when_vulnerable_commit_does_not_even_crash
         _info_with_patch(), "/tmp/poc.dwg", "", [], lambda m: None)
     assert wr is not None
     assert wr.verified is False
-    assert len(calls) == 1, "sin crash en el commit vulnerable, nunca se intenta el control negativo"
+    assert len(calls) == 2, (
+        "sin crash en el build normal (que SI compilo y corrio), debe reintentar UNA vez con "
+        "ASan antes de rendirse; sin crash tampoco con ASan, nunca se intenta el control "
+        "negativo")
+
+
+def test_strategy_retries_with_asan_when_normal_build_runs_but_finds_no_crash(monkeypatch):
+    # Caso real: CVE-2026-9504 (LibreDWG, bit_convert_TU, heap-OOB-read de 1-2 bytes) -- el
+    # build normal SI compila y corre el PoC real, pero no crashea (un OOB read de pocos bytes
+    # casi nunca pisa pagina no mapeada sin instrumentacion). El fallback con ASan SI confirma
+    # el crash, y el control negativo (commit parcheado) tambien debe usar la variante ASan.
+    from binoracle.workflows import binaryverify
+    calls = []
+
+    def fake_verify(dockerfile_body, poc_cmd, crash_patterns=None, **kw):
+        calls.append((dockerfile_body, tuple(crash_patterns or [])))
+        asan = "fsanitize=address" in dockerfile_body
+        if "checkout 0b573035" in dockerfile_body:
+            if not asan:
+                return WpVerifyResult(ok=True, available=True, verified=False,
+                                      detail="PoC ejecutado (exit=0) pero sin signal de crash")
+            return WpVerifyResult(ok=True, available=True, verified=True,
+                                  detail="patron de crash encontrado: 'AddressSanitizer'")
+        # commit parcheado: nunca crashea, con o sin ASan
+        return WpVerifyResult(ok=True, available=True, verified=False,
+                              detail="PoC ejecutado (exit=0) pero sin signal de crash")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+    wr = _try_build_from_source_strategy(
+        _info_with_patch(), "/tmp/poc.dwg", "", [], lambda m: None)
+    assert wr is not None
+    assert wr.verified is True
+    # vulnerable sin ASan, vulnerable con ASan, parcheado con ASan (la misma variante que
+    # confirmo el crash del lado vulnerable, nunca la variante sin ASan para el control)
+    assert len(calls) == 3
+    assert "fsanitize=address" not in calls[0][0]
+    assert "fsanitize=address" in calls[1][0]
+    assert "AddressSanitizer" in calls[1][1]
+    assert "fsanitize=address" in calls[2][0], (
+        "el control negativo debe usar la MISMA variante (ASan) que confirmo el crash, no la "
+        "variante normal")
 
 
 def test_auto_binary_stage_prefers_source_build_strategy_over_apt(monkeypatch):
@@ -387,3 +429,18 @@ def test_run_helper_does_not_crash_on_invalid_utf8_subprocess_output():
     r = _run(["printf", "antes\\233despues"], timeout=5)
     assert r.returncode == 0
     assert "antes" in r.stdout and "despues" in r.stdout
+
+
+def test_build_from_source_dockerfile_asan_sets_sanitizer_flags():
+    # Regresion real: CVE-2026-9504 (LibreDWG, bit_convert_TU) -- un heap-buffer-overflow READ
+    # de 1-2 bytes no crashea bajo un build normal (confirmado en vivo: exit=0, salida con
+    # texto corrupto en vez de SIGSEGV). CFLAGS/CXXFLAGS/LDFLAGS via ENV son leidos por
+    # autoconf directamente y por cmake como valor inicial de sus propias flags -- generico,
+    # ningun proyecto concreto necesita una bandera especial para esto.
+    body = _build_from_source_dockerfile_asan("https://github.com/LibreDWG/libredwg", "abc1234")
+    assert "fsanitize=address" in body
+    assert "CMAKE_C_FLAGS" in body
+    assert "ASAN_OPTIONS" in body
+    assert "abort_on_error=1" in body, (
+        "sin esto, ASan por defecto termina con exit=1 (no una signal de crash reconocida) en "
+        "vez de abortar con SIGABRT")
