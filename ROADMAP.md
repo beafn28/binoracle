@@ -1483,6 +1483,29 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
   needs its own careful look at why `Popen.kill()` is not terminating the process promptly in
   this environment).
 
+- **Three more candidates surfaced while searching, all in the same `read_2004_compressed_
+  section`/R2004-decompression cluster as the CVEs above, none added to the verified corpus.**
+  CVE-2026-9500 (`read_2004_compressed_section`, Dwgread Utility, heap overflow): its closing
+  GitHub issue (`LibreDWG/libredwg#1241`) has no commit linked in its timeline (confirmed via
+  the GitHub API) -- no patch commit, same honest-gap shape as CVE-2026-9529/CVE-2026-9503
+  above. CVE-2026-9530 (`read_2004_compressed_section`, Dwgbmp Utility, out-of-bounds read):
+  NVD names the exact SAME patch commit as CVE-2026-9605 above (`8f03865f...`, "Fixes GH
+  #1245, #1248") and cites `#1248`, the same issue CVE-2026-9605 already covers -- not re-run,
+  since it would exercise the identical build/PoC pair already tested and already correctly
+  degraded to "no confirmado" there; NVD/VulDB appear to carry duplicate near-identical entries
+  for this one underlying GitHub issue under slightly different function-name phrasing.
+  CVE-2026-155022 (`read_2004_compressed_section`, CWE-787, GHSA-rhh7-9m95-rh87, 32-bit integer
+  wraparound in page-address/size bounds checks -- confirmed via its own real patch commit,
+  `25d36f05a607aedab9356260dc09e8315effca17`: "read_2004_compressed_section added the page
+  address, a copy size and max_decomp_size as uint32_t, so crafted values wrapped the sums...")
+  is a genuinely distinct bug class from everything else in this cluster (real integer
+  overflow, not reachable-assertion/null-deref/plain-heap-overflow), but was NOT attempted: no
+  public PoC file exists for it anywhere in its own GHSA advisory or NVD references (checked
+  both the GitHub API and the advisory's own page) -- it is a maintainer-reported, self-fuzzed
+  finding with no published payload. Crafting one by hand from the bug's description alone
+  would be exactly the "fabricated PoC" failure mode this project's own CVE-2022-37434/zlib
+  lesson already rules out -- documented as an honest gap, not attempted.
+
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
   construction. Two real false-positive patterns were found and fixed this sprint, both by the
