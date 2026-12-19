@@ -20255,6 +20255,100 @@ def test_verify_generic_sqli_blind_resolves_param_placeholder_before_attacking(m
         f"se envio un placeholder sin resolver al servidor real: {seen_params}")
 
 
+def test_verify_generic_sqli_blind_fast_path_guarded_by_baseline(monkeypatch, tmp_path):
+    # Root cause (misma clase de bug ya corregida en jwt_bypass/nosql_injection/csrf/
+    # account-takeover/path_traversal via _confirm_string_in_baseline): el "fast-path" de
+    # verify_generic_sqli_blind (dispara una sola peticion directa con el payload SQLi ya
+    # metido en `parameters`, p.ej. Django "_connector=OR 1=1") declaraba verified=True con
+    # solo "confirm_string in body_fast", SIN comparar contra una baseline sin el payload --
+    # si confirm_string es boilerplate (nav text, pagina de error generica) presente en
+    # CUALQUIER respuesta de ese endpoint, el fast-path lo confirmaba como SQLi aunque el
+    # payload nunca hubiera producido ese texto. Confirma que ahora se degrada: el fast-path
+    # NO marca verified cuando la baseline (refetch SIN parametros) tambien contiene
+    # confirm_string, y cae a la verificacion ciega por tiempo en su lugar.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    class _Resp:
+        def __init__(self, status_code=200, text="ok", url="", headers=None):
+            self.status_code = status_code
+            self.text = text
+            self.url = url
+            self.headers = headers or {}
+            self.elapsed = __import__("datetime").timedelta(seconds=0.1)
+
+    def fake_http_request(method, url, **kwargs):
+        # Tanto la peticion de explotacion (fast-path, con el payload en `params`) como el
+        # refetch de baseline (sin params, el que hace _confirm_string_in_baseline) devuelven
+        # el MISMO boilerplate con "Welcome back" -- no es especifico del payload SQLi.
+        return _Resp(200, "<html><body>Welcome back, guest</body></html>", url=url)
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    res = gv.verify_generic_sqli_blind(
+        str(tmp_path), "/search", "GET",
+        parameters={"q": "' OR '1'='1"},
+        confirm_string="Welcome back",
+        on_step=lambda m: None,
+        budget_s=5.0,
+    )
+
+    assert not res.evidence.get("fast_path"), (
+        "el fast-path confirmo con un confirm_string de boilerplate presente en la baseline")
+
+
+def test_verify_generic_sqli_blind_fast_path_keeps_real_positive(monkeypatch, tmp_path):
+    # Regresion negativa del fix anterior: cuando confirm_string SOLO aparece en la respuesta
+    # con el payload inyectado (y NO en la baseline sin parametros), el fast-path debe seguir
+    # confirmando verified=True -- el baseline check no debe introducir falsos negativos en el
+    # caso legitimo.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    class _Resp:
+        def __init__(self, status_code=200, text="ok", url="", headers=None):
+            self.status_code = status_code
+            self.text = text
+            self.url = url
+            self.headers = headers or {}
+            self.elapsed = __import__("datetime").timedelta(seconds=0.1)
+
+    def fake_http_request(method, url, **kwargs):
+        if kwargs.get("params"):
+            # Peticion de explotacion (fast-path, con el payload en query params): el dato
+            # filtrado SOLO aparece aqui.
+            return _Resp(200, "leaked_user_table_dump_xyz", url=url)
+        # Refetch de baseline (sin params): respuesta limpia, sin el dato filtrado.
+        return _Resp(200, "<html><body>nothing here</body></html>", url=url)
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    res = gv.verify_generic_sqli_blind(
+        str(tmp_path), "/search", "GET",
+        parameters={"q": "' OR '1'='1"},
+        confirm_string="leaked_user_table_dump_xyz",
+        on_step=lambda m: None,
+        budget_s=5.0,
+    )
+
+    assert res.verified is True, res.detail
+    assert res.evidence.get("fast_path") is True
+
+
 def test_append_extra_query_params_appends_with_correct_separator():
     # Mecanismo general nuevo (no especifico de Ghost): hornea un query param FIJO
     # (credencial/contexto) en un path que puede o no tener ya un '?' propio.

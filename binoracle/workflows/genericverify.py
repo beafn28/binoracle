@@ -6739,22 +6739,40 @@ def verify_generic_sqli_blind(
                                              data=parameters, headers=_hdrs_fast or None)
                 _body_fast = getattr(_r_fast, "text", "") or ""
                 if confirm_string.lower() in _body_fast.lower():
-                    res.verified = True
-                    res.ok = True
-                    res.confidence = "confirmed"
-                    res.evidence.update({
-                        "fast_path": True,
-                        "respuesta_cuerpo_recorte": _body_fast[:600],
-                        "confirm_string": confirm_string,
-                        "status_code": getattr(_r_fast, "status_code", 0),
-                        "url": base_url + _ep_fast,
-                        "metodo": m,
-                    })
-                    res.detail = (f"SQLi CONFIRMADO (fast-path): confirm_string "
-                                  f"'{confirm_string}' en respuesta directa — "
-                                  f"payload inyectado produjo datos en respuesta")
-                    step(f"VERIFICADO (fast-path): confirm_string '{confirm_string}' presente")
-                    return res
+                    # Baseline/boilerplate guard: `_body_fast` was fetched WITH the injected
+                    # payload already baked into `parameters`, so matching confirm_string there
+                    # alone is no proof the payload produced it -- a generic/boilerplate string
+                    # (nav text, error page, banner) present on every response to this endpoint
+                    # regardless of injection would also match. Same false-positive class fixed
+                    # for jwt_bypass/nosql_injection/csrf/account-takeover/path_traversal (see
+                    # _confirm_string_in_baseline docstring): fetch the SAME endpoint bare, with
+                    # no injected params/body, and only accept the fast-path match when the
+                    # baseline does NOT already contain confirm_string. None (uncheckable) still
+                    # counts as confirmation, same gating as those sibling fixes.
+                    _fast_baseline_hit = _confirm_string_in_baseline(
+                        confirm_string, base_url, _ep_fast, method=m, headers=_hdrs_fast,
+                        target_url=base_url + _ep_fast,
+                    )
+                    if _fast_baseline_hit is not True:
+                        res.verified = True
+                        res.ok = True
+                        res.confidence = "confirmed"
+                        res.evidence.update({
+                            "fast_path": True,
+                            "respuesta_cuerpo_recorte": _body_fast[:600],
+                            "confirm_string": confirm_string,
+                            "status_code": getattr(_r_fast, "status_code", 0),
+                            "url": base_url + _ep_fast,
+                            "metodo": m,
+                        })
+                        res.detail = (f"SQLi CONFIRMADO (fast-path): confirm_string "
+                                      f"'{confirm_string}' en respuesta directa — "
+                                      f"payload inyectado produjo datos en respuesta")
+                        step(f"VERIFICADO (fast-path): confirm_string '{confirm_string}' presente")
+                        return res
+                    step(f"fast-path descartado: confirm_string '{confirm_string}' ya presente "
+                         f"en respuesta sin inyeccion (baseline) -- continuando a verificacion "
+                         f"ciega por tiempo")
             except Exception:
                 pass  # Fall through to time-based verification
 
