@@ -1197,6 +1197,76 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
   test_build_from_source_negative_control.py`) pins the 7 packages in the generic
   Dockerfile's apt install line.
 
+- **Fourth real memory-corruption CVE verified end to end, CVE-2026-9501 (LibreDWG,
+  `decompress_R2004_section`, CWE-617 reachable assertion) -- the SIBLING CVE whose
+  classification bug was fixed earlier this session (see "Chain of three real classification
+  bugs" above), now actually driven all the way to `verified=True` by the real engine, with a
+  second real and generalizable infra bug found and fixed along the way.** The user asked
+  directly for this after reviewing the session's "verified" count: picked CVE-2026-9501 back
+  up specifically because the earlier work only fixed its misrouting (web vs binary), never
+  actually confirmed a crash. Its own NVD entry (fetched via the REST API, not assumed) names
+  the SAME patch commit as CVE-2026-9502 (`e501cb9926c1e9a07a0d1cc997f3e69e9be801c9`) but a
+  DIFFERENT real third-party PoC file (`libredwg_6d6a339_assert_fail_decompress_R2004_section.
+  dwg`, vs. 9502's `..._heap_overflow_...dwg`) -- explaining in hindsight why 9502's PoC gave
+  the honest "both commits crash" ambiguous result documented above: these are two distinct
+  bugs in the same function, and each CVE's own PoC only trips its own bug. Confirmed
+  `fetch_public_poc_binary_files` finds this exact blob URL unassisted (the discovery feature
+  built earlier this session). First attempt through the real engine (plain `poc_cmd="dwgread
+  /tmp/poc.dwg"`, no hand-picked path) failed with `exit=127`/"dwgread: not found" -- NOT
+  fixed by hardcoding the real build path by hand (confirmed the crash exists that way first,
+  `decode.c:1293: decompress_R2004_section: Assertion '(long)pos >= (long)comp_offset' failed`,
+  but the user correctly pushed back: the ENGINE has to resolve this on its own, not a
+  manually-patched test script, or the "fix" doesn't generalize to any future CVE). Root cause:
+  `_build_from_source_dockerfile` never runs `make install` -- the compiled binary stays
+  inside the build tree (`/src/programs/dwgread`), never on `PATH`, so a `poc_cmd` naming just
+  the program (the form an LLM actually generates, and the only form that generalizes across
+  projects -- no engine code can predict every project's internal build-tree layout) always
+  fails before ever reaching the vulnerable code. This is the exact same failure-mode shape as
+  the libheif codec-libs gap above: the build succeeds, so there's nothing to notice at build
+  time, but the PoC then fails for an infrastructure reason unrelated to the real
+  vulnerability, silently degrading to a false "no confirmado". Fixed generically (only touches
+  `_build_from_source_dockerfile`): added `RUN (make install || (test -d build && cmake
+  --install build) || true) && ldconfig || true` -- default install prefix (`/usr/local`) is
+  already on `ubuntu:22.04`'s `PATH`; `|| true` throughout so a project without a standard
+  `install` target (or one that fails for an unrelated reason) degrades to exactly today's
+  behavior instead of breaking the build. Re-ran the SAME plain `poc_cmd` through the real,
+  unmodified `_try_build_from_source_strategy` after the fix: `verified=True` -- vulnerable
+  commit (`e501cb99...~1`) crashes with the exact named assertion, `SIGABRT`, exit 134; patch
+  commit (`e501cb99...`) exit 0, clean, with the identical PoC and command. One new regression
+  test (`test_build_from_source_dockerfile_runs_make_install`) pins `make install`/`ldconfig`
+  in the generated Dockerfile. The memory-CVE corpus genuinely verified end to end by the real
+  engine (not by hand, not by a test mock) is now three: CVE-2026-15520, CVE-2026-84383, and
+  CVE-2026-9501 confirmed `verified=True`; CVE-2026-9502 stays honestly "no confirmado" with
+  its own specific third-party PoC, as documented above -- not a bug, a correct degrade.
+
+- **The ONE export that actually matters (`--html`/`-o`, the only HTML export of chain mode --
+  the DEFAULT mode of `binoracle cve`/`investigate`/`investigate-batch`) never rendered a
+  SINGLE screenshot as an actual image, web or binary, since the feature existed.** Found by
+  the user asking to actually check "lo estatico" (the exported static report) looks good for
+  the new binary screenshot feature above, not just that the markdown string contains the
+  right substring. Generated a real report for the freshly-verified CVE-2026-9501 end to end
+  (real Playwright screenshot, not mocked) and rendered the ACTUAL CLI export path
+  (`cli._export_chain_html`) with Playwright itself to see it as a user would: the screenshot
+  showed up as a multi-kilobyte wall of raw base64 text, not an image. Root cause:
+  `_export_chain_html` wraps `report_md` **whole** inside one `<pre>` tag with
+  `&`/`<`/`>` escaped -- no markdown rendering at all, so the exact
+  `![alt](data:image/png;base64,...)` syntax that BOTH `cve_agent.render_investigation` (web
+  path) and `auto_chain._run_report_stage` (the new binary path above) emit was never turned
+  into an `<img>` tag. Since this is the ONLY HTML export for the chain/default mode (3 call
+  sites in cli.py, all the same function), this means every verified web CVE's screenshots
+  were ALSO silently broken in this exact export the whole time -- not a regression from this
+  session's binary-screenshot work, a pre-existing bug this work's own visual check happened
+  to surface. Fixed at the root with the smallest correct change: `web._md_to_html` (the
+  wiki's own markdown->HTML renderer, already handling headers/tables/lists/bold/italic, just
+  never image syntax) gained a block-level `_IMG_RE` case
+  (`^!\[alt\]\(url\)$` -> `<img src=... loading="lazy">`), and `_export_chain_html` now calls
+  that renderer instead of raw-escaping into a `<pre>`, keeping the same dark-theme CSS.
+  Re-verified visually: the same CVE-2026-9501 report now shows a real, legible terminal-style
+  screenshot image in the exported HTML. Two new regression tests (`test_tools_and_config.py`):
+  one on `_md_to_html` directly, one on `_export_chain_html` itself, both asserting a real
+  `<img src="data:image/png;base64,...">` tag appears and the old escaped-`<pre>` wrapper is
+  gone.
+
 - **Real binary PoC payloads (the actual crafted `.dwg`/`.heic`/`.png`/... file that triggers a
   memory CVE) can now be discovered and injected automatically -- previously invisible to the
   whole engine.** Direct consequence of validating CVE-2026-9501/9502/84383 by hand this

@@ -1547,22 +1547,36 @@ def _print_chain_verdict(cr, cve_id: str, elapsed: float, use_col: bool,
 
 
 def _export_chain_html(cr, out_path: str, cve_id: str, lang: str) -> None:
-    """Export ChainResult.report_md as a minimal HTML file."""
+    """Export ChainResult.report_md as a minimal HTML file.
+
+    Bug real (encontrado revisando "de verdad se ve bien" el informe de una CVE de memoria
+    recien verificada): esta funcion volcaba el markdown ENTERO dentro de un unico `<pre>`
+    con `&`/`<`/`>` escapados -- la misma sintaxis `![alt](data:image/png;base64,...)` que
+    render_investigation (camino web) y _run_report_stage (camino binario, auto_chain.py)
+    ya usan para incrustar capturas de evidencia nunca se renderizaba como imagen: se mostraba
+    como un bloque de texto base64 ilegible de decenas de KB. `--html`/`-o` es el UNICO export
+    de este modo chain (el modo DEFAULT de `binoracle cve`/`investigate`/`investigate-batch`),
+    asi que TODA captura de evidencia (web o binaria) estaba rota en este export exacto desde
+    que existe, pese a verse bien en el markdown crudo. Arreglado reutilizando
+    web._md_to_html (el renderer markdown->HTML ya completo de la wiki, con el patron de
+    imagen anadido alli mismo), en vez de reinventar un segundo renderer aqui."""
     try:
         from pathlib import Path as _P
+        from .web import _md_to_html
         _md = cr.report_md or f"# {cve_id}\n\nSin informe Markdown disponible.\n"
-        # Minimal HTML wrapper — no external deps
         _html = (
             f"<!DOCTYPE html><html lang='{lang}'><head>"
             "<meta charset='utf-8'>"
             f"<title>{cve_id} — binoracle</title>"
             "<style>body{font-family:monospace;max-width:900px;margin:2rem auto;"
-            "background:#0d1117;color:#c9d1d9;line-height:1.6}"
+            "background:#0d1117;color:#c9d1d9;line-height:1.6;padding:0 1rem}"
             "pre,code{background:#161b22;padding:.2em .4em;border-radius:4px}"
-            "h1,h2,h3{color:#58a6ff}</style></head><body>"
-            "<pre style='white-space:pre-wrap'>"
-            + _md.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            + "</pre></body></html>"
+            "pre{padding:.8em;overflow-x:auto}"
+            "table{border-collapse:collapse;width:100%}"
+            "th,td{border:1px solid #30363d;padding:.4em .6em;text-align:left}"
+            "h1,h2,h3,h4{color:#58a6ff}</style></head><body>"
+            + _md_to_html(_md)
+            + "</body></html>"
         )
         _P(out_path).write_text(_html, encoding="utf-8")
     except Exception:

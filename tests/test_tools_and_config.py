@@ -2251,6 +2251,48 @@ def test_web_md_to_html_renders_bold_tables_ordered_lists():
     assert "<ol>" in html and "<li>paso uno</li>" in html
 
 
+def test_web_md_to_html_renders_embedded_screenshot_as_real_image():
+    # Bug real: cve_agent.render_investigation (camino web) y auto_chain._run_report_stage
+    # (camino binario) incrustan evidencia visual como `![alt](data:image/png;base64,...)` --
+    # sin este patron, _md_to_html trataba esa linea como texto plano y _md_inline escapaba
+    # toda la cadena base64 (decenas de KB), mostrandola como un bloque de texto ilegible en
+    # vez de pintar la imagen real. Confirmado visualmente renderizando una captura real de
+    # CVE-2026-9501 con Playwright antes de este fix.
+    from binoracle.web import _md_to_html
+    md = ("## Evidencia visual (capturas)\n\n"
+          "_CVE-2026-TEST: VERIFICADO_\n"
+          "![evidencia](data:image/png;base64,ZmFrZS1wbmctYnl0ZXM=)\n")
+    html = _md_to_html(md)
+    assert '<img src="data:image/png;base64,ZmFrZS1wbmctYnl0ZXM="' in html
+    assert "ZmFrZS1wbmctYnl0ZXM=</p>" not in html  # no debe quedar como texto plano escapado
+
+
+def test_export_chain_html_renders_screenshots_as_real_images_not_escaped_text():
+    # Regresion real encontrada revisando el UNICO export HTML del modo chain (el modo
+    # DEFAULT de `binoracle cve`/`investigate`/`investigate-batch`, --html/-o):
+    # _export_chain_html volcaba report_md ENTERO dentro de un <pre> con &/</> escapados --
+    # CUALQUIER captura de evidencia (web o de memoria/binario) se mostraba como un bloque de
+    # texto base64 ilegible en vez de la imagen real, pese a verse perfectamente en el
+    # markdown crudo. Verificado visualmente con Playwright antes de este fix.
+    import tempfile, os
+    from binoracle.cli import _export_chain_html
+
+    class _FakeCR:
+        report_md = ("## Evidencia visual (capturas)\n\n"
+                     "_CVE-2026-TEST: VERIFICADO_\n"
+                     "![evidencia](data:image/png;base64,ZmFrZS1wbmctYnl0ZXM=)\n")
+
+    out_path = tempfile.mktemp(suffix=".html")
+    try:
+        _export_chain_html(_FakeCR(), out_path, "CVE-2026-TEST", "es")
+        html = open(out_path, encoding="utf-8").read()
+        assert '<img src="data:image/png;base64,ZmFrZS1wbmctYnl0ZXM="' in html
+        assert "<pre style='white-space:pre-wrap'>" not in html
+    finally:
+        if os.path.exists(out_path):
+            os.remove(out_path)
+
+
 def test_report_md_rich_renders_lists_and_tables():
     # Regresion: _md_rich (usado por Investigar/Entrenar/Dataset) mostraba cada '- item' como un
     # <p> con guion literal, sin <ul>/<ol> real -- confirmado en el informe de 'Investigar (LLM)'.
