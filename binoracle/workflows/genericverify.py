@@ -12573,7 +12573,15 @@ def verify_generic_jwt_bypass(
                 continue
             step(f"  respuesta: status={st} len={len(body)}")
             confirmed = False
-            if confirm_string and confirm_string in body:
+            # Baseline/boilerplate guard: confirm_string is only exploit-specific evidence
+            # if it is NOT also present on the unauthenticated baseline response fetched
+            # above -- same hardening verify_generic_ldap_injection/nosql_injection apply to
+            # their own control response, and _confirm_string_in_baseline() generalizes for
+            # every other confirm_string call site. Without this, any confirm_string that is
+            # boilerplate on EVERY response to this endpoint (error page, generic nav text)
+            # produced a guaranteed false VERIFIED regardless of whether the forged JWT was
+            # actually accepted.
+            if confirm_string and confirm_string in body and confirm_string not in _baseline_body:
                 confirmed = True
             elif not confirm_string and st in (200, 201, 202, 204):
                 # Only flag if the endpoint was NOT already publicly accessible
@@ -12710,7 +12718,14 @@ def verify_generic_nosql_injection(
             step(f"  respuesta: status={st} len={len(body)}")
 
             confirmed = False
-            if confirm_string and confirm_string in body:
+            # Baseline/boilerplate guard: confirm_string is only exploit-specific evidence if
+            # it is NOT also present in the control response (invalid creds, no injection) --
+            # same hardening verify_generic_ldap_injection gives its own confirm_string check
+            # right below (mirrors this function), and _confirm_string_in_baseline() gives
+            # the other confirm_string call sites. NoSQL already fetches its own control
+            # response (body_ctrl) above as the negative control for the status/length diffs
+            # below, so that SAME response is reused here instead of a second generic probe.
+            if confirm_string and confirm_string in body and confirm_string not in body_ctrl:
                 confirmed = True
             elif not confirm_string and st in (200, 201, 202) and st_ctrl not in (200, 201, 202):
                 confirmed = True
@@ -13021,7 +13036,18 @@ def verify_generic_csrf(
         # Only mark verified=True when confirm_string is present in the response —
         # a bare 2xx without proof of state mutation is not sufficient: many APIs
         # return 200 even when rejecting CSRF (error in body, but 200 status).
-        if confirm_string and confirm_string in body:
+        # Baseline/boilerplate guard: a confirm_string that already appears on a bare
+        # request to this same endpoint (no attacker body/headers at all) is generic
+        # page content, not proof the cross-origin mutation actually executed -- same
+        # hardening every other confirm_string call site gets via this shared helper
+        # (see its docstring); without it, any confirm_string that is boilerplate on
+        # this endpoint's default/error response produced a guaranteed false VERIFIED
+        # regardless of whether the CSRF attack itself did anything.
+        _csrf_baseline_hit = _confirm_string_in_baseline(
+            confirm_string, base_url, endpoint, method=http_method,
+            target_url=base_url.rstrip("/") + endpoint,
+        )
+        if confirm_string and confirm_string in body and _csrf_baseline_hit is not True:
             res.verified = True
             res.ok = True
             res.detail = (f"CSRF CONFIRMADO: peticion cross-origin sin token aceptada "

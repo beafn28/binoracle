@@ -22267,3 +22267,233 @@ def test_dispatch_detector_confirms_generalizes_the_js_framework_fix_to_other_ve
     # Modulo/funcion inexistentes tambien degradan a False en vez de propagar la excepcion --
     # un typo en el nombre del modulo/funcion no debe tumbar la investigacion entera.
     assert _dispatch_detector_confirms("no_such_verify_module", "detect_nothing", str(tmp_path)) is False
+
+
+def test_genericverify_nosql_injection_confirm_string_guarded_by_control_baseline(monkeypatch, tmp_path):
+    # Same bug class as verify_generic_ldap_injection (its sibling function, same file):
+    # phase 1's "if confirm_string and confirm_string in body: confirmed = True" never
+    # checked that match against body_ctrl, even though the control request (invalid
+    # creds) is already sent right above for the status/length-diff branches. A
+    # confirm_string that is boilerplate on EVERY response regardless of the Mongo
+    # operator payload (e.g. a generic login-page banner) flagged the very first
+    # auth-bypass payload as a false-positive VERIFIED.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    def fake_http_lab(base_url, endpoint, method, headers=None, body=None,
+                       params=None, files=None, timeout=15.0):
+        # EVERY response is the same generic banner, regardless of payload --
+        # confirm_string here is boilerplate, not exploit-specific.
+        return (200, {}, b"<html>Welcome to the login page</html>")
+
+    monkeypatch.setattr(gv, "_http_lab", fake_http_lab)
+
+    res = gv.verify_generic_nosql_injection(
+        str(tmp_path), "/login", "POST",
+        inject_param="username",
+        confirm_string="Welcome to the login page",
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is False, res.detail
+    assert "NoSQL injection no detectada" in res.detail
+
+
+def test_genericverify_nosql_injection_confirm_string_still_confirms_real_bypass(monkeypatch, tmp_path):
+    # Negative regression: when confirm_string appears ONLY in the auth-bypass response
+    # (and NOT in the invalid-creds control), the finding must still be verified=True.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    def fake_http_lab(base_url, endpoint, method, headers=None, body=None,
+                       params=None, files=None, timeout=15.0):
+        import json as _json
+        decoded = _json.loads((body or b"{}").decode())
+        username = decoded.get("username")
+        if isinstance(username, dict) and username.get("$ne") is None:
+            # First auth-bypass payload breaks the query -- genuine access granted.
+            return (200, {}, b"<html>Welcome admin, access_granted_dashboard</html>")
+        return (401, {}, b"<html>Invalid credentials</html>")
+
+    monkeypatch.setattr(gv, "_http_lab", fake_http_lab)
+
+    res = gv.verify_generic_nosql_injection(
+        str(tmp_path), "/login", "POST",
+        inject_param="username",
+        confirm_string="access_granted_dashboard",
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is True, res.detail
+    assert res.evidence.get("nosql_technique") == "auth-bypass"
+
+
+def test_genericverify_jwt_bypass_confirm_string_guarded_by_baseline(monkeypatch, tmp_path):
+    # Same bug class as the NoSQL/LDAP siblings above: verify_generic_jwt_bypass already
+    # fetches an unauthenticated baseline (_baseline_status/_baseline_body) above the
+    # attempt loop, but its confirm_string branch never checked the match against
+    # _baseline_body -- only the `not confirm_string` branch used it. A confirm_string
+    # that is boilerplate present on every response (regardless of whether the forged
+    # JWT was accepted) flagged the very first bypass attempt as a false-positive VERIFIED.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    class _FakeResp:
+        def __init__(self, status_code, text):
+            self.status_code = status_code
+            self.text = text
+
+    def fake_http_request(method, url, headers=None, timeout=15.0, **kw):
+        # EVERY response (baseline with no Authorization header, AND every forged-JWT
+        # attempt) is the same generic banner -- confirm_string here is boilerplate.
+        return _FakeResp(200, "<html>Welcome to the dashboard</html>")
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    res = gv.verify_generic_jwt_bypass(
+        str(tmp_path), "/admin", "GET",
+        confirm_string="Welcome to the dashboard",
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is False, res.detail
+    assert "JWT bypass no detectado" in res.detail
+
+
+def test_genericverify_jwt_bypass_confirm_string_still_confirms_real_bypass(monkeypatch, tmp_path):
+    # Negative regression: confirm_string present ONLY on a forged-JWT response (not on
+    # the unauthenticated baseline) must still verify.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    class _FakeResp:
+        def __init__(self, status_code, text):
+            self.status_code = status_code
+            self.text = text
+
+    def fake_http_request(method, url, headers=None, timeout=15.0, **kw):
+        auth = (headers or {}).get("Authorization", "")
+        if auth.startswith("Bearer "):
+            return _FakeResp(200, "<html>Welcome admin, access_granted_dashboard</html>")
+        return _FakeResp(401, "<html>Unauthorized</html>")
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    res = gv.verify_generic_jwt_bypass(
+        str(tmp_path), "/admin", "GET",
+        confirm_string="access_granted_dashboard",
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is True, res.detail
+
+
+def test_genericverify_csrf_confirm_string_guarded_by_baseline(monkeypatch, tmp_path):
+    # verify_generic_csrf sent its cross-origin attack and marked verified=True as soon
+    # as confirm_string appeared in the response, with NO baseline/control request at
+    # all -- unlike its siblings (http_confirm, ldap_injection, nosql_injection), which
+    # all guard against a confirm_string that is boilerplate on every response. Fix:
+    # reuse the shared _confirm_string_in_baseline() helper (a bare request to the same
+    # endpoint, no attacker headers/body) to require the match be exploit-specific.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    class _FakeResp:
+        def __init__(self, status_code, text, url=None):
+            self.status_code = status_code
+            self.text = text
+            self.url = url
+
+    def fake_http_lab(base_url, endpoint, method, headers=None, body=None,
+                       params=None, files=None, timeout=15.0):
+        return (200, {}, b"<html>Profile updated</html>")
+
+    def fake_http_request(method, url, headers=None, timeout=15.0, **kw):
+        # Bare baseline request (no attack headers) gets the SAME banner -- boilerplate.
+        return _FakeResp(200, "<html>Profile updated</html>", url=url)
+
+    monkeypatch.setattr(gv, "_http_lab", fake_http_lab)
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    res = gv.verify_generic_csrf(
+        str(tmp_path), "/profile/update", "POST",
+        confirm_string="Profile updated",
+        parameters={"bio": "hacked"},
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is False, res.detail
+
+
+def test_genericverify_csrf_confirm_string_still_confirms_real_mutation(monkeypatch, tmp_path):
+    # Negative regression: confirm_string present ONLY on the cross-origin attack
+    # response (not on the bare baseline) must still verify.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    class _FakeResp:
+        def __init__(self, status_code, text, url=None):
+            self.status_code = status_code
+            self.text = text
+            self.url = url
+
+    def fake_http_lab(base_url, endpoint, method, headers=None, body=None,
+                       params=None, files=None, timeout=15.0):
+        return (200, {}, b"<html>bio updated to hacked_via_csrf</html>")
+
+    def fake_http_request(method, url, headers=None, timeout=15.0, **kw):
+        return _FakeResp(200, "<html>no changes</html>", url=url)
+
+    monkeypatch.setattr(gv, "_http_lab", fake_http_lab)
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    res = gv.verify_generic_csrf(
+        str(tmp_path), "/profile/update", "POST",
+        confirm_string="hacked_via_csrf",
+        parameters={"bio": "hacked_via_csrf"},
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is True, res.detail
