@@ -6628,7 +6628,7 @@ def test_cli_argv_survives_pwntools_import_mutation():
         [sys.executable, "-c",
          "import sys; sys.argv=['binoracle','investigate','CVE-2099-54321','--method','POST',"
          "'--endpoint','/x?a=1','--no-chain']; from binoracle.cli import main; sys.exit(main())"],
-        cwd=".", capture_output=True, text=True, timeout=30)
+        cwd=".", capture_output=True, text=True, timeout=180)  # holgado: el runner de CI va muy cargado (suite ~50 min)
     assert "http_method=POST" in out.stdout, (out.stdout, out.stderr)
     assert "expected one argument" not in out.stderr
 
