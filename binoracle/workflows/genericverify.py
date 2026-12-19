@@ -10339,6 +10339,24 @@ def run_request_chain(
                         expect_status is not None)
                     res.verified = _status_ok and _confirm_ok and _has_real_assertion
                     res.ok = True
+                    # Same negative-control guard as the other confirm_string call sites: if the
+                    # confirm_string is the ONLY content assertion (no timing, no explicit status)
+                    # and it is already present on the bare endpoint/site root with no chain
+                    # input, it is boilerplate and not exploit-specific evidence.
+                    _chain_bl_hit = False
+                    if (res.verified and confirm and _confirm_timing is None
+                            and expect_status is None):
+                        _chain_bl_hit = _confirm_string_in_baseline(
+                            confirm, base_url, ep, method=method, headers=hdrs or None,
+                            target_url=url)
+                        if _chain_bl_hit:
+                            res.verified = False
+                            step_ev["confirm_in_baseline"] = True
+                            _step(f"    confirm_string '{confirm[:40]}' ya presente en la "
+                                  f"baseline sin payload -- no es evidencia especifica")
+                            res.detail = (
+                                f"request-chain no verificado: confirm_string '{confirm[:40]}' "
+                                f"tambien aparece en la respuesta base de {ep} sin el exploit")
                     if res.verified:
                         res.detail = (
                             f"request-chain VERIFICADO: {len(steps)} paso(s), "
@@ -10346,6 +10364,8 @@ def run_request_chain(
                             + (f", confirm_string='{confirm}' presente" if confirm else "")
                         )
                         _step(f"  request-chain VERIFICADO en {len(steps)} pasos")
+                    elif _chain_bl_hit:
+                        pass  # detail already set by the baseline guard above
                     elif _status_ok and _confirm_ok and not _has_real_assertion:
                         res.detail = (
                             f"request-chain no verificado: step final {method} {ep} → HTTP "
