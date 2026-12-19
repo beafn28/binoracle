@@ -1639,7 +1639,18 @@ def _build_from_source_dockerfile(repo_url: str, commit_hash: str) -> str:
     parcheado. Estas son dependencias opcionales ampliamente comunes en bibliotecas de parsing
     de formato -- anadirlas no es una bandera especifica de ningun proyecto, sigue siendo
     generico: cmake/configure simplemente las detecta via pkg-config si el proyecto las usa, y
-    las ignora si no."""
+    las ignora si no.
+
+    Segundo bug del mismo tipo, encontrado en vivo validando CVE-2026-9504 (LibreDWG,
+    bit_convert_TU, dwggrep): sin libpcre2-dev, `dwggrep` compila bien (ningun fallo de build
+    que notar) pero SIN motor de patrones -- todo el bloque `#ifdef HAVE_PCRE2_H` que compila
+    el patron con pcre2_compile_8/16 y crea match_data queda fuera por completo, asi que
+    CUALQUIER invocacion de dwggrep con un patron (`dwggrep PATTERN FILE`, la unica forma de
+    usarlo) termina con exit=1 sin salida, antes de llegar siquiera a abrir el DWG -- exactamente
+    el mismo patron de fallo que los codecs de libheif: el build no falla, el PoC real nunca
+    alcanza la ruta vulnerable. PCRE2 es una dependencia opcional generica (muchas herramientas
+    de parsing/busqueda de texto la enlazan via pkg-config si esta disponible), no una bandera
+    especifica de LibreDWG."""
     return (
         f"FROM ubuntu:22.04\n"
         f"ENV DEBIAN_FRONTEND=noninteractive\n"
@@ -1647,7 +1658,7 @@ def _build_from_source_dockerfile(repo_url: str, commit_hash: str) -> str:
         f"git build-essential autoconf automake libtool pkg-config cmake "
         f"texinfo perl ca-certificates python3 gperf "
         f"libde265-dev libx265-dev libjpeg-dev libpng-dev zlib1g-dev "
-        f"libxml2-dev libssl-dev\n"
+        f"libxml2-dev libssl-dev libpcre2-dev\n"
         f"WORKDIR /src\n"
         f"RUN git clone {repo_url}.git . || git clone {repo_url} .\n"
         f"RUN git checkout {commit_hash}\n"

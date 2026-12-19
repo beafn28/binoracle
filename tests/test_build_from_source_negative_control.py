@@ -103,6 +103,15 @@ def test_build_from_source_dockerfile_includes_common_optional_codec_libs():
         assert pkg in body
 
 
+def test_build_from_source_dockerfile_includes_libpcre2_dev():
+    # Regresion real: validando CVE-2026-9504 (LibreDWG, bit_convert_TU) a mano, dwggrep
+    # compilaba bien sin libpcre2-dev pero SIN motor de patrones (todo el bloque
+    # #ifdef HAVE_PCRE2_H queda fuera) -- cualquier "dwggrep PATTERN FILE" terminaba con
+    # exit=1 sin salida, antes de abrir el DWG. Mismo patron que el gap de codecs de libheif.
+    body = _build_from_source_dockerfile("https://github.com/LibreDWG/libredwg", "abc1234")
+    assert "libpcre2-dev" in body
+
+
 def test_build_from_source_dockerfile_runs_make_install():
     # Regresion real, confirmada en vivo validando CVE-2026-9501 (LibreDWG,
     # decompress_R2004_section, reachable assertion): sin `make install`, el binario

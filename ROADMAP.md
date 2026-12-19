@@ -1432,6 +1432,57 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
   should special-case for one CVE. Next CVE of this shape should build the generic raw-socket
   lab route, not an Oracle-specific one.
 
+- **Ninth real infra gap found and fixed, same shape as the libheif codec-libs gap and the
+  LibreDWG `make install` gap above: `dwggrep` compiles cleanly without `libpcre2-dev` but
+  with ZERO pattern-matching engine, so EVERY invocation (`dwggrep PATTERN FILE`, the only way
+  to use it) exits 1 with no output before even opening the DWG file.** Found live validating
+  CVE-2026-9504 (LibreDWG, `bit_convert_TU`, `programs/dwggrep.c`, heap out-of-bounds read,
+  patch commit `be996bf2178a40e98720f18c2414815d244413db`, confirmed via its own real commit
+  message: "Fix heap-buffer-overflow in bit_convert_TU via dwggrep LTYPE search (GH #1246)").
+  Root cause confirmed by reading `dwggrep.c` itself: the ENTIRE pattern-compilation block
+  (`pcre2_compile_8`/`_16`, `pcre2_match_data_create_from_pattern_*`) lives inside
+  `#ifdef HAVE_PCRE2_H` with no fallback matcher at all -- without the dev headers, the binary
+  still links and runs, it just can never match anything. Fixed generically (only touches
+  `_build_from_source_dockerfile`): added `libpcre2-dev` to the apt install line -- a generic
+  optional dependency, not a LibreDWG-specific flag. One new regression test
+  (`test_build_from_source_dockerfile_includes_libpcre2_dev`).
+
+  CVE-2026-9504 itself, however, stayed "no confirmado" even after the fix, for a reason that
+  is NOT an engine bug: this PoC's own writeup is explicit that the crash needs
+  AddressSanitizer (`CFLAGS="... -fsanitize=address ..."`) to manifest as a crash at all --
+  the real underlying bug is a 1-2 byte heap-buffer-overflow READ, the kind of out-of-bounds
+  access that, on a normal (non-ASan) glibc build, typically just reads adjacent heap bytes
+  without touching an unmapped page, so nothing signals. Confirmed directly: running the exact
+  same PoC against our (non-ASan) build exits 0, but the `LTYPE 3: ...` line it prints contains
+  visibly garbled/mojibake text exactly where the out-of-bounds read would land -- the bug IS
+  present and IS being exercised, it just doesn't crash without instrumentation this engine
+  doesn't build with. This exposes a real, generic blind spot: `_try_build_from_source_
+  strategy`'s crash-exit-code detection (SIGSEGV/SIGABRT) cannot see a non-crashing memory-
+  safety bug at all, and an entire class of real CWE-125/CWE-122 CVEs found by ASan-equipped
+  fuzzers (exactly the kind this session's PoC source specializes in) will always degrade to
+  an honest "no confirmado" under the current generic Dockerfile. Not fixed this session:
+  adding `-fsanitize=address` to the generic build is a real option, but a bigger, riskier
+  change than the dependency additions above -- it roughly doubles build time (confirmed:
+  this specific cold build took over 20 minutes even WITHOUT ASan, under `linux/amd64`
+  emulation on Apple Silicon) and can change or break the build for projects that don't expect
+  sanitizer flags, so it deserves its own deliberate decision rather than being bundled into a
+  one-line dependency fix. Documented here as a known, honest limitation of the current
+  negative-control strategy, not silently papered over.
+
+  Separately, while debugging why this specific validation appeared to hang: confirmed in vivo
+  that neither `subprocess.run(..., timeout=900)` (used internally by
+  `verify_binary_crash_via_dockerfile` for the build step) nor the shell `timeout 1200 docker
+  build ...` wrapper reliably kills a slow/stuck `docker build` process on this dev machine --
+  a process that had been running for over 1h28m (nearly 90x its intended 900s cap) was still
+  alive and had to be stopped with a direct `kill -9` from outside. The actual root cause
+  turned out to be a cold, never-before-built LibreDWG commit compiling very slowly under
+  `linux/amd64` QEMU emulation on Apple Silicon (one file alone, `out_json.lo`, took ~890s) --
+  not a true hang, just far slower than the 900s cap assumes. But the cap not firing at all is
+  a separate, real reliability gap in the timeout enforcement itself, worth noting even though
+  it was not investigated or fixed this session (out of scope for a single CVE's validation;
+  needs its own careful look at why `Popen.kill()` is not terminating the process promptly in
+  this environment).
+
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
   construction. Two real false-positive patterns were found and fixed this sprint, both by the
