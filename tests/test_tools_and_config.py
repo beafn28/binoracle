@@ -19841,6 +19841,78 @@ def test_run_request_chain_bare_2xx_without_any_assertion_is_not_verified(monkey
     assert res3.verified is False
 
 
+def test_verify_generic_business_logic_generic_words_without_baseline_check(monkeypatch, tmp_path):
+    # Bug real encontrado en revision del motor: el docstring de
+    # verify_generic_business_logic promete "status diferente al control" como criterio de
+    # confirmacion, pero _is_success() nunca comparaba nada contra ningun baseline -- solo
+    # miraba si el body de CADA attack_case (price=-1, qty=0, etc.) contenia palabras
+    # genericas ("total", "cart", "confirmed"...) con status 2xx. El control legitimo
+    # (price=10.00) esta pensado para TENER EXITO, asi que no sirve de control negativo para
+    # esas palabras. Si la app siempre renderiza "total"/"cart" en su layout (incluso en una
+    # pagina de error), cada attack_case se marcaba verified=True sin que el servidor hubiera
+    # aceptado nada fuera de lo normal -- mismo patron que las demas guardas de
+    # _confirm_string_in_baseline en este archivo, aplicado aqui a las palabras genericas.
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    # Toda peticion (control, hard-reject, y cada attack_case) devuelve el MISMO HTML
+    # generico con "total" y "cart" en el layout, status 200 -- un template que decora
+    # cualquier respuesta sin importar si el servidor acepto o rechazo el pedido.
+    _BOILERPLATE = b"<html><div class='cart'>cart total: $0.00</div>pedido invalido</html>"
+
+    def fake_http_request(method, url, **kw):
+        class _R:
+            status_code = 200
+            content = _BOILERPLATE
+            text = _BOILERPLATE.decode()
+            headers = {}
+            cookies = {}
+        return _R()
+
+    monkeypatch.setattr(gv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "app"))
+    monkeypatch.setattr(gv, "_http_request", fake_http_request)
+
+    res = gv.verify_generic_business_logic(
+        str(tmp_path), endpoint="/checkout", http_method="POST",
+        price_param="price", qty_param="quantity")
+
+    assert res.verified is False, (
+        "falso positivo: 'total'/'cart' son boilerplate presente incluso con parametros "
+        f"invalidos (not_a_number) -- no deberian confirmar ningun attack_case. detalle: "
+        f"{res.detail}")
+
+    # Sanity: si el SERVIDOR sí distingue (el hard-reject NO contiene las palabras genericas,
+    # solo los attack_cases con precio/cantidad manipulados sí las contienen), debe seguir
+    # verificando -- la guarda no rompe el caso legitimo.
+    def fake_http_request_specific(method, url, **kw):
+        _body = kw.get("data") or b""
+        if isinstance(_body, str):
+            _body = _body.encode()
+        _is_hard_reject = b"not_a_number" in _body
+        _content = (b"<html>pedido rechazado</html>" if _is_hard_reject
+                   else b"<html>order confirmed, total accepted</html>")
+        class _R:
+            status_code = 200
+            content = _content
+            text = _content.decode()
+            headers = {}
+            cookies = {}
+        return _R()
+
+    monkeypatch.setattr(gv, "_http_request", fake_http_request_specific)
+    res2 = gv.verify_generic_business_logic(
+        str(tmp_path), endpoint="/checkout", http_method="POST",
+        price_param="price", qty_param="quantity")
+    assert res2.verified is True, (
+        f"falso negativo: el hard-reject SI distingue (sin palabras genericas), el "
+        f"attack_case deberia seguir confirmando. detalle: {res2.detail}")
+
+
 # ── websource.py: Go vanity imports, GHSA advisory URLs, Drupal-core fallback symmetry ──────
 
 def test_looks_like_go_vanity_path():

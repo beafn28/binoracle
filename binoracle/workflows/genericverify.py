@@ -13369,9 +13369,36 @@ def verify_generic_business_logic(
         if confirm_string:
             _SUCCESS_SIGNALS.add(confirm_string.lower())
 
+        # Negative-control baseline (docstring promises "status diferente al control" but
+        # the generic-word signals below were never actually checked against anything --
+        # the legitimate control above is EXPECTED to succeed, so it can't serve as a
+        # negative control for the generic words. Use a request that must be rejected by
+        # any correctly functioning server regardless of business-logic bugs (non-numeric
+        # price/qty) to see whether these generic words are boilerplate that appears on
+        # this target's error pages too -- without this, a template that always renders
+        # "total"/"cart" (e.g. in a shared layout/header) would make every attack_case
+        # falsely register as accepted, same class of bug as _confirm_string_in_baseline
+        # guards against elsewhere in this file.
+        _hard_reject_st, _hard_reject_body = _send_bl(
+            {price_param: "not_a_number", qty_param: "not_a_number"})
+        step(f"BL hard-reject baseline (price/qty=not_a_number): "
+             f"status={_hard_reject_st} len={len(_hard_reject_body)}")
+        _generic_signals_unreliable = (
+            _hard_reject_st in (200, 201, 202)
+            and any(s in _hard_reject_body.lower() for s in _SUCCESS_SIGNALS
+                    if s != (confirm_string.lower() if confirm_string else ""))
+        )
+        if _generic_signals_unreliable:
+            step("generic success words tambien aparecen con parametros invalidos -- "
+                 "no son evidencia fiable en este target, se requiere confirm_string explicito")
+
         def _is_success(st: int, body: str) -> bool:
             if confirm_string and confirm_string in body:
-                return True
+                # Still require it to be exploit-specific: a confirm_string already present
+                # in the hard-reject baseline is boilerplate, not confirmation.
+                return confirm_string not in _hard_reject_body
+            if _generic_signals_unreliable:
+                return False
             if st in (200, 201, 202) and any(s in body.lower() for s in _SUCCESS_SIGNALS):
                 return True
             return False
