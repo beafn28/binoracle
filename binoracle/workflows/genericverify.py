@@ -14241,7 +14241,12 @@ def verify_generic_php_object_injection(
                     step(f"VERIFICADO: POI canary via param={param}")
                     return res
 
-                if confirm_string and confirm_string in body:
+                if confirm_string and confirm_string in body and (
+                        _confirm_string_in_baseline(
+                            confirm_string, base_url, endpoint, method=m,
+                            target_url=full_url) is not True):
+                    # Baseline guard: bare endpoint (no injected param) must NOT already
+                    # contain confirm_string, else it is boilerplate, not unserialize() proof.
                     res.verified = True
                     res.ok = True
                     res.evidence = {
@@ -14893,7 +14898,12 @@ def verify_generic_information_disclosure(
                     step(f"VERIFICADO — information disclosure en {_ep}: canario/secreto presente")
                     return res
                 # Check for generic sensitive key leakage
-                if confirm_string and confirm_string in body:
+                if confirm_string and confirm_string in body and (
+                        _confirm_string_in_baseline(
+                            confirm_string, boot.base_url, "/", fallback_to_root=False,
+                            target_url=boot.base_url + _ep) is not True):
+                    # Baseline guard: the site root must not already contain confirm_string
+                    # (boilerplate present everywhere is not evidence of disclosure).
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
