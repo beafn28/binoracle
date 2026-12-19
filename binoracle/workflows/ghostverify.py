@@ -416,6 +416,16 @@ def verify_ghost_ssti(
             res.detail = "Ghost SSTI: no se pudo obtener session cookie"
             return res
 
+        # Negative control: homepage bodies BEFORE the malicious theme is installed. A
+        # confirm_string already present here (default theme text, nav, boilerplate) says
+        # nothing about template injection.
+        _home_baseline: dict = {}
+        for _bp in ("/", "/?page=1"):
+            try:
+                _home_baseline[_bp] = (_http_request("GET", base_url + _bp, timeout=10).text or "")
+            except Exception:
+                _home_baseline[_bp] = None
+
         # Upload theme zip
         import requests as _req
         theme_zip = _build_theme_zip(payload)
@@ -449,6 +459,23 @@ def verify_ghost_ssti(
                 home_r = _http_request("GET", base_url + _path, timeout=10)
                 body_text = home_r.text or ""
                 check = confirm_string if confirm_string else payload
+                _bl = _home_baseline.get(_path)
+                if check and check in body_text and _bl is not None and check in _bl:
+                    step(f"  ghost-ssti: '{check[:40]}' ya presente en la homepage sin el tema "
+                         "malicioso -- no es evidencia de inyeccion")
+                    res.evidence["not_verified_reason"] = (
+                        "la cadena de confirmacion ya aparecia en la homepage antes de subir el tema")
+                    continue
+                if check and check in body_text and not confirm_string:
+                    # The theme template IS the payload: seeing it verbatim means it was NOT
+                    # evaluated (static/escaped output), so it proves no SSTI. Lead only.
+                    res.ok = True
+                    res.confidence = "probable"
+                    res.evidence["not_verified_reason"] = (
+                        "payload reflejado literalmente: la plantilla no fue evaluada, sin "
+                        "confirm_string de salida evaluada no hay prueba de SSTI")
+                    res.detail = "LEAD (no confirmado): payload reflejado sin evaluar en homepage"
+                    return res
                 if check and check in body_text:
                     res.verified = True
                     res.ok = True
