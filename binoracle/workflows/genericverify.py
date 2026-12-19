@@ -16156,17 +16156,38 @@ def verify_generic_account_takeover(
                 return res
 
             if confirm_string and confirm_string in _reset_body:
-                res.verified = True
-                res.ok = True
-                res.evidence.update({
-                    "endpoint": endpoint,
-                    "trigger_status": r_reset.status_code,
-                    "confirm_string_found": True,
-                    "respuesta_cuerpo_recorte": _reset_body[:400],
-                })
-                step(f"VERIFICADO — account takeover: confirm_string '{confirm_string[:30]}' "
-                     f"encontrada al trigger reset")
-                return res
+                # Negative-control guard (reuses the same _confirm_string_in_baseline()
+                # helper already relied on by verify_generic_http_confirm's primary/alt-endpoint
+                # matches, generalized here): this request is the BARE, unmodified password-reset
+                # trigger (just the victim's own email, no attacker-controlled manipulation at
+                # all) -- any app with a working reset flow returns SOME response here whether or
+                # not the underlying token-prediction/host-header-poisoning vulnerability
+                # actually exists. A boilerplate confirm_string ("reset link sent", "check your
+                # inbox") must not be mistaken for account-takeover evidence just because it also
+                # shows up on this unmanipulated request -- the real evidence is a predictable
+                # token or a poisoned link actually working, checked further below.
+                try:
+                    _ato_baseline_hit = _confirm_string_in_baseline(
+                        confirm_string, boot.base_url, endpoint, method=http_method,
+                        target_url=boot.base_url + endpoint)
+                except Exception:
+                    _ato_baseline_hit = None
+                if _ato_baseline_hit is not True:
+                    res.verified = True
+                    res.ok = True
+                    res.evidence.update({
+                        "endpoint": endpoint,
+                        "trigger_status": r_reset.status_code,
+                        "confirm_string_found": True,
+                        "baseline_checked": _ato_baseline_hit is False,
+                        "respuesta_cuerpo_recorte": _reset_body[:400],
+                    })
+                    step(f"VERIFICADO — account takeover: confirm_string '{confirm_string[:30]}' "
+                         f"encontrada al trigger reset")
+                    return res
+                step(f"confirm_string '{confirm_string[:30]}' tambien presente en la peticion "
+                     f"baseline (sin manipular) -- descartado como evidencia por si solo, "
+                     f"continuando con tokens predecibles / host-header poisoning...")
 
             # Check if reset response leaks the token directly (IDOR on reset endpoint)
             _leaked_tokens = re.findall(r'["\']?(?:token|reset_token|code)["\']?\s*[:=]\s*["\']?([a-fA-F0-9\-]{6,64})["\']?',
