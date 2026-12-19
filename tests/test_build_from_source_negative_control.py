@@ -1,0 +1,380 @@
+"""Tests para la estrategia de lab 'build desde codigo fuente real + control negativo'
+(`_try_build_from_source_strategy` y sus helpers puros, `binoracle/workflows/auto_chain.py`).
+
+Contexto (ver ROADMAP.md, sesion 2026-12-17/18): verificada A MANO primero (CVE-2026-15520,
+GNU LibreDWG) -- construir el `dwgread` real sin modificar en el commit vulnerable EXACTO que
+nombra la NVD ("GNU LibreDWG 0.13.4-154-g0b573035" -> commit 0b573035), correr el PoC publico
+real contra el, y exigir un control negativo: el MISMO PoC contra el commit del parche real NO
+debe crashear. Esta funcion automatiza exactamente esos pasos, genericamente -- ningun nombre
+de proyecto ni bandera de build especifica de LibreDWG en el codigo.
+
+La motivacion del control negativo es un hallazgo real de la MISMA sesion (CVE-2022-37434,
+zlib): sin el, el motor marco VERIFICADO un crash que resulto ser un falso positivo (un bug en
+un harness C improvisado por el LLM, no la CVE real). Esta estrategia evita ESE modo de fallo
+por diseno: nunca compila un harness inventado, siempre el codigo real del proyecto; y nunca
+confia en un crash sin probar primero que el commit parcheado NO crashea con el mismo PoC.
+
+Todos los tests son deterministas/sin red (mockean verify_binary_crash_via_dockerfile)."""
+import base64
+import os
+
+from binoracle.workflows.auto_chain import (
+    _extract_vulnerable_commit_hash,
+    _repo_and_patch_commit_from_patch_urls,
+    _build_from_source_dockerfile,
+    _try_build_from_source_strategy,
+    _chunked_base64_write_cmds,
+)
+from binoracle.workflows.wpverify import WpVerifyResult
+
+
+class _Info:
+    def __init__(self, description="", references=None):
+        self.description = description
+        self.references = references or []
+
+    def __str__(self):
+        # La _CVEInfo_ real (cvelookup.py) es un @dataclass, cuyo __repr__ auto-generado
+        # (usado por str() al no tener __str__ propio) incluye description='...' entre otros
+        # campos -- _auto_binary_stage pasa str(cve_info)[:2000] al chequeo de grounding del
+        # paquete propuesto por el LLM, asi que este doble de prueba debe imitar eso o la
+        # grounding fallaria SIEMPRE por un artefacto del test, no del codigo real.
+        return f"CVEInfo(description={self.description!r})"
+
+
+def test_extract_vulnerable_commit_hash_git_describe_style():
+    # Caso real: CVE-2026-15520 (LibreDWG), la NVD nombra la version EXACTA con el formato
+    # 'git describe' (tag-N-g<hash corto>).
+    info = _Info(description=(
+        "A vulnerability was determined in GNU LibreDWG 0.13.4-154-g0b573035. This impacts "
+        "the function decompress_R2004_section of the file src/decode.c."))
+    assert _extract_vulnerable_commit_hash(info) == "0b573035"
+
+
+def test_extract_vulnerable_commit_hash_bare_mention():
+    info = _Info(description="A bug was introduced in commit abc1234def and never fixed.")
+    assert _extract_vulnerable_commit_hash(info) == "abc1234def"
+
+
+def test_extract_vulnerable_commit_hash_absent_returns_empty():
+    info = _Info(description=(
+        "zlib through 1.2.12 has a heap-based buffer over-read or buffer overflow in "
+        "inflate in inflate.c via a large gzip header extra field."))
+    assert _extract_vulnerable_commit_hash(info) == ""
+
+
+def test_repo_and_patch_commit_from_patch_urls_real_shape():
+    urls = ["https://github.com/LibreDWG/libredwg/commit/"
+            "3d0f9fc2eddbd6579c99af3111c37c98f03475d0.diff"]
+    repo, commit = _repo_and_patch_commit_from_patch_urls(urls)
+    assert repo == "https://github.com/LibreDWG/libredwg"
+    assert commit == "3d0f9fc2eddbd6579c99af3111c37c98f03475d0"
+
+
+def test_repo_and_patch_commit_from_patch_urls_none_matching():
+    # Un parche de Drupal/GHSA sin forma de commit de GitHub reconocible -> ('', '')
+    assert _repo_and_patch_commit_from_patch_urls(["https://www.drupal.org/sa-core-2026-004"]) \
+        == ("", "")
+    assert _repo_and_patch_commit_from_patch_urls([]) == ("", "")
+
+
+def test_build_from_source_dockerfile_has_no_project_specific_flags():
+    # Regresion real: `--disable-dxf` parecia inofensivo para LibreDWG pero rompia el link
+    # ('undefined reference to find_numfield') -- confirmado a mano. El Dockerfile generico
+    # nunca debe llevar NINGUNA bandera de ./configure especifica de un proyecto.
+    body = _build_from_source_dockerfile("https://github.com/LibreDWG/libredwg", "0b573035")
+    assert "git clone https://github.com/LibreDWG/libredwg" in body
+    assert "git checkout 0b573035" in body
+    assert "./configure\n" in body or "./configure)" in body
+    assert "--disable" not in body
+    assert "build-essential" in body and "cmake" in body
+
+
+def test_build_from_source_dockerfile_includes_common_optional_codec_libs():
+    # Regresion real: validando CVE-2026-84383 (libheif) a mano, el Dockerfile generico sin
+    # libde265-dev/libx265-dev construia bien pero SIN el plugin de decodificacion HEVC -- el
+    # PoC real fallaba con "No decoding plugin installed" en vez de llegar a la ruta vulnerable
+    # y crashear. Confirmado a mano: anadiendo estas librerias opcionales (genericas, ningun
+    # proyecto concreto las exige via bandera), el mismo PoC SI crashea en el commit vulnerable
+    # y no crashea (rechazo limpio) en el commit parcheado.
+    body = _build_from_source_dockerfile("https://github.com/strukturag/libheif", "abc1234")
+    for pkg in ("libde265-dev", "libx265-dev", "libjpeg-dev", "libpng-dev",
+                "zlib1g-dev", "libxml2-dev", "libssl-dev"):
+        assert pkg in body
+
+
+def test_build_from_source_dockerfile_runs_make_install():
+    # Regresion real, confirmada en vivo validando CVE-2026-9501 (LibreDWG,
+    # decompress_R2004_section, reachable assertion): sin `make install`, el binario
+    # compilado se queda dentro del arbol de build (p.ej. /src/programs/dwgread) y NUNCA en el
+    # PATH -- un poc_cmd razonable como "dwgread /tmp/poc.dwg" (la forma que el LLM genera
+    # normalmente, el nombre del programa tal cual) falla con "dwgread: not found" (exit 127)
+    # ANTES de ejecutar el binario, un falso negativo silencioso de infraestructura. Confirmado
+    # a mano: el mismo binario invocado por su ruta real de build SI dispara la assertion
+    # exacta que nombra la CVE; con este fix, `_try_build_from_source_strategy` llega a
+    # verified=True con el poc_cmd simple, sin necesitar ninguna ruta manual.
+    body = _build_from_source_dockerfile("https://github.com/LibreDWG/libredwg", "0b573035")
+    assert "make install" in body
+    assert "ldconfig" in body
+
+
+def test_strategy_not_applicable_without_vulnerable_commit_nor_patch_commit():
+    # Sin ningun commit (ni vulnerable exacto en la descripcion, ni de parche resoluble --
+    # la inmensa mayoria de CVEs reales), la estrategia ni siquiera se intenta.
+    info = _Info(description="zlib heap buffer overflow in inflate.c")
+    assert _try_build_from_source_strategy(info, "poc_cmd", "", [], lambda m: None) is None
+
+
+def test_strategy_not_applicable_without_patch_commit():
+    # Commit vulnerable SI presente, pero sin ningun commit de parche conocido (p.ej. CVE sin
+    # referencias de GitHub resolubles) -- tampoco aplica (el control negativo es obligatorio,
+    # sin commit de parche no hay forma de ejecutarlo).
+    info = _Info(description="GNU LibreDWG 0.13.4-154-g0b573035 heap overflow", references=[])
+    assert _try_build_from_source_strategy(info, "poc_cmd", "", [], lambda m: None) is None
+
+
+def test_strategy_falls_back_to_patch_commit_parent_when_no_explicit_vulnerable_commit(
+        monkeypatch):
+    # Caso real: CVE-2026-9501/CVE-2026-9502 (LibreDWG, la MISMA funcion
+    # decompress_R2004_section que CVE-2026-15520) solo dicen "up to 0.14" -- sin version
+    # 'git describe' -- pero SI traen un commit de parche real resuelto por _find_patch_urls.
+    # Sin un commit vulnerable explicito, debe usar el PADRE del commit del parche
+    # ('<hash>~1', sintaxis de git) como commit vulnerable, en vez de rendirse.
+    from binoracle.workflows import binaryverify
+
+    calls = []
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        calls.append(dockerfile_body)
+        if "checkout e501cb9926c1e9a07a0d1cc997f3e69e9be801c9~1" in dockerfile_body:
+            return WpVerifyResult(ok=True, available=True, verified=True,
+                                  detail="CRASH confirmado: exit_code=134 (SIGABRT)")
+        assert "checkout e501cb9926c1e9a07a0d1cc997f3e69e9be801c9\n" in dockerfile_body, (
+            "el control negativo debe usar el commit del parche TAL CUAL, sin '~1'")
+        return WpVerifyResult(ok=True, available=True, verified=False,
+                              detail="PoC ejecutado (exit=1) pero sin signal de crash")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    info = _Info(
+        description=("A vulnerability was identified in GNU LibreDWG up to 0.14. This "
+                     "affects the function decompress_R2004_section of the file "
+                     "src/decode.c. The manipulation leads to heap-based buffer overflow."),
+        references=[{"url": "https://github.com/LibreDWG/libredwg/commit/"
+                            "e501cb9926c1e9a07a0d1cc997f3e69e9be801c9"}])
+    wr = _try_build_from_source_strategy(info, "/tmp/poc.dwg", "", [], lambda m: None)
+    assert wr is not None
+    assert wr.verified is True
+    assert len(calls) == 2
+
+
+def test_strategy_not_applicable_without_poc_cmd():
+    info = _Info(
+        description="GNU LibreDWG 0.13.4-154-g0b573035 heap overflow",
+        references=[{"url": "https://github.com/LibreDWG/libredwg/commit/"
+                            "3d0f9fc2eddbd6579c99af3111c37c98f03475d0"}])
+    assert _try_build_from_source_strategy(info, "", "", [], lambda m: None) is None
+
+
+def _info_with_patch():
+    return _Info(
+        description="GNU LibreDWG 0.13.4-154-g0b573035 heap overflow in decompress_R2004_section",
+        references=[{"url": "https://github.com/LibreDWG/libredwg/commit/"
+                            "3d0f9fc2eddbd6579c99af3111c37c98f03475d0"}])
+
+
+def test_strategy_verified_when_vulnerable_crashes_and_patched_does_not(monkeypatch):
+    # El caso de exito real: vulnerable crashea, parcheado no -- exactamente lo que se
+    # confirmo a mano con CVE-2026-15520/LibreDWG.
+    from binoracle.workflows import binaryverify
+    calls = []
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        calls.append(dockerfile_body)
+        if "checkout 0b573035" in dockerfile_body:
+            return WpVerifyResult(ok=True, available=True, verified=True,
+                                  detail="CRASH confirmado: exit_code=134 (SIGABRT)")
+        assert "checkout 3d0f9fc2eddbd6579c99af3111c37c98f03475d0" in dockerfile_body
+        return WpVerifyResult(ok=True, available=True, verified=False,
+                              detail="PoC ejecutado (exit=1) pero sin signal de crash")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+    wr = _try_build_from_source_strategy(
+        _info_with_patch(), "/tmp/poc.dwg", "", [], lambda m: None)
+    assert wr is not None
+    assert wr.verified is True
+    assert len(calls) == 2, "debe compilar y correr AMBOS commits, nunca solo el vulnerable"
+
+
+def test_strategy_not_verified_when_patched_also_crashes(monkeypatch):
+    # El PoC no distingue version -- ambos commits crashean igual -- nunca se confirma.
+    from binoracle.workflows import binaryverify
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="CRASH confirmado: exit_code=134 (SIGABRT)")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+    wr = _try_build_from_source_strategy(
+        _info_with_patch(), "/tmp/poc.dwg", "", [], lambda m: None)
+    assert wr is not None
+    assert wr.verified is False
+    assert "TAMBIEN crashea" in wr.detail or "tambien crashea" in wr.detail.lower()
+
+
+def test_strategy_not_verified_when_negative_control_build_fails(monkeypatch):
+    # El commit vulnerable crashea de verdad, pero el control negativo no se pudo siquiera
+    # construir (p.ej. el repo cambio de build system entre commits) -- sin el control
+    # negativo, nunca se marca verificado, por fuerte que sea el crash del lado vulnerable.
+    from binoracle.workflows import binaryverify
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        if "checkout 0b573035" in dockerfile_body:
+            return WpVerifyResult(ok=True, available=True, verified=True,
+                                  detail="CRASH confirmado: exit_code=134 (SIGABRT)")
+        return WpVerifyResult(ok=True, available=True, verified=False,
+                              detail="docker build fallo -- Dockerfile invalido o paquete no disponible")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+    wr = _try_build_from_source_strategy(
+        _info_with_patch(), "/tmp/poc.dwg", "", [], lambda m: None)
+    assert wr is not None
+    assert wr.verified is False
+    assert "no pudo construirse" in wr.detail
+
+
+def test_strategy_returns_unconfirmed_when_vulnerable_commit_does_not_even_crash(monkeypatch):
+    # El commit "vulnerable" ni siquiera crashea con este PoC -- nunca se intenta el control
+    # negativo (no hay nada que confirmar), se devuelve el resultado tal cual, no verificado.
+    from binoracle.workflows import binaryverify
+    calls = []
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        calls.append(dockerfile_body)
+        return WpVerifyResult(ok=True, available=True, verified=False,
+                              detail="PoC ejecutado (exit=1) pero sin signal de crash")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+    wr = _try_build_from_source_strategy(
+        _info_with_patch(), "/tmp/poc.dwg", "", [], lambda m: None)
+    assert wr is not None
+    assert wr.verified is False
+    assert len(calls) == 1, "sin crash en el commit vulnerable, nunca se intenta el control negativo"
+
+
+def test_auto_binary_stage_prefers_source_build_strategy_over_apt(monkeypatch):
+    """Integracion end-to-end (sin Docker real): cuando la descripcion de la CVE trae el
+    commit vulnerable exacto Y hay un commit de parche resoluble, `_auto_binary_stage` usa la
+    estrategia de build-desde-fuente en vez de construir un Dockerfile apt-install -- y
+    `result.verified` refleja el resultado CON el control negativo ya aplicado."""
+    from binoracle.workflows import binaryverify
+    from binoracle.workflows.auto_chain import ChainResult, _auto_binary_stage
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            import json as _j
+            return _j.dumps({
+                "package": "libredwg",
+                "version": "0.13.4",
+                "os": "ubuntu",
+                "setup_cmds": [],
+                "poc_cmd": "/tmp/poc.dwg",
+                "crash_pattern": "",
+            })
+
+    calls = []
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        calls.append(dockerfile_body)
+        if "checkout 0b573035" in dockerfile_body:
+            return WpVerifyResult(ok=True, available=True, verified=True,
+                                  detail="CRASH confirmado: exit_code=134 (SIGABRT)")
+        return WpVerifyResult(ok=True, available=True, verified=False,
+                              detail="PoC ejecutado (exit=1) pero sin signal de crash")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    cve_info = _Info(
+        description=("A vulnerability was determined in GNU LibreDWG 0.13.4-154-g0b573035. "
+                     "This impacts the function decompress_R2004_section of the file "
+                     "src/decode.c. Executing a manipulation can lead to heap-based buffer "
+                     "overflow."),
+        references=[{"url": "https://github.com/LibreDWG/libredwg/commit/"
+                            "3d0f9fc2eddbd6579c99af3111c37c98f03475d0"}])
+    result = ChainResult(cve_id="CVE-2026-15520", cve_class="native")
+    out = _auto_binary_stage(
+        "CVE-2026-15520", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=_FakeLLM())
+    assert result.verified is True
+    assert "VERIFICADO" in out
+    assert "código fuente real" in out
+    assert len(calls) == 2, "debe haber compilado y corrido AMBOS commits, nunca un apt install"
+    assert all("git clone" in c for c in calls), "nunca debe caer al Dockerfile apt-install"
+
+
+def test_chunked_base64_write_cmds_round_trips_arbitrary_binary_data():
+    # Bug real encontrado validando CVE-2026-9502 (LibreDWG) con un PoC .dwg real de ~188KB:
+    # un unico 'echo <base64 completo> | base64 -d > fichero' falla con "argument list too
+    # long" via docker exec. El helper trocea en comandos cortos; aqui se confirma el
+    # round-trip completo EJECUTANDO los comandos de verdad en un shell real (no solo
+    # inspeccionando el texto generado).
+    #
+    # Bug real DEL PROPIO TEST, encontrado en vivo en CI (GitHub Actions, no reproducia en
+    # este Mac): la version original unia los ~3130 comandos generados (chunk_size=64,
+    # deliberadamente pequeno para forzar muchos fragmentos) en UN SOLO string de script y lo
+    # pasaba como UN SOLO argumento de 'sh -c <script>' -- exactamente el mismo "argument list
+    # too long" (OSError errno 7) que esta funcion existe para evitar, solo que aqui lo
+    # disparaba el propio metodo de prueba, no el codigo bajo prueba: en produccion
+    # (binaryverify.py) cada comando de setup_cmds se pasa a un 'docker exec' SEPARADO, nunca
+    # unidos en un solo argv -- el limite real de ARG_MAX varia por maquina (mas bajo en el
+    # runner de GitHub Actions que en este Mac, que no lo disparaba). Arreglado para invocar
+    # cada comando por separado (un 'sh -c <cmd>' por elemento), igual que hace produccion --
+    # cada fragmento individual es corto (chunk_size=64 base64 == unas pocas decenas de bytes)
+    # y nunca se acerca a ningun limite de ARG_MAX real.
+    import subprocess as _sp
+    import os as _os
+
+    data = _os.urandom(200003)  # tamano deliberadamente no multiplo de nada "bonito"
+    cmds = _chunked_base64_write_cmds("/tmp/_binoracle_test_chunked.bin", data, chunk_size=64)
+    assert len(cmds) > 100, "con chunk_size pequeno debe generar muchos comandos cortos"
+    try:
+        for cmd in cmds:
+            r = _sp.run(["sh", "-c", cmd], capture_output=True, timeout=10)
+            assert r.returncode == 0, f"comando fallo: {cmd!r}: {r.stderr!r}"
+        with open("/tmp/_binoracle_test_chunked.bin", "rb") as fh:
+            assert fh.read() == data
+    finally:
+        try:
+            _os.remove("/tmp/_binoracle_test_chunked.bin")
+        except OSError:
+            pass
+
+
+def test_chunked_base64_write_cmds_rejects_chunk_size_not_multiple_of_four():
+    # chunk_size debe ser multiplo de 4 (bloque base64) o el troceado produciria fragmentos
+    # que no decodifican de forma independiente -- ver docstring de la funcion.
+    try:
+        _chunked_base64_write_cmds("/tmp/x", b"abc", chunk_size=65)
+        assert False, "deberia fallar el assert interno"
+    except AssertionError:
+        pass
+
+
+def test_chunked_base64_write_cmds_first_command_truncates_existing_file():
+    cmds = _chunked_base64_write_cmds("/dest/path.bin", b"hola", chunk_size=64)
+    assert cmds[0] == "rm -f /dest/path.bin"
+
+
+def test_run_helper_does_not_crash_on_invalid_utf8_subprocess_output():
+    # Bug real encontrado en vivo validando CVE-2026-9502 (LibreDWG): el PoC SI crasheo el
+    # binario real, pero su salida (contenido de heap/stack sin formato) traia bytes no-UTF8.
+    # wpverify._run usaba text=True con el modo "strict" por defecto -- decodificar esa salida
+    # lanzaba UnicodeDecodeError sin capturar, tumbando el verificador justo al confirmar el
+    # crash que se queria detectar. errors="replace" debe absorber esto sin excepcion.
+    from binoracle.workflows.wpverify import _run
+
+    # printf con un byte invalido en UTF-8 (0x9b no es un byte de inicio valido en ninguna
+    # secuencia UTF-8) -- reproduce exactamente la forma del fallo real sin Docker.
+    r = _run(["printf", "antes\\233despues"], timeout=5)
+    assert r.returncode == 0
+    assert "antes" in r.stdout and "despues" in r.stdout

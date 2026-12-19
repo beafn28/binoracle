@@ -73,6 +73,31 @@ _GENERIC_CRASH_PATTERNS: tuple[str, ...] = (
     "realloc(): invalid next size",
 )
 
+# Confirmado en vivo (CVE-2014-0160/Heartbleed, investigacion real de hoy): un crash_pattern
+# generado por el LLM puede venir como una palabra suelta y generica ('error', 'fail',
+# 'failed', 'invalid', 'denied', 'refused'...) -- exactamente el tipo de palabra que CUALQUIER
+# fallo de infraestructura ajeno a la vulnerabilidad (aqui, 'Connection refused' porque
+# setup_cmds no arranco ningun servicio) tambien contiene. El PoC fallo por "nada escuchaba en
+# el puerto", no por la vulnerabilidad, y aun asi el motor marco VERIFICADO con 100% de
+# confianza en el patron 'error' dentro de 'error:8000006F:...BIO_connect:Connection
+# refused'. poc_cmd/crash_pattern son deliberadamente INGROUNDABLES (ver el comentario en
+# auto_chain.py sobre por que no hay "verdad de terreno" contra la que comprobarlos) -- pero
+# "ingroundable" no es lo mismo que "aceptar cualquier cosa": esto no comprueba si el patron es
+# REAL (no se puede), comprueba si es lo bastante ESPECIFICO como para significar algo por si
+# solo. Cualquier palabra de esta lista, o un patron de menos de 6 caracteres tras strip(), se
+# descarta de los crash_patterns SUMINISTRADOS POR EL CALLER (nunca de
+# _GENERIC_CRASH_PATTERNS arriba, que ya estan curados a mano) antes de usarse como prueba.
+_CRASH_PATTERN_TOO_GENERIC: frozenset[str] = frozenset({
+    "error", "errors", "fail", "fails", "failed", "failure", "exception", "warning", "fatal",
+    "cannot", "can't", "denied", "refused", "invalid", "unable", "no such file", "not found",
+    "timeout", "timed out", "connection refused", "connection reset",
+})
+
+
+def _is_crash_pattern_too_generic(pattern: str) -> bool:
+    p = (pattern or "").strip().lower()
+    return (not p) or p in _CRASH_PATTERN_TOO_GENERIC or len(p) < 6
+
 
 def is_image_not_found(res: "WpVerifyResult") -> bool:
     """True when `res` (the return of `verify_binary_crash_in_docker`) represents a genuine
@@ -132,7 +157,12 @@ def verify_binary_crash_in_docker(
         res.limitations.append("se necesita Docker para verificar CVEs de binarios nativos")
         return res
 
-    _crash_pats = list(crash_patterns or []) + list(_GENERIC_CRASH_PATTERNS)
+    _caller_pats = list(crash_patterns or [])
+    _rejected_generic = [p for p in _caller_pats if _is_crash_pattern_too_generic(p)]
+    if _rejected_generic:
+        step(f"crash_pattern descartado por demasiado generico (coincidiria con cualquier "
+             f"fallo de infraestructura ajeno a la vulnerabilidad): {_rejected_generic!r}")
+    _crash_pats = [p for p in _caller_pats if p not in _rejected_generic] + list(_GENERIC_CRASH_PATTERNS)
     _patched_pats = list(patched_patterns or [])
 
     # -- Arrancar contenedor en background para poder hacer exec de setup --
@@ -201,9 +231,14 @@ def verify_binary_crash_in_docker(
         poc_start = time.time()
 
         try:
+            # errors="replace": bug real encontrado en vivo validando CVE-2026-9502 (LibreDWG) --
+            # el PoC SI crasheo el binario, pero su salida (heap/stack sin formato) traia bytes
+            # no-UTF8, y el "strict" por defecto de text=True lanzaba UnicodeDecodeError, TUMBANDO
+            # esta misma funcion justo al confirmar el crash que se queria detectar. Ver el mismo
+            # fix, con el detalle completo, en wpverify._run.
             r_poc = subprocess.run(
                 ["docker", "exec", container_id, "sh", "-c", poc_cmd],
-                capture_output=True, text=True,
+                capture_output=True, text=True, errors="replace",
                 timeout=poc_timeout,
             )
             poc_elapsed = time.time() - poc_start
@@ -304,6 +339,7 @@ def verify_binary_crash_via_dockerfile(
     poc_cmd: str,
     crash_patterns: Optional[List[str]] = None,
     patched_patterns: Optional[List[str]] = None,
+    setup_cmds: Optional[List[str]] = None,
     privileged: bool = False,
     timeout_seconds: int = 30,
     timeout_means_vulnerable: bool = False,
@@ -318,6 +354,18 @@ def verify_binary_crash_via_dockerfile(
     dockerfile_body: contenido COMPLETO del Dockerfile (sin las instrucciones FROM iniciales --
                      debe incluir FROM). Por ejemplo:
                      'FROM ubuntu:20.04\\nRUN apt-get update && apt-get install -y sudo=1.8.31p1-1ubuntu1'
+
+    setup_cmds: ver verify_binary_crash_in_docker -- esta funcion lo delega tal cual a esa, pero
+                     antes NO lo exponia en absoluto (bug real, confirmado en vivo investigando
+                     CVE-2014-0160/Heartbleed): para una CVE con forma de SERVICIO de red (no un
+                     parser/CLI que crashea con un fichero de entrada), poc_cmd necesita algo
+                     YA escuchando a lo que conectarse -- sin setup_cmds no habia forma de
+                     arrancar ese servicio en background ANTES del PoC, asi que
+                     'openssl s_client -connect 127.0.0.1:443 ...' siempre fallaba con
+                     Connection refused (nada escuchaba). Patron esperado en setup_cmds para
+                     arrancar un servicio: `comando & sleep 1` (el '&' lo manda a background
+                     DENTRO del mismo `docker exec`, que por lo demas es sincrono; el sleep da
+                     tiempo a que el puerto este listo antes del siguiente comando/del PoC).
     """
     step = on_step or (lambda _m: None)
     res = WpVerifyResult()
@@ -336,11 +384,21 @@ def verify_binary_crash_via_dockerfile(
 
         step(f"construyendo imagen Docker con el binario vulnerable ({image_tag})...")
         try:
+            # Confirmado en vivo (CVE-2026-15520, LibreDWG, estrategia de build-desde-fuente
+            # real de auto_chain.py): el techo fijo de 300s aqui era correcto para un
+            # Dockerfile de apt-install (rapido), pero demasiado estrecho para clonar +
+            # autoconf/automake + ./configure + make -j4 un proyecto C real bajo emulacion
+            # linux/amd64 (QEMU en Apple Silicon) -- un build real que SI habria terminado
+            # (confirmado a mano, ~200-250s) aborto aqui por TimeoutExpired. Subido a 900s de
+            # techo: nunca reduce el comportamiento para un caller con budget_s pequeno (sigue
+            # acotado por budget_s * 0.5 igual que antes), solo deja que un caller que
+            # explicitamente pasa un budget_s mayor (como la estrategia de build-desde-fuente,
+            # que SABE que un build real puede tardar varios minutos) aproveche mas tiempo.
             r_build = subprocess.run(
                 ["docker", "build", "--platform", "linux/amd64",
                  "-t", image_tag, build_dir],
-                capture_output=True, text=True,
-                timeout=min(300, budget_s * 0.5),
+                capture_output=True, text=True, errors="replace",
+                timeout=min(900, budget_s * 0.5),
             )
         except (subprocess.SubprocessError, OSError) as e:
             step(f"build abortado: {type(e).__name__}")
@@ -358,6 +416,7 @@ def verify_binary_crash_via_dockerfile(
             poc_cmd=poc_cmd,
             crash_patterns=crash_patterns,
             patched_patterns=patched_patterns,
+            setup_cmds=setup_cmds,
             privileged=privileged,
             timeout_seconds=timeout_seconds,
             timeout_means_vulnerable=timeout_means_vulnerable,

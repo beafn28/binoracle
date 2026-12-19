@@ -25,6 +25,10 @@ from typing import Callable, List, Optional, Tuple
 NVD_API = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId="
 # Base curada de PoCs publicados en GitHub, por CVE (JSON por CVE). Fuente directa de "hay PoC".
 GH_POC = "https://raw.githubusercontent.com/nomi-sec/PoC-in-GitHub/master/{year}/{cve}.json"
+# Fallback cuando nomi-sec no indexa la CVE (confirmado: nomi-sec y trickest/cve indexan listas
+# de PoCs de GitHub distintas, no un superset una de la otra -- ver search_github_poc). Mismo
+# patron que usa la herramienta externa CVE2PoC (0liverFlow/CVE2PoC) para esta fuente.
+_TRICKEST_CVE_MD = "https://raw.githubusercontent.com/trickest/cve/main/{year}/{cve}.md"
 _CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.I)
 
 
@@ -39,8 +43,9 @@ def is_cve_id(text: str) -> Optional[str]:
 @dataclass
 class ExploitRef:
     url: str
-    source: str = ""          # exploit-db | github | packetstorm | otro
+    source: str = ""          # exploit-db | github | packetstorm | metasploit | otro
     edb_id: str = ""          # id de Exploit-DB si aplica
+    rank: str = ""            # fiabilidad del modulo Metasploit (excellent/great/good/...) si source=="metasploit"
 
 
 @dataclass
@@ -117,27 +122,54 @@ def check_well_known_poc_repos(cve_id: str, timeout: float = 5.0) -> List[Exploi
     return refs
 
 
+def _search_trickest_poc(cid: str, year: str, timeout: float = 6.0) -> List[ExploitRef]:
+    """Fallback de search_github_poc: parsea la seccion '#### Github' del markdown por-CVE de
+    trickest/cve (lista plana de '- https://github.com/...', sin bbox/markdown anidado -- visto
+    en vivo en CVE-2024-1071.md). Solo se llama cuando nomi-sec no tiene la CVE indexada; nunca
+    sustituye esa fuente, solo rellena su hueco (confirmado: son indices independientes, no uno
+    superset del otro)."""
+    url = _TRICKEST_CVE_MD.format(year=year, cve=cid)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "binoracle/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            text = r.read().decode("utf-8", "replace")
+    except Exception:
+        return []
+    m = re.search(r"####\s*Github\s*\n((?:[ \t]*[-*].*\n?)*)", text, re.I)
+    if not m:
+        return []
+    refs = []
+    for gh_url in re.findall(r"https://github\.com/\S+", m.group(1)):
+        gh_url = gh_url.rstrip(").,")
+        refs.append(ExploitRef(url=gh_url, source="github"))
+    return refs
+
+
 def search_github_poc(cve_id: str, timeout: float = 6.0) -> List[ExploitRef]:
     """Consulta la base curada de PoCs en GitHub (nomi-sec/PoC-in-GitHub) para la CVE. Devuelve las
     referencias de repos con PoC (vacio si no hay o sin internet). Es una senal directa de exploit
-    publico, complementaria a las referencias de la NVD."""
+    publico, complementaria a las referencias de la NVD. Si nomi-sec no indexa la CVE, cae a
+    trickest/cve (ver _search_trickest_poc) antes de rendirse."""
     cid = (cve_id or "").upper().strip()
     m = re.fullmatch(r"CVE-(\d{4})-\d{4,}", cid)
     if not m:
         return []
-    url = GH_POC.format(year=m.group(1), cve=cid)
+    year = m.group(1)
+    url = GH_POC.format(year=year, cve=cid)
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "binoracle/1.0"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
             data = json.loads(r.read().decode("utf-8", "replace"))
     except Exception:
-        return []
+        return _search_trickest_poc(cid, year, timeout=timeout)
     refs = []
     for item in (data or []):
         html = item.get("html_url") or ""
         if html:
             refs.append(ExploitRef(url=html, source="github"))
-    return refs
+    if refs:
+        return refs
+    return _search_trickest_poc(cid, year, timeout=timeout)
 
 
 def search_searchsploit(cve_id: str, timeout: float = 8.0) -> List[ExploitRef]:
@@ -161,6 +193,76 @@ def search_searchsploit(cve_id: str, timeout: float = 8.0) -> List[ExploitRef]:
         url = f"https://www.exploit-db.com/exploits/{edb}" if edb.isdigit() else path
         refs.append(ExploitRef(url=url, source="exploit-db", edb_id=edb if edb.isdigit() else ""))
     return refs
+
+
+# Base de metadatos de TODOS los modulos de Metasploit (~11 MB), por-modulo, cada uno con su
+# propia lista 'references' (incluye IDs "CVE-YYYY-NNNN" sueltos, sin URL). Cacheada en disco --
+# a diferencia de nomi-sec/trickest (un fetch pequeno por CVE), esta es una unica descarga grande
+# reutilizada para todas las CVEs de la sesion, de ahi el TTL mas largo (cambia poco dia a dia).
+_MSF_DB_URL = ("https://raw.githubusercontent.com/rapid7/metasploit-framework/"
+               "master/db/modules_metadata_base.json")
+_MSF_CACHE_PATH = os.path.join(os.path.expanduser("~"), ".cache", "binoracle", "metasploit",
+                                "modules_metadata_base.json")
+_MSF_CACHE_TTL = 86400 * 3  # 3 dias
+_MSF_RANK_NAMES = {600: "excellent", 500: "great", 400: "good", 300: "normal", 200: "average", 100: "low"}
+
+
+def _load_metasploit_db(timeout: float = 25.0) -> Optional[dict]:
+    """Descarga (o reusa si no ha caducado) db/modules_metadata_base.json del repo oficial de
+    Metasploit. Si la red falla, cae a la copia en cache aunque este caducada (mejor una
+    respuesta ligeramente vieja que ninguna); devuelve None solo si no hay cache ni red."""
+    try:
+        if time.time() - os.stat(_MSF_CACHE_PATH).st_mtime <= _MSF_CACHE_TTL:
+            with open(_MSF_CACHE_PATH, "r", encoding="utf-8") as f:
+                return json.load(f)
+    except (OSError, ValueError):
+        pass
+    try:
+        req = urllib.request.Request(_MSF_DB_URL, headers={"User-Agent": "binoracle/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+        data = json.loads(raw.decode("utf-8", "replace"))
+    except Exception:
+        try:
+            with open(_MSF_CACHE_PATH, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return None
+    try:
+        os.makedirs(os.path.dirname(_MSF_CACHE_PATH), exist_ok=True)
+        with open(_MSF_CACHE_PATH, "wb") as f:
+            f.write(raw)
+    except OSError:
+        pass
+    return data
+
+
+def search_metasploit_module(cve_id: str, timeout: float = 25.0) -> List[ExploitRef]:
+    """Busca un modulo de Metasploit (exploit o auxiliary) cuya metadata referencie esta CVE
+    directamente. Senal independiente y fuerte de exploit publico explotable sin desarrollo
+    propio (a diferencia de nomi-sec/trickest, que indexan repos de PoC sueltos de calidad
+    variable): si Metasploit mismo trae un modulo, casi siempre es confiable y mantenido. Incluye
+    el 'rank' oficial del modulo (confiabilidad declarada por el propio proyecto Metasploit --
+    ver https://docs.metasploit.com/docs/using-metasploit/intermediate/exploit-ranking.html).
+    Best-effort: lista vacia si no hay modulo, no hay red, o el id no es una CVE valida."""
+    cid = (cve_id or "").upper().strip()
+    if not re.fullmatch(r"CVE-\d{4}-\d{4,}", cid):
+        return []
+    db = _load_metasploit_db(timeout=timeout)
+    if not db:
+        return []
+    for meta in db.values():
+        if not isinstance(meta, dict):
+            continue
+        for reference in (meta.get("references") or []):
+            if str(reference).upper() == cid:
+                fullname = (meta.get("fullname") or "").lstrip("/")
+                if not fullname:
+                    continue
+                rank = _MSF_RANK_NAMES.get(meta.get("rank"), "manual")
+                url = f"https://github.com/rapid7/metasploit-framework/blob/master/modules/{fullname}.rb"
+                return [ExploitRef(url=url, source="metasploit", rank=rank)]
+    return []
 
 
 _NVD_CACHE_DIR = os.path.join(os.path.expanduser("~"), ".cache", "binoracle", "nvd")
@@ -393,7 +495,7 @@ def fetch_cve(cve_id: str, timeout: float = 20.0, enrich: bool = True) -> CVEInf
         # Cubre CVEs recientes (< 7 días) que tienen PoC público pero NVD aún no los indexó.
         if enrich:
             seen_fb: set = set()
-            for r in search_github_poc(cid) + check_well_known_poc_repos(cid) + search_searchsploit(cid):
+            for r in search_github_poc(cid) + check_well_known_poc_repos(cid) + search_searchsploit(cid) + search_metasploit_module(cid):
                 if r.url and r.url not in seen_fb:
                     seen_fb.add(r.url)
                     info.exploit_refs.append(r)
@@ -447,7 +549,7 @@ def fetch_cve(cve_id: str, timeout: float = 20.0, enrich: bool = True) -> CVEInf
     # (2) crawling complementario: PoCs en GitHub (nomi-sec) + Exploit-DB (searchsploit si esta)
     if enrich:
         seen = {r.url for r in info.exploit_refs}
-        for r in (search_github_poc(cid) + check_well_known_poc_repos(cid) + search_searchsploit(cid)):
+        for r in (search_github_poc(cid) + check_well_known_poc_repos(cid) + search_searchsploit(cid) + search_metasploit_module(cid)):
             if r.url and r.url not in seen:
                 seen.add(r.url)
                 info.exploit_refs.append(r)

@@ -23,7 +23,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, List, Optional, Tuple
 
 _B64_PNG_PREFIX = "data:image/png;base64,"
 
@@ -268,6 +268,14 @@ class Investigation:
     reproduce_sh: str = ""  # script reproduce.sh generado tras verified=True, listo para correr
     confidence: str = "none"  # confirmed | probable | inconclusive | not_reproducible | none
     static_analysis: dict = field(default_factory=dict)  # deterministic pre-LLM static analysis results
+    # Las tres siguientes se escribian/leian via setattr/getattr dinamico sin estar nunca
+    # declaradas (dataclass no-slotted: funciona en runtime, pero mypy no podia saber que
+    # existen -- ~15 avisos attr-defined). Declararlas aqui no cambia comportamiento, solo
+    # documenta lo que el codigo ya hacia.
+    diff_analysis: dict = field(default_factory=dict)      # señales extraidas del diff real del
+                                                             # parche (rest_routes, sinks, etc.)
+    _cve_info_refs: list = field(default_factory=list)      # referencias NVD (incl. patch_intel)
+    _correlation: dict = field(default_factory=dict)        # CVEs relacionadas (cve_correlate)
     # Clasificacion ESTRUCTURADA (enum fijo, ver _BLOCKER_TAXONOMY_VALUES) de la causa de un
     # verified=False, derivada de senales que el motor YA calcula en otros puntos del pipeline
     # (confidence/dynamic_verify de WpVerifyResult, rediagnosis de adversarial_agent, maxiter_summary
@@ -11390,6 +11398,152 @@ _POC_MAX_FILES = 12
 _POC_MAX_BYTES_PER_FILE = 20_000
 _POC_MAX_TOTAL_BYTES = 60_000
 
+# Extensiones de fichero de payload REAL (binario, no texto) para CVEs de parser de
+# formato/memoria -- justo la clase de bug que `_POC_TEXT_EXT` de arriba NUNCA puede capturar
+# (decodificar estos bytes como UTF-8 con errors="replace", como hace fetch_public_poc_source,
+# corrompe el payload: un .dwg/.heic real deja de reproducir el crash en cuanto se le aplica
+# ese roundtrip). Confirmado en vivo validando CVE-2026-9501/9502 (LibreDWG, .dwg real de
+# ~188KB) y CVE-2026-84383 (libheif, .heic real generado por el gen_poc.py del propio GitHub
+# Security Advisory): en los tres casos, el motor automatico no tenia forma de traer estos
+# bytes -- hubo que descargarlos/generarlos a mano fuera del pipeline. Esta lista cubre los
+# formatos de fichero mas comunes en CVEs reales de memoria (imagen, documento, archivo,
+# fuente, CAD/diseno, multimedia); deliberadamente NO incluye .xml/.svg (son texto, ya los
+# cubriria _POC_TEXT_EXT si hiciera falta anadirlos ahi, sin riesgo de corrupcion binaria).
+_POC_BINARY_EXT = (
+    ".dwg", ".dxf", ".heic", ".heif", ".avif", ".png", ".jpg", ".jpeg", ".gif", ".bmp",
+    ".tiff", ".tif", ".webp", ".ico", ".psd", ".pdf", ".doc", ".docx", ".xls", ".xlsx",
+    ".ppt", ".pptx", ".rtf", ".zip", ".rar", ".7z", ".tar", ".gz", ".ttf", ".otf", ".woff",
+    ".woff2", ".mp3", ".mp4", ".avi", ".mkv", ".wav", ".flac", ".ogg", ".webm", ".class",
+    ".wasm", ".bin", ".dat",
+)
+_POC_BINARY_MAX_FILES = 3
+_POC_BINARY_MAX_BYTES_PER_FILE = 3_000_000
+
+
+def fetch_public_poc_binary_files(
+        exploit_refs, on_step=None, timeout: float = 60.0) -> List[Tuple[str, bytes]]:
+    """Clona el/los repo(s) de PoC publico de `exploit_refs` (mismas refs que usa
+    fetch_public_poc_source) y devuelve los ficheros de PAYLOAD BINARIO REAL que encuentre --
+    p.ej. el .dwg/.heic/.png manipulado que de verdad dispara el crash -- como lista de
+    (nombre_fichero, bytes_crudos), SIN pasar por ninguna decodificacion de texto.
+
+    Complementaria a fetch_public_poc_source, nunca la sustituye: esa funcion sigue siendo la
+    via para el CODIGO del exploit (script Python/shell que explica COMO usar el payload);
+    esta es la via para el payload EN SI, que _auto_binary_stage puede inyectar directamente
+    en el contenedor via _chunked_base64_write_cmds (auto_chain.py) en vez de pedirle al LLM
+    que reconstruya bytes binarios dentro de un heredoc de texto -- algo que nunca puede hacer
+    de forma fiable (un heredoc es para texto, no para bytes arbitrarios de imagen/CAD/etc.).
+
+    Tambien resuelve URLs que YA apuntan a un fichero suelto (no a un repo entero) -- blob/raw
+    de GitHub, un adjunto de issue/PR (github.com/user-attachments/files|assets/...), o un
+    asset de release (github.com/<owner>/<repo>/releases/download/<tag>/<file>) -- via GET
+    HTTP directo en binario, sin pasar por `git clone` (que fallaria para esas URLs igual que
+    ya documenta fetch_public_poc_source) ni por ninguna decodificacion de texto. Mismo patron
+    real usado a mano esta sesion para traer el .dwg real de CVE-2026-9502 directamente desde
+    su URL raw de GitHub.
+
+    Best-effort: nunca lanza, devuelve [] si no hay git, si el clone falla, o si no hay ningun
+    fichero con una extension de _POC_BINARY_EXT en el repo."""
+    step = on_step or (lambda _m: None)
+    refs = list(exploit_refs or [])
+    if not refs:
+        return []
+    from .websource import fetch_git_source
+    _GH_BLOB_RE = re.compile(
+        r"github\.com/([^/]+)/([^/]+)/(?:blob|raw)/([^/]+)/(.+)", re.IGNORECASE)
+    _GH_ATTACHMENT_RE = re.compile(
+        r"github\.com/user-attachments/(?:files|assets)/", re.IGNORECASE)
+    # github.com/<owner>/<repo>/releases/download/<tag>/<file> es YA una URL de descarga
+    # directa de un asset (no una pagina HTML, a diferencia de /releases/ sin /download/, que
+    # fetch_public_poc_source trata como subpagina de texto) -- mismo trato que blob/raw: GET
+    # HTTP directo, sin git clone. Gap real: antes de esto, un PoC binario publicado como asset
+    # de release (en vez de commiteado en el repo o adjunto a un issue) no se encontraba nunca.
+    _GH_RELEASE_ASSET_RE = re.compile(
+        r"github\.com/[^/]+/[^/]+/releases/download/[^/]+/.+", re.IGNORECASE)
+    found: List[Tuple[str, bytes]] = []
+    for ref in refs:
+        if len(found) >= _POC_BINARY_MAX_FILES:
+            break
+        url = getattr(ref, "url", "") or ""
+        if not url:
+            continue
+
+        # Caso 1: la URL ya apunta a UN fichero suelto (blob/raw/adjunto/release-asset), no a
+        # un repo -- GET HTTP directo, sin git clone.
+        blob_m = _GH_BLOB_RE.search(url)
+        is_attachment = bool(_GH_ATTACHMENT_RE.search(url))
+        is_release_asset = bool(_GH_RELEASE_ASSET_RE.search(url))
+        if blob_m or is_attachment or is_release_asset:
+            fetch_url = url
+            fallback_name = url.rsplit("/", 1)[-1] or "poc.bin"
+            if blob_m:
+                fetch_url = (f"https://raw.githubusercontent.com/"
+                             f"{blob_m.group(1)}/{blob_m.group(2)}/{blob_m.group(3)}/"
+                             f"{blob_m.group(4)}")
+                fallback_name = blob_m.group(4).rsplit("/", 1)[-1]
+            if not fallback_name.lower().endswith(_POC_BINARY_EXT) and not is_attachment:
+                # blob/release-asset a un fichero de texto -- ya lo cubre
+                # fetch_public_poc_source. Un release-asset SI lleva nombre fiable en la URL
+                # (a diferencia de un adjunto), asi que tambien se filtra por extension aqui.
+                continue
+            try:
+                import urllib.request as _ur
+                req = _ur.Request(fetch_url, headers={"User-Agent": "binoracle/1.0"})
+                with _ur.urlopen(req, timeout=timeout) as r:
+                    data = r.read(_POC_BINARY_MAX_BYTES_PER_FILE + 1)
+            except Exception as e:
+                step(f"  fallo al descargar PoC binario directo {fetch_url}: {e}")
+                continue
+            if not data or len(data) > _POC_BINARY_MAX_BYTES_PER_FILE:
+                continue
+            # Un adjunto no lleva extension fiable en la URL en si -- aceptar su contenido tal
+            # cual (el nombre es solo para la ruta donde se escribira luego), pero solo si no
+            # es obviamente texto (un adjunto de attachment SI puede ser un .py/.md real, que
+            # fetch_public_poc_source ya cubre mejor como texto).
+            if is_attachment:
+                try:
+                    data.decode("utf-8")
+                    continue  # decodifica limpio como UTF-8 -- probablemente texto, no binario
+                except UnicodeDecodeError:
+                    pass
+            found.append((fallback_name, data))
+            step(f"  PoC binario real encontrado (descarga directa): {fallback_name} "
+                 f"({len(data)} bytes) en {url}")
+            continue
+
+        # Caso 2: repo clonable entero -- recorrer su arbol buscando ficheros binarios.
+        if "github.com" not in url:
+            continue
+        try:
+            fr = fetch_git_source(url, timeout=timeout)
+        except Exception:
+            continue
+        if not fr.ok or not fr.local_path:
+            continue
+        for dirpath, _dirs, files in os.walk(fr.local_path):
+            if "/.git" in dirpath:
+                continue
+            if len(found) >= _POC_BINARY_MAX_FILES:
+                break
+            for fn in sorted(files):
+                if len(found) >= _POC_BINARY_MAX_FILES:
+                    break
+                if not fn.lower().endswith(_POC_BINARY_EXT):
+                    continue
+                fp = os.path.join(dirpath, fn)
+                try:
+                    if os.path.getsize(fp) > _POC_BINARY_MAX_BYTES_PER_FILE:
+                        continue
+                    with open(fp, "rb") as fh:
+                        data = fh.read()
+                except OSError:
+                    continue
+                if not data:
+                    continue
+                found.append((fn, data))
+                step(f"  PoC binario real encontrado: {fn} ({len(data)} bytes) en {url}")
+    return found
+
 
 def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -> Optional[str]:
     """Intenta obtener el texto del PoC publico desde TODAS las fuentes en `exploit_refs`,
@@ -11990,6 +12144,45 @@ def _drop_placeholder_poc_hints(poc_hints: dict) -> tuple:
             cleaned = {k: v for k, v in poc_hints.items() if k != "parameters"}
             return cleaned, None
     return poc_hints, None
+
+
+_HTTP_CLIENT_MARKERS_RE = re.compile(
+    r"\brequests\.(get|post|put|patch|delete|session)\s*\(|"
+    r"\burllib\.request\.(urlopen|Request)\s*\(|"
+    r"\bhttp\.client\.HTTPS?Connection\s*\(|\baiohttp\.ClientSession\s*\(",
+)
+_RAW_SOCKET_BINARY_RE = re.compile(r"\bstruct\.(pack|unpack)\s*\(")
+_RAW_SOCKET_SOCK_RE = re.compile(r"\bsocket\.socket\s*\(")
+
+
+def _poc_is_raw_socket_protocol(poc_text: str) -> bool:
+    """Detecta un PoC en Python que habla un protocolo binario propio sobre un socket TCP
+    crudo (Oracle Net/TNS, un RPC binario a medida, SMB hecho a mano, etc.) en vez de HTTP.
+
+    Confirmado en vivo (CVE-2026-127507, 'oracle24shell.py', pre-auth RCE real en Oracle XML DB
+    via Oracle Net/TNS en TCP/1521): _extract_hints_from_real_poc asume SIEMPRE que el PoC es
+    HTTP (su prompt pide 'endpoint'/'http_method'/'parameters' como si fuera una peticion web).
+    Contra este PoC extrajo endpoint='/' y parameters=['Authorization'] -- leyo literalmente la
+    cadena `Authorization: aws ":credential` que el script usa como VALOR de un campo binario
+    dentro del framing TNS, y la confundio con una cabecera HTTP real. Esos hints fabricados
+    bajaron en cascada hasta el pipeline web/HTTP (que probo un POST / contra el host equivocado,
+    el repo del PoC en GitHub) y hasta el informe final (una remediacion generica de PHP/eval()
+    sin relacion alguna con Oracle). Nunca se llego ni a intentar levantar un lab de Oracle
+    Database -- la ruta web/HTTP no es la correcta para este PoC, y hoy no existe otra.
+
+    Senal deliberadamente generica (no especifica de Oracle/TNS, para generalizar a SMB/RPC/
+    otros protocolos binarios futuros): el PoC construye su propio socket TCP (`socket.socket(`)
+    Y empaqueta/desempaqueta framing binario (`struct.pack`/`struct.unpack`) Y NO usa ningun
+    cliente HTTP real para el flujo principal del exploit. Devuelve False (deja seguir por la
+    ruta normal) ante cualquier duda -- no bloquea PoCs HTTP legitimos que, de paso, usen struct
+    para otra cosa."""
+    if not poc_text:
+        return False
+    return bool(
+        _RAW_SOCKET_SOCK_RE.search(poc_text)
+        and _RAW_SOCKET_BINARY_RE.search(poc_text)
+        and not _HTTP_CLIENT_MARKERS_RE.search(poc_text)
+    )
 
 
 def _extract_hints_from_real_poc(llm, poc_text: str) -> Optional[dict]:
@@ -26839,7 +27032,19 @@ def investigate_cve(cve_id: str, binary: str = "", config=None, llm=None, fast_l
             _github_ref_early = next((r for r in info.exploit_refs if r.source == "github"), None)
             if _github_ref_early:
                 inv.poc_source_used = _github_ref_early.url
-            poc_hints = _extract_hints_from_real_poc(llm, poc_text)
+            if _poc_is_raw_socket_protocol(poc_text):
+                step("el PoC publico habla un protocolo binario propio sobre un socket TCP "
+                     "crudo (no HTTP) -- el pipeline web/HTTP no puede verificarlo hoy; se "
+                     "reporta como hueco conocido en vez de fabricar un endpoint HTTP "
+                     "inexistente leyendo cabeceras citadas dentro del payload binario" if es else
+                     "the public PoC speaks its own binary protocol over a raw TCP socket "
+                     "(not HTTP) -- the web/HTTP pipeline can't verify this today; reporting "
+                     "as a known gap instead of fabricating a nonexistent HTTP endpoint by "
+                     "misreading headers quoted inside the binary payload")
+                inv.llm_notes["raw_socket_protocol_unsupported"] = True
+                poc_hints = None
+            else:
+                poc_hints = _extract_hints_from_real_poc(llm, poc_text)
             if poc_hints:
                 poc_hints, dropped_version = _drop_unreliable_poc_version(
                     poc_hints, inv.llm_notes.get("affected_version") or "")

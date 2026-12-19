@@ -48,7 +48,14 @@ def _load(path: str) -> dict:
     try:
         with open(path, "r", encoding="utf-8") as f:
             doc = json.load(f)
-        if isinstance(doc, dict) and "unknowns" in doc and "evidence" in doc:
+        # Endurecimiento defensivo (no confirmado en vivo -- ningun escritor interno de este
+        # fichero produce hoy este caso): el chequeo anterior solo comprobaba que las claves
+        # 'unknowns'/'evidence' EXISTIERAN, nunca que fueran dict. Si el JSON del ledger se
+        # edita a mano o llega de un esquema antiguo con otro tipo ahi, se devolvia tal cual y
+        # cualquier `.update()`/`.get()` posterior (merge_bundle, add_unknown, ...) explotaba con
+        # un AttributeError en vez de recuperarse. Mismo fallback que la rama de abajo.
+        if (isinstance(doc, dict) and isinstance(doc.get("unknowns"), dict)
+                and isinstance(doc.get("evidence"), dict)):
             return doc
     except Exception:
         pass

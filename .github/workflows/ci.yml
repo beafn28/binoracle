@@ -31,6 +31,20 @@ on:
       - ".github/workflows/ci.yml"
       - "pyproject.toml"
       - "setup.cfg"
+
+# Confirmado en vivo (2026-12-18, PR #31): cada push a una rama con PR abierta dispara DOS runs
+# completos (uno por el evento `push`, otro por `pull_request`, ambos corriendo la MISMA suite
+# de ~45-55 min), y sin esto ninguno de los runs anteriores se cancela -- varios pushes seguidos
+# a la misma rama dejaron 6 runs corriendo A LA VEZ (ver gh run list), cada uno consumiendo
+# minutos de runner completos para un commit que ya quedo superado por el siguiente push antes
+# de que terminaran. `group` agrupa por PR cuando el evento es `pull_request` (asi el siguiente
+# commit del MISMO PR cancela el run anterior del PR, no uno de otro PR que comparta rama) y por
+# rama en caso contrario (push directo); `cancel-in-progress: true` cancela cualquier run previo
+# del mismo grupo en cuanto empieza uno nuevo, en vez de dejarlo terminar sin que nadie lo use.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     # Pinned to 24.04, NOT ubuntu-latest: confirmado en vivo (2026-12-14) que ubuntu-latest paso

@@ -2251,6 +2251,48 @@ def test_web_md_to_html_renders_bold_tables_ordered_lists():
     assert "<ol>" in html and "<li>paso uno</li>" in html
 
 
+def test_web_md_to_html_renders_embedded_screenshot_as_real_image():
+    # Bug real: cve_agent.render_investigation (camino web) y auto_chain._run_report_stage
+    # (camino binario) incrustan evidencia visual como `![alt](data:image/png;base64,...)` --
+    # sin este patron, _md_to_html trataba esa linea como texto plano y _md_inline escapaba
+    # toda la cadena base64 (decenas de KB), mostrandola como un bloque de texto ilegible en
+    # vez de pintar la imagen real. Confirmado visualmente renderizando una captura real de
+    # CVE-2026-9501 con Playwright antes de este fix.
+    from binoracle.web import _md_to_html
+    md = ("## Evidencia visual (capturas)\n\n"
+          "_CVE-2026-TEST: VERIFICADO_\n"
+          "![evidencia](data:image/png;base64,ZmFrZS1wbmctYnl0ZXM=)\n")
+    html = _md_to_html(md)
+    assert '<img src="data:image/png;base64,ZmFrZS1wbmctYnl0ZXM="' in html
+    assert "ZmFrZS1wbmctYnl0ZXM=</p>" not in html  # no debe quedar como texto plano escapado
+
+
+def test_export_chain_html_renders_screenshots_as_real_images_not_escaped_text():
+    # Regresion real encontrada revisando el UNICO export HTML del modo chain (el modo
+    # DEFAULT de `binoracle cve`/`investigate`/`investigate-batch`, --html/-o):
+    # _export_chain_html volcaba report_md ENTERO dentro de un <pre> con &/</> escapados --
+    # CUALQUIER captura de evidencia (web o de memoria/binario) se mostraba como un bloque de
+    # texto base64 ilegible en vez de la imagen real, pese a verse perfectamente en el
+    # markdown crudo. Verificado visualmente con Playwright antes de este fix.
+    import tempfile, os
+    from binoracle.cli import _export_chain_html
+
+    class _FakeCR:
+        report_md = ("## Evidencia visual (capturas)\n\n"
+                     "_CVE-2026-TEST: VERIFICADO_\n"
+                     "![evidencia](data:image/png;base64,ZmFrZS1wbmctYnl0ZXM=)\n")
+
+    out_path = tempfile.mktemp(suffix=".html")
+    try:
+        _export_chain_html(_FakeCR(), out_path, "CVE-2026-TEST", "es")
+        html = open(out_path, encoding="utf-8").read()
+        assert '<img src="data:image/png;base64,ZmFrZS1wbmctYnl0ZXM="' in html
+        assert "<pre style='white-space:pre-wrap'>" not in html
+    finally:
+        if os.path.exists(out_path):
+            os.remove(out_path)
+
+
 def test_report_md_rich_renders_lists_and_tables():
     # Regresion: _md_rich (usado por Investigar/Entrenar/Dataset) mostraba cada '- item' como un
     # <p> con guion literal, sin <ul>/<ol> real -- confirmado en el informe de 'Investigar (LLM)'.
@@ -13600,6 +13642,220 @@ def test_fetch_public_poc_source_clones_github_ref_and_reads_text_files(monkeypa
     assert "sorting=-1 UNION SELECT" in text
     assert "custom table" in text
     assert "image.png" not in text
+
+
+def test_fetch_public_poc_binary_files_extracts_raw_bytes_unmangled(monkeypatch, tmp_path):
+    # Bug real encontrado en vivo validando CVE-2026-9501/9502 (LibreDWG, .dwg real) y
+    # CVE-2026-84383 (libheif, .heic real): fetch_public_poc_source solo lee _POC_TEXT_EXT
+    # (.py/.sh/.md/...) -- un payload binario real de parser de formato (el .dwg/.heic/.png
+    # que de verdad dispara el crash) es invisible para esa funcion, y si se intentara leer
+    # como texto (open(..., "r", errors="replace")) sus bytes quedarian corrompidos. Esta
+    # funcion debe traer esos bytes TAL CUAL, byte a byte, sin pasar por ninguna decodificacion.
+    from binoracle.workflows import cve_agent
+    from binoracle.workflows.cvelookup import ExploitRef
+    from binoracle.workflows import websource
+
+    repo_dir = tmp_path / "cloned_repo"
+    repo_dir.mkdir()
+    # bytes deliberadamente no validos como UTF-8 (0x80-0xBF son bytes de continuacion
+    # inválidos al principio de una secuencia) -- si algo los decodificara como texto en
+    # cualquier punto del camino, el roundtrip fallaria o los mutaria.
+    payload = bytes(range(256)) * 10
+    (repo_dir / "poc.dwg").write_bytes(payload)
+    (repo_dir / "README.md").write_text("how to run the PoC")
+    (repo_dir / "exploit.py").write_text("print('not the real payload')")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=str(repo_dir))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    refs = [ExploitRef(url="https://github.com/someone/CVE-2026-9502", source="github")]
+    found = cve_agent.fetch_public_poc_binary_files(refs)
+    assert len(found) == 1
+    name, data = found[0]
+    assert name == "poc.dwg"
+    assert data == payload  # byte-perfecto, ninguna mutacion
+
+
+def test_fetch_public_poc_binary_files_skips_oversized_files(monkeypatch, tmp_path):
+    from binoracle.workflows import cve_agent
+    from binoracle.workflows.cvelookup import ExploitRef
+    from binoracle.workflows import websource
+
+    repo_dir = tmp_path / "cloned_repo"
+    repo_dir.mkdir()
+    (repo_dir / "huge.png").write_bytes(b"\x00" * (cve_agent._POC_BINARY_MAX_BYTES_PER_FILE + 1))
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=str(repo_dir))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    refs = [ExploitRef(url="https://github.com/someone/CVE-2026-1", source="github")]
+    assert cve_agent.fetch_public_poc_binary_files(refs) == []
+
+
+def test_fetch_public_poc_binary_files_downloads_raw_blob_url_directly(monkeypatch):
+    # Un PoC real a veces se referencia como un solo fichero suelto (blob/raw de GitHub), no
+    # como un repo entero a clonar -- mismo patron usado a mano esta sesion para traer el .dwg
+    # real de CVE-2026-9502 directamente desde su URL raw. git clone fallaria siempre para esta
+    # URL (no es un repo), asi que debe resolverse via GET HTTP directo en binario.
+    import urllib.request as _ur
+    from binoracle.workflows import cve_agent, websource
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    real_bytes = b"AC1015" + bytes(range(256)) * 3  # payload binario real, deliberadamente
+
+    def _boom_fetch_git_source(*a, **kw):
+        raise AssertionError("git clone no debe intentarse para una URL de blob/raw")
+    monkeypatch.setattr(websource, "fetch_git_source", _boom_fetch_git_source)
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+        def read(self, _n=None):
+            return self._payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        assert "raw.githubusercontent.com" in req.full_url
+        assert req.full_url.endswith("poc.dwg")
+        return _FakeResp(real_bytes)
+    monkeypatch.setattr(_ur, "urlopen", fake_urlopen)
+
+    refs = [ExploitRef(
+        url="https://github.com/HackC0der/CVE-Repos/blob/main/CVE-2026-9502/poc.dwg",
+        source="github")]
+    found = cve_agent.fetch_public_poc_binary_files(refs)
+    assert len(found) == 1
+    name, data = found[0]
+    assert name == "poc.dwg"
+    assert data == real_bytes
+
+
+def test_fetch_public_poc_binary_files_downloads_release_asset_url_directly(monkeypatch):
+    # Un PoC real a veces se publica como asset de una release de GitHub
+    # (github.com/<owner>/<repo>/releases/download/<tag>/<file>), no commiteado en el repo ni
+    # adjunto a un issue/PR -- gap real: antes de esto, esta forma de URL no la resolvia ni el
+    # caso blob/raw (no tiene ese patron en la ruta) ni el de adjunto (no es user-attachments),
+    # asi que caia en el caso "repo clonable entero" e intentaba un git clone que siempre
+    # fallaria (no es una URL de repo). Debe descargarse via GET HTTP directo, igual que blob.
+    import urllib.request as _ur
+    from binoracle.workflows import cve_agent, websource
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    real_bytes = b"PK\x03\x04" + bytes(range(256)) * 5  # payload binario real (zip-like)
+
+    def _boom_fetch_git_source(*a, **kw):
+        raise AssertionError("git clone no debe intentarse para un asset de release")
+    monkeypatch.setattr(websource, "fetch_git_source", _boom_fetch_git_source)
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+        def read(self, _n=None):
+            return self._payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        assert req.full_url.endswith("poc.zip")
+        return _FakeResp(real_bytes)
+    monkeypatch.setattr(_ur, "urlopen", fake_urlopen)
+
+    refs = [ExploitRef(
+        url="https://github.com/HackC0der/CVE-Repos/releases/download/v1.0/poc.zip",
+        source="github")]
+    found = cve_agent.fetch_public_poc_binary_files(refs)
+    assert len(found) == 1
+    name, data = found[0]
+    assert name == "poc.zip"
+    assert data == real_bytes
+
+
+def test_fetch_public_poc_binary_files_skips_release_asset_with_text_extension(monkeypatch):
+    # A diferencia de un adjunto (nombre no fiable en la URL), un asset de release SI lleva su
+    # nombre real en la propia ruta -- si es un .md/.py/.sh, ya lo cubre fetch_public_poc_source
+    # como texto y no debe tratarse aqui como binario (ni siquiera intentar descargarlo).
+    from binoracle.workflows import cve_agent, websource
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    def _boom(*a, **kw):
+        raise AssertionError("no debe intentarse clonar ni descargar un asset de texto")
+    monkeypatch.setattr(websource, "fetch_git_source", _boom)
+
+    refs = [ExploitRef(
+        url="https://github.com/HackC0der/CVE-Repos/releases/download/v1.0/README.md",
+        source="github")]
+    found = cve_agent.fetch_public_poc_binary_files(refs)
+    assert found == []
+
+
+def test_fetch_public_poc_binary_files_downloads_attachment_url_directly(monkeypatch):
+    # github.com/user-attachments/files/<id>/<name> redirige a un objeto S3 -- nunca un repo
+    # clonable aunque empiece por 'github.com/' (mismo patron ya documentado para la via de
+    # texto en fetch_public_poc_source/CVE-2026-25040 Budibase). Un adjunto binario real
+    # (contenido que no decodifica como UTF-8 limpio) debe aceptarse.
+    import urllib.request as _ur
+    from binoracle.workflows import cve_agent, websource
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    real_bytes = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 2
+
+    def _boom_fetch_git_source(*a, **kw):
+        raise AssertionError("git clone no debe intentarse para un adjunto")
+    monkeypatch.setattr(websource, "fetch_git_source", _boom_fetch_git_source)
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+        def read(self, _n=None):
+            return self._payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(_ur, "urlopen", lambda req, timeout=None: _FakeResp(real_bytes))
+
+    refs = [ExploitRef(
+        url="https://github.com/user-attachments/files/12345/crash.poc", source="github")]
+    found = cve_agent.fetch_public_poc_binary_files(refs)
+    assert len(found) == 1
+    assert found[0][1] == real_bytes
+
+
+def test_fetch_public_poc_binary_files_skips_attachment_that_is_actually_text(monkeypatch):
+    # Un adjunto SI puede ser texto real (un .py/.md) -- fetch_public_poc_source ya lo cubre
+    # mejor como texto; esta via binaria no debe duplicarlo.
+    import urllib.request as _ur
+    from binoracle.workflows import cve_agent, websource
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    monkeypatch.setattr(
+        websource, "fetch_git_source",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("no deberia clonarse")))
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+        def read(self, _n=None):
+            return self._payload
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(
+        _ur, "urlopen", lambda req, timeout=None: _FakeResp(b"print('hello world')"))
+
+    refs = [ExploitRef(
+        url="https://github.com/user-attachments/files/999/exploit.py", source="github")]
+    assert cve_agent.fetch_public_poc_binary_files(refs) == []
 
 
 def test_fetch_public_poc_source_routes_github_advisory_url_to_api_not_git_clone(monkeypatch):

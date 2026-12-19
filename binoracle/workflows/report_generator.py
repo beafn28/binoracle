@@ -322,6 +322,29 @@ def _s_proof_of_concept(inv: Any, lang: str) -> str:
     verified = getattr(inv, "verified", False)
     verified_ev = (getattr(inv, "verified_evidence", {}) or {})
 
+    # Confirmado en vivo (CVE-2026-127507, oracle24shell.py): sin esto, el bloque de abajo
+    # fabrica incondicionalmente una peticion HTTP (metodo/endpoint/Host) a partir de
+    # llm_notes, aunque el PoC real sea un exploit de protocolo binario sobre socket TCP crudo
+    # (ver _poc_is_raw_socket_protocol en cve_agent.py) -- el resultado era un PoC HTTP
+    # inventado contra el host equivocado (el repo del PoC en GitHub) y una remediacion
+    # generica de PHP/eval() sin relacion con la vulnerabilidad real. Mejor decir la verdad:
+    # este PoC no es HTTP, el pipeline actual no sabe reproducirlo, punto.
+    if notes.get("raw_socket_protocol_unsupported"):
+        return (
+            f"{hdr}\n\n"
+            + ("> ⚠️ **No reproducible por este pipeline.** El PoC público habla un protocolo "
+               "binario propio sobre un socket TCP crudo (no HTTP) -- binoracle hoy solo sabe "
+               "reproducir automáticamente PoCs HTTP. No se fabricó ninguna petición HTTP de "
+               "relleno porque sería falsa; consultar el PoC original citado en Referencias "
+               "para la cadena de ataque real."
+               if es else
+               "> ⚠️ **Not reproducible by this pipeline.** The public PoC speaks its own "
+               "binary protocol over a raw TCP socket (not HTTP) -- binoracle currently only "
+               "knows how to automatically reproduce HTTP PoCs. No placeholder HTTP request "
+               "was fabricated, since it would be false; see the original PoC cited in "
+               "References for the real attack chain.")
+        )
+
     # Prefer confirmed evidence from Docker lab over LLM hypothesis when verified
     if verified and verified_ev:
         method = verified_ev.get("metodo") or verified_ev.get("method") or notes.get("http_method", "GET")

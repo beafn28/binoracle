@@ -5570,6 +5570,420 @@ def test_import_availability_probes_are_not_silently_broken():
         _os.path.join(root, "binoracle", "workflows", "autopoc.py"), "angr", "_HAVE_ANGR")
 
 
+def test_auto_chain_classify_ignores_llm_notes_entirely_even_when_fully_poisoned():
+    # Regresion real, la causa raiz FINAL tras 3 intentos previos sobre la misma CVE
+    # (9ec7aab4, c8a86580, dea96f06 -- este ultimo filtraba claves/valores concretos pero no
+    # bastaba). CVE-2026-127507 (Oracle XML DB, RCE via protocolo TNS binario) adivino mal
+    # vuln_class='sqli' en la hipotesis inicial del LLM (stage 2) -- y _RESEARCH_SYS
+    # (cve_agent.py) pide explicitamente que http_method/endpoint/parameters/trigger sean
+    # COHERENTES con esa hipotesis, asi que TODO el dict llm_notes salio con prosa de sabor
+    # web, no solo la clave vuln_class. Ningun filtrado selectivo de claves/valores es
+    # suficiente: la unica fuente fiable, no circular, es cve_info.description por si sola.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        description = (
+            "Vulnerability in the XML Database component of Oracle Database Server. Easily "
+            "exploitable vulnerability allows unauthenticated attacker with network access "
+            "via HTTPS to compromise XML Database.")
+
+    # llm_notes realista y COMPLETAMENTE envenenado por la hipotesis equivocada del LLM --
+    # cada campo coherente con 'sqli', ninguna clave ya cubierta por el fix anterior sola.
+    poisoned = {
+        "vuln_class": "sqli", "endpoint": "?", "auth_required": "?",
+        "http_method": "POST", "trigger": "peticion HTTP al endpoint",
+        "parameters": ["id", "query"],
+    }
+    assert _classify(_Info(), poisoned) == "native"
+
+    class _WPInfo:
+        description = ("A WordPress plugin REST API endpoint allows SQL injection via the "
+                        "id parameter.")
+    assert _classify(_WPInfo(), {"vuln_class": "sqli"}) == "web"
+
+
+def test_auto_chain_classify_ignores_llm_notes_dict_keys_and_own_vuln_class_guess():
+    # Regresion real, la causa raiz final tras 3 intentos previos (9ec7aab4, c8a86580): aun
+    # con "oracle database" en _NATIVE_SIGNALS y _auto_learn_web_signal arreglado,
+    # CVE-2026-127507 SEGUIA clasificandose "web". Motivo real: _classify() metia
+    # str(llm_notes) ENTERO (no solo sus valores) en el texto a puntuar -- str({"endpoint":
+    # "", ...}) incluye el NOMBRE de la clave "endpoint" aunque su valor este vacio, y
+    # "endpoint" es un _WEB_SIGNALS literal; y llm_notes["vuln_class"] es la propia hipotesis
+    # (aqui incorrecta: "sqli") del LLM del stage anterior, TAMBIEN un _WEB_SIGNALS literal --
+    # alimentar esa adivinanza de vuelta a la funcion que decide la clase es circular. Juntos
+    # bastaban para que "sqli"+"endpoint" (2 puntos web) le ganara a "oracle database" (1
+    # punto native).
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        description = (
+            "Vulnerability in the XML Database component of Oracle Database Server. Easily "
+            "exploitable vulnerability allows unauthenticated attacker with network access "
+            "via HTTPS to compromise XML Database.")
+
+    # El llm_notes real de hoy: vuln_class='sqli' (adivinanza equivocada) + endpoint='' vacio.
+    assert _classify(_Info(), {"vuln_class": "sqli", "endpoint": ""}) == "native"
+    assert _classify(_Info(), {}) == "native"
+
+    # Negativo: una CVE web real con un endpoint REAL (no vacio) debe seguir detectandose web
+    # -- el fix no debe dejar de usar el CONTENIDO real de llm_notes, solo sus claves/el
+    # campo vuln_class.
+    class _WPInfo:
+        description = ("A WordPress plugin REST API endpoint allows SQL injection via the "
+                        "id parameter.")
+    assert _classify(_WPInfo(), {"vuln_class": "sqli", "endpoint": "/wp-json/x/v1/y"}) == "web"
+
+
+def test_auto_chain_classify_breaks_binary_web_ties_toward_binary():
+    # Bug real, encontrado corriendo `investigate CVE-2022-37434` (zlib, heap-based buffer
+    # over-read/overflow REAL en inflate.c via inflateGetHeader) de punta a punta: se
+    # clasificaba "web" pese a que la descripcion real de la NVD dice literalmente "buffer
+    # overflow". Causa raiz: la NVD agrega una NOTA lateral ("Some common applications bundle
+    # the affected zlib source code... see the nodejs/node reference") que menciona "nodejs"
+    # -- un _WEB_SIGNALS literal -- como simple CONTEXTO de que' consumidores empaquetan este
+    # codigo, no como el objetivo vulnerable. Eso empataba 1-1 con "binary" (via "buffer
+    # overflow"), y max(scores, key=scores.get) con un empate siempre devolvia la primera
+    # clave del dict segun orden de insercion -- "web" estaba definida primero. Texto real,
+    # verbatim de NVD (fetch_cve('CVE-2022-37434') en vivo).
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        description = (
+            "zlib through 1.2.12 has a heap-based buffer over-read or buffer overflow in "
+            "inflate in inflate.c via a large gzip header extra field. NOTE: only "
+            "applications that call inflateGetHeader are affected. Some common applications "
+            "bundle the affected zlib source code but may be unable to call "
+            "inflateGetHeader (e.g., see the nodejs/node reference).")
+
+    assert _classify(_Info(), {}) == "binary"
+
+
+def test_auto_chain_auto_learn_web_signal_does_not_undo_strong_native_classification():
+    # Regresion real (la mas sutil de la sesion): _classify() ya devolvia correctamente
+    # "native" para CVE-2026-127507 (Oracle XML DB, via el signal "oracle database" anadido
+    # en 9ec7aab4), pero el pipeline SEGUIA acabando en "web" -- _auto_learn_web_signal() se
+    # llama automaticamente tras cualquier clasificacion binary/native/unknown, y "Oracle
+    # Database Server" contiene la palabra generica "server" (quitada de _QUICK_WEB_HINTS) Y
+    # "https" (que sigue matcheando el substring "http", imposible de evitar sin romper CVEs
+    # web reales) -- asi que el heuristico rapido igual llegaba a preguntarle al LLM, que
+    # reclasificaba a "web". La guarda real: si la CVE ya matcheo un signal MULTI-PALABRA
+    # especifico de _NATIVE_SIGNALS (no una palabra ambigua suelta), _auto_learn_web_signal
+    # ni siquiera debe intentar preguntarle nada al LLM.
+    from binoracle.workflows.auto_chain import _auto_learn_web_signal
+
+    class _FailIfCalledLLM:
+        def available(self):
+            return True
+
+        def chat(self, *a, **k):
+            raise AssertionError("no deberia llamarse al LLM: el signal nativo ya es fuerte")
+
+    class _Info:
+        description = (
+            "Vulnerability in the XML Database component of Oracle Database Server. Easily "
+            "exploitable vulnerability allows unauthenticated attacker with network access "
+            "via HTTPS to compromise XML Database.")
+
+    assert _auto_learn_web_signal(_Info(), {}, _FailIfCalledLLM(), lambda m: None) is False
+
+
+def test_auto_chain_known_docker_image_path_exists_for_proprietary_packages():
+    # Regresion real: CVE-2026-127507 (Oracle Database, software propietario) siempre fallaba
+    # en el auto-lab porque este SOLO sabia construir un Dockerfile con "apt-get install
+    # <paquete>" -- Oracle Database no tiene NINGUN paquete apt/apk, nunca lo tendra. La
+    # tercera estrategia (known_docker_image) usa una imagen Docker REAL conocida
+    # directamente via verify_binary_crash_in_docker, sin generar ningun Dockerfile. Este test
+    # fija el contrato minimo: el parametro existe y _auto_binary_stage sabe leerlo de
+    # llm_notes sin romperse (la ejecucion real necesita Docker + LLM, fuera de alcance aqui).
+    import inspect
+    from binoracle.workflows.binaryverify import verify_binary_crash_in_docker
+    sig = inspect.signature(verify_binary_crash_in_docker)
+    assert "docker_image" in sig.parameters
+    assert "setup_cmds" in sig.parameters
+
+    import binoracle.workflows.auto_chain as _ac
+    src = inspect.getsource(_ac._auto_binary_stage)
+    assert "known_docker_image" in src
+    assert "verify_binary_crash_in_docker" in src
+
+
+def test_auto_chain_classifies_oracle_database_native_but_not_weblogic():
+    # Regresion real: CVE-2026-127507 (Oracle XML DB pre-auth RCE) nunca se clasificaba como
+    # native/binary -- la NVD (y los avisos tipo Oracle CPU en general) jamas mencionan
+    # vocabulario de memoria (buffer overflow, integer underflow...) en su texto, asi que
+    # ninguna senal de _BIN_SIGNALS matcheaba nunca, pasara lo que pasara por --vuln-class
+    # (que solo alimenta inv.vuln_class, NO esta clasificacion de alto nivel _classify()).
+    # "oracle database" (dos palabras, no "oracle" a secas) evita arrastrar otros productos
+    # Oracle que SI son web/Java real (WebLogic, E-Business Suite) hacia la ruta binaria.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        def __init__(self, description):
+            self.description = description
+
+    oracle_db_desc = (
+        "Vulnerability in the XML Database component of Oracle Database Server. Easily "
+        "exploitable vulnerability allows unauthenticated attacker with network access via "
+        "HTTPS to compromise XML Database.")
+    assert _classify(_Info(oracle_db_desc), {}) == "native"
+
+    weblogic_desc = ("Vulnerability in the Oracle WebLogic Server component allows remote "
+                      "attackers via HTTP to take over the application server.")
+    assert _classify(_Info(weblogic_desc), {}) != "native"
+
+
+def test_auto_chain_classify_matches_hyphenated_memory_signals_and_double_free():
+    # Bug real encontrado auditando _BIN_SIGNALS contra el fraseo REAL de NVD (busqueda en
+    # vivo sobre varias CVEs de memoria de 2024, no inventado): dos gaps distintos.
+    #
+    # 1) "double free" (CWE-415) no tenia NINGUNA senal en _BIN_SIGNALS -- ni generica -- asi
+    #    que una CVE que describe un double-free sin mencionar ademas "heap"/"corruption" en
+    #    el mismo parrafo (p.ej. CVE-2024-2002/libdwarf: "a heavily corrupted DWARF object can
+    #    make the library free the same allocation twice"; CVE-2024-3446/QEMU: "A double free
+    #    vulnerability was found in QEMU virtio devices") nunca puntuaba binary/native.
+    #
+    # 2) El fraseo real de NVD usa GUION tan a menudo como espacio para los signals
+    #    multi-palabra ya existentes -- "use-after-free"/"heap-use-after-free" (confirmado:
+    #    CVE-2024-22956/CVE-2024-22920, swftools) y "double-free" (CVE-2024-2002) -- pero
+    #    "use after free"/"double free" en la lista solo matcheaban la variante con ESPACIO,
+    #    perdiendo la mitad de las CVEs reales de cada clase por puro formato del texto, el
+    #    mismo tipo de gap guion-vs-espacio ya arreglado para nombres de paquete en
+    #    _pkg_name_grounded_in_text.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        def __init__(self, description):
+            self.description = description
+
+    double_free_hyphen = (
+        "swftools contains a heap-use-after-free vulnerability in rfxswf.c that could lead "
+        "to a double-free condition when processing a crafted SWF file.")
+    assert _classify(_Info(double_free_hyphen), {}) == "binary"
+
+    double_free_space_no_other_bin_word = (
+        "A double free vulnerability was found in QEMU virtio devices (virtio-gpu, "
+        "virtio-serial-bus, virtio-crypto), tied to insufficient DMA reentrancy protection.")
+    assert _classify(_Info(double_free_space_no_other_bin_word), {}) == "binary"
+
+
+def test_auto_chain_classify_matches_null_pointer_dereference_real_nvd_phrasing():
+    # Bug real: "null deref" (ya en _BIN_SIGNALS) es substring literal de "null dereference"
+    # pero NO de "null pointer dereference" / "NULL-pointer dereference" -- el fraseo oficial
+    # de CWE-476 ("Null Pointer Dereference", tres palabras) que usa la inmensa mayoria de
+    # CVEs reales (confirmado en vivo: CVE-2024-0075/NVIDIA "NULL-pointer dereference",
+    # CVE-2024-24194/robdns "a null pointer dereference"). Sin ninguna otra palabra de
+    # _BIN_SIGNALS en el mismo parrafo, estas CVEs nunca puntuaban binary/native.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        def __init__(self, description):
+            self.description = description
+
+    desc = ("robdns contains a null pointer dereference in the item->tokens component at "
+            "/src/conf-parse.c, which can be triggered by a crafted configuration file.")
+    assert _classify(_Info(desc), {}) == "binary"
+
+
+def test_auto_chain_classify_matches_reachable_assertion_cwe_617_phrasing():
+    # Bug real en vivo (CVE-2026-9501, LibreDWG, CWE-617): el fraseo estandar de la NVD para
+    # esta clase es literalmente "reachable assertion", que no tenia NINGUNA senal propia en
+    # _BIN_SIGNALS. Sin "buffer"/"heap"/"overflow" en el mismo parrafo, la CVE puntuaba 0 en
+    # binary y caia a 'unknown' -- que el pipeline enruta a WEB INVESTIGATION igual que 'cli',
+    # nunca a _auto_binary_stage. Confirmado en vivo: el motor completo gasto ~600s inventando
+    # un endpoint HTTP ficticio ('POST /api/v2/decode') para un parser de ficheros local.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        def __init__(self, description):
+            self.description = description
+
+    desc = ("A vulnerability was determined in GNU LibreDWG up to 0.14. The impacted element "
+            "is the function decompress_R2004_section of the file src/decode.c of the "
+            "component Dwgread Utility. Executing a manipulation can lead to reachable "
+            "assertion. The attack is restricted to local execution.")
+    assert _classify(_Info(desc), {}) == "binary"
+
+
+def test_auto_chain_classify_does_not_route_memory_cve_to_cli_via_generic_utility_word():
+    # Mismo caso real que arriba, pero exercitando especificamente la regresion previa de
+    # _CLI_SIGNALS: "utility"/"tool" matcheaban el boilerplate GENERICO de la NVD ("the
+    # component X Utility") para CUALQUIER binario nativo, sin relacion con si el vector de
+    # ataque real es un argv controlado por una app web (lo que la clase 'cli' existe para
+    # distinguir, ver cliverify.py). Confirmado en vivo que esto causaba exactamente la misma
+    # ruta incorrecta a WEB INVESTIGATION que el caso de 'unknown' de arriba.
+    from binoracle.workflows.auto_chain import _classify, _CLI_SIGNALS
+
+    assert "utility" not in _CLI_SIGNALS and "tool" not in _CLI_SIGNALS
+
+    class _Info:
+        def __init__(self, description):
+            self.description = description
+
+    # Un CVE real de argv-injection (app web pasa entrada de usuario como argumento de linea
+    # de comandos a un binario) debe seguir clasificando 'cli' con las senales que quedan.
+    cli_desc = ("A command injection vulnerability exists where user input is passed "
+                "unsanitized as a command line argument to an external conversion utility, "
+                "allowing an attacker to inject arbitrary command line flags.")
+    assert _classify(_Info(cli_desc), {}) == "cli"
+
+    # El CVE de memoria real (CWE-617, "Dwgread Utility") ya NO debe caer en 'cli' solo por
+    # la palabra generica "utility".
+    mem_desc = ("A vulnerability was determined in GNU LibreDWG up to 0.14. The impacted "
+                "element is the function decompress_R2004_section of the file src/decode.c "
+                "of the component Dwgread Utility. Executing a manipulation can lead to "
+                "reachable assertion.")
+    assert _classify(_Info(mem_desc), {}) == "binary"
+
+
+def test_auto_chain_classify_element_signal_requires_web_desktop_android_suffix():
+    # Bug real en vivo, encontrado AL arreglar el de arriba (enmascarado hasta entonces por
+    # el bug de 'utility'/'tool'): "element" a secas en _WEB_SIGNALS existia para detectar el
+    # cliente de Matrix llamado Element, pero como palabra inglesa generica aparece en el
+    # boilerplate de la NVD de CUALQUIER CVE ("the impacted/affected element is..."). Sin la
+    # palabra "utility" ya quitada de _CLI_SIGNALS enmascarando el resultado, esta CVE de
+    # LibreDWG clasificaba 'web' SOLO por esa coincidencia generica. Confirmado con busqueda
+    # real: los avisos reales de Element siempre dicen "Element Web"/"Element Desktop"/
+    # "Element Android" (CVE-2024-47779, CVE-2024-51749/51750, CVE-2025-32026/59161).
+    from binoracle.workflows.auto_chain import _classify, _WEB_SIGNALS
+
+    assert "element" not in _WEB_SIGNALS
+    assert "element web" in _WEB_SIGNALS
+
+    class _Info:
+        def __init__(self, description):
+            self.description = description
+
+    # Boilerplate generico de NVD que menciona "element" sin ser el cliente Element real.
+    generic_desc = ("A vulnerability was determined in GNU LibreDWG up to 0.14. The impacted "
+                     "element is the function decompress_R2004_section of the file "
+                     "src/decode.c. Executing a manipulation can lead to reachable "
+                     "assertion.")
+    assert _classify(_Info(generic_desc), {}) != "web"
+
+    # El cliente Element real SI debe seguir clasificando 'web'.
+    real_element_desc = ("Element Web before 1.11.81 can expose an access token to third "
+                          "parties under specially crafted conditions involving widgets.")
+    assert _classify(_Info(real_element_desc), {}) == "web"
+
+
+def test_auto_chain_pkg_name_grounding_tolerates_distro_naming_but_not_unrelated_packages():
+    # Regresion de un bug real: investigando CVE-2018-20346 (SQLite 'Magellan', heap overflow
+    # real), el LLM propuso correctamente 'sqlite3' (el paquete Debian/Ubuntu real) pero
+    # _value_grounded_in_text lo descarto como alucinacion porque la NVD describe el producto
+    # como 'SQLite' (sin el '3') -- bloqueando sistematicamente cualquier CVE de libreria C
+    # cuyo nombre de paquete de distro normalice el nombre del producto (sufijo de version,
+    # prefijo 'lib'). _pkg_name_grounded_in_text() es mas permisivo SOLO para esta superficie
+    # (nombres de producto/paquete son el mismo objeto real bajo una convencion de
+    # nomenclatura, a diferencia de un payload citado), sin reabrir el riesgo de alucinacion
+    # para paquetes genuinamente sin relacion.
+    from binoracle.workflows.auto_chain import _pkg_name_grounded_in_text
+
+    sqlite_desc = ("SQLite before 3.25.3, when the FTS3 extension is enabled, encounters an "
+                   "integer overflow (and resultant buffer overflow) for FTS3 queries...")
+    assert _pkg_name_grounded_in_text("sqlite3", sqlite_desc)        # el caso real de hoy
+    assert _pkg_name_grounded_in_text("libxml2", "a bug in XML parsing via libxml")
+    assert _pkg_name_grounded_in_text("zlib1g", "a bug in zlib compression")
+    assert _pkg_name_grounded_in_text("openssl", "OpenSSL before 1.0.1g is affected")
+
+    # Regresion real, encontrada DESPUES de este test (CVE-2026-127507, Oracle XML DB): la
+    # variante de guion<->espacio tampoco estaba cubierta -- 'oracle-database' (el slug/nombre
+    # de paquete que cualquier LLM propondria) no pasaba contra 'Oracle Database' (la NVD usa
+    # espacio, no guion).
+    oracle_desc = ("Vulnerability in the XML Database component of Oracle Database Server. "
+                   "Easily exploitable vulnerability allows unauthenticated attacker with "
+                   "network access via HTTPS to compromise XML Database.")
+    assert _pkg_name_grounded_in_text("oracle-database", oracle_desc)
+
+    # Un paquete SIN relacion real con el CVE debe seguir rechazandose -- la proteccion
+    # contra alucinacion sigue intacta para esta superficie.
+    assert not _pkg_name_grounded_in_text("lodash", sqlite_desc)
+    assert not _pkg_name_grounded_in_text("express", sqlite_desc)
+    assert not _pkg_name_grounded_in_text("lodash", oracle_desc)
+
+
+def test_binaryverify_rejects_overly_generic_crash_patterns():
+    # Regresion de un FALSO POSITIVO real (no un crash perdido -- el tipo de bug mas grave para
+    # este proyecto): investigando CVE-2014-0160 (Heartbleed) end-to-end, el LLM devolvio
+    # crash_pattern='error'. El PoC fallo por una razon de infraestructura totalmente AJENA a
+    # la vulnerabilidad (el servicio nunca se arranco -> 'Connection refused'), pero OpenSSL
+    # emite sus propios mensajes de error con el formato literal 'error:8000006F:...' -- la
+    # palabra generica 'error' matcheo ese texto y el motor marco VERIFICADO con 100% de
+    # confianza una CVE que en realidad ni se pudo intentar de verdad. _is_crash_pattern_too_
+    # generic() es la guarda que lo impide: un patron candidato a prueba de vulnerabilidad debe
+    # ser ESPECIFICO (no necesariamente "real" -- eso es ingroundable por diseño), nunca una
+    # palabra que cualquier fallo de infraestructura tambien contendria.
+    from binoracle.workflows.binaryverify import _is_crash_pattern_too_generic
+
+    # El caso real exacto de hoy, y sus primos obvios: deben rechazarse.
+    for bad in ("error", "Error", "  ERROR  ", "fail", "failed", "invalid", "refused",
+                "Connection refused", "timeout", "cannot"):
+        assert _is_crash_pattern_too_generic(bad), f"{bad!r} deberia rechazarse por generico"
+
+    # Patrones REALES de corrupcion de memoria (la razon de ser de esta funcion) deben pasar.
+    for good in ("heap-buffer-overflow", "malloc(): invalid pointer",
+                 "double free or corruption", "AddressSanitizer", "corrupted double-linked list"):
+        assert not _is_crash_pattern_too_generic(good), f"{good!r} NO deberia rechazarse"
+
+
+def test_auto_chain_patchdiff_block_uses_diffresult_changed_not_hunks():
+    # Regresion especifica (bug real, hallado via mypy attr-defined): el bloque "patchdiff v2"
+    # de run_full_chain (auto_chain.py) leia dr.security_score y dr.hunks directamente --
+    # DiffResult NUNCA tuvo esos campos (es 'changed: List[ChangedFunc]'; 'security_score' es
+    # una propiedad POR FUNCION de ChangedFunc, no un agregado). dr.security_score crasheaba
+    # con AttributeError, atrapado en silencio por un 'except Exception' que caia siempre al
+    # resumen crudo basado en regex -- la correlacion B10 (GitHub issues con el nombre de la
+    # funcion vulnerable) nunca se ejecutaba. Fija el contrato con un DiffResult real (no un
+    # mock) replicando exactamente el calculo que hace auto_chain.py.
+    from binoracle.workflows.patchdiff import DiffResult, ChangedFunc, PatchType
+
+    dr = DiffResult(
+        old="a", new="b", cve_id="CVE-TEST",
+        changed=[
+            ChangedFunc(name="vuln_func", old_size=100, new_size=120, similarity=0.7, kind="CHANGE"),
+            ChangedFunc(name="other_func", old_size=50, new_size=52, similarity=0.99, kind="CHANGE"),
+        ],
+        patch_type=PatchType.UNKNOWN,
+    )
+    assert not hasattr(dr, "security_score"), "DiffResult ya tiene security_score -- revisar este test"
+    assert not hasattr(dr, "hunks"), "DiffResult ya tiene hunks -- revisar este test"
+
+    # Mismo calculo que auto_chain.py tras el fix: no debe lanzar AttributeError.
+    best_sec_score = max((f.security_score for f in dr.changed), default=0.0)
+    assert dr and dr.changed
+    best = max(dr.changed, key=lambda h: getattr(h, "security_score", 0), default=None)
+    vuln_fn = getattr(best, "name", "") or ""
+
+    assert best_sec_score > 0.0
+    assert vuln_fn == "vuln_func"  # el de menor similarity/mayor size_delta -> mayor score
+
+
+def test_wpverify_lab_has_no_exec_method_and_no_caller_assumes_it_does():
+    # Regresion especifica (bug real, hallado via mypy attr-defined): dos sitios en
+    # wpverify.py (la tecnica de weaponization "[url-fetch upload]") llamaban a `lab.exec(...)`
+    # pero `_Lab` NUNCA tuvo ese metodo -- solo `sh(*args)` (que antepone "docker" crudo; el
+    # patron real en >8 sitios de este mismo fichero es `lab.sh("exec", lab.wp, ...)`). Las dos
+    # llamadas rotas siempre lanzaban AttributeError, tragado por un `except Exception` que solo
+    # lo loggeaba como "[url-fetch] attempt failed" -- la tecnica llevaba muerta en silencio.
+    # Este test fija el contrato: _Lab sigue sin metodo 'exec' (si alguna vez se anade uno de
+    # verdad, borrar este test), Y ningun `lab.exec(` sobrevive en el fichero.
+    import ast
+    import os as _os
+    from binoracle.workflows.wpverify import _Lab
+
+    assert not hasattr(_Lab, "exec"), (
+        "_Lab ahora SI tiene un metodo 'exec' -- este test ya no aplica, borrarlo")
+
+    root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+    path = _os.path.join(root, "binoracle", "workflows", "wpverify.py")
+    with open(path, "r", encoding="utf-8") as f:
+        tree = ast.parse(f.read(), filename=path)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            assert node.func.attr != "exec", (
+                f"wpverify.py:{node.lineno}: llamada a '.exec(' -- _Lab no tiene ese metodo, "
+                f"usar lab.sh(\"exec\", lab.wp, ...) como en el resto del fichero")
+
+
 def test_quiet_angr_silences_all_three_loggers_and_is_shared():
     # "Quieter optional dependencies (pwntools/angr logging)" del ROADMAP.md. angr SI se importa
     # directo en este proceso (symbolic_angr.py, concolic.py, autopoc.py) -- ahi la duplicacion

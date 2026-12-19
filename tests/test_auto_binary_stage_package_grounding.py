@@ -17,7 +17,8 @@ y prueban:
      construir ningun Dockerfile para el paquete inventado.
   2. Pass-through (cero regresion): el LLM propone un paquete que SI aparece en el texto del
      CVE -- debe aceptarse y seguir el flujo normal hasta el lab Docker (mockeado)."""
-from binoracle.workflows.auto_chain import ChainResult, _auto_binary_stage
+from binoracle.workflows.auto_chain import (
+    ChainResult, _auto_binary_stage, _move_pkg_installs_from_setup_to_dockerfile)
 from binoracle.workflows.wpverify import WpVerifyResult
 
 
@@ -101,3 +102,359 @@ def test_grounded_package_name_accepted_proceeds_to_lab(monkeypatch):
     assert "VERIFICADO" in out
     assert result.verified is True
     assert not any("alucinaci" in s.lower() for s in steps_logged)
+
+
+def test_generated_apt_dockerfile_has_unversioned_wildcard_fallback(monkeypatch):
+    """Regresion real, confirmada en vivo con un `docker build` real contra `ubuntu:22.04`
+    investigando CVE-2022-37434 (zlib, heap-based buffer overflow real en inflate.c): el
+    Dockerfile generado solo probaba el nombre de producto LITERAL ('zlib', correcto y
+    grounded en el texto del CVE) como paquete apt -- `apt-get install zlib` falla siempre
+    con 'E: Unable to locate package zlib' porque el paquete real de Debian/Ubuntu es
+    'zlib1g'/'zlib1g-dev'. Confirmado tambien en vivo que `apt-get install 'zlib*'` (glob sin
+    version, que apt SI soporta) instala zlib1g/zlib1g-dev correctamente. Este test fija que
+    el Dockerfile generado SIEMPRE incluye ese ultimo fallback de wildcard sin version para
+    cualquier paquete apt (no solo zlib) -- sin acoplarse al build real de Docker, que
+    `fake_verify` sigue mockeando."""
+    from binoracle.workflows import binaryverify
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        captured["dockerfile_body"] = dockerfile_body
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="crash confirmado", evidence={"run_returncode": 139})
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    cve_info = ("zlib through 1.2.12 has a heap-based buffer over-read or buffer overflow "
+                "in inflate in inflate.c via a large gzip header extra field.")
+    llm = _FakePackageInferLLM({
+        "package": "zlib",
+        "version": "1.2.12",
+        "os": "ubuntu",
+        "poc_cmd": "make test",
+        "crash_pattern": "Segmentation fault",
+    })
+    result = ChainResult(cve_id="CVE-2022-37434", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2022-37434", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    body = captured.get("dockerfile_body", "")
+    assert "zlib=1.2.12" in body, "debe seguir intentando la version exacta primero"
+    assert "'zlib*'" in body, "debe caer a un wildcard SIN version si todo lo demas falla"
+
+
+def test_move_pkg_installs_from_setup_to_dockerfile_unit():
+    """Regresion real, confirmada en vivo investigando CVE-2022-37434 (zlib): el contenedor que
+    `verify_binary_crash_in_docker` lanza usa `--network none` (deliberado) -- cualquier
+    `apt-get install` que el LLM ponga en setup_cmds (que corre via 'docker exec' DENTRO de ese
+    contenedor ya arrancado) esta condenado a fallar sin red, sea cual sea el paquete. El
+    Dockerfile SI tiene red durante `docker build`, asi que la instalacion de paquete debe
+    moverse ahi. Prueba unitaria, sin Docker real: solo la transformacion de texto."""
+    setup_cmds = [
+        "apt-get install -y build-essential",
+        "cat > /tmp/poc.c <<'EOF'\nint main(){return 0;}\nEOF",
+        "gcc -o /tmp/poc /tmp/poc.c -lz",
+    ]
+    dockerfile_body = "FROM ubuntu:22.04\nRUN apt-get install -y --no-install-recommends zlib*\n"
+    remaining, new_body, moved = _move_pkg_installs_from_setup_to_dockerfile(
+        setup_cmds, dockerfile_body)
+    assert moved == ["apt-get install -y build-essential"]
+    assert remaining == setup_cmds[1:], "solo el comando de instalacion sale de setup_cmds"
+    assert "RUN apt-get install -y build-essential" in new_body
+    assert new_body.startswith(dockerfile_body.rstrip("\n")), (
+        "el Dockerfile original no debe alterarse, solo se le anade una linea RUN mas")
+
+
+def test_move_pkg_installs_from_setup_to_dockerfile_noop_when_nothing_to_move():
+    """Pass-through: sin ningun comando de instalacion de paquete en setup_cmds, ni el
+    Dockerfile ni la lista de setup_cmds cambian."""
+    setup_cmds = ["echo hola", "/tmp/poc"]
+    dockerfile_body = "FROM ubuntu:22.04\nRUN apt-get install -y zlib*\n"
+    remaining, new_body, moved = _move_pkg_installs_from_setup_to_dockerfile(
+        setup_cmds, dockerfile_body)
+    assert moved == []
+    assert remaining == setup_cmds
+    assert new_body == dockerfile_body
+
+
+def test_auto_binary_stage_moves_build_essential_install_into_dockerfile(monkeypatch):
+    """Integracion end-to-end (sin Docker real): el LLM propone, siguiendo la nueva
+    instruccion del system prompt para CVEs que necesitan compilar un harness, setup_cmds =
+    ['apt-get install -y build-essential', '<escribe poc.c>', '<compila>'] y poc_cmd =
+    '/tmp/poc'. `_auto_binary_stage` debe pasarle a `verify_binary_crash_via_dockerfile` un
+    dockerfile_body que YA incluya 'RUN apt-get install -y build-essential', y un setup_cmds
+    SIN ese comando (para que no se reintente sin red en el `docker exec`)."""
+    from binoracle.workflows import binaryverify
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["dockerfile_body"] = dockerfile_body
+        captured["setup_cmds"] = setup_cmds or []
+        captured["poc_cmd"] = poc_cmd
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="crash confirmado", evidence={"run_returncode": 139})
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    cve_info = ("zlib through 1.2.12 has a heap-based buffer over-read or buffer overflow "
+                "in inflate in inflate.c via a large gzip header extra field.")
+    llm = _FakePackageInferLLM({
+        "package": "zlib",
+        "version": "1.2.12",
+        "os": "ubuntu",
+        "setup_cmds": [
+            "apt-get install -y build-essential",
+            "cat > /tmp/poc.c <<'EOF'\nint main(){return 0;}\nEOF",
+            "gcc -o /tmp/poc /tmp/poc.c -lz",
+        ],
+        "poc_cmd": "/tmp/poc",
+        "crash_pattern": "Segmentation fault",
+    })
+    result = ChainResult(cve_id="CVE-2022-37434", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2022-37434", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    assert "RUN apt-get install -y build-essential" in captured["dockerfile_body"]
+    assert "apt-get install -y build-essential" not in captured["setup_cmds"]
+    assert len(captured["setup_cmds"]) == 2, "los otros dos setup_cmds (no de instalacion) se quedan"
+    assert captured["poc_cmd"] == "/tmp/poc"
+
+
+def test_auto_binary_stage_never_trusts_bare_crash_from_self_compiled_harness(monkeypatch):
+    """Regresion REAL CRITICA, encontrada en vivo investigando CVE-2022-37434 (zlib) tras los
+    dos fixes anteriores: el lab por fin compilo y corrio un harness C escrito por el LLM, que
+    crasheo con SIGSEGV -- el motor lo marco VERIFICADO al 98%. Investigacion posterior:
+    FALSO POSITIVO confirmado. El paquete real que `apt-get install 'zlib*'` instala en
+    ubuntu:22.04 (zlib1g 1:1.2.11.dfsg-2ubuntu9.2) YA tiene el backport de ESTA MISMA CVE
+    (confirmado contra el security tracker de Ubuntu, USN-5570-2) -- y un harness C minimo y
+    CORRECTO no crashea contra ese mismo paquete (probado en vivo, exit=0). El SIGSEGV real
+    solo puede venir de un bug en el propio C improvisado por un modelo de 7B, no de la CVE.
+
+    `_CRASH_EXIT_CODES` (binaryverify.py) es un oraculo solido para un binario REAL y conocido
+    (sudo, curl...) donde un crash no tiene otra explicacion razonable -- pero NO para un
+    harness recien escrito por el LLM, donde un SIGSEGV no distingue "la CVE real" de "el
+    harness tiene su propio bug". Fix: cuando el lab necesito compilar un harness propio (señal
+    mecanica: `_move_pkg_installs_from_setup_to_dockerfile` movio algo, es decir, hubo que
+    instalar un toolchain), un crash NUNCA basta por si solo para marcar `result.verified =
+    True` -- se degrada a 'no confirmado' con una advertencia explicita, sin perder la
+    evidencia del crash en si (sigue descrita en el reporte)."""
+    from binoracle.workflows import binaryverify
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="CRASH confirmado: exit_code=139 (SIGSEGV)",
+                              evidence={"run_returncode": 139})
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    cve_info = ("zlib through 1.2.12 has a heap-based buffer over-read or buffer overflow "
+                "in inflate in inflate.c via a large gzip header extra field.")
+    llm = _FakePackageInferLLM({
+        "package": "zlib",
+        "version": "1.2.12",
+        "os": "ubuntu",
+        "setup_cmds": [
+            "apt-get install -y build-essential",
+            "cat > /tmp/poc.c <<'EOF'\nint main(){return 0;}\nEOF",
+            "gcc -o /tmp/poc /tmp/poc.c -lz",
+        ],
+        "poc_cmd": "/tmp/poc",
+        "crash_pattern": "Segmentation fault",
+    })
+    result = ChainResult(cve_id="CVE-2022-37434", cve_class="native")
+    out = _auto_binary_stage(
+        "CVE-2022-37434", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    assert result.verified is False, (
+        "un crash en un harness AUTO-COMPILADO nunca debe marcar result.verified=True por si "
+        "solo -- es exactamente el falso positivo real encontrado en vivo con CVE-2022-37434")
+    assert "NO CONFIRMADO" in out
+    assert "bug del propio harness" in out or "harness" in out.lower()
+
+
+def test_auto_binary_stage_known_binary_crash_still_trusted_without_compile(monkeypatch):
+    """Cero regresion: un crash contra un binario REAL y conocido (sin ningun paso de
+    compilacion -- setup_cmds vacio o sin ningun comando de instalacion de paquete) sigue
+    marcandose VERIFICADO como siempre. El downgrade de arriba es especifico del caso
+    'harness auto-compilado', no un cambio general de que un crash ya no es prueba suficiente."""
+    from binoracle.workflows import binaryverify
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="CRASH confirmado: exit_code=139 (SIGSEGV)",
+                              evidence={"run_returncode": 139})
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    cve_info = ("Heap buffer overflow in curl's URL parser when handling a crafted "
+                "redirect, allowing remote attackers to crash the client.")
+    llm = _FakePackageInferLLM({
+        "package": "curl",
+        "version": "7.68.0",
+        "os": "ubuntu",
+        "setup_cmds": [],
+        "poc_cmd": "curl --url http://evil/",
+        "crash_pattern": "Segmentation fault",
+    })
+    result = ChainResult(cve_id="CVE-2026-TESTKNOWN", cve_class="native")
+    out = _auto_binary_stage(
+        "CVE-2026-TESTKNOWN", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    assert result.verified is True
+    assert "VERIFICADO" in out
+
+
+class _InfoWithPublicExploit:
+    """cve_info minimo con has_public_exploit/exploit_refs, lo que dispara el intento de leer
+    el PoC publico real (texto Y binario) antes de pedirle nada al LLM."""
+
+    def __init__(self, description, exploit_refs):
+        self.description = description
+        self.has_public_exploit = True
+        self.exploit_refs = exploit_refs
+
+    def __str__(self):
+        return self.description
+
+
+def test_auto_binary_stage_injects_real_binary_poc_payload_before_llm_setup_cmds(monkeypatch):
+    """Regresion real (CVE-2026-9501/9502 LibreDWG, CVE-2026-84383 libheif, ver ROADMAP.md):
+    cuando el PoC publico de un CVE de memoria es un fichero BINARIO real (.dwg/.heic/.png...),
+    el motor no tenia forma de traer esos bytes al pipeline -- fetch_public_poc_source solo lee
+    texto, y pedirle al LLM que reconstruya bytes binarios arbitrarios en un heredoc nunca
+    produce el payload real. _auto_binary_stage debe: (1) encontrar el payload binario real via
+    fetch_public_poc_binary_files, (2) decirle al LLM la ruta fija donde se escribira (para que
+    poc_cmd la referencie), y (3) anteponer los comandos _chunked_base64_write_cmds reales a
+    setup_cmds -- ANTES de cualquier setup_cmd que el LLM haya propuesto -- sin pedirle nunca al
+    LLM que reconstruya el contenido del fichero el mismo."""
+    from binoracle.workflows import binaryverify, cve_agent
+    from binoracle.workflows.cvelookup import ExploitRef
+
+    real_payload = b"\x41\x43\x31\x30\x31\x35" + bytes(range(256)) * 5  # bytes binarios reales
+
+    def fake_fetch_binary_files(exploit_refs, on_step=None, timeout=60.0):
+        return [("poc.dwg", real_payload)]
+
+    monkeypatch.setattr(cve_agent, "fetch_public_poc_binary_files", fake_fetch_binary_files)
+    monkeypatch.setattr(cve_agent, "fetch_public_poc_source", lambda *a, **kw: None)
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["poc_cmd"] = poc_cmd
+        captured["setup_cmds"] = setup_cmds or []
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="CRASH confirmado: exit_code=134 (SIGABRT)",
+                              evidence={"run_returncode": 134})
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    cve_info = _InfoWithPublicExploit(
+        "LibreDWG before 0.14 has a heap-based buffer overflow in decompress_R2004_section "
+        "when parsing a crafted DWG file.",
+        exploit_refs=[ExploitRef(url="https://github.com/someone/CVE-2026-9502", source="github")])
+    llm = _FakePackageInferLLM({
+        "package": "libredwg",
+        "version": "0.13",
+        "os": "ubuntu",
+        "setup_cmds": ["echo not the real payload > /tmp/poc.dwg"],
+        "poc_cmd": "dwgread /tmp/poc.dwg",
+        "crash_pattern": "malloc",
+    })
+    result = ChainResult(cve_id="CVE-2026-9502", cve_class="native")
+    out = _auto_binary_stage(
+        "CVE-2026-9502", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+
+    assert result.verified is True
+    assert "VERIFICADO" in out
+    # El payload real base64 debe estar entre los setup_cmds que de verdad se pasaron al lab,
+    # ANTES del setup_cmd inventado por el LLM, y debe decodificar byte a byte al original.
+    import base64 as _b64
+    setup_cmds = captured["setup_cmds"]
+    assert setup_cmds[0] == "rm -f /tmp/poc.dwg"
+    b64_cmds = [c for c in setup_cmds if c.startswith("echo ") and "base64 -d >>" in c]
+    assert b64_cmds, f"no se encontraron comandos de escritura base64: {setup_cmds}"
+    decoded = b"".join(
+        _b64.b64decode(c.split("echo ", 1)[1].split(" | base64 -d >>", 1)[0])
+        for c in b64_cmds)
+    assert decoded == real_payload
+    llm_fake_cmd_idx = setup_cmds.index("echo not the real payload > /tmp/poc.dwg")
+    assert llm_fake_cmd_idx > setup_cmds.index(b64_cmds[-1]), (
+        "el setup_cmd inventado por el LLM debe ir DESPUES de la escritura del payload real")
+
+
+def test_auto_binary_stage_captures_visual_evidence_screenshot_on_verified(monkeypatch):
+    """Gap real: una CVE web verificada produce capturas de pantalla paso a paso
+    (wpverify._screenshot_terminal_step -> inv.verified_evidence['screenshots'], rendered por
+    cve_agent.render_investigation) -- pero _auto_binary_stage nunca crea un objeto
+    Investigation (result.inv se queda en None), asi que _run_report_stage ni siquiera
+    intenta ese camino para una CVE de memoria/binario: CERO capturas, pese a verificarse el
+    crash exactamente igual que una CVE web. Este test fija que un crash VERIFICADO en el
+    lab binario SI anade una captura (via _capture_binary_verify_screenshot, mismo
+    _screenshot_terminal_step probado en el camino web, aqui mockeado para no lanzar
+    Playwright/Chromium real) a result.evidence['screenshots'], en el mismo formato
+    (png_b64/caption_es/caption_en) que ya consume render_investigation."""
+    from binoracle.workflows import binaryverify, wpverify
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="CRASH confirmado: exit_code=139 (SIGSEGV)",
+                              evidence={"run_returncode": 139})
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    _FAKE_PNG_B64 = "ZmFrZS1wbmctYnl0ZXM="  # "fake-png-bytes" en base64, solo para el test
+
+    def fake_screenshot(title, content, highlight="", lang="es"):
+        assert "CVE-2026-TEST3" in title
+        assert "curl" in content
+        return _FAKE_PNG_B64
+    monkeypatch.setattr(wpverify, "_screenshot_terminal_step", fake_screenshot)
+
+    cve_info = ("Heap buffer overflow in curl's URL parser when handling a crafted "
+                "redirect, allowing remote attackers to crash the client.")
+    llm = _FakePackageInferLLM({
+        "package": "curl",
+        "version": "7.68.0",
+        "os": "ubuntu",
+        "poc_cmd": "curl --url http://evil/",
+        "crash_pattern": "Segmentation fault",
+    })
+    result = ChainResult(cve_id="CVE-2026-TEST3", cve_class="native")
+    out = _auto_binary_stage(
+        "CVE-2026-TEST3", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    assert "VERIFICADO" in out
+    assert result.verified is True
+    shots = result.evidence.get("screenshots")
+    assert shots and len(shots) == 1
+    assert shots[0]["png_b64"] == _FAKE_PNG_B64
+    assert "CVE-2026-TEST3" in shots[0]["caption_es"]
+
+
+def test_run_report_stage_embeds_binary_screenshots_as_markdown_images():
+    """El consumidor de result.evidence['screenshots'] -- el informe final tiene que
+    incrustar la captura como imagen (mismo `![...](data:image/png;base64,...)` que ya usa
+    cve_agent.render_investigation para el camino web), no solo dejarla sin usar en
+    evidence. result.inv se queda en None para el camino binario (ver el test de arriba), asi
+    que generate_report/render_investigation nunca corren -- esta es la seccion equivalente
+    que SI corre para este camino."""
+    from binoracle.workflows.auto_chain import _run_report_stage
+
+    result = ChainResult(cve_id="CVE-2026-TEST4", cve_class="native")
+    result.evidence["screenshots"] = [{
+        "png_b64": "ZmFrZS1wbmctYnl0ZXM=",
+        "caption_es": "CVE-2026-TEST4: VERIFICADO (lab Docker)",
+        "caption_en": "CVE-2026-TEST4: VERIFIED (Docker lab)",
+    }]
+    md = _run_report_stage(result, step=lambda m: None, lang="es", save=False)
+    assert "data:image/png;base64,ZmFrZS1wbmctYnl0ZXM=" in md
+    assert "CVE-2026-TEST4: VERIFICADO (lab Docker)" in md
