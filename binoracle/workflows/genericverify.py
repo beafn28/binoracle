@@ -10488,7 +10488,27 @@ def verify_generic_header_bypass_candidates(
                 r'|"access_token"\s*:|"auth"\s*:)',
                 body_normal[:2000]
             ))
-            string_hit = (confirm_string and confirm_string in body_normal) or _body_has_sensitive
+            # Negative control: a confirm_string that also appears on a random non-existent
+            # path or the site root is boilerplate (error-page / layout text), not proof the
+            # endpoint leaks data. Unreachable controls -> unknown -> don't block.
+            _cs_boiler = False
+            if confirm_string and confirm_string in body_normal:
+                _ctrl_paths = ["/" + secrets.token_hex(8) + "-binoracle-nx"]
+                if endpoint.strip("/"):
+                    _ctrl_paths.append("/")
+                for _cp in _ctrl_paths:
+                    try:
+                        _cr = _http_request("GET", base_url + _cp, timeout=10,
+                                            allow_redirects=False)
+                    except Exception:
+                        continue
+                    if confirm_string in (getattr(_cr, "text", "") or ""):
+                        _cs_boiler = True
+                        step(f"  confirm_string aparece tambien en {_cp} (control negativo) "
+                             "-- boilerplate, no es evidencia")
+                        break
+            string_hit = (bool(confirm_string) and not _cs_boiler
+                          and confirm_string in body_normal) or _body_has_sensitive
             if string_hit:
                 ok_res = WpVerifyResult()
                 ok_res.verified = True
