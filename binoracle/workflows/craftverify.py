@@ -210,6 +210,9 @@ def verify_craft_web_cve(
     # If confirm_string was the nonce placeholder (now a number), or was empty and
     # the endpoint had a nonce, fall back to checking the nonce itself in the response.
     _nonce_confirm = confirm_string if confirm_string else (_nonce_val if _had_nonce else "")
+    # A confirm_string containing the per-run nonce can never be boilerplate (random value);
+    # only analyst-supplied static strings need the negative-control baseline check.
+    _confirm_is_static = bool(confirm_string) and _nonce_val not in confirm_string
 
     # Prefer generic lab: Craft's Docker setup takes >3min; for most CVEs
     # (path traversal, XSS, SQLi) the generic PHP lab is faster and sufficient.
@@ -296,7 +299,20 @@ def verify_craft_web_cve(
             body_text = r.text or ""
             _effective_confirm = confirm_string or _nonce_confirm
             if r.status_code in (200, 201, 500):
-                if _effective_confirm and _effective_confirm in body_text:
+                _static_hit = None
+                if (_effective_confirm and _effective_confirm in body_text
+                        and _confirm_is_static and _effective_confirm == confirm_string):
+                    from .genericverify import _confirm_string_in_baseline
+                    _static_hit = _confirm_string_in_baseline(
+                        confirm_string, base_url, endpoint, method=http_method,
+                        target_url=target_url)
+                if _static_hit:
+                    res.ok = True
+                    res.evidence["not_verified_reason"] = (
+                        "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
+                        "contenido generico de la pagina, no prueba de explotacion")
+                    res.detail = "LEAD (no confirmado): confirm_string presente tambien en baseline"
+                elif _effective_confirm and _effective_confirm in body_text:
                     res.verified = True
                     res.ok = True
                     res.confidence = "confirmed"
@@ -498,7 +514,20 @@ def verify_craft_web_cve(
             body_text = r.text or ""
             _effective_confirm = confirm_string or _nonce_confirm
             if r.status_code in (200, 201, 500):
-                if _effective_confirm and _effective_confirm in body_text:
+                _static_hit = None
+                if (_effective_confirm and _effective_confirm in body_text
+                        and _confirm_is_static and _effective_confirm == confirm_string):
+                    from .genericverify import _confirm_string_in_baseline
+                    _static_hit = _confirm_string_in_baseline(
+                        confirm_string, base_url, endpoint, method=http_method,
+                        target_url=target_url)
+                if _static_hit:
+                    res.ok = True
+                    res.evidence["not_verified_reason"] = (
+                        "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
+                        "contenido generico de la pagina, no prueba de explotacion")
+                    res.detail = "LEAD (no confirmado): confirm_string presente tambien en baseline"
+                elif _effective_confirm and _effective_confirm in body_text:
                     res.verified = True
                     res.ok = True
                     res.confidence = "confirmed"
