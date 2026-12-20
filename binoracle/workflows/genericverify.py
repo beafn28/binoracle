@@ -16825,13 +16825,33 @@ def verify_generic_missing_authorization(
                 except Exception:
                     return None
 
+            # Negative control: a confirm_string that already appears on a page unrelated
+            # to the protected endpoint (random non-existent path, site root) is
+            # boilerplate (error-page / layout text), not proof the endpoint leaks data
+            # without auth. Unreachable controls -> unknown -> don't block.
+            _ctrl_paths = ["/" + _sec.token_hex(8) + "-binoracle-nx"]
+            if endpoint.strip("/"):
+                _ctrl_paths.append("/")
+            _cs_boiler = False
+            if confirm_string:
+                for _cp in _ctrl_paths:
+                    _cr = _probe(boot.base_url + _cp, "GET", {})
+                    if _cr is not None and confirm_string in _cr[1]:
+                        _cs_boiler = True
+                        step(f"confirm_string aparece tambien en {_cp} (control negativo) "
+                             "-- boilerplate, no es evidencia")
+                        break
+
+            def _cs_hit(_b: str) -> bool:
+                return bool(confirm_string) and not _cs_boiler and confirm_string in _b
+
             # --- Phase 1: unauthenticated (original method) ---
             for _m in _METHODS_TO_TRY[:3]:
                 _result = _probe(boot.base_url + endpoint, _m, {})
                 if _result is None:
                     continue
                 _status, body = _result
-                if confirm_string and confirm_string in body:
+                if _cs_hit(body):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -16887,7 +16907,7 @@ def verify_generic_missing_authorization(
                 if _result is None:
                     continue
                 _status, body = _result
-                if confirm_string and confirm_string in body and _status in range(200, 400):
+                if _cs_hit(body) and _status in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -16907,7 +16927,7 @@ def verify_generic_missing_authorization(
                 if _result is None:
                     continue
                 _status, body = _result
-                if confirm_string and confirm_string in body and _status in range(200, 400):
+                if _cs_hit(body) and _status in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -16971,7 +16991,7 @@ def verify_generic_missing_authorization(
                              "Accept": "application/json"},
                     timeout=10, allow_redirects=False)
                 _jstatus, _jbody = _r_json.status_code, _r_json.text or ""
-                if confirm_string and confirm_string in _jbody and _jstatus in range(200, 400):
+                if _cs_hit(_jbody) and _jstatus in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -17048,7 +17068,7 @@ def verify_generic_missing_authorization(
                 if _result is None:
                     continue
                 _status, body = _result
-                if confirm_string and confirm_string in body:
+                if _cs_hit(body):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -17068,7 +17088,7 @@ def verify_generic_missing_authorization(
                 if _result is None:
                     continue
                 _status, body = _result
-                if confirm_string and confirm_string in body and _status in range(200, 400):
+                if _cs_hit(body) and _status in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
