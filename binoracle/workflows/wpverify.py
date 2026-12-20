@@ -14975,8 +14975,29 @@ def verify_wordpress_missing_auth_probe(
                           f"activa en esta version; probable version ya parchada")
         else:
             res.ok = True
-            # Si hay confirm_string y aparece en el body, el information-disclosure esta probado
-            if confirm_string and confirm_string.lower() in body.lower():
+            # Si hay confirm_string y aparece en el body, el information-disclosure esta probado.
+            # Negative-control guard: confirm_string es texto aportado por el analista y puede
+            # ser contenido generico de WordPress (texto de nav, footer, pagina de error estandar)
+            # que aparece en CUALQUIER respuesta, con o sin el endpoint vulnerable. Antes de
+            # confiar en el match, comprobar que la cadena NO aparece ya en una respuesta anonima
+            # a la home page (sin el endpoint/exploit) — si aparece alli, es boilerplate, no
+            # evidencia especifica de information-disclosure. Mismo patron que
+            # _confirm_string_in_baseline en genericverify.py.
+            _confirm_hit = bool(confirm_string and confirm_string.lower() in body.lower())
+            _confirm_in_baseline = False
+            if _confirm_hit:
+                try:
+                    _bl_r = anon_sess.get(boot.base_url + "/", timeout=15, allow_redirects=True)
+                    _confirm_in_baseline = confirm_string.lower() in (_bl_r.text or "").lower()
+                except Exception:
+                    _confirm_in_baseline = False  # unreachable baseline: don't block on it
+            if _confirm_hit and _confirm_in_baseline:
+                res.detail = (f"sonda no-auth: cadena de confirmacion '{confirm_string}' "
+                              f"aparece en el body del endpoint PERO TAMBIEN en la home page "
+                              f"anonima sin ningun exploit — es contenido generico/boilerplate, "
+                              f"no evidencia especifica de information disclosure")
+                res.evidence["confirm_string_in_baseline"] = True
+            elif _confirm_hit:
                 res.verified = True
                 res.detail = (f"sonda no-auth: endpoint responde HTTP {status} con la cadena "
                               f"de confirmacion '{confirm_string}' en el body — information "
@@ -15983,7 +16004,15 @@ def verify_wordpress_idor(
         res.evidence["idor_body_snippet"] = _exploit_body[:300]
 
         _secret_found = _secret_content in _exploit_body
-        _confirm_found = (confirm_string and confirm_string.lower() in _exploit_body.lower())
+        # Negative-control guard: confirm_string is analyst-provided and may be generic
+        # WordPress boilerplate (nav/footer text, standard error page) present on ANY
+        # response, not specific evidence of the IDOR. _permalink_r (step 2's control
+        # request, already fetched) gives a baseline from the SAME site with no exploit —
+        # if confirm_string is already there, it isn't exploit-specific. Same pattern as
+        # _confirm_string_in_baseline in genericverify.py.
+        _confirm_found = bool(
+            confirm_string and confirm_string.lower() in _exploit_body.lower()
+            and confirm_string.lower() not in (_permalink_r.text or "").lower())
         _idor_succeeded = _secret_found or _confirm_found
 
         # 4. ID enumeration: probe adjacent IDs to show enumeration surface
