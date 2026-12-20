@@ -301,8 +301,19 @@ def verify_strapi_web_cve(
         res.evidence["endpoint"] = endpoint
         res.evidence["auth_used"] = bool(bearer)
 
+        # Negative-control baseline guard: confirm_string also present on the same endpoint with no
+        # payload applied is generic page text, not exploit evidence.
+        _static_hit = None
+        if r2.status_code < 500 and confirm_string in (r2.text or "") and confirm_string:
+            from .genericverify import _confirm_string_in_baseline
+            _static_hit = _confirm_string_in_baseline(
+                confirm_string, base_url, endpoint, method=http_method.upper(), target_url=target_url)
+            if _static_hit:
+                res.evidence["not_verified_reason"] = (
+                    "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
+                    "contenido generico, no prueba de explotacion")
         if r2.status_code < 500:
-            if confirm_string and confirm_string in (r2.text or ""):
+            if confirm_string and not _static_hit and confirm_string in (r2.text or ""):
                 res.verified = True
                 res.ok = True
                 res.detail = (f"VERIFICADO: '{confirm_string}' presente en la respuesta — "
@@ -452,7 +463,18 @@ def verify_strapi_unauth(
         res.evidence["endpoint"] = endpoint
 
         # Hard evidence: confirm_string in unauthenticated response
-        if confirm_string and confirm_string in unauth_body:
+        # Negative-control baseline guard: confirm_string also present on the same endpoint with no
+        # payload applied is generic page text, not exploit evidence.
+        _static_hit = None
+        if confirm_string in unauth_body and confirm_string:
+            from .genericverify import _confirm_string_in_baseline
+            _static_hit = _confirm_string_in_baseline(
+                confirm_string, base_url, endpoint, method=http_method.upper(), target_url=target_url)
+            if _static_hit:
+                res.evidence["not_verified_reason"] = (
+                    "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
+                    "contenido generico, no prueba de explotacion")
+        if confirm_string and not _static_hit and confirm_string in unauth_body:
             res.verified = True
             res.ok = True
             res.confidence = "confirmed"

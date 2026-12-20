@@ -446,8 +446,19 @@ def verify_directus_web_cve(
         res.evidence["body_snippet"] = (r.text or "")[:300]
         res.evidence["endpoint"] = target_url
 
+        # Negative-control baseline guard: confirm_string also present on the same endpoint with no
+        # payload applied is generic page text, not exploit evidence.
+        _static_hit = None
+        if r.status_code in (200, 201, 204) and confirm_string in (r.text or "") and confirm_string:
+            from .genericverify import _confirm_string_in_baseline
+            _static_hit = _confirm_string_in_baseline(
+                confirm_string, base_url, endpoint, method=http_method.upper(), target_url=target_url)
+            if _static_hit:
+                res.evidence["not_verified_reason"] = (
+                    "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
+                    "contenido generico, no prueba de explotacion")
         if r.status_code in (200, 201, 204):
-            if confirm_string and confirm_string in (r.text or ""):
+            if confirm_string and not _static_hit and confirm_string in (r.text or ""):
                 res.verified = True
                 res.ok = True
                 res.confidence = "confirmed"
