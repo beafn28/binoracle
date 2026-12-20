@@ -16168,8 +16168,13 @@ def verify_generic_race_condition(
                 _results.extend(_batch)
 
                 # Check after each burst
-                for r in _batch:
-                    if confirm_string and confirm_string in r.get("body", ""):
+                # A single response containing confirm_string is the endpoint's normal
+                # success path, not a race: >=2 concurrent responses within the same
+                # burst must carry it to prove the action executed more than once.
+                _burst_hits = [x for x in _batch
+                               if confirm_string and confirm_string in x.get("body", "")]
+                if len(_burst_hits) >= 2:
+                    for r in _burst_hits[:1]:
                         _all_statuses = [x["status"] for x in _results]
                         _uniq = {s for s in _all_statuses if s != -1}
                         _ok_count = sum(1 for s in _all_statuses if s in (200, 201, 204))
