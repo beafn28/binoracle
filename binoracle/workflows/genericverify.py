@@ -13800,6 +13800,21 @@ def verify_generic_multistep(
 
         # Final step: check overall confirm_string
         final_body = body_text  # from last step
+        # Same negative-control guard as the other confirm_string call sites: a
+        # confirm_string already present on the bare final endpoint (no chain input) is
+        # boilerplate, not exploit-specific evidence.
+        _ms_bl_hit = False
+        if confirm_string and confirm_string in final_body:
+            _ms_bl_hit = bool(_confirm_string_in_baseline(
+                confirm_string, base_url, endpoint, method=method,
+                headers=headers or None, target_url=url))
+            if _ms_bl_hit:
+                step(f"confirm_string '{confirm_string[:40]}' ya presente en la baseline "
+                     f"sin payload -- no es evidencia especifica")
+                res.detail = (f"multi-step chain no verificado: confirm_string "
+                              f"'{confirm_string[:40]}' tambien aparece en la respuesta base "
+                              f"de {endpoint} sin el exploit")
+                return res
         if confirm_string and confirm_string in final_body:
             res.verified = True
             res.ok = True
