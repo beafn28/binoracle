@@ -582,6 +582,19 @@ def _scan_rest_routes(plugin_source_dir: str) -> list:
     return results[:20]  # cap to avoid flooding step output
 
 
+def _chain_final_confirm_is_baseline(confirm_string, base_url, ep, method, hdrs, url):
+    """Negative control for a request_chain's final step: True when confirm_string is already
+    present on the bare endpoint (no auth/cookies/body) -- boilerplate, not exploit evidence."""
+    try:
+        from .genericverify import _confirm_string_in_baseline
+        _anon = {k: v for k, v in (hdrs or {}).items()
+                 if k.lower() not in ("authorization", "cookie")}
+        return bool(_confirm_string_in_baseline(
+            confirm_string, base_url, ep, method=method, headers=_anon or None, target_url=url))
+    except Exception:
+        return False
+
+
 def _wp_run_request_chain(
     base_url: str,
     chain: list,
@@ -723,6 +736,11 @@ def _wp_run_request_chain(
             cs = sd.get("confirm_string", "")
             if cs:
                 if cs in body_text:
+                    if (not expect_st and _confirm_timing is None
+                            and _chain_final_confirm_is_baseline(cs, base_url, ep, method, hdrs, url)):
+                        final_evidence["confirm_in_baseline"] = True
+                        return False, (f"wp-chain[{idx}] '{cs}' tambien aparece en la respuesta base "
+                                       f"de {ep} sin el exploit -- no es evidencia especifica"), final_evidence
                     return True, f"wp-chain VERIFICADO: '{cs}' en respuesta", final_evidence
                 return False, f"wp-chain[{idx}] '{cs}' no encontrado — HTTP {r.status_code}", final_evidence
             if _confirm_timing is not None:

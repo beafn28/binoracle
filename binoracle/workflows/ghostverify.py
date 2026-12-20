@@ -124,6 +124,19 @@ def _ghost_get_content_api_key(base_url: str, auth_cookie: str, step) -> str:
     return ""
 
 
+def _chain_final_confirm_is_baseline(confirm_string, base_url, ep, method, hdrs, url):
+    """Negative control for a request_chain's final step: True when confirm_string is already
+    present on the bare endpoint (no auth/cookies/body) -- boilerplate, not exploit evidence."""
+    try:
+        from .genericverify import _confirm_string_in_baseline
+        _anon = {k: v for k, v in (hdrs or {}).items()
+                 if k.lower() not in ("authorization", "cookie")}
+        return bool(_confirm_string_in_baseline(
+            confirm_string, base_url, ep, method=method, headers=_anon or None, target_url=url))
+    except Exception:
+        return False
+
+
 def _ghost_run_request_chain(base_url: str, chain: list,
                               auth_cookie: str, step,
                               network: str = "",
@@ -311,6 +324,11 @@ def _ghost_run_request_chain(base_url: str, chain: list,
                 return False, f"SSRF no verificado: callback no recibido — HTTP {status}", final_evidence
             if cs:
                 if cs in body_text:
+                    if (not expect_status
+                            and _chain_final_confirm_is_baseline(cs, base_url, ep, method, hdrs, url)):
+                        final_evidence["confirm_in_baseline"] = True
+                        return False, (f"chain final: '{cs}' tambien aparece en la respuesta base "
+                                       f"de {ep} sin el exploit -- no es evidencia especifica"), final_evidence
                     return True, f"VERIFICADO: '{cs}' en respuesta Ghost (chain)", final_evidence
                 return False, f"chain final: '{cs}' no encontrado — HTTP {status}", final_evidence
             return status < 400, f"chain final: HTTP {status}", final_evidence

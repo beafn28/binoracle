@@ -65,6 +65,19 @@ def _get_directus_token(base_url: str, step) -> Optional[str]:
     return None
 
 
+def _chain_final_confirm_is_baseline(confirm_string, base_url, ep, method, hdrs, url):
+    """Negative control for a request_chain's final step: True when confirm_string is already
+    present on the bare endpoint (no auth/cookies/body) -- boilerplate, not exploit evidence."""
+    try:
+        from .genericverify import _confirm_string_in_baseline
+        _anon = {k: v for k, v in (hdrs or {}).items()
+                 if k.lower() not in ("authorization", "cookie")}
+        return bool(_confirm_string_in_baseline(
+            confirm_string, base_url, ep, method=method, headers=_anon or None, target_url=url))
+    except Exception:
+        return False
+
+
 def _run_request_chain(base_url: str, chain: list, bearer: Optional[str],
                         step) -> tuple:
     """Execute a request_chain, returning (verified, confirm_string_found, body_snippet).
@@ -174,6 +187,11 @@ def _run_request_chain(base_url: str, chain: list, bearer: Optional[str],
                               "vars": vars_}
             if cs:
                 if cs in body_text:
+                    if (not expect_status
+                            and _chain_final_confirm_is_baseline(cs, base_url, ep, method, hdrs, url)):
+                        final_evidence["confirm_in_baseline"] = True
+                        return False, (f"chain final: '{cs}' tambien aparece en la respuesta base "
+                                       f"de {ep} sin el exploit -- no es evidencia especifica"), final_evidence
                     return True, f"VERIFICADO: '{cs}' en respuesta Directus (chain)", final_evidence
                 return False, f"chain final: '{cs}' no encontrado — HTTP {status}", final_evidence
             return True, f"chain final: HTTP {status} OK (no confirm_string)", final_evidence
