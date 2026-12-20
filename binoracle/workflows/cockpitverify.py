@@ -300,6 +300,18 @@ def verify_cockpit_cve(
         string_ok = bool(confirm_string) and (confirm_string in body)
         bypassed = status in range(200, 300)
 
+        # Negative-control baseline guard: a confirm_string that also appears on the
+        # SAME endpoint with no auth/payload applied is generic page text (nav, footer,
+        # boilerplate error copy), not proof of exploitation -- mirrors the baseline
+        # check applied across the other *verify.py modules (drupalverify, wpverify,
+        # craftverify, etc.) to close the same "any 2xx with a leftover static string
+        # verified=True" gap.
+        _static_hit = None
+        if bypassed and confirm_string and string_ok:
+            from .genericverify import _confirm_string_in_baseline
+            _static_hit = _confirm_string_in_baseline(
+                confirm_string, base_url, endpoint, method=m, target_url=url)
+
         res.evidence = {
             "base_url": base_url,
             "endpoint": endpoint,
@@ -311,7 +323,14 @@ def verify_cockpit_cve(
             "vuln_class": vuln_class,
         }
 
-        if bypassed and confirm_string and string_ok:
+        if _static_hit:
+            res.ok = True
+            res.evidence["not_verified_reason"] = (
+                "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
+                "contenido generico de la pagina, no prueba de explotacion")
+            res.detail = "LEAD (no confirmado): confirm_string presente tambien en baseline"
+            step(f"[Cockpit lab] no confirmado: confirm_string tambien en baseline (HTTP {status})")
+        elif bypassed and confirm_string and string_ok:
             res.verified = True
             res.ok = True
             res.detail = f"VERIFICADO: {m} {endpoint} → HTTP {status} — confirm_string '{confirm_string}' presente"

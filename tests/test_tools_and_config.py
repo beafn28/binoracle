@@ -22679,3 +22679,83 @@ def test_genericverify_csrf_confirm_string_still_confirms_real_mutation(monkeypa
     )
 
     assert res.verified is True, res.detail
+
+
+def test_verify_cockpit_cve_confirm_string_guarded_by_baseline(monkeypatch, tmp_path):
+    # Same bug class fixed across drupalverify/wpverify/craftverify/concreteverify:
+    # verify_cockpit_cve set verified=True from "HTTP 2xx + confirm_string in body" alone,
+    # with zero negative control against the SAME endpoint with no payload/auth applied --
+    # a confirm_string that is just generic Cockpit page text (nav/footer/boilerplate) must
+    # not be mistaken for exploit-specific proof.
+    import binoracle.workflows.cockpitverify as ckv
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(ckv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    class _FakeResp:
+        def __init__(self, status_code, text):
+            self.status_code = status_code
+            self.text = text
+
+    def fake_http_request(method, url, headers=None, data=None, timeout=15, **kw):
+        # The exploit probe response -- confirm_string is present, but it's generic
+        # boilerplate also served on the bare endpoint with no payload.
+        return _FakeResp(200, "<html>Cockpit CMS collections api ready</html>")
+
+    monkeypatch.setattr(ckv, "_http_request", fake_http_request)
+    # Negative control: the SAME confirm_string is already there with no exploit applied.
+    monkeypatch.setattr(gv, "_confirm_string_in_baseline", lambda *a, **kw: True)
+
+    res = ckv.verify_cockpit_cve(
+        str(tmp_path), "CVE-2026-TEST", "/api/collections/get/leads",
+        http_method="GET",
+        confirm_string="Cockpit CMS collections api ready",
+        auth_required=False,
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is False, res.detail
+    assert "baseline" in res.evidence.get("not_verified_reason", "")
+
+
+def test_verify_cockpit_cve_confirm_string_still_confirms_real_positive(monkeypatch, tmp_path):
+    # Negative regression: confirm_string absent from the baseline (exploit-specific) must
+    # still verify.
+    import binoracle.workflows.cockpitverify as ckv
+    import binoracle.workflows.genericverify as gv
+
+    class _FakeLab:
+        def teardown(self):
+            pass
+
+    monkeypatch.setattr(ckv, "_docker_daemon_ok", lambda timeout=8.0: True)
+    monkeypatch.setattr(gv, "_bootstrap_generic_lab",
+                        lambda *a, **kw: (_FakeLab(), "http://lab.invalid", "container_id"))
+
+    class _FakeResp:
+        def __init__(self, status_code, text):
+            self.status_code = status_code
+            self.text = text
+
+    def fake_http_request(method, url, headers=None, data=None, timeout=15, **kw):
+        return _FakeResp(200, "<html>secret_admin_email@leaked.example</html>")
+
+    monkeypatch.setattr(ckv, "_http_request", fake_http_request)
+    # Negative control absent -> exploit-specific evidence.
+    monkeypatch.setattr(gv, "_confirm_string_in_baseline", lambda *a, **kw: False)
+
+    res = ckv.verify_cockpit_cve(
+        str(tmp_path), "CVE-2026-TEST", "/api/collections/get/leads",
+        http_method="GET",
+        confirm_string="secret_admin_email@leaked.example",
+        auth_required=False,
+        on_step=lambda m: None,
+    )
+
+    assert res.verified is True, res.detail
