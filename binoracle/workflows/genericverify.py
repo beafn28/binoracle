@@ -15724,6 +15724,16 @@ def verify_generic_broken_access_control(
         with lab.running() as boot:
             import requests as _rq
 
+            # Negative control: a confirm_string that is already boilerplate on the site
+            # root (nav/footer/error copy) is not evidence of unauthorized access. Checked
+            # once against "/" so every probe below (BOLA, path variants, bypass headers)
+            # shares the same guard. None (unreachable root) = unknown, not a downgrade.
+            _bac_boilerplate = bool(confirm_string) and (
+                _confirm_string_in_baseline(confirm_string, boot.base_url, "/") is True)
+            if _bac_boilerplate:
+                step(f"  confirm_string '{confirm_string}' presente en la pagina raiz -- "
+                     f"texto generico, no se usa como prueba de acceso no autorizado")
+
             # --- BOLA (IDOR) sequential-ID probe ---
             if bola_id_param:
                 for _victim_id in (bola_victim_id, "1", "2", "3"):
@@ -15736,7 +15746,7 @@ def verify_generic_broken_access_control(
                     try:
                         _bola_r = _rq.get(_bola_url, timeout=10)
                         _bola_body = _bola_r.text or ""
-                        if confirm_string and confirm_string in _bola_body:
+                        if confirm_string and not _bac_boilerplate and confirm_string in _bola_body:
                             res.verified = True
                             res.ok = True
                             res.evidence.update({
@@ -15757,7 +15767,8 @@ def verify_generic_broken_access_control(
                 try:
                     _pv_r = _rq.request(http_method.upper(), boot.base_url + _pv, timeout=10)
                     _pv_body = _pv_r.text or ""
-                    if confirm_string and confirm_string in _pv_body and _pv_r.status_code in range(200, 400):
+                    if (confirm_string and not _bac_boilerplate and confirm_string in _pv_body
+                            and _pv_r.status_code in range(200, 400)):
                         res.verified = True
                         res.ok = True
                         res.evidence.update({
@@ -15781,7 +15792,8 @@ def verify_generic_broken_access_control(
                     body = r.text or ""
                     # Success: 200 or 201 where we'd expect 401/403, with confirm_string
                     _is_success = r.status_code in (200, 201, 204)
-                    _has_confirm = bool(confirm_string and confirm_string in body)
+                    _has_confirm = bool(confirm_string and not _bac_boilerplate
+                                         and confirm_string in body)
                     _deny_body = any(w in body.lower() for w in
                                      ("unauthorized", "forbidden", "access denied",
                                       "not allowed", "permission denied"))
