@@ -13969,6 +13969,23 @@ def verify_generic_mass_assignment(
 
         step(f"  baseline status={baseline_status} len={len(baseline_body_text)}")
 
+        # Negative-control guard: capture which admin signals / confidence the
+        # UNMODIFIED registration already produces, so a boilerplate response
+        # (echoed defaults, framework scaffolding) isn't mistaken for proof that
+        # the privileged fields we inject later actually took effect.
+        _baseline_admin_signals = {
+            s for s in _MASS_ASSIGN_ADMIN_SIGNALS if s.lower() in baseline_body_text.lower()
+        }
+        try:
+            _baseline_analysis = _analyze_response_body(
+                baseline_body_text, "missing-authorization",
+                payload="", confirm_string=confirm_string,
+                status_code=baseline_status,
+            )
+            _baseline_confidence = _baseline_analysis.get("partial_confidence", 0)
+        except Exception:
+            _baseline_confidence = 0
+
         # Extract JWT from baseline response for Phase 3 (profile read)
         baseline_jwt = ""
         try:
@@ -14012,18 +14029,31 @@ def verify_generic_mass_assignment(
                 # 4xx might mean fields were rejected (good) or bad input (noise)
                 continue
 
-            # Check confirm_string first
-            string_ok = confirm_string and confirm_string in body_text
-            # Check for admin field signals in response
-            admin_signals = [s for s in _MASS_ASSIGN_ADMIN_SIGNALS if s.lower() in body_text.lower()]
+            # Check confirm_string first -- negative-control guard: must appear in the
+            # probe response AND be ABSENT from the clean baseline, otherwise it's just
+            # boilerplate every registration returns regardless of the injected fields.
+            string_ok = bool(confirm_string and confirm_string in body_text
+                              and confirm_string not in baseline_body_text)
+            # Check for admin field signals in response, same baseline guard applied
+            admin_signals = [
+                s for s in _MASS_ASSIGN_ADMIN_SIGNALS
+                if s.lower() in body_text.lower() and s not in _baseline_admin_signals
+            ]
             # Semantic analysis
             analysis = _analyze_response_body(
                 body_text, "missing-authorization",
                 payload=_json.dumps(field_set), confirm_string=confirm_string,
                 status_code=st,
             )
+            _analysis_confidence = analysis.get("partial_confidence", 0)
+            # Analysis-only fallback also needs to beat the baseline's own score --
+            # otherwise a generically "interesting" response (present with or without
+            # the injected privileged fields) would wrongly stand in for proof.
+            _analysis_ok = (not confirm_string and not admin_signals
+                             and _analysis_confidence >= 0.90
+                             and _analysis_confidence > _baseline_confidence)
 
-            if string_ok or admin_signals or (not confirm_string and not admin_signals and analysis.get("partial_confidence", 0) >= 0.90):
+            if string_ok or admin_signals or _analysis_ok:
                 res.verified = True
                 res.ok = True
                 res.evidence = {
@@ -14091,6 +14121,23 @@ def verify_generic_mass_assignment(
         # ── Phase 2b: try PUT/PATCH update on existing user profile ───────────
         if baseline_jwt and profile_endpoint:
             step(f"[mass-assign] fase 2b: PUT/PATCH profile en {profile_endpoint}")
+            # Negative-control guard: read the profile BEFORE any privileged-field
+            # update so update_signals below only counts signals that are NEW after
+            # the PUT/PATCH, not ones the profile already echoes unconditionally.
+            _baseline_profile_signals: set = set()
+            try:
+                rb = _http_request(
+                    "GET", base_url.rstrip("/") + profile_endpoint,
+                    headers={"Authorization": f"Bearer {baseline_jwt}"},
+                    timeout=10,
+                )
+                _baseline_profile_body = getattr(rb, "text", "") or ""
+                _baseline_profile_signals = {
+                    s for s in _MASS_ASSIGN_ADMIN_SIGNALS
+                    if s.lower() in _baseline_profile_body.lower()
+                }
+            except Exception:
+                pass
             for field_set in _MASS_ASSIGN_FIELD_SETS[:4]:  # Top priority sets only
                 update_body = _json.dumps(field_set)
                 for m_method in ("PUT", "PATCH"):
@@ -14109,6 +14156,7 @@ def verify_generic_mass_assignment(
                             update_signals = [
                                 s for s in _MASS_ASSIGN_ADMIN_SIGNALS
                                 if s.lower() in update_body_text.lower()
+                                and s not in _baseline_profile_signals
                             ]
                             if update_signals and len(update_signals) >= 2:
                                 field_names = ", ".join(str(k) for k in field_set)
