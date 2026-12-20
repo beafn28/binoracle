@@ -2578,7 +2578,21 @@ def verify_joomla_exposure(
             _cs_in_body = _cs_lower in body.lower()
             _body_escaped = body.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&#039;", "'").replace("&quot;", '"')
             _cs_unescaped = _cs_lower in _body_escaped.lower() and "&lt;" + _cs_lower[:3] not in body.lower()
-            if _cs_in_body or _cs_unescaped:
+            _static_hit = None
+            if (_cs_in_body or _cs_unescaped) and _params_dict:
+                # Negative control: with attacker-supplied params, the confirm string must
+                # not already be present on the bare endpoint (generic page text).
+                from .genericverify import _confirm_string_in_baseline
+                _static_hit = _confirm_string_in_baseline(
+                    confirm_string, base_url, ep, method=m, target_url=url)
+            if _static_hit:
+                res.ok = True
+                res.evidence["not_verified_reason"] = (
+                    "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
+                    "contenido generico de la pagina, no prueba de explotacion")
+                res.detail = "LEAD (no confirmado): confirm_string presente tambien en baseline"
+                res.evidence["body_excerpt"] = body[:300]
+            elif _cs_in_body or _cs_unescaped:
                 res.verified = True
                 res.ok = True
                 res.confidence = "confirmed"
