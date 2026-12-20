@@ -261,6 +261,16 @@ def verify_statamic_cve(
         string_ok = (not confirm_string) or (confirm_string in body)
         bypassed = status in range(200, 300)
 
+        # Negative-control baseline guard: a confirm_string that is also present on the same
+        # endpoint with no payload applied is generic page text, not exploit evidence.
+        _static_hit = None
+        if bypassed and confirm_string and string_ok:
+            from .genericverify import _confirm_string_in_baseline
+            _static_hit = _confirm_string_in_baseline(
+                confirm_string, base_url, endpoint, method=m, target_url=url)
+            if _static_hit:
+                string_ok = False
+
         res.evidence = {
             "base_url": base_url,
             "endpoint": endpoint,
@@ -271,6 +281,10 @@ def verify_statamic_cve(
             "body_snippet": body[:500],
             "vuln_class": vuln_class,
         }
+        if _static_hit:
+            res.evidence["not_verified_reason"] = (
+                "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
+                "contenido generico, no prueba de explotacion")
 
         # Missing-auth comparison: fire auth request to prove no auth differentiation
         if _vc == "missing-authorization" and not auth_required and bypassed:
