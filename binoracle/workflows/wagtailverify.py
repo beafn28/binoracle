@@ -221,7 +221,9 @@ def verify_wagtail_web_cve(
         res.evidence.update({"status": status, "body_snippet": body_text[:300],
                              "endpoint": target_url, "vuln_class": vuln_class})
 
-        string_ok = (not confirm_string) or (confirm_string in body_text)
+        # string_ok solo es True con confirm_string real presente en el cuerpo: sin el,
+        # 'bypassed and string_ok' se reducia a 'cualquier 2xx' => verified=True sin prueba.
+        string_ok = bool(confirm_string) and (confirm_string in body_text)
         bypassed = status in range(200, 300)
 
         # Negative-control baseline guard: a confirm_string that is also present on the same
