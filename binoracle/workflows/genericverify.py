@@ -17030,6 +17030,13 @@ def verify_generic_missing_authorization(
                 if _status in range(200, 400) and (not confirm_string or confirm_string in body):
                     _baseline = _probe(boot.base_url + endpoint, http_method.upper(), {})
                     _base_status = _baseline[0] if _baseline else 999
+                    # Negative control: a confirm_string already present in the blocked
+                    # (un-bypassed) 401/403 body is generic error text, not bypass evidence.
+                    if (confirm_string and _baseline and len(_baseline) > 1
+                            and confirm_string in (_baseline[1] or "")):
+                        step(f"confirm_string '{confirm_string}' ya presente SIN header de bypass "
+                             f"-- no es evidencia del bypass middleware, se ignora")
+                        continue
                     if _base_status in (401, 403) and _status in range(200, 400):
                         res.verified = True
                         res.ok = True
