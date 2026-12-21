@@ -194,7 +194,13 @@ def _run_request_chain(base_url: str, chain: list, bearer: Optional[str],
                                        f"de {ep} sin el exploit -- no es evidencia especifica"), final_evidence
                     return True, f"VERIFICADO: '{cs}' en respuesta Directus (chain)", final_evidence
                 return False, f"chain final: '{cs}' no encontrado — HTTP {status}", final_evidence
-            return True, f"chain final: HTTP {status} OK (no confirm_string)", final_evidence
+            # No confirm_string: a bare HTTP status on the final step is never proof of
+            # anything (a misconfigured step hitting "/" or any public route returns 2xx on
+            # every live instance). Same rule as the WordPress chain runner -- require an
+            # explicit confirmation signal instead of verifying on status alone.
+            return False, (f"chain final: HTTP {status} pero sin confirm_string -- una respuesta "
+                           f"HTTP exitosa sola no prueba nada, el paso final necesita una señal "
+                           f"de confirmacion real"), final_evidence
 
     return False, "request_chain vacío", {}
 
