@@ -24,6 +24,23 @@ _CRAFT_ADMIN_PASSWORD = "Binoracle123!Test"
 _CRAFT_ADMIN_NAME = "binoracle"
 
 
+
+def _canary_path_clean(path, base_url, confirm, step) -> "str | None":
+    """Negative control for canary GET checks: if `confirm` is ALREADY on the canary path
+    before the attack is sent, a later hit proves nothing (boilerplate / pre-existing page),
+    so return None to disable canary verification for that path. Otherwise return `path`."""
+    if not path or not confirm:
+        return path
+    try:
+        _pre = _http_request("GET", base_url + path, timeout=10)
+        if confirm in (_pre.text or ""):
+            step(f"  craftverify: canary {path} ya contiene confirm_string ANTES del ataque -- "
+                 "no sirve como prueba, se descarta")
+            return None
+    except Exception:
+        pass
+    return path
+
 def detect_craft(source_dir: str) -> bool:
     """Return True if source looks like a Craft CMS project OR library."""
     import json as _j
@@ -258,6 +275,8 @@ def verify_craft_web_cve(
             _post_attack_path_gen = None
             if isinstance(parameters, dict) and "{post_attack_path}" in parameters:
                 _post_attack_path_gen = parameters.pop("{post_attack_path}")
+                _post_attack_path_gen = _canary_path_clean(
+                    _post_attack_path_gen, base_url, confirm_string or _nonce_confirm, step)
 
             target_url = base_url + endpoint
             headers = {}
@@ -474,6 +493,8 @@ def verify_craft_web_cve(
             _post_attack_path = None
             if isinstance(parameters, dict) and "{post_attack_path}" in parameters:
                 _post_attack_path = parameters.pop("{post_attack_path}")
+                _post_attack_path = _canary_path_clean(
+                    _post_attack_path, base_url, confirm_string or _nonce_confirm, step)
 
             target_url = base_url + endpoint
             headers = {}
