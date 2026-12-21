@@ -16162,6 +16162,18 @@ def verify_generic_race_condition(
             _meth = http_method.upper()
             _url = boot.base_url + endpoint
 
+            # Negative control: a confirm_string that the endpoint already returns for a bare
+            # request (no race params) is its normal/idempotent response or boilerplate, so
+            # seeing it in >=2 concurrent responses proves nothing about a double execution.
+            _race_cs = confirm_string
+            if confirm_string:
+                if _confirm_string_in_baseline(
+                        confirm_string, boot.base_url, endpoint, method=_meth,
+                        target_url=_url) is True:
+                    step(f"confirm_string '{confirm_string}' ya presente en peticion base sin "
+                         f"parametros de carrera -- no prueba doble ejecucion, se ignora")
+                    _race_cs = ""
+
             # Use a Barrier so all threads release simultaneously (Last Frame Sync technique)
             # This maximises the probability of the race window being hit
             def _make_burst(n: int, barrier: _thr.Barrier) -> list:
@@ -16221,7 +16233,7 @@ def verify_generic_race_condition(
                 # success path, not a race: >=2 concurrent responses within the same
                 # burst must carry it to prove the action executed more than once.
                 _burst_hits = [x for x in _batch
-                               if confirm_string and confirm_string in x.get("body", "")]
+                               if _race_cs and _race_cs in x.get("body", "")]
                 if len(_burst_hits) >= 2:
                     for r in _burst_hits[:1]:
                         _all_statuses = [x["status"] for x in _results]
@@ -16265,7 +16277,7 @@ def verify_generic_race_condition(
                         pass
                 # Count how many bursts saw confirm_string — if ≥2 it's proven
                 _confirm_hits = sum(1 for r in _results
-                                    if confirm_string and confirm_string in r.get("body", ""))
+                                    if _race_cs and _race_cs in r.get("body", ""))
                 _double_proven = _dr_key_found or _confirm_hits >= 2
                 if not _double_proven:
                     # Can't distinguish race from a naturally idempotent endpoint
