@@ -2925,11 +2925,15 @@ def roadmap_es_page():
          ("M", "Calidad del modelo")])
     cards_html += card("cve-engine-status", "ongoing", "en curso",
         "Motor de verificación CVE (en curso)",
-        "Rama separada de la hoja de ruta de explotación binaria de arriba: 46/87 CVEs "
+        "Rama separada de la hoja de ruta de explotación binaria de arriba: 48/107 CVEs "
         "verificados de extremo a extremo contra laboratorios Docker efímeros reales -- se "
         "exige evidencia dinámica dura, nunca una afirmación sin ella. Empezó siendo sobre "
         "todo plugins de WordPress; ahora también cubre Drupal, Ghost, Strapi, Directus, "
-        "Craft CMS y objetivos Python/Node/Ruby con su propio Dockerfile/compose.",
+        "Craft CMS y objetivos Python/Node/Ruby con su propio Dockerfile/compose. La rama "
+        "separada de corrupción de memoria/nativo (proyectos C/C++ reales compilados desde "
+        "la fuente, nunca un paquete ni un harness sintético) lleva seis CVEs reales "
+        "verificados de extremo a extremo, el último (CVE-2026-9504) solo confirmable "
+        "gracias al nuevo fallback de build con AddressSanitizer.",
         [("S-M", "Barridos de falsos positivos con tolerancia cero (en curso)"),
          ("M", "Verificador de RCE de consola de depuración Werkzeug/Flask, arreglado de "
                "extremo a extremo"),
