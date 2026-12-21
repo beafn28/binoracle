@@ -2931,9 +2931,9 @@ def roadmap_es_page():
         "todo plugins de WordPress; ahora también cubre Drupal, Ghost, Strapi, Directus, "
         "Craft CMS y objetivos Python/Node/Ruby con su propio Dockerfile/compose. La rama "
         "separada de corrupción de memoria/nativo (proyectos C/C++ reales compilados desde "
-        "la fuente, nunca un paquete ni un harness sintético) lleva seis CVEs reales "
-        "verificados de extremo a extremo, el último (CVE-2026-9504) solo confirmable "
-        "gracias al nuevo fallback de build con AddressSanitizer.",
+        "la fuente, nunca un paquete ni un harness sintético) lleva siete CVEs reales "
+        "verificados de extremo a extremo, los dos últimos (CVE-2026-9504 y CVE-2026-15182) "
+        "solo confirmables gracias al nuevo fallback de build con AddressSanitizer.",
         [("S-M", "Barridos de falsos positivos con tolerancia cero (en curso)"),
          ("M", "Verificador de RCE de consola de depuración Werkzeug/Flask, arreglado de "
                "extremo a extremo"),

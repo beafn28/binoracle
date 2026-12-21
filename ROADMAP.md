@@ -786,7 +786,7 @@ The flagship direction: prove impact end to end.
 
 ## CVE verification engine (ongoing)
 
-Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to six real CVEs verified end-to-end, the latest (CVE-2026-9504) only confirmable thanks to the new AddressSanitizer build fallback.
+Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to seven real CVEs verified end-to-end, the latest two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback.
 
 - **Memory-corruption/native CVE corpus is still at zero.** (Update, later the same sprint: no
   longer true -- see "The memory-corruption CVE corpus is no longer at zero" below, CVE-2026-
@@ -1557,6 +1557,35 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   to confirm at all -- direct evidence the new feature closes a real, previously-undetectable
   class of memory-safety CVE (a non-crashing OOB read/write that only aborts under
   instrumentation), not just a theoretical improvement.
+
+- **Seventh real memory-corruption CVE verified end to end, CVE-2026-15182 (LibreDWG, `dwg_bmp`
+  in `src/dwg.c`, heap-buffer-overflow in BMP thumbnail extraction) -- found by re-reading NVD's
+  own LibreDWG CVE list from scratch rather than only the candidates already in hand, and the
+  second CVE (after 9504) that only confirms through the ASan fallback.** Real patch commit
+  `18fd542bb4d5ccedf9de12052bf50068b2b26f06` (NVD names it directly: "The name of the patch is
+  18fd542b..."), real PoC straight from `HackC0der/CVE-Repos`
+  (`libredwg_0b57303_heap_overflow_decode_R13_R2000.dwg`, despite that file's own misleading
+  name -- its writeup's actual content is about `dwgbmp`/BMP thumbnail writing, not
+  `decode_R13_R2000`; read the writeup body, not just the filename, to confirm what it really
+  exercises). `poc_cmd="dwgbmp /tmp/poc.dwg"`. Exactly the same designed sequence as CVE-2026-9504
+  above: normal build on the vulnerable commit (`18fd542b...~1`, no exact `git describe` hash in
+  the CVE's own NVD description so the patch-commit-parent fallback applies) ran the PoC clean,
+  exit=0, no crash; ASan retry on the same commit -- exit=134 (SIGABRT), `AddressSanitizer:
+  heap-buffer-overflow`, confirmed; mandatory negative control against the patch commit, same
+  ASan variant -- exit=0, "No thumbnail image in /tmp/poc.dwg" (the patched code takes an early,
+  safe exit instead of reading past the buffer). `verified=True` with a real crash and a real
+  version-dependent negative control. Second piece of direct evidence (after 9504) that the ASan
+  fallback isn't a one-off fix for a single CVE -- it generalizes to a different function, a
+  different program (`dwgbmp` vs `dwggrep`) and a different bug trigger path in the same
+  library, closing exactly the blind spot it was designed for each time a non-crashing OOB
+  access shows up. Separately, confirmed CVE-2026-138381 (LibreDWG, heap-use-after-free in
+  `in_dxf.c new_object()` via a crafted OLE2FRAME DXF entity, real GHSA-c6r9-crw2-jcq3 advisory
+  and real patch commit `2ecc5d0d79df346d632dd7f975ca7463f8fce4c2`) was NOT attempted: the patch
+  commit's own diff adds only a C-level unit test (`test/unit-testing/add_test.c`), not a
+  droppable DXF/DWG input file, and no PoC file is published anywhere in the advisory -- crafting
+  an OLE2FRAME DXF entity by hand from the bug's description alone would be exactly the
+  fabricated-PoC failure mode this project refuses, so it's documented here as an honest gap, not
+  attempted.
 
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
