@@ -1538,9 +1538,25 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
   Not yet re-confirmed live against CVE-2026-9504 itself through the real production code path
   (only unit-tested with mocked Docker calls so far) -- the live run was interrupted mid-build by
   an unrelated disk-full incident on this dev machine (Docker's own VM disk had grown to 45GB from
-  the session's repeated builds and filled the volume) before it could finish. Re-running that one
-  specific validation is the natural next step to find out whether this brings the verified
-  memory-CVE count from four to five.
+  the session's repeated builds and filled the volume) before it could finish.
+
+  **Re-run live through the real production code path (not mocks) once Docker was back up --
+  CVE-2026-9504 is now VERIFIED, the sixth real memory-corruption CVE in this corpus.** Called
+  `_try_build_from_source_strategy` directly with the real PoC file
+  (`libredwg_6d6a339_heap_overflow_bit_convert_TU.dwg` from `HackC0der/CVE-Repos`, downloaded
+  fresh) and `poc_cmd='dwggrep ".*" /tmp/poc.dwg'`. Exactly the designed sequence happened: (1)
+  normal (non-ASan) build on the vulnerable commit compiled and ran the PoC cleanly, exit=0, no
+  crash signal; (2) retried with `_build_from_source_dockerfile_asan` on the same vulnerable
+  commit -- `exit=134 (SIGABRT)`, `AddressSanitizer: heap-buffer-overflow` in the output,
+  confirmed as a real crash; (3) mandatory negative control against the patch commit, same ASan
+  variant -- exit=0, no crash, PoC output identical to the non-ASan vulnerable run. Full chain:
+  CVE-2026-9504 (LibreDWG, `bit_convert_TU`/`src/bits.c`, heap-buffer-overflow READ of 2 bytes,
+  patch commit `be996bf2178a40e98720f18c2414815d244413db`) -- `verified=True`, confidence backed
+  by a real crash AND a real version-dependent negative control, both through the unmodified
+  upstream project. This is the first CVE in this project's corpus that needed the ASan fallback
+  to confirm at all -- direct evidence the new feature closes a real, previously-undetectable
+  class of memory-safety CVE (a non-crashing OOB read/write that only aborts under
+  instrumentation), not just a theoretical improvement.
 
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
