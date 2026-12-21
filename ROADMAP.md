@@ -1506,6 +1506,42 @@ Separate track from the binary-exploitation roadmap above: 46/87 CVEs verified e
   would be exactly the "fabricated PoC" failure mode this project's own CVE-2022-37434/zlib
   lesson already rules out -- documented as an honest gap, not attempted.
 
+- **AddressSanitizer fallback added to close the blind spot CVE-2026-9504 exposed above: a
+  non-crashing memory-safety bug (OOB read that just reads adjacent heap bytes on a normal
+  build) now gets a second, ASan-instrumented build attempt instead of silently degrading to
+  "no confirmado."** New `_build_from_source_dockerfile_asan(repo_url, commit_hash)` in
+  `auto_chain.py` -- the same generic Ubuntu 22.04 Dockerfile as `_build_from_source_dockerfile`
+  (same deps, same `make install`/`ldconfig` fix, same `libpcre2-dev`), but with
+  `CFLAGS`/`CXXFLAGS="-fsanitize=address -g -O0 -fno-omit-frame-pointer"`,
+  `LDFLAGS="-fsanitize=address"`, and `ASAN_OPTIONS="abort_on_error=1:detect_leaks=0"` (leak
+  detection off on purpose -- this engine verifies the specific crash a CVE's patch commit
+  fixes, not unrelated leaks the same binary might also have). `_try_build_from_source_strategy`
+  tries the normal (non-ASan) build first, as always; only when that build compiled and ran the
+  PoC cleanly but found no crash does it retry once with the ASan variant, adding
+  `"AddressSanitizer"` to the crash-pattern substring list so an ASan abort report counts as a
+  confirmed crash even when the process exit code isn't one of the two hardcoded SIGSEGV/SIGABRT
+  codes. Never tried when the normal build itself failed to compile -- ASan doesn't fix a broken
+  Dockerfile, so retrying with it would just waste the build budget on a build that was already
+  going to fail. Critically, whichever variant (normal or ASan) is the one that actually confirms
+  the vulnerable-commit crash is the SAME variant reused for the mandatory patched-commit negative
+  control -- never a mismatched variant, which would make the negative control meaningless (an
+  ASan-only crash disappearing on a non-ASan patched build proves nothing about the patch; it has
+  to disappear under the identical instrumentation that found it). Four new/updated tests in
+  `test_build_from_source_negative_control.py`: `test_build_from_source_dockerfile_asan_sets_
+  sanitizer_flags` (the new Dockerfile body has the sanitizer flags), `test_strategy_retries_
+  with_asan_when_normal_build_runs_but_finds_no_crash` (mocks three calls -- normal build no
+  crash, ASan build crash, ASan patched build no crash -- and asserts the negative control's
+  Dockerfile also carries the ASan flags, not the normal ones), plus the pre-existing
+  `test_strategy_returns_unconfirmed_when_vulnerable_commit_does_not_even_crash` updated to expect
+  the new second (ASan) call before giving up.
+
+  Not yet re-confirmed live against CVE-2026-9504 itself through the real production code path
+  (only unit-tested with mocked Docker calls so far) -- the live run was interrupted mid-build by
+  an unrelated disk-full incident on this dev machine (Docker's own VM disk had grown to 45GB from
+  the session's repeated builds and filled the volume) before it could finish. Re-running that one
+  specific validation is the natural next step to find out whether this brings the verified
+  memory-CVE count from four to five.
+
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
   construction. Two real false-positive patterns were found and fixed this sprint, both by the
