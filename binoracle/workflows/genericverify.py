@@ -14918,22 +14918,39 @@ def verify_generic_information_disclosure(
                         boot.base_url + endpoint, timeout=10, allow_redirects=False)
                     _cs_body = _cs_resp.text or ""
                     if _cs_resp.status_code < 500 and confirm_string.lower() in _cs_body.lower():
-                        res.verified = True
-                        res.ok = True
-                        res.confidence = "confirmed"
-                        res.detail = (
-                            f"VERIFICADO: confirm_string '{confirm_string}' presente en "
-                            f"respuesta de {endpoint} (HTTP {_cs_resp.status_code})")
-                        res.evidence.update({
-                            "endpoint": endpoint,
-                            "status_code": _cs_resp.status_code,
-                            "confirm_string": confirm_string,
-                            "body_snippet": _cs_body[:200],
-                        })
-                        step(f"VERIFICADO — confirm_string '{confirm_string}' en body de {endpoint}")
-                        return res
-                    step(f"confirm_string '{confirm_string}' no encontrado en {endpoint} "
-                         f"(HTTP {_cs_resp.status_code}) — continuando con otras verificaciones")
+                        # Negative-control baseline guard: the disclosure endpoint IS the probe
+                        # here (no payload variant to compare against), so a confirm_string that
+                        # is generic/boilerplate text present everywhere on this app (nav, footer,
+                        # a common error word) would otherwise "confirm" a leak on ANY app that
+                        # merely serves that text. Mirrors the same false-positive class already
+                        # fixed for the SQLi/SSRF/etc. fast-paths via _confirm_string_in_baseline:
+                        # fall back to the site root, since the endpoint itself has nothing to
+                        # strip the "exploit" from.
+                        _cs_baseline_hit = _confirm_string_in_baseline(
+                            confirm_string, boot.base_url, endpoint,
+                            method=http_method.upper() if http_method else "GET",
+                            target_url=boot.base_url + endpoint,
+                        )
+                        if _cs_baseline_hit is not True:
+                            res.verified = True
+                            res.ok = True
+                            res.confidence = "confirmed"
+                            res.detail = (
+                                f"VERIFICADO: confirm_string '{confirm_string}' presente en "
+                                f"respuesta de {endpoint} (HTTP {_cs_resp.status_code})")
+                            res.evidence.update({
+                                "endpoint": endpoint,
+                                "status_code": _cs_resp.status_code,
+                                "confirm_string": confirm_string,
+                                "body_snippet": _cs_body[:200],
+                            })
+                            step(f"VERIFICADO — confirm_string '{confirm_string}' en body de {endpoint}")
+                            return res
+                        step(f"confirm_string '{confirm_string}' tambien presente en baseline "
+                             f"(sin disclosure) -- boilerplate, no es evidencia; continuando")
+                    else:
+                        step(f"confirm_string '{confirm_string}' no encontrado en {endpoint} "
+                             f"(HTTP {_cs_resp.status_code}) — continuando con otras verificaciones")
                 except Exception as _cs_e:
                     step(f"confirm_string check error: {_cs_e}")
 
