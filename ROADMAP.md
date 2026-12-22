@@ -1737,6 +1737,27 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   control. Neither this nor the `ft_stroke_border_close` finding above changes the CVE count
   above (still eleven) -- both are kept here as evidence, not as entries in that count.
 
+- **Real bug found and fixed in the crash-detection oracle itself (`binaryverify.py`), not in
+  a Dockerfile or build step: `_CRASH_EXIT_CODES` listed 138 for SIGFPE, which was never
+  correct.** An exit code for a fatal signal is `128 + signal number`; SIGFPE is POSIX signal
+  8, so its exit code is 136 -- 138 is `128 + 10`, which is SIGUSR1, an unrelated signal that
+  doesn't indicate a crash at all. Found while searching for a candidate for CVE-2026-75466
+  (libjpeg-turbo, integer division-by-zero in `alloc_sarray()` -> SIGFPE, no usable public PoC
+  found so not added to the corpus) -- reading the oracle's own exit-code table to check
+  whether SIGFPE would even be recognized surfaced the wrong number. With the bug, any real PoC
+  that genuinely raised SIGFPE (divide-by-zero, `INT_MIN / -1`, certain integer-overflow traps)
+  would have silently degraded to "no confirmado" with nothing in the code ever flagging why --
+  the same shape of silent false-negative as the build-time infra gaps already documented above
+  (`make install`, `libpcre2-dev`, `git submodule update`), just in the detection oracle
+  instead of the Dockerfile. Fixed to 136, and also added SIGBUS (135, misaligned/invalid
+  memory access -- functionally indistinguishable from SIGSEGV in most real crashes) and SIGILL
+  (132, illegal instruction, which can follow from jumping through corrupted function-pointer or
+  vtable memory). Replaced the hardcoded `{134: "SIGABRT", 139: "SIGSEGV"}` display-name lookup
+  (silently falling back to a generic `"signal-<N>"` for every other code already in the crash
+  set) with a `_CRASH_SIGNAL_NAMES` dict covering all of them. Three new regression tests
+  (`tests/test_binaryverify_crash_exit_codes.py`) assert 136 (not 138) is in the set, that all
+  six common crash signals are present, and that every code in the set has a correct name.
+
 - **Eleventh real memory-corruption CVE verified end to end, CVE-2026-23865 (FreeType,
   `tt_var_load_item_variation_store`/`tt_var_get_item_delta` in `src/truetype/ttgxvar.c`, 32-bit
   integer overflow in a `deltaSet` buffer-size computation, CWE-190 leading to CWE-125) -- the
