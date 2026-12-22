@@ -1836,6 +1836,50 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   the normal build exits 1 with "Main header has been correctly read" and nothing crashes
   under ASan either; not investigated further, not counted, not a false positive.)
 
+- **[M] Honest test of full autonomy, asked for directly: "tiene que ser 100 el motor" --
+  ran `binoracle cve CVE-2026-23865` with NOTHING but the CVE ID (no manually-researched
+  `poc_cmd`/`patch_commit` hand-fed in, unlike every verification above this session), three
+  times in a row, fixing a real bug after each failure. Two real, generic bugs in the
+  autonomous pipeline found and fixed; one real, bigger gap found and left open.**
+  1. First run: stage `[4/8] PATCH DIFF` failed with `"sin URL de parche en referencias
+     NVD"` even though NVD's own reference list for this CVE DOES give the patch commit --
+     just as a `gitlab.com` URL (FreeType's repo is mirrored there), never a `github.com`
+     one. `_find_patch_urls`/`_repo_and_patch_commit_from_patch_urls` only ever recognized
+     GitHub commit links. Fixed (added the equivalent GitLab pattern, any instance -- same
+     `/-/commit/<hash>` URL shape and `.diff` suffix convention as GitHub).
+  2. Second run (after fix 1): stage `[5/8] BINARY AUTO-LAB` now reached the package-name
+     LLM call, but it failed with `"Unterminated string starting at: line 7 column 14"` --
+     `json_mode=True` does not guarantee Ollama won't truncate mid-string if the local model
+     hits `max_tokens`. The bare `json.loads()` had no recovery path, so ONE malformed
+     response threw away the entire stage (even "package", a field with a real grounding
+     check, that WAS present verbatim in the raw text before the truncation point) and fell
+     through to a wrong WEB-investigation fallback -- which then misclassified this native
+     C library CVE as `"sqli"` and burned ~300s building random Docker SQLi labs that had
+     nothing to do with the real bug. Fixed (regex-recover ONLY "package" from the raw text
+     on a JSON parse failure, same grounding check as the success path; `poc_cmd`/
+     `crash_pattern`/etc. are deliberately NOT regex-recovered -- generative fields, and
+     extracting them from truncated JSON risks silently cutting a value mid-string with
+     nothing to catch it; the existing code already covers an empty `poc_cmd` by generating
+     one through a second, simpler LLM call).
+  3. Third run (after both fixes): the chain now reaches `_try_build_from_source_strategy`
+     itself -- real autonomous progress, building the real FreeType project from the real
+     vulnerable commit, with and without ASan, entirely unattended. Still does NOT confirm:
+     the LLM generated `poc_cmd="freetype-config --version"`, a generic command nowhere near
+     the actual vulnerable code path. Root cause, NOT fixed this session: stage `[1/8]`
+     concluded `"PoC=0, gap=True"` for this CVE -- the engine's PoC-discovery heuristics
+     never found the real public PoC at all, because it isn't a standalone file at an
+     obvious URL; it's bundled inside a `freetype.tar.gz` attachment on the GitLab issue
+     page (the exact bundle used by hand earlier in this document to verify this same CVE).
+     Teaching the engine to notice, download, and extract relevant files from an arbitrary
+     issue-tracker attachment (GitHub AND GitLab, zip/tar.gz, locate the right PoC+driver
+     pair inside) is a real, substantial feature -- not a one-line fix like the two above --
+     and is left as an open, clearly-scoped gap rather than claimed as solved. Final verdict
+     for all three runs: `NO CONFIRMADO`, confidence 33% -> 38% -> 38%. Every CVE verified
+     end-to-end in this corpus so far was fed a manually-researched `poc_cmd`/patch commit
+     through the internal strategy function directly -- this is the first honest attempt at
+     the real, fully unattended `binoracle cve <ID>` path, and it does not yet reach
+     `verified=True` on its own for a case this engine CAN verify once given the right PoC.
+
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
   construction. Two real false-positive patterns were found and fixed this sprint, both by the
