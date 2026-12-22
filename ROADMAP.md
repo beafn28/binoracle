@@ -786,7 +786,7 @@ The flagship direction: prove impact end to end.
 
 ## CVE verification engine (ongoing)
 
-Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to eight real CVEs verified end-to-end, two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback, and the latest (CVE-2026-90622) the first confirmed via a compiled researcher-published C reproducer instead of an existing CLI tool.
+Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to nine real CVEs verified end-to-end, two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback, one (CVE-2026-90622) the first confirmed via a compiled researcher-published C reproducer instead of an existing CLI tool, and the latest (CVE-2025-14957) the first from a project other than LibreDWG (WebAssembly Binaryen).
 
 - **Memory-corruption/native CVE corpus is still at zero.** (Update, later the same sprint: no
   longer true -- see "The memory-corruption CVE corpus is no longer at zero" below, CVE-2026-
@@ -1612,6 +1612,31 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   and run the researcher's own exact reproducer against the real library" -- a meaningfully wider
   class of CVE than the ones verified so far this corpus, all of which happened to have an
   existing CLI entry point.
+
+- **Ninth real memory-corruption CVE verified end to end, CVE-2025-14957 (WebAssembly Binaryen,
+  `IRBuilder::makeLocalGet`/`makeLocalSet`/`makeLocalTee` in `src/wasm/wasm-ir-builder.cpp`, null
+  pointer dereference) -- the first CVE in this corpus from a project other than LibreDWG,
+  immediately exposing and forcing a fix for a real generic infra gap (`git submodule
+  update`/cmake-test-flags, see the `auto_chain.py` fix above this entry).** Real patch commit
+  `6fb2b917a79578ab44cf3b900a6da4c27251e0d4`, real PoC wasm binary from `oneafter/1204` (linked
+  directly from the CVE's own NVD reference list), `poc_cmd="wasm-opt /tmp/poc.wasm -o
+  /dev/null"`. First attempt (before the submodule/cmake fix) degraded to "no confirmado" for an
+  infrastructure reason unrelated to the CVE itself: the normal build silently never produced
+  `wasm-opt` at all (`cmake`'s own `BUILD_TESTS=ON` default tried to pull in a
+  `third_party/googletest` submodule that was never initialized, aborting the whole configure
+  step) -- exit=127, "wasm-opt: not found", correctly NOT counted as a crash. After the fix:
+  vulnerable commit crashes with `exit=134 (SIGABRT)`, an assertion failure
+  (`wasm::Function::isVar`) firing before the null pointer is actually dereferenced -- the same
+  underlying bug the CVE describes (debug assertions catch it earlier/louder than the raw SEGV a
+  release build would hit, but it's the identical malformed-local-index root cause, not a
+  different bug); patched commit, same PoC: exit=1, a clean `[parse exception: invalid local.get
+  index]` instead of a crash. `verified=True` with a real crash and a real version-dependent
+  negative control. Confirms the generic build-from-source strategy -- Dockerfile, ASan fallback,
+  and now the submodule fix -- was never actually LibreDWG-specific despite every CVE in this
+  corpus so far coming from that one project; two more Binaryen candidates
+  (CVE-2025-14956/heap-buffer-overflow in `WasmBinaryReader::readExpression`, and
+  CVE-2026-8257/reachable assertion in `wasm::Type::getHeapType` via `wasm-ctor-eval`) are queued
+  next with real PoCs already in hand.
 
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
