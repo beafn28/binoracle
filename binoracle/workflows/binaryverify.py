@@ -38,14 +38,26 @@ from typing import Callable, List, Optional
 
 from .wpverify import WpVerifyResult, _run, _docker_daemon_ok, _token
 
-# Señales de crash universales: exit codes
+# Señales de crash universales: exit codes que el propio proceso genera al violar memoria
+# (el kernel entrega la señal AL proceso en respuesta a algo que el proceso hizo mal). Son
+# evidencia especifica de corrupcion de memoria/aritmetica invalida.
 _CRASH_EXIT_CODES: frozenset[int] = frozenset({
     134,   # SIGABRT  — malloc() detected heap corruption, assert() failed
     139,   # SIGSEGV  — segmentation fault
     138,   # SIGFPE   — floating-point exception (raro, incluido por completitud)
-    137,   # SIGKILL  desde el kernel (OOM/seccomp)
-    131,   # SIGCOREDUMP en algunos sistemas
 })
+
+# Deliberadamente EXCLUIDOS de _CRASH_EXIT_CODES pese a ser "señales" en apariencia:
+#   137 (SIGKILL) -- el kernel/cgroup lo entrega DESDE FUERA del proceso (OOM-killer, el
+#     --pids-limit de este mismo contenedor cortando un fork-bomb benigno, un `docker kill`
+#     externo) y no porque el binario haya corrompido memoria. Tratarlo como "crash confirmado"
+#     marcaria verified=True con un PoC que simplemente agoto memoria/PIDs por una razon
+#     cualquiera, sin relacion con la CVE bajo prueba -- exactamente el falso positivo que las
+#     reglas de este proyecto prohiben. Los CVEs de agotamiento de recursos/bucle infinito ya
+#     tienen su propia via explicita y mas estricta: timeout_means_vulnerable (caso 1 abajo).
+#   131 (señal 3 = SIGQUIT) -- no es una señal de corrupcion de memoria en absoluto (es el
+#     Ctrl+\ interactivo); nunca debio estar en esta lista.
+_EXCLUDED_NON_MEMORY_SIGNAL_CODES: frozenset[int] = frozenset({137, 131})
 
 # Patrones en stdout/stderr que confirman corrupcion de memoria
 _GENERIC_CRASH_PATTERNS: tuple[str, ...] = (
