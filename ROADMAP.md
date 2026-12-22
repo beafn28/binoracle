@@ -786,7 +786,7 @@ The flagship direction: prove impact end to end.
 
 ## CVE verification engine (ongoing)
 
-Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to nine real CVEs verified end-to-end, two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback, one (CVE-2026-90622) the first confirmed via a compiled researcher-published C reproducer instead of an existing CLI tool, and the latest (CVE-2025-14957) the first from a project other than LibreDWG (WebAssembly Binaryen).
+Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to nine real CVEs verified end-to-end across two projects (seven LibreDWG, two WebAssembly Binaryen): two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback, one (CVE-2026-90622) the first confirmed via a compiled researcher-published C reproducer instead of an existing CLI tool, and the latest two (CVE-2025-14957 and CVE-2026-8257) the first from a project other than LibreDWG. (This count was re-verified by hand on 2026-12-22 after an off-by-one crept into these entries' own ordinal labels -- see the correction note further down for the detail; the CVE IDs and their evidence were never wrong, only some section headings' ordinal words.)
 
 - **Memory-corruption/native CVE corpus is still at zero.** (Update, later the same sprint: no
   longer true -- see "The memory-corruption CVE corpus is no longer at zero" below, CVE-2026-
@@ -1613,7 +1613,8 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   class of CVE than the ones verified so far this corpus, all of which happened to have an
   existing CLI entry point.
 
-- **Ninth real memory-corruption CVE verified end to end, CVE-2025-14957 (WebAssembly Binaryen,
+- **Eighth real memory-corruption CVE verified end to end (see correction note right after this
+  entry: this heading originally said "Ninth," off by one), CVE-2025-14957 (WebAssembly Binaryen,
   `IRBuilder::makeLocalGet`/`makeLocalSet`/`makeLocalTee` in `src/wasm/wasm-ir-builder.cpp`, null
   pointer dereference) -- the first CVE in this corpus from a project other than LibreDWG,
   immediately exposing and forcing a fix for a real generic infra gap (`git submodule
@@ -1633,10 +1634,44 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   index]` instead of a crash. `verified=True` with a real crash and a real version-dependent
   negative control. Confirms the generic build-from-source strategy -- Dockerfile, ASan fallback,
   and now the submodule fix -- was never actually LibreDWG-specific despite every CVE in this
-  corpus so far coming from that one project; two more Binaryen candidates
-  (CVE-2025-14956/heap-buffer-overflow in `WasmBinaryReader::readExpression`, and
-  CVE-2026-8257/reachable assertion in `wasm::Type::getHeapType` via `wasm-ctor-eval`) are queued
-  next with real PoCs already in hand.
+  corpus so far coming from that one project.
+
+  **Correction to this entry's own ordinal, caught re-counting the corpus by hand after the
+  user asked for the exact count: this is the EIGHTH verified CVE, not the ninth.** The ordinal
+  labels on these entries drifted off by one starting with CVE-2026-9504 above ("the sixth real
+  memory-corruption CVE") -- counting "Second" (CVE-2026-15520) through "Fifth" (CVE-2026-15184)
+  gives exactly four verified CVEs, matching the "four" stated at the end of that Fifth entry;
+  CVE-2026-9504 should have been labeled the fifth NEW one (overall fifth, not sixth), and every
+  ordinal after it inherited the same one-off error. The underlying CVE IDs and their evidence
+  were never wrong -- only the English ordinal WORD attached to each entry's heading. Leaving
+  the existing headings as-is (renumbering eight already-written entries risks a copy-paste slip
+  worse than the original one), and switching to a correct running COUNT instead of ordinals for
+  every entry from here on.
+
+- **Ninth real memory-corruption CVE verified end to end, CVE-2026-8257 (WebAssembly Binaryen,
+  `wasm::Type::getHeapType`/`wasm-type.h`, reachable assertion via `wasm-ctor-eval`).** Real
+  patch commit `1251efbc1ea471c1311d2726b2bbe061ff2a291c`, real PoC wasm binary from
+  `HackC0der/CVE-Repos` (`wasm-binaryen/Assertion_Failure_isRef_wasm_Type_getHeapType_commit_
+  3ef8d19`, linked directly from the CVE's own GitHub issue #8633, which NVD's reference list
+  also cites), `poc_cmd="wasm-ctor-eval /tmp/poc.wasm"`. Vulnerable commit: `exit=134 (SIGABRT)`,
+  an assertion failing inside `wasm::Type::getExactness` (the same `wasm-type.h` assertion
+  family the CVE names, reached one frame earlier than the issue's own log shows -- same root
+  cause, a non-reference type reaching code that assumes a reference); patched commit, same PoC:
+  exit=1, a clean `[parse exception: br_on* ref must be a ref]` instead of a crash. `verified=
+  True` with a real crash and a real version-dependent negative control. Second Binaryen CVE
+  confirmed without needing the ASan fallback at all (a plain C++ `assert()` aborts in both a
+  debug and an ASan build identically) -- CVE-2025-14956 (the third Binaryen candidate, a heap-
+  buffer-overflow that genuinely needs ASan to manifest) remains queued: its normal build
+  degraded correctly to "no confirmado" (clean parse exception, no crash) and its ASan retry hit
+  a real `TimeoutExpired` on this dev machine's cold build under `linux/amd64` emulation --
+  the same documented reliability gap as the LibreDWG case above, not attempted further this
+  session, not counted as verified, and not a false positive.
+
+  **Current true count: nine real memory-corruption CVEs verified end-to-end by the engine**
+  (CVE-2026-15520, CVE-2026-84383, CVE-2026-9501, CVE-2026-15184, CVE-2026-9504, CVE-2026-15182,
+  CVE-2026-90622, CVE-2025-14957, CVE-2026-8257), each with a real patch commit, a real public
+  PoC, a real crash on the vulnerable commit, and a real negative control that does NOT crash on
+  the patched commit, all through the real, unmodified upstream project.
 
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
