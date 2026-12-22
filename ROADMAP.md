@@ -786,7 +786,7 @@ The flagship direction: prove impact end to end.
 
 ## CVE verification engine (ongoing)
 
-Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to twelve real CVEs verified end-to-end across four projects (seven LibreDWG, two WebAssembly Binaryen, two FreeType, one OpenJPEG): two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback, one (CVE-2026-90622) the first confirmed via a compiled researcher-published C reproducer instead of an existing CLI tool, CVE-2025-14957 and CVE-2026-8257 the first from a project other than LibreDWG, CVE-2026-50811 the first whose original report is framed as an information leak rather than a crash, CVE-2026-23865 the first whose reporter attached a complete ready-to-run reproduction bundle rather than just a description, and the latest (CVE-2026-107080, OpenJPEG) the first encoder-side bug (triggered by the caller's own image/tile geometry, no malicious input file at all) and the first verified against a real fix that exists only on the reporter's fork because the upstream PR isn't merged yet. A real, maintainer-confirmed, fixed FreeType vulnerability (GitLab issue #1459) was ALSO verified end-to-end with identical rigor but deliberately left out of this count -- it never got a CVE ID assigned at all, and counting it would overclaim what this document is about (see the correction note further down for detail on both this and the off-by-one caught on 2026-12-22 in the ordinal labels below; the CVE IDs and their evidence were never wrong, only some section headings' ordinal words).
+Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to thirteen real CVEs verified end-to-end across four projects (seven LibreDWG, two WebAssembly Binaryen, two FreeType, two OpenJPEG): two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback, one (CVE-2026-90622) the first confirmed via a compiled researcher-published C reproducer instead of an existing CLI tool, CVE-2025-14957 and CVE-2026-8257 the first from a project other than LibreDWG, CVE-2026-50811 the first whose original report is framed as an information leak rather than a crash, CVE-2026-23865 the first whose reporter attached a complete ready-to-run reproduction bundle rather than just a description, CVE-2026-107080 the first encoder-side bug (triggered by the caller's own image/tile geometry, no malicious input file at all) and the first verified against a real fix that exists only on the reporter's fork because the upstream PR isn't merged yet, and the latest (CVE-2024-56827) the second from OpenJPEG, this time against the real merged upstream fix. A real, maintainer-confirmed, fixed FreeType vulnerability (GitLab issue #1459) was ALSO verified end-to-end with identical rigor but deliberately left out of this count -- it never got a CVE ID assigned at all, and counting it would overclaim what this document is about (see the correction note further down for detail on both this and the off-by-one caught on 2026-12-22 in the ordinal labels below; the CVE IDs and their evidence were never wrong, only some section headings' ordinal words).
 
 - **Memory-corruption/native CVE corpus is still at zero.** (Update, later the same sprint: no
   longer true -- see "The memory-corruption CVE corpus is no longer at zero" below, CVE-2026-
@@ -1816,6 +1816,25 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   involved at all; patched (fork) commit, same binary: clean exit=0, all four geometries
   round-trip. `verified=True` with a real crash and a real negative control, against the
   real fix, even though that fix is still pending upstream merge.
+
+- **Thirteenth real memory-corruption CVE verified end to end, CVE-2024-56827 (OpenJPEG,
+  `opj_j2k_add_tlmarker` in `src/lib/openjp2/j2k.c`, heap-buffer-overflow WRITE reached via
+  `opj_decompress -t 1`) -- the second OpenJPEG CVE, this one against the real, merged
+  upstream fix (no fork caveat needed this time).** Real patch commit
+  `e492644fbded4c820ca55b5e50e598d346e850e8` (the same commit NVD also cites for the sibling
+  CVE-2024-56826, which uses a different PoC and a different code path -- see below); real PoC
+  codestream (`poc2openjpeg`, 648 bytes) from the reporter's own GitHub repo, originally
+  `Frank-Z7/z-vulnerabilitys` (account/repo since renamed/transferred to `gbdngb12/
+  z-vulnerabilitys` -- same file, found by retrying the fetch against the new owner after the
+  original URL 404'd). `poc_cmd="opj_decompress -i /tmp/poc.j2k -o /tmp/out.pnm -t 1"`. Normal
+  build on the vulnerable commit ran clean (exit=1, a handled "Unknown marker" warning, no
+  crash); ASan retry on the same commit: `exit=134 (SIGABRT)`, `AddressSanitizer:
+  heap-buffer-overflow`, confirmed; patched commit, same ASan variant, same PoC: exit=1, the
+  same handled warning, no crash. `verified=True` with a real crash and a real negative
+  control. (The sibling CVE-2024-56826, same patch commit, different PoC `poc1openjpeg` via
+  `opj_decompress ... -r 2`, was ALSO attempted through this engine but did not confirm --
+  the normal build exits 1 with "Main header has been correctly read" and nothing crashes
+  under ASan either; not investigated further, not counted, not a false positive.)
 
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by

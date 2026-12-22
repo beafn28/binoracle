@@ -2931,9 +2931,9 @@ def roadmap_es_page():
         "todo plugins de WordPress; ahora también cubre Drupal, Ghost, Strapi, Directus, "
         "Craft CMS y objetivos Python/Node/Ruby con su propio Dockerfile/compose. La rama "
         "separada de corrupción de memoria/nativo (proyectos C/C++ reales compilados desde "
-        "la fuente, nunca un paquete ni un harness sintético) lleva doce CVEs reales "
+        "la fuente, nunca un paquete ni un harness sintético) lleva trece CVEs reales "
         "verificados de extremo a extremo en cuatro proyectos (siete de LibreDWG, dos de "
-        "WebAssembly Binaryen, dos de FreeType, uno de OpenJPEG): dos (CVE-2026-9504 y "
+        "WebAssembly Binaryen, dos de FreeType, dos de OpenJPEG): dos (CVE-2026-9504 y "
         "CVE-2026-15182) solo confirmables gracias al nuevo fallback de build con "
         "AddressSanitizer, uno (CVE-2026-90622) el primero confirmado compilando el "
         "reproductor en C publicado por el investigador en vez de usar una herramienta CLI ya "
@@ -2941,13 +2941,14 @@ def roadmap_es_page():
         "LibreDWG, CVE-2026-50811 el primero cuyo reporte original se presenta como fuga de "
         "información en vez de crash, CVE-2026-23865 el primero cuyo reportante adjuntó un "
         "paquete de reproducción completo y listo para ejecutar en vez de solo una "
-        "descripción, y el último (CVE-2026-107080, OpenJPEG) el primer bug del lado del "
-        "codificador (lo dispara la propia geometría de imagen/tile elegida por quien llama, "
-        "sin ningún fichero malicioso de por medio) y el primero verificado contra un arreglo "
-        "real que solo existe en el fork del reportante porque el PR en upstream aún no se "
-        "mergea. También se verificó, con el mismo rigor, una vulnerabilidad real de FreeType "
-        "ya corregida (issue #1459) que deliberadamente no se cuenta aquí por no tener CVE "
-        "asignado.",
+        "descripción, CVE-2026-107080 el primer bug del lado del codificador (lo dispara la "
+        "propia geometría de imagen/tile elegida por quien llama, sin ningún fichero "
+        "malicioso de por medio) y el primero verificado contra un arreglo real que solo "
+        "existe en el fork del reportante porque el PR en upstream aún no se mergea, y el "
+        "último (CVE-2024-56827) el segundo de OpenJPEG, esta vez contra el arreglo real ya "
+        "mergeado en upstream. También se verificó, con el mismo rigor, una vulnerabilidad "
+        "real de FreeType ya corregida (issue #1459) que deliberadamente no se cuenta aquí "
+        "por no tener CVE asignado.",
         [("S-M", "Barridos de falsos positivos con tolerancia cero (en curso)"),
          ("M", "Verificador de RCE de consola de depuración Werkzeug/Flask, arreglado de "
                "extremo a extremo"),
