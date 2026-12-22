@@ -60,7 +60,7 @@ import zipfile
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
-from .wpverify import (WpVerifyResult, _docker_daemon_ok, _lab_host, _pick_param,
+from .wpverify import (WpVerifyResult, _docker_daemon_ok, _http_request, _lab_host, _pick_param,
                        _screenshot_response, _token, _XssBrowserSession, _ID_HINTS, _EMAIL_HINTS,
                        _PASS_HINTS, _PATH_HINTS, _CMD_HINTS, _SQLI_HINTS, _URL_HINTS, _XSS_HINTS,
                        _XML_HINTS, _REDIRECT_HINTS, _FILE_UPLOAD_HINTS,
@@ -2565,10 +2565,14 @@ def verify_joomla_exposure(
         _params_dict = parameters if isinstance(parameters, dict) else (
             dict.fromkeys(parameters or [], "") if parameters else {})
         step(f"probando acceso a {ep} en Joomla instalado (confirm_string={confirm_string!r})...")
-        import requests as _rq
-        import requests.exceptions as _rqe
         try:
-            resp = _rq.request(
+            # _http_request (no requests.request directo): punto unico de entrada HTTP
+            # compartido por TODOS los verificadores -- reintenta automaticamente si el
+            # laboratorio Joomla+MySQL recien levantado aun no esta listo del todo (error
+            # TCP transitorio a mitad de verificacion) y, si hay un Burp MCP configurado
+            # (ver configure_burp_mcp en wpverify.py), enruta esta peticion por ahi igual
+            # que el resto en vez de saltarselo con una llamada directa a requests.
+            resp = _http_request(
                 m, url, allow_redirects=True, timeout=20, verify=False,
                 data=_params_dict if m != "GET" and _params_dict else None,
                 params=_params_dict if m == "GET" and _params_dict else None)
@@ -2607,7 +2611,9 @@ def verify_joomla_exposure(
                 res.detail = (f"confirm_string {confirm_string!r} no encontrado en {ep} "
                               f"(HTTP {resp.status_code})")
                 res.evidence["body_excerpt"] = body[:300]
-        except _rqe.RequestException as e:
+        except Exception as e:
+            # Exception generica (no solo requests.exceptions.RequestException): _http_request
+            # puede enrutar por Burp MCP (BurpMCPError) en vez de requests directo -- ver arriba.
             res.detail = f"error HTTP al acceder a {ep}: {e}"
     finally:
         lab.teardown()
