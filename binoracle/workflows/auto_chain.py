@@ -1157,6 +1157,20 @@ def _find_patch_urls(cve_info) -> List[str]:
             urls.append(m_pr.group(1).replace("/pull/", "/commit/").rsplit("/commits/", 1)[0]
                         + "/commit/" + m_pr.group(1).rsplit("/", 1)[-1] + ".diff")
             continue
+        # GitLab commit (cualquier instancia -- gitlab.com, gitlab.freedesktop.org,
+        # gitlab.gnome.org, etc. -- todas usan la misma convencion de URL '/-/commit/<hash>').
+        # Bug real encontrado en vivo: CVE-2026-23865 (FreeType) solo tiene el commit del
+        # parche enlazado en NVD como 'https://gitlab.com/freetype/freetype/-/commit/<hash>',
+        # NUNCA como github.com -- aunque el MISMO commit tambien existe en el espejo de
+        # GitHub del proyecto, esta funcion nunca llegaba siquiera a intentarlo, asi que la
+        # cadena entera degradaba a 'HUECO (sin exploit publico)' pese a que un parche real y
+        # resoluble SI existia. GitLab soporta el mismo sufijo '.diff'/'.patch' en URLs de
+        # commit que GitHub, asi que el patron de conversion es identico.
+        m_gl = re.search(
+            r"(https://gitlab\.[^/]+/[^/]+/[^/]+)/-/commit/([0-9a-f]{7,40})", url)
+        if m_gl:
+            urls.append(f"{m_gl.group(1)}/-/commit/{m_gl.group(2)}.diff")
+            continue
         if url.endswith(".diff") or url.endswith(".patch"):
             urls.append(url)
             continue
@@ -1537,6 +1551,12 @@ _GIT_DESCRIBE_COMMIT_RE = re.compile(r'-g([0-9a-f]{7,40})\b', re.I)
 _BARE_COMMIT_MENTION_RE = re.compile(r'\bcommit\s+([0-9a-f]{7,40})\b', re.I)
 _PATCH_COMMIT_URL_RE = re.compile(
     r'(https://github\.com/[^/]+/[^/]+)/commit/([0-9a-f]{7,40})\.diff')
+# Misma forma que la de arriba, para cualquier instancia de GitLab -- ver el comentario en
+# _find_patch_urls (CVE-2026-23865/FreeType) sobre por que esto hacia falta: NVD a veces solo
+# da el commit del parche como URL de GitLab, nunca de GitHub, aunque el repo tambien exista
+# alli como espejo.
+_PATCH_COMMIT_URL_GITLAB_RE = re.compile(
+    r'(https://gitlab\.[^/]+/[^/]+/[^/]+)/-/commit/([0-9a-f]{7,40})\.diff')
 
 
 def _extract_vulnerable_commit_hash(cve_info) -> str:
@@ -1563,14 +1583,19 @@ def _extract_vulnerable_commit_hash(cve_info) -> str:
 
 
 def _repo_and_patch_commit_from_patch_urls(patch_urls: List[str]) -> Tuple[str, str]:
-    """De la lista que ya devuelve _find_patch_urls (URLs '.diff' de GitHub), extrae
+    """De la lista que ya devuelve _find_patch_urls (URLs '.diff' de GitHub o GitLab), extrae
     (repo_url, patch_commit_hash) del primero que matchee el patron
-    'https://github.com/<owner>/<repo>/commit/<hash>.diff'. Devuelve ('', '') si ninguno
-    matchea (p.ej. un parche de Drupal/GHSA sin forma de commit de GitHub reconocible)."""
+    'https://github.com/<owner>/<repo>/commit/<hash>.diff' o el equivalente de GitLab
+    ('.../-/commit/<hash>.diff', cualquier instancia). Devuelve ('', '') si ninguno matchea
+    (p.ej. un parche de Drupal/GHSA sin forma de commit reconocible). repo_url resultante es
+    clonable tal cual con '.git' anadido (git clone funciona igual contra GitHub y GitLab)."""
     for url in patch_urls:
         m = _PATCH_COMMIT_URL_RE.match(url)
         if m:
             return m.group(1), m.group(2)
+        m_gl = _PATCH_COMMIT_URL_GITLAB_RE.match(url)
+        if m_gl:
+            return m_gl.group(1), m_gl.group(2)
     return "", ""
 
 

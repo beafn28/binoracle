@@ -20,6 +20,7 @@ import os
 
 from binoracle.workflows.auto_chain import (
     _extract_vulnerable_commit_hash,
+    _find_patch_urls,
     _repo_and_patch_commit_from_patch_urls,
     _build_from_source_dockerfile,
     _build_from_source_dockerfile_asan,
@@ -77,6 +78,42 @@ def test_repo_and_patch_commit_from_patch_urls_none_matching():
     assert _repo_and_patch_commit_from_patch_urls(["https://www.drupal.org/sa-core-2026-004"]) \
         == ("", "")
     assert _repo_and_patch_commit_from_patch_urls([]) == ("", "")
+
+
+def test_find_patch_urls_recognizes_gitlab_commit_links():
+    # Regresion real: CVE-2026-23865 (FreeType) -- corriendo el pipeline 100% autonomo
+    # (`binoracle cve CVE-2026-23865`, solo el ID, nada mas) este fallaba en la etapa
+    # "[4/8] PATCH DIFF" con "sin URL de parche en referencias NVD" y degradaba todo el
+    # resto a un fallback de investigacion WEB equivocado (clasifico la CVE como "sqli"),
+    # pese a que NVD SI trae el commit del parche -- solo que como URL de GitLab
+    # (gitlab.com/freetype/freetype/-/commit/<hash>), nunca de GitHub. _find_patch_urls solo
+    # reconocia github.com antes de este fix.
+    class FakeCveInfo:
+        references = [
+            {"url": "https://gitlab.com/freetype/freetype/-/commit/"
+                    "fc85a255849229c024c8e65f536fe1875d84841c"},
+        ]
+    urls = _find_patch_urls(FakeCveInfo())
+    assert urls == ["https://gitlab.com/freetype/freetype/-/commit/"
+                     "fc85a255849229c024c8e65f536fe1875d84841c.diff"]
+
+
+def test_repo_and_patch_commit_from_patch_urls_gitlab_shape():
+    urls = ["https://gitlab.com/freetype/freetype/-/commit/"
+            "fc85a255849229c024c8e65f536fe1875d84841c.diff"]
+    repo, commit = _repo_and_patch_commit_from_patch_urls(urls)
+    assert repo == "https://gitlab.com/freetype/freetype"
+    assert commit == "fc85a255849229c024c8e65f536fe1875d84841c"
+
+
+def test_repo_and_patch_commit_from_patch_urls_gitlab_freedesktop_shape():
+    # Cualquier instancia de GitLab, no solo gitlab.com -- confirmado contra el mismo CVE
+    # resuelto a mano esta sesion con gitlab.freedesktop.org (LibreDWG/FreeType upstream).
+    urls = ["https://gitlab.freedesktop.org/freetype/freetype/-/commit/"
+            "5c79d6cd1ac73d70a55f3d963fb568aa32f6d794.diff"]
+    repo, commit = _repo_and_patch_commit_from_patch_urls(urls)
+    assert repo == "https://gitlab.freedesktop.org/freetype/freetype"
+    assert commit == "5c79d6cd1ac73d70a55f3d963fb568aa32f6d794"
 
 
 def test_build_from_source_dockerfile_has_no_project_specific_flags():
