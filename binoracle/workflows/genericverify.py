@@ -7736,8 +7736,27 @@ def verify_generic_sqli_blind(
                 for _hdr in _HEADER_INJECTION_HINTS:
                     if _hdr.lower().replace("-", "_") in _hyp_txt.lower():
                         _gen_hdr_cands.append(_hdr)
+            _hdr_err_sigs = ("extractvalue", "XPATH syntax error", "SQL syntax",
+                             "ODBC SQL", "mysql_num_rows")
             for _inject_hdr in _gen_hdr_cands[:3]:
                 step(f"header injection fallback: probando error-based SQLi en header '{_inject_hdr}'...")
+                # Baseline/negative control: send the SAME header with a benign value first.
+                # Bug pattern mirrored across this module — an error-signature substring match
+                # with no control request can't tell a real SQL error from boilerplate that the
+                # endpoint (or a WAF/500 page) already emits for ANY header value, injection or
+                # not. Only a signature that appears with the payload but NOT with the benign
+                # control is evidence of real SQLi.
+                try:
+                    _ctrl_hdrs = dict(custom_headers or {})
+                    _ctrl_hdrs[_inject_hdr] = "1"
+                    _cr = _http_request(m, base_url + endpoint_path, timeout=15,
+                                        params=base_params if m == "GET" else None,
+                                        data=base_params if m != "GET" else None,
+                                        headers=_ctrl_hdrs)
+                    _ctrl_body = _cr.text if hasattr(_cr, "text") else str(_cr)
+                except Exception:
+                    _ctrl_body = ""
+                _ctrl_sigs = {sig for sig in _hdr_err_sigs if sig in _ctrl_body}
                 _hdr_probes = [
                     "1' AND extractvalue(1,concat(0x7e,version()))-- -",
                     "1 AND 1=CONVERT(int,@@version)-- -",
@@ -7752,9 +7771,9 @@ def verify_generic_sqli_blind(
                                             data=base_params if m != "GET" else None,
                                             headers=_all_hdrs)
                         _body = _hr.text if hasattr(_hr, "text") else str(_hr)
-                        if any(sig in _body for sig in ("extractvalue", "XPATH syntax error",
-                                                         "SQL syntax", "ODBC SQL",
-                                                         "mysql_num_rows")):
+                        _hit_sigs = [sig for sig in _hdr_err_sigs
+                                     if sig in _body and sig not in _ctrl_sigs]
+                        if _hit_sigs:
                             res.verified = True
                             res.ok = True
                             res.confidence = "confirmed"
@@ -7763,8 +7782,11 @@ def verify_generic_sqli_blind(
                                 "header": _inject_hdr,
                                 "payload_ganador": _hp,
                                 "respuesta_cuerpo_recorte": _body[:500],
+                                "baseline_sin_payload_recorte": _ctrl_body[:300],
+                                "senales_excluidas_por_baseline": sorted(_ctrl_sigs),
                             })
-                            res.detail = (f"SQLi via header '{_inject_hdr}' = {_hp!r} produjo error SQL")
+                            res.detail = (f"SQLi via header '{_inject_hdr}' = {_hp!r} produjo error SQL "
+                                          f"({_hit_sigs[0]!r}) ausente en el control sin payload")
                             step(f"VERIFICADO via header: '{_inject_hdr}'")
                             break
                     except Exception:
