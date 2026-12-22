@@ -12877,7 +12877,26 @@ def verify_generic_nosql_injection(
                 body_f = (b_f or b"").decode("utf-8", errors="replace")
                 _len_diff = abs(len(body_t) - len(body_f))
                 # Require >100B diff OR status mismatch — 20B is Docker jitter
-                if _len_diff >= 100 or (st_t != st_f):
+                _bw_differs = _len_diff >= 100 or (st_t != st_f)
+                if _bw_differs:
+                    # Negative control / repeatability: a single TRUE/FALSE pair can differ
+                    # purely from noise (dynamic body, timestamps, rate-limit 429, flaky 5xx).
+                    # Re-send both and require the same differential to reproduce with each
+                    # side stable; otherwise it is inconclusive, not VERIFIED.
+                    st_t2, _, b_t2 = _http_lab(base_url, endpoint, http_method,
+                                               headers=hdrs, body=_bw_true_data, timeout=15.0)
+                    st_f2, _, b_f2 = _http_lab(base_url, endpoint, http_method,
+                                               headers=hdrs, body=_bw_false_data, timeout=15.0)
+                    _lt2 = len(b_t2 or b"")
+                    _lf2 = len(b_f2 or b"")
+                    _stable = (st_t2 == st_t and st_f2 == st_f
+                               and abs(_lt2 - len(body_t)) < 100
+                               and abs(_lf2 - len(body_f)) < 100)
+                    _redif = abs(_lt2 - _lf2) >= 100 or (st_t2 != st_f2)
+                    if not (_stable and _redif):
+                        step("NoSQL $where: diferencial no reproducible (ruido) — inconclusivo")
+                        _bw_differs = False
+                if _bw_differs:
                     res.verified = True
                     res.ok = True
                     res.evidence["nosql_technique"] = "$where-boolean-blind"
