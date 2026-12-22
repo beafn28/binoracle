@@ -786,7 +786,7 @@ The flagship direction: prove impact end to end.
 
 ## CVE verification engine (ongoing)
 
-Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to ten real CVEs verified end-to-end across three projects (seven LibreDWG, two WebAssembly Binaryen, one FreeType): two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback, one (CVE-2026-90622) the first confirmed via a compiled researcher-published C reproducer instead of an existing CLI tool, CVE-2025-14957 and CVE-2026-8257 the first from a project other than LibreDWG, and the latest (CVE-2026-50811, FreeType) the first whose original report is framed as an information leak rather than a crash. (This count was re-verified by hand on 2026-12-22 after an off-by-one crept into these entries' own ordinal labels -- see the correction note further down for the detail; the CVE IDs and their evidence were never wrong, only some section headings' ordinal words.)
+Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to eleven real CVEs verified end-to-end across three projects (seven LibreDWG, two WebAssembly Binaryen, two FreeType): two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback, one (CVE-2026-90622) the first confirmed via a compiled researcher-published C reproducer instead of an existing CLI tool, CVE-2025-14957 and CVE-2026-8257 the first from a project other than LibreDWG, CVE-2026-50811 the first whose original report is framed as an information leak rather than a crash, and the latest (CVE-2026-23865) the first whose reporter attached a complete ready-to-run reproduction bundle rather than just a description. A real, maintainer-confirmed, fixed FreeType vulnerability (GitLab issue #1459) was ALSO verified end-to-end with identical rigor but deliberately left out of this count -- it never got a CVE ID assigned at all, and counting it would overclaim what this document is about (see the correction note further down for detail on both this and the off-by-one caught on 2026-12-22 in the ordinal labels below; the CVE IDs and their evidence were never wrong, only some section headings' ordinal words).
 
 - **Memory-corruption/native CVE corpus is still at zero.** (Update, later the same sprint: no
   longer true -- see "The memory-corruption CVE corpus is no longer at zero" below, CVE-2026-
@@ -1704,6 +1704,55 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   projects (LibreDWG, WebAssembly Binaryen, FreeType), each with a real patch commit, a real
   public PoC, a real crash on the vulnerable commit, and a real negative control that does NOT
   crash on the patched commit, all through the real, unmodified upstream project.
+
+  **Deliberately NOT counted in that ten: a real FreeType heap out-of-bounds write
+  (`ft_stroke_border_close`, `src/base/ftstroke.c`, GitLab issue #1459, fix commit
+  `5c79d6cd1ac73d70a55f3d963fb568aa32f6d794`) verified end-to-end through the exact same
+  engine, with the exact same rigor (real crash, real negative control) -- checked NVD by
+  function name and by issue number and found no CVE ID was ever assigned to it.** The
+  reproducer (a ~50-line C driver calling only the public `FT_Stroker_*` API with hardcoded
+  parameters, no font file needed at all) crashed with a plain `SIGSEGV` on the vulnerable
+  commit -- not even ASan was needed, a real wild pointer write from an unsigned-integer
+  wraparound (`(FT_UInt)border->start` wraps `-1` to `0xFFFFFFFF` when a sub-path's every
+  segment is zero-length) -- and cleanly exited on the patched commit with the same input. This
+  is a genuine, maintainer-confirmed, fixed security bug, verified with identical evidence
+  quality to every numbered CVE above -- it is excluded purely because this project's own scope
+  is a *CVE* verification engine, and inflating the count with real-but-unnumbered
+  vulnerabilities would be exactly the kind of overclaim this document exists to avoid. Kept
+  here as a reminder that the engine's reach already exceeds the public CVE database: plenty of
+  real, fixed memory-safety bugs in actively maintained projects never get a CVE assigned at
+  all (especially ones reported directly to upstream via an issue tracker, as this one was,
+  rather than through a CNA).
+
+- **Eleventh real memory-corruption CVE verified end to end, CVE-2026-23865 (FreeType,
+  `tt_var_load_item_variation_store`/`tt_var_get_item_delta` in `src/truetype/ttgxvar.c`, 32-bit
+  integer overflow in a `deltaSet` buffer-size computation, CWE-190 leading to CWE-125) -- the
+  second from FreeType, and the first in this corpus whose crash needs neither ASan nor a
+  hand-written driver, because the reporter's own GitLab issue attachment already bundled a
+  complete, ready-to-run reproduction (prebuilt PoC font plus a minimal driver source, not just
+  a description).** Real patch commit `fc85a255849229c024c8e65f536fe1875d84841c` ("Fixes issue
+  #1382"); real PoC bundle (`poc_itemvar.ttf` + `runner.c`, a ~90-line driver doing
+  `FT_New_Face` -> `FT_Get_MM_Var` -> `FT_Set_Var_Design_Coordinates`, nothing stubbed)
+  extracted straight from the issue's own attached `freetype.tar.gz` (the full upstream repo
+  with the PoC files added, found via `gitlab.freedesktop.org/freetype/freetype/-/issues/1382`
+  -- note the attachment's real download URL needed the `/-/project/<id>/uploads/<hash>/<name>`
+  path; the bare `/uploads/<hash>/<name>` href GitLab's markdown renders is relative to the
+  wrong base and 404s). The root cause itself (`per_region_size * item_count` computed in plain
+  32-bit `FT_UInt` arithmetic silently wrapping when the product exceeds 2^32, so FreeType
+  allocates a 4-byte buffer for what its own later indexing math treats as a multi-gigabyte
+  one) is exactly the CWE-190-into-CWE-125 pattern CVE-2026-155022 (LibreDWG,
+  `read_2004_compressed_section`) hit earlier in this corpus with no available PoC -- this one
+  had one. `poc_cmd="/tmp/runner /tmp/poc_itemvar.ttf"`. Vulnerable commit: `exit=139 (SIGSEGV,
+  "Segmentation fault")`, no ASan needed at all (the OOB read lands far enough past the
+  4-byte allocation -- the issue's own math puts the reachable displacement past 2^32 bytes --
+  that it reliably hits an unmapped page on a plain build); patched commit, same PoC: exit=0,
+  `"FT_Set_Var_Design_Coordinates completed"`. `verified=True` with a real crash and a real
+  negative control.
+
+  **Current true count: eleven real memory-corruption CVEs verified end-to-end by the engine**
+  (CVE-2026-15520, CVE-2026-84383, CVE-2026-9501, CVE-2026-15184, CVE-2026-9504, CVE-2026-15182,
+  CVE-2026-90622, CVE-2025-14957, CVE-2026-8257, CVE-2026-50811, CVE-2026-23865), across three
+  distinct real projects (LibreDWG, WebAssembly Binaryen, FreeType).
 
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by

@@ -2931,15 +2931,18 @@ def roadmap_es_page():
         "todo plugins de WordPress; ahora también cubre Drupal, Ghost, Strapi, Directus, "
         "Craft CMS y objetivos Python/Node/Ruby con su propio Dockerfile/compose. La rama "
         "separada de corrupción de memoria/nativo (proyectos C/C++ reales compilados desde "
-        "la fuente, nunca un paquete ni un harness sintético) lleva diez CVEs reales "
+        "la fuente, nunca un paquete ni un harness sintético) lleva once CVEs reales "
         "verificados de extremo a extremo en tres proyectos (siete de LibreDWG, dos de "
-        "WebAssembly Binaryen, uno de FreeType): dos (CVE-2026-9504 y CVE-2026-15182) solo "
+        "WebAssembly Binaryen, dos de FreeType): dos (CVE-2026-9504 y CVE-2026-15182) solo "
         "confirmables gracias al nuevo fallback de build con AddressSanitizer, uno "
         "(CVE-2026-90622) el primero confirmado compilando el reproductor en C publicado por "
         "el investigador en vez de usar una herramienta CLI ya existente, CVE-2025-14957 y "
-        "CVE-2026-8257 los primeros de un proyecto distinto de LibreDWG, y el último "
-        "(CVE-2026-50811, FreeType) el primero cuyo reporte original se presenta como fuga de "
-        "información en vez de crash.",
+        "CVE-2026-8257 los primeros de un proyecto distinto de LibreDWG, CVE-2026-50811 el "
+        "primero cuyo reporte original se presenta como fuga de información en vez de crash, y "
+        "el último (CVE-2026-23865) el primero cuyo reportante adjuntó un paquete de "
+        "reproducción completo y listo para ejecutar en vez de solo una descripción. También "
+        "se verificó, con el mismo rigor, una vulnerabilidad real de FreeType ya corregida "
+        "(issue #1459) que deliberadamente no se cuenta aquí por no tener CVE asignado.",
         [("S-M", "Barridos de falsos positivos con tolerancia cero (en curso)"),
          ("M", "Verificador de RCE de consola de depuración Werkzeug/Flask, arreglado de "
                "extremo a extremo"),
