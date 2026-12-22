@@ -786,7 +786,7 @@ The flagship direction: prove impact end to end.
 
 ## CVE verification engine (ongoing)
 
-Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to nine real CVEs verified end-to-end across two projects (seven LibreDWG, two WebAssembly Binaryen): two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback, one (CVE-2026-90622) the first confirmed via a compiled researcher-published C reproducer instead of an existing CLI tool, and the latest two (CVE-2025-14957 and CVE-2026-8257) the first from a project other than LibreDWG. (This count was re-verified by hand on 2026-12-22 after an off-by-one crept into these entries' own ordinal labels -- see the correction note further down for the detail; the CVE IDs and their evidence were never wrong, only some section headings' ordinal words.)
+Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to ten real CVEs verified end-to-end across three projects (seven LibreDWG, two WebAssembly Binaryen, one FreeType): two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback, one (CVE-2026-90622) the first confirmed via a compiled researcher-published C reproducer instead of an existing CLI tool, CVE-2025-14957 and CVE-2026-8257 the first from a project other than LibreDWG, and the latest (CVE-2026-50811, FreeType) the first whose original report is framed as an information leak rather than a crash. (This count was re-verified by hand on 2026-12-22 after an off-by-one crept into these entries' own ordinal labels -- see the correction note further down for the detail; the CVE IDs and their evidence were never wrong, only some section headings' ordinal words.)
 
 - **Memory-corruption/native CVE corpus is still at zero.** (Update, later the same sprint: no
   longer true -- see "The memory-corruption CVE corpus is no longer at zero" below, CVE-2026-
@@ -1667,11 +1667,43 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   the same documented reliability gap as the LibreDWG case above, not attempted further this
   session, not counted as verified, and not a false positive.
 
-  **Current true count: nine real memory-corruption CVEs verified end-to-end by the engine**
+- **Tenth real memory-corruption CVE verified end to end, CVE-2026-50811 (FreeType,
+  `TT_Get_Var_Design` in `src/truetype/ttgxvar.c`, heap-buffer-overflow out-of-bounds read via
+  `FT_Get_Var_Design_Coordinates`) -- the first CVE in this corpus from a THIRD distinct project
+  (LibreDWG, then Binaryen, now FreeType), and the first whose original report is framed as an
+  information-disclosure bug (a heap/libc pointer leak, not a crash) rather than a crash bug.**
+  Real patch commit `5a280ecde6f324de0d226261036e736e0cb49a71`, real PoC bundle (a 4-axis
+  variable TrueType font plus a ~90-line C driver, `ft_get_design_dump.c`) from the reporter's
+  own attached `PoC.zip` on the upstream GitLab issue
+  (`gitlab.freedesktop.org/freetype/freetype/-/issues/1436`), `poc_cmd="/tmp/ft_get_design_dump
+  /tmp/poc.font 64"` (requests 64 design coordinates from a font with only 4 real axes; the
+  documented API contract says excess entries must read back as zero). The info-disclosure
+  framing doesn't change how this engine verifies it: the same out-of-bounds read that leaks a
+  heap pointer on a release build also trips `AddressSanitizer: heap-buffer-overflow` and aborts
+  (`exit=134/SIGABRT`) on an ASan build, which is exactly the crash-shaped signal
+  `_try_build_from_source_strategy` already looks for -- no new oracle needed, just the existing
+  ASan fallback plus a compiled driver (the same `_chunked_base64_write_cmds`-for-arbitrary-
+  files technique as the CVE-2026-90622 C reproducer above, applied to a font file and a .c file
+  instead of a .dwg). One real false-positive-shaped mistake caught and fixed in MY validation
+  script (not production code) while confirming this: the first attempt compiled the driver
+  with plain `cc ... $(pkg-config --cflags --libs freetype2)`, no sanitizer flags of its own --
+  it crashed with `exit=134` on BOTH the vulnerable and the patched build, but reading the
+  actual output showed why: `"ASan runtime does not come first in initial library list"`, ASan's
+  own self-check abort from linking an ASan-instrumented `libfreetype.so` into a driver that
+  wasn't itself compiled with `-fsanitize=address` -- an infrastructure artifact, not the real
+  bug, and the negative control correctly refused `verified=True` for it (both commits crashing
+  identically is precisely the shape the negative control exists to catch). Fixed by compiling
+  the driver with the same `$CFLAGS`/`$LDFLAGS` environment variables the ASan Dockerfile already
+  exports. After the fix: vulnerable commit crashes with a real `heap-buffer-overflow`; patched
+  commit, same PoC: exit=0, all 64 coordinates print as `0x00000000` exactly as the API contract
+  promises. `verified=True` with a real crash and a real negative control.
+
+  **Current true count: ten real memory-corruption CVEs verified end-to-end by the engine**
   (CVE-2026-15520, CVE-2026-84383, CVE-2026-9501, CVE-2026-15184, CVE-2026-9504, CVE-2026-15182,
-  CVE-2026-90622, CVE-2025-14957, CVE-2026-8257), each with a real patch commit, a real public
-  PoC, a real crash on the vulnerable commit, and a real negative control that does NOT crash on
-  the patched commit, all through the real, unmodified upstream project.
+  CVE-2026-90622, CVE-2025-14957, CVE-2026-8257, CVE-2026-50811), across three distinct real
+  projects (LibreDWG, WebAssembly Binaryen, FreeType), each with a real patch commit, a real
+  public PoC, a real crash on the vulnerable commit, and a real negative control that does NOT
+  crash on the patched commit, all through the real, unmodified upstream project.
 
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
