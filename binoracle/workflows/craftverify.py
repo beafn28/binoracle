@@ -424,14 +424,27 @@ def verify_craft_web_cve(
             _run(["docker", "run", "-d", "--rm", "--name", container,
                   "-p", f"{_CRAFT_PORT}:{_CRAFT_PORT}", _cache_tag], timeout=30)
 
+            # Poll until the port is open, acotado por budget_s -- mismo patron de
+            # bucle de espera ya corregido en pythonverify/wagtailverify/ghostverify/
+            # directusverify/railsverify (budget_s ignorado + sin manejo de timeout:
+            # este bucle en concreto ni siquiera comprobaba el presupuesto ni tenia un
+            # `else` que detuviera la ejecucion si el puerto nunca abria -- seguia
+            # adelante en silencio usando base_url igualmente).
             import socket as _sock
             host = _lab_host()
-            for _ in range(60):
+            _craft_boot_deadline = _t0 + budget_s
+            for _i in range(60):
                 try:
                     with _sock.create_connection((host, _CRAFT_PORT), timeout=1):
                         break
                 except OSError:
+                    if time.time() >= _craft_boot_deadline:
+                        res.detail = f"Timeout esperando puerto {_CRAFT_PORT} (budget_s agotado)"
+                        return res
                     time.sleep(1)
+            else:
+                res.detail = f"Timeout esperando puerto {_CRAFT_PORT}"
+                return res
 
             base_url = f"http://{host}:{_CRAFT_PORT}"
 
