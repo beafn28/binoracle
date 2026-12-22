@@ -1724,6 +1724,19 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   all (especially ones reported directly to upstream via an issue tracker, as this one was,
   rather than through a CNA).
 
+  **A second real, fixed, non-CVE FreeType bug was also verified end-to-end with the same
+  rigor: a one-character typo in `gray_raster_render`'s stack-buffer size estimate
+  (`src/smooth/ftgrays.c:2024`, `min_ey` written where `min_ex` was meant, GitLab issue #1449,
+  fix commit `ee38c68245653b3b09e1afaa63fe2deb0d5ff3ee`, "Fixes #1449").** The PoC is the
+  simplest in this entire corpus: no font file, no library beyond FreeType itself -- three
+  hardcoded `FT_Vector` points and a direct call to `FT_Outline_Render` with
+  `FT_RASTER_FLAG_DIRECT`, taken verbatim from the issue's own inline C code block. Vulnerable
+  commit: glibc's own stack protector catches the overflow before anything worse happens --
+  `*** stack smashing detected ***: terminated`, `exit=134 (SIGABRT)`; patched commit, same
+  input: clean completion, exit=0. `verified=True` with a real crash and a real negative
+  control. Neither this nor the `ft_stroke_border_close` finding above changes the CVE count
+  above (still eleven) -- both are kept here as evidence, not as entries in that count.
+
 - **Eleventh real memory-corruption CVE verified end to end, CVE-2026-23865 (FreeType,
   `tt_var_load_item_variation_store`/`tt_var_get_item_delta` in `src/truetype/ttgxvar.c`, 32-bit
   integer overflow in a `deltaSet` buffer-size computation, CWE-190 leading to CWE-125) -- the
