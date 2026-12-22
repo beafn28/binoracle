@@ -786,7 +786,7 @@ The flagship direction: prove impact end to end.
 
 ## CVE verification engine (ongoing)
 
-Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to seven real CVEs verified end-to-end, the latest two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback.
+Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to eight real CVEs verified end-to-end, two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback, and the latest (CVE-2026-90622) the first confirmed via a compiled researcher-published C reproducer instead of an existing CLI tool.
 
 - **Memory-corruption/native CVE corpus is still at zero.** (Update, later the same sprint: no
   longer true -- see "The memory-corruption CVE corpus is no longer at zero" below, CVE-2026-
@@ -1586,6 +1586,32 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   an OLE2FRAME DXF entity by hand from the bug's description alone would be exactly the
   fabricated-PoC failure mode this project refuses, so it's documented here as an honest gap, not
   attempted.
+
+- **Eighth real memory-corruption CVE verified end to end, CVE-2026-90622 (LibreDWG,
+  `dwg_encode_LAYER_private` in `src/dwg.spec`, NULL pointer dereference via an unchecked
+  `material` handle) -- the first in this corpus confirmed through a real researcher-published C
+  reproducer compiled against the library, not a CLI tool invocation.** Real patch commit
+  `f5b548c4c1697d66c3dabd0f6a49280a14365a3a`, real PoC bundle (`poc.dwg` +
+  `repro_bugA.c`) straight from the CVE's own GitHub attachment
+  (`user-attachments/files/28549357/repro.zip`, linked directly from NVD's reference list). This
+  CVE's own bug is only reachable through LibreDWG's public `dwg_read_file`/`dwg_write_file` API
+  (decode an R2007 file, then re-encode it to R2010 -- the `SINCE(R_2007a)` LAYER encoder writes
+  through the `material` handle without a NULL check only on that re-encode path), not through
+  any existing CLI program's normal usage -- so the published PoC is a ~30-line C driver
+  (`repro_bugA.c`) that links against `libdwg`/`libredwg` and calls those two functions directly.
+  `_try_build_from_source_strategy` was used completely unmodified: its `setup_cmds` mechanism
+  (already built for writing arbitrary binary payloads into the container) just as easily writes
+  a C source file, and a setup_cmd can just as easily be `cc` instead of anything DWG-specific --
+  compiled it inside the already-`make install`-ed container with `cc -I/usr/local/include
+  repro_bugA.c -o repro_bugA -L/usr/local/lib -ldwg -lm` (with two more linker-name fallbacls
+  tried via shell `||` in case the install used a different library name), then ran the resulting
+  binary as `poc_cmd` exactly like any other binary. Vulnerable commit: exit=139 (SIGSEGV,
+  "Segmentation fault"); patched commit, same driver, same input: exit=0, "encode returned 0x0
+  (no crash)". `verified=True` with a real crash and a real negative control. Confirms the
+  build-from-source strategy generalizes beyond "run an existing CLI tool on a file" to "compile
+  and run the researcher's own exact reproducer against the real library" -- a meaningfully wider
+  class of CVE than the ones verified so far this corpus, all of which happened to have an
+  existing CLI entry point.
 
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
