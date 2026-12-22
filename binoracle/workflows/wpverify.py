@@ -1806,6 +1806,7 @@ class _Lab:
         # igual que mysql_ready (~7.5 min): confirmado en vivo que 80x3s (4 min) tampoco bastaba
         # en Apple Silicon -- Apache/PHP bajo emulacion amd64 puede tardar varios minutos en
         # responder al primer arranque, igual que le pasaba a MySQL.
+        import urllib.error
         import urllib.request
         url = f"http://{_lab_host()}:{port}/wp-login.php"
         for _ in range(tries):
@@ -1813,6 +1814,11 @@ class _Lab:
                 with urllib.request.urlopen(url, timeout=5) as r:
                     if r.status < 500:
                         return True
+            except urllib.error.HTTPError as e:
+                # urlopen raises on 4xx (403 from a hardening plugin/WAF, 404 on a relocated
+                # login page): the server IS answering -- same rule as drupal/joomla http_ready.
+                if e.code < 500:
+                    return True
             except Exception:
                 pass
             time.sleep(delay)
