@@ -104,6 +104,53 @@ def test_grounded_package_name_accepted_proceeds_to_lab(monkeypatch):
     assert not any("alucinaci" in s.lower() for s in steps_logged)
 
 
+class _TruncatedJsonLLM:
+    """Stub determinista: simula el bug real confirmado en vivo corriendo el pipeline 100%
+    autonomo end-to-end (`binoracle cve CVE-2026-23865`, sin cache): con `json_mode=True`,
+    Ollama no SIEMPRE devuelve JSON valido -- un modelo local pequeno puede cortarse a mitad
+    de un string si la respuesta se acerca al tope de max_tokens, dando exactamente
+    "Unterminated string starting at...". Devuelve texto que contiene el campo "package" de
+    forma literal pero NO es JSON parseable (la cadena de "poc_cmd" nunca se cierra)."""
+
+    def chat(self, messages, json_mode=True, **kw):
+        return ('{\n  "package": "libjpeg-turbo",\n  "version": "3.2.0",\n  "os": "ubuntu",'
+                '\n  "poc_cmd": "opj_decompress -i /tmp/poc.j2k -o /tmp/out.pnm -r 2')  # sin cerrar
+
+
+def test_malformed_llm_json_recovers_package_via_regex_fallback_instead_of_aborting(monkeypatch):
+    """Regresion real (ver _TruncatedJsonLLM arriba): antes de este fix, CUALQUIER fallo de
+    json.loads() en la extraccion de paquete tiraba TODA la etapa binary_auto_lab entera
+    (return "" inmediato), pese a que el texto crudo SI contenia "package" de forma literal y
+    recuperable con una regex simple. Con el fix, debe recuperar 'libjpeg-turbo' (aparece
+    literalmente en el texto del CVE dado) y seguir hasta el lab Docker en vez de rendirse."""
+    from binoracle.workflows import binaryverify
+
+    called = {"verify": False}
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        called["verify"] = True
+        assert "libjpeg-turbo" in dockerfile_body
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    cve_info = ("Integer division-by-zero vulnerability in libjpeg-turbo's PNG loader "
+                "causes a SIGFPE when processing an indexed-color PNG.")
+    steps_logged = []
+    result = ChainResult(cve_id="CVE-2026-TEST3", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2026-TEST3", cve_info=cve_info, llm_notes={},
+        result=result, step=steps_logged.append, llm=_TruncatedJsonLLM(),
+    )
+    assert called["verify"], (
+        f"deberia haber recuperado 'package' y seguido hasta el lab Docker: {steps_logged}")
+    assert any("recuperado" in s.lower() for s in steps_logged), (
+        f"deberia haberse registrado la recuperacion por regex de respaldo: {steps_logged}")
+    assert not any(s.strip().startswith("LLM error extrayendo paquete:") and "recuperado" not in s
+                   for s in steps_logged), (
+        "no deberia haber abandonado la etapa tras el fallo de json.loads")
+
+
 def test_generated_apt_dockerfile_has_unversioned_wildcard_fallback(monkeypatch):
     """Regresion real, confirmada en vivo con un `docker build` real contra `ubuntu:22.04`
     investigando CVE-2022-37434 (zlib, heap-based buffer overflow real en inflate.c): el

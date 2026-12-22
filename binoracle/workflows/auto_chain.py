@@ -2130,9 +2130,39 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             setup_cmds = ([str(c) for c in _setup_cmds_raw if str(c).strip()]
                           if isinstance(_setup_cmds_raw, list) else [])
         except Exception as e:
-            step(f"  LLM error extrayendo paquete: {e}")
-            result.add_step("binary_auto_lab", "error", str(e)[:100])
-            return ""
+            # Recuperacion de ultimo recurso: confirmado en vivo corriendo el pipeline 100%
+            # autonomo end-to-end (CVE-2026-23865) con `json_mode=True` -- el backend Ollama
+            # no SIEMPRE devuelve JSON valido pese al flag (un modelo local pequeno puede
+            # cortarse a mitad de un string si la respuesta se acerca a max_tokens=1200, dando
+            # exactamente "Unterminated string..."), y antes de este fix CUALQUIER fallo de
+            # json.loads() tiraba TODA la etapa binary_auto_lab entera (return "" aqui, fuera
+            # todo "package"/"poc_cmd"/"crash_pattern"/etc. ya extraidos con exito), aunque el
+            # texto crudo SI contuviera el campo "package" de forma literal y recuperable con
+            # una regex simple -- la cadena entera entonces degrada a un fallback de
+            # investigacion WEB que no tiene sentido para una CVE de libreria C nativa.
+            # Intenta recuperar SOLO "package" del texto crudo (el unico campo con guardarraíl
+            # de grounding real, ver el comentario de arriba) antes de rendirse; "poc_cmd"/
+            # "crash_pattern"/etc. NO se intentan recuperar asi -- son generativos, y una regex
+            # sobre JSON truncado para esos campos arriesgaria cortar un valor a mitad de
+            # cadena sin que nada lo detecte, peor que no tener nada.
+            _m_pkg = re.search(r'"package"\s*:\s*"([^"]*)"', locals().get("resp", "") or "")
+            pkg_name = _m_pkg.group(1).strip() if _m_pkg else ""
+            if pkg_name and not _pkg_name_grounded_in_text(pkg_name, str(cve_info)[:2000]):
+                pkg_name = ""
+            if pkg_name:
+                # El resto de campos que normalmente vendrian del mismo JSON (poc_cmd,
+                # crash_pattern, os_hint, known_docker_image, setup_cmds, pkg_version) se
+                # quedan en su valor por defecto/vacio -- generativos, nunca se recuperan por
+                # regex (ver comentario de arriba). El codigo de mas abajo ya maneja poc_cmd
+                # vacio generandolo via una segunda llamada LLM mas simple.
+                poc_cmd, crash_pattern, known_docker_image = "", "", ""
+                os_hint, setup_cmds = "ubuntu", []
+                step(f"  LLM error extrayendo paquete ({e}) -- recuperado 'package'={pkg_name!r} "
+                     f"con regex de respaldo sobre el JSON crudo")
+            else:
+                step(f"  LLM error extrayendo paquete: {e}")
+                result.add_step("binary_auto_lab", "error", str(e)[:100])
+                return ""
     else:
         poc_cmd = llm_notes.get("poc_cmd") or llm_notes.get("command") or ""
         crash_pattern = llm_notes.get("crash_pattern") or llm_notes.get("confirm_string") or ""
