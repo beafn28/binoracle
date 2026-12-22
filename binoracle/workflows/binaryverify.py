@@ -38,33 +38,42 @@ from typing import Callable, List, Optional
 
 from .wpverify import WpVerifyResult, _run, _docker_daemon_ok, _token
 
-# Señales de crash universales: exit codes (128 + numero de señal POSIX, confirmado contra
-# la tabla real de signal(7) en Linux x86_64 -- bug real encontrado validando CVE-2026-75466
-# (libjpeg-turbo, division-by-zero en alloc_sarray() -> SIGFPE): el 138 de aqui NUNCA fue el
-# exit code de SIGFPE (128+8=136, no 138 -- 138 es en realidad SIGUSR1); con el valor erroneo,
-# CUALQUIER PoC real que de verdad dispare un SIGFPE (division por cero, overflow de entero con
-# ciertos flags) habria degradado siempre a 'no confirmado' sin que nada en el codigo lo
-# senalara. Corregido a 136, y anadidos SIGBUS (135, acceso desalineado o memoria mapeada mas
-# alla del fichero -- memoria corrupta tambien, mismo espiritu que SIGSEGV) y SIGILL (132,
-# instruccion ilegal -- puede surgir de saltar a memoria corrupta/no ejecutable). "131" se
-# dejaba como "SIGCOREDUMP", una senal que no existe en POSIX -- 131 es en realidad SIGQUIT;
-# se mantiene en el set porque ocasionalmente aparece en crashes reales via un volcado forzado,
-# pero ya no bajo ese nombre erroneo.
+# Señales de crash universales: exit codes que el propio proceso genera al violar memoria
+# (el kernel entrega la señal AL proceso en respuesta a algo que el proceso hizo mal), nunca
+# una señal entregada DESDE FUERA (ver _EXCLUDED_NON_MEMORY_SIGNAL_CODES abajo). exit_code es
+# 128 + numero de señal POSIX, confirmado contra la tabla real de signal(7) en Linux x86_64 --
+# bug real encontrado validando CVE-2026-75466 (libjpeg-turbo, division-by-zero en
+# alloc_sarray() -> SIGFPE): el 138 que estaba aqui antes NUNCA fue el exit code de SIGFPE
+# (128+8=136, no 138 -- 138 es en realidad SIGUSR1); con el valor erroneo, CUALQUIER PoC real
+# que de verdad dispare un SIGFPE (division por cero, overflow de entero con ciertos flags)
+# habria degradado siempre a 'no confirmado' sin que nada en el codigo lo senalara. Corregido a
+# 136, y anadidos SIGBUS (135, acceso desalineado o memoria mapeada mas alla del fichero --
+# memoria corrupta tambien, mismo espiritu que SIGSEGV) y SIGILL (132, instruccion ilegal --
+# puede surgir de saltar a memoria corrupta/no ejecutable).
 _CRASH_EXIT_CODES: frozenset[int] = frozenset({
     132,   # SIGILL   — illegal instruction (often a corrupted/hijacked jump target)
     134,   # SIGABRT  — malloc() detected heap corruption, assert() failed
     135,   # SIGBUS   — misaligned/invalid memory access, often indistinguishable from SIGSEGV
     136,   # SIGFPE   — floating-point exception (integer division by zero, INT_MIN/-1, etc.)
-    137,   # SIGKILL  desde el kernel (OOM/seccomp)
     139,   # SIGSEGV  — segmentation fault
-    131,   # SIGQUIT  (ocasional volcado forzado en algunos sistemas)
 })
+
+# Deliberadamente EXCLUIDOS de _CRASH_EXIT_CODES pese a ser "señales" en apariencia:
+#   137 (SIGKILL) -- el kernel/cgroup lo entrega DESDE FUERA del proceso (OOM-killer, el
+#     --pids-limit de este mismo contenedor cortando un fork-bomb benigno, un `docker kill`
+#     externo) y no porque el binario haya corrompido memoria. Tratarlo como "crash confirmado"
+#     marcaria verified=True con un PoC que simplemente agoto memoria/PIDs por una razon
+#     cualquiera, sin relacion con la CVE bajo prueba -- exactamente el falso positivo que las
+#     reglas de este proyecto prohiben. Los CVEs de agotamiento de recursos/bucle infinito ya
+#     tienen su propia via explicita y mas estricta: timeout_means_vulnerable (caso 1 abajo).
+#   131 (señal 3 = SIGQUIT) -- no es una señal de corrupcion de memoria en absoluto (es el
+#     Ctrl+\ interactivo); nunca debio estar en esta lista.
+_EXCLUDED_NON_MEMORY_SIGNAL_CODES: frozenset[int] = frozenset({137, 131})
 
 # Nombre de señal legible para el mensaje de detalle -- mantenido en sincronia con
 # _CRASH_EXIT_CODES de arriba (exit_code = 128 + numero de señal POSIX).
 _CRASH_SIGNAL_NAMES: dict[int, str] = {
-    131: "SIGQUIT", 132: "SIGILL", 134: "SIGABRT", 135: "SIGBUS",
-    136: "SIGFPE", 137: "SIGKILL", 139: "SIGSEGV",
+    132: "SIGILL", 134: "SIGABRT", 135: "SIGBUS", 136: "SIGFPE", 139: "SIGSEGV",
 }
 
 # Patrones en stdout/stderr que confirman corrupcion de memoria

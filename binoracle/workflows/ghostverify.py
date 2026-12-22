@@ -124,9 +124,23 @@ def _ghost_get_content_api_key(base_url: str, auth_cookie: str, step) -> str:
     return ""
 
 
+def _chain_final_confirm_is_baseline(confirm_string, base_url, ep, method, hdrs, url):
+    """Negative control for a request_chain's final step: True when confirm_string is already
+    present on the bare endpoint (no auth/cookies/body) -- boilerplate, not exploit evidence."""
+    try:
+        from .genericverify import _confirm_string_in_baseline
+        _anon = {k: v for k, v in (hdrs or {}).items()
+                 if k.lower() not in ("authorization", "cookie")}
+        return bool(_confirm_string_in_baseline(
+            confirm_string, base_url, ep, method=method, headers=_anon or None, target_url=url))
+    except Exception:
+        return False
+
+
 def _ghost_run_request_chain(base_url: str, chain: list,
                               auth_cookie: str, step,
-                              network: str = "") -> tuple:
+                              network: str = "",
+                              deadline: Optional[float] = None) -> tuple:
     """Execute a multi-step request chain against Ghost.
 
     Each step dict: method, endpoint, body (JSON string), headers, extract, confirm_string.
@@ -134,6 +148,12 @@ def _ghost_run_request_chain(base_url: str, chain: list,
     '{{var}}' placeholders in endpoint/body are substituted with extracted values.
     ssrf_url_param: when set, starts an internal SSRF listener and substitutes
       {{ssrf_callback_url}} in the body; verification is based on callback receipt.
+    deadline: absolute time.time() value past which the SSRF async wait below must stop,
+      instead of always running the fixed 120s wait -- mismo patron de budget_s ya
+      corregido para el resto de esperas SSRF de este mismo fichero (linea ~628) y de
+      pythonverify/directusverify: sin esto, un chain SSRF podia agotar por si solo todo
+      el presupuesto restante del caller sin que este bucle lo supiera. None (caller sin
+      presupuesto conocido) preserva el comportamiento anterior de esperar los 120s fijos.
     Returns (verified: bool, detail: str, evidence: dict).
     """
     import re as _re
@@ -275,8 +295,13 @@ def _ghost_run_request_chain(base_url: str, chain: list,
             if step_def.get("ssrf_url_param") and _ssrf_listener_name and _ssrf_token:
                 import time as _t_wait
                 _got_cb = False
-                # Ghost 6.x processes webmentions asynchronously; wait up to 120s
+                # Ghost 6.x processes webmentions asynchronously; wait up to 120s,
+                # acotado por deadline (budget_s del caller) si se proporciono.
                 for _w in range(120):
+                    if deadline is not None and _t_wait.time() >= deadline:
+                        step("  ghost chain: presupuesto de tiempo agotado esperando "
+                             "callback SSRF asincrono -- se deja de esperar.")
+                        break
                     _t_wait.sleep(1)
                     try:
                         _logs = subprocess.run(
@@ -299,6 +324,11 @@ def _ghost_run_request_chain(base_url: str, chain: list,
                 return False, f"SSRF no verificado: callback no recibido — HTTP {status}", final_evidence
             if cs:
                 if cs in body_text:
+                    if (not expect_status
+                            and _chain_final_confirm_is_baseline(cs, base_url, ep, method, hdrs, url)):
+                        final_evidence["confirm_in_baseline"] = True
+                        return False, (f"chain final: '{cs}' tambien aparece en la respuesta base "
+                                       f"de {ep} sin el exploit -- no es evidencia especifica"), final_evidence
                     return True, f"VERIFICADO: '{cs}' en respuesta Ghost (chain)", final_evidence
                 return False, f"chain final: '{cs}' no encontrado — HTTP {status}", final_evidence
             return status < 400, f"chain final: HTTP {status}", final_evidence
@@ -404,6 +434,16 @@ def verify_ghost_ssti(
             res.detail = "Ghost SSTI: no se pudo obtener session cookie"
             return res
 
+        # Negative control: homepage bodies BEFORE the malicious theme is installed. A
+        # confirm_string already present here (default theme text, nav, boilerplate) says
+        # nothing about template injection.
+        _home_baseline: dict = {}
+        for _bp in ("/", "/?page=1"):
+            try:
+                _home_baseline[_bp] = (_http_request("GET", base_url + _bp, timeout=10).text or "")
+            except Exception:
+                _home_baseline[_bp] = None
+
         # Upload theme zip
         import requests as _req
         theme_zip = _build_theme_zip(payload)
@@ -437,6 +477,23 @@ def verify_ghost_ssti(
                 home_r = _http_request("GET", base_url + _path, timeout=10)
                 body_text = home_r.text or ""
                 check = confirm_string if confirm_string else payload
+                _bl = _home_baseline.get(_path)
+                if check and check in body_text and _bl is not None and check in _bl:
+                    step(f"  ghost-ssti: '{check[:40]}' ya presente en la homepage sin el tema "
+                         "malicioso -- no es evidencia de inyeccion")
+                    res.evidence["not_verified_reason"] = (
+                        "la cadena de confirmacion ya aparecia en la homepage antes de subir el tema")
+                    continue
+                if check and check in body_text and not confirm_string:
+                    # The theme template IS the payload: seeing it verbatim means it was NOT
+                    # evaluated (static/escaped output), so it proves no SSTI. Lead only.
+                    res.ok = True
+                    res.confidence = "probable"
+                    res.evidence["not_verified_reason"] = (
+                        "payload reflejado literalmente: la plantilla no fue evaluada, sin "
+                        "confirm_string de salida evaluada no hay prueba de SSTI")
+                    res.detail = "LEAD (no confirmado): payload reflejado sin evaluar en homepage"
+                    return res
                 if check and check in body_text:
                     res.verified = True
                     res.ok = True
@@ -542,7 +599,8 @@ def verify_ghost_cve(
         # Multi-step chain takes priority
         if request_chain:
             verified, detail, evidence = _ghost_run_request_chain(
-                base_url, request_chain, auth_cookie, step, network=network)
+                base_url, request_chain, auth_cookie, step, network=network,
+                deadline=t0 + budget_s)
             res.verified = verified
             res.ok = verified
             res.confidence = "confirmed" if verified else "failed"
@@ -790,8 +848,20 @@ def verify_ghost_cve(
         res.evidence["body_snippet"] = (r.text or "")[:300]
         res.evidence["endpoint"] = target_url
 
+        # Negative-control baseline guard: confirm_string also present on the same endpoint with
+        # no payload applied is generic page text, not exploit evidence.
+        _static_hit = None
+        if r.status_code in (200, 201) and confirm_string and confirm_string in (r.text or ""):
+            from .genericverify import _confirm_string_in_baseline
+            _static_hit = _confirm_string_in_baseline(
+                confirm_string, base_url, endpoint, method=http_method.upper(),
+                target_url=target_url)
+            if _static_hit:
+                res.evidence["not_verified_reason"] = (
+                    "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
+                    "contenido generico, no prueba de explotacion")
         if r.status_code in (200, 201):
-            if confirm_string and confirm_string in (r.text or ""):
+            if confirm_string and not _static_hit and confirm_string in (r.text or ""):
                 res.verified = True
                 res.ok = True
                 res.confidence = "confirmed"

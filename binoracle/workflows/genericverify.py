@@ -4438,6 +4438,19 @@ def verify_generic_path_traversal(
                      f"({'URL_PATH' if cand_up else 'query'})")
             cand_path_p = _resolve_param_placeholder(
                 path_param_hint or _pick_param(cand_params, _PATH_HINTS) or "")
+            # Baseline/boilerplate guard for the confirm_string fallback below: the secret
+            # canary is a random per-run nonce (safe to match with no baseline), but
+            # confirm_string is analyst-provided and may be generic page content (nav text,
+            # error page, banner) present on every response to cand_ep regardless of whether
+            # traversal actually happened -- same false-positive class already fixed for
+            # verify_generic_jwt_bypass/nosql_injection/csrf (see _confirm_string_in_baseline
+            # docstring). Computed once per candidate endpoint, not per payload, to avoid
+            # firing an extra HTTP request on every one of the ~100 traversal attempts.
+            _cand_confirm_baseline_hit = (
+                _confirm_string_in_baseline(confirm_string, base_url, cand_ep,
+                                             method=cand_meth, headers=custom_headers)
+                if confirm_string else None
+            )
             tried: list = []
             for payload_value in attempts:
                 try:
@@ -4503,7 +4516,12 @@ def verify_generic_path_traversal(
                                 continue
                     # Also check analyst-provided confirm_string (e.g. root:x:0:0 for apps that
                     # don't serve arbitrary canary files but DO serve /etc/passwd via traversal).
-                    if not present and confirm_string and confirm_string.lower() in _resp_body.lower():
+                    # Guarded against the baseline computed above: a confirm_string that is
+                    # ALSO present on a bare, non-traversal request to this same endpoint is
+                    # boilerplate, not proof the traversal payload reached the filesystem.
+                    if (not present and confirm_string
+                            and confirm_string.lower() in _resp_body.lower()
+                            and _cand_confirm_baseline_hit is not True):
                         present = True
                 tried.append({"payload": payload_value, "status": resp.status_code,
                               "secreto_presente": present,
@@ -6721,22 +6739,40 @@ def verify_generic_sqli_blind(
                                              data=parameters, headers=_hdrs_fast or None)
                 _body_fast = getattr(_r_fast, "text", "") or ""
                 if confirm_string.lower() in _body_fast.lower():
-                    res.verified = True
-                    res.ok = True
-                    res.confidence = "confirmed"
-                    res.evidence.update({
-                        "fast_path": True,
-                        "respuesta_cuerpo_recorte": _body_fast[:600],
-                        "confirm_string": confirm_string,
-                        "status_code": getattr(_r_fast, "status_code", 0),
-                        "url": base_url + _ep_fast,
-                        "metodo": m,
-                    })
-                    res.detail = (f"SQLi CONFIRMADO (fast-path): confirm_string "
-                                  f"'{confirm_string}' en respuesta directa — "
-                                  f"payload inyectado produjo datos en respuesta")
-                    step(f"VERIFICADO (fast-path): confirm_string '{confirm_string}' presente")
-                    return res
+                    # Baseline/boilerplate guard: `_body_fast` was fetched WITH the injected
+                    # payload already baked into `parameters`, so matching confirm_string there
+                    # alone is no proof the payload produced it -- a generic/boilerplate string
+                    # (nav text, error page, banner) present on every response to this endpoint
+                    # regardless of injection would also match. Same false-positive class fixed
+                    # for jwt_bypass/nosql_injection/csrf/account-takeover/path_traversal (see
+                    # _confirm_string_in_baseline docstring): fetch the SAME endpoint bare, with
+                    # no injected params/body, and only accept the fast-path match when the
+                    # baseline does NOT already contain confirm_string. None (uncheckable) still
+                    # counts as confirmation, same gating as those sibling fixes.
+                    _fast_baseline_hit = _confirm_string_in_baseline(
+                        confirm_string, base_url, _ep_fast, method=m, headers=_hdrs_fast,
+                        target_url=base_url + _ep_fast,
+                    )
+                    if _fast_baseline_hit is not True:
+                        res.verified = True
+                        res.ok = True
+                        res.confidence = "confirmed"
+                        res.evidence.update({
+                            "fast_path": True,
+                            "respuesta_cuerpo_recorte": _body_fast[:600],
+                            "confirm_string": confirm_string,
+                            "status_code": getattr(_r_fast, "status_code", 0),
+                            "url": base_url + _ep_fast,
+                            "metodo": m,
+                        })
+                        res.detail = (f"SQLi CONFIRMADO (fast-path): confirm_string "
+                                      f"'{confirm_string}' en respuesta directa — "
+                                      f"payload inyectado produjo datos en respuesta")
+                        step(f"VERIFICADO (fast-path): confirm_string '{confirm_string}' presente")
+                        return res
+                    step(f"fast-path descartado: confirm_string '{confirm_string}' ya presente "
+                         f"en respuesta sin inyeccion (baseline) -- continuando a verificacion "
+                         f"ciega por tiempo")
             except Exception:
                 pass  # Fall through to time-based verification
 
@@ -7700,8 +7736,27 @@ def verify_generic_sqli_blind(
                 for _hdr in _HEADER_INJECTION_HINTS:
                     if _hdr.lower().replace("-", "_") in _hyp_txt.lower():
                         _gen_hdr_cands.append(_hdr)
+            _hdr_err_sigs = ("extractvalue", "XPATH syntax error", "SQL syntax",
+                             "ODBC SQL", "mysql_num_rows")
             for _inject_hdr in _gen_hdr_cands[:3]:
                 step(f"header injection fallback: probando error-based SQLi en header '{_inject_hdr}'...")
+                # Baseline/negative control: send the SAME header with a benign value first.
+                # Bug pattern mirrored across this module — an error-signature substring match
+                # with no control request can't tell a real SQL error from boilerplate that the
+                # endpoint (or a WAF/500 page) already emits for ANY header value, injection or
+                # not. Only a signature that appears with the payload but NOT with the benign
+                # control is evidence of real SQLi.
+                try:
+                    _ctrl_hdrs = dict(custom_headers or {})
+                    _ctrl_hdrs[_inject_hdr] = "1"
+                    _cr = _http_request(m, base_url + endpoint_path, timeout=15,
+                                        params=base_params if m == "GET" else None,
+                                        data=base_params if m != "GET" else None,
+                                        headers=_ctrl_hdrs)
+                    _ctrl_body = _cr.text if hasattr(_cr, "text") else str(_cr)
+                except Exception:
+                    _ctrl_body = ""
+                _ctrl_sigs = {sig for sig in _hdr_err_sigs if sig in _ctrl_body}
                 _hdr_probes = [
                     "1' AND extractvalue(1,concat(0x7e,version()))-- -",
                     "1 AND 1=CONVERT(int,@@version)-- -",
@@ -7716,9 +7771,9 @@ def verify_generic_sqli_blind(
                                             data=base_params if m != "GET" else None,
                                             headers=_all_hdrs)
                         _body = _hr.text if hasattr(_hr, "text") else str(_hr)
-                        if any(sig in _body for sig in ("extractvalue", "XPATH syntax error",
-                                                         "SQL syntax", "ODBC SQL",
-                                                         "mysql_num_rows")):
+                        _hit_sigs = [sig for sig in _hdr_err_sigs
+                                     if sig in _body and sig not in _ctrl_sigs]
+                        if _hit_sigs:
                             res.verified = True
                             res.ok = True
                             res.confidence = "confirmed"
@@ -7727,8 +7782,11 @@ def verify_generic_sqli_blind(
                                 "header": _inject_hdr,
                                 "payload_ganador": _hp,
                                 "respuesta_cuerpo_recorte": _body[:500],
+                                "baseline_sin_payload_recorte": _ctrl_body[:300],
+                                "senales_excluidas_por_baseline": sorted(_ctrl_sigs),
                             })
-                            res.detail = (f"SQLi via header '{_inject_hdr}' = {_hp!r} produjo error SQL")
+                            res.detail = (f"SQLi via header '{_inject_hdr}' = {_hp!r} produjo error SQL "
+                                          f"({_hit_sigs[0]!r}) ausente en el control sin payload")
                             step(f"VERIFICADO via header: '{_inject_hdr}'")
                             break
                     except Exception:
@@ -9335,6 +9393,13 @@ def verify_generic_header_bypass(
                           any(c in confirm_string for c in ("<", "alert(", "onerror")) and
                           _check_xss_reflected(body_bypass, confirm_string))
         string_ok = (not confirm_string) or (confirm_string in body_bypass) or _xss_reflected
+        # Negative control: the un-bypassed (blocked) response is already in hand. If it ALREADY
+        # contains confirm_string (generic error/login-page text), the string says nothing about
+        # the bypass -- it must not count as exploit-specific confirmation.
+        if confirm_string and string_ok and confirm_string in (body_normal or ""):
+            step(f"confirm_string '{confirm_string}' ya presente en la respuesta SIN bypass "
+                 f"-- no es especifico del bypass, se ignora como evidencia")
+            string_ok = False
 
         if blocked_normally and bypassed and string_ok:
             res.ok = True
@@ -9420,7 +9485,7 @@ def verify_generic_header_bypass(
                 elif status_bypass in range(200, 300) and confirm_string and not string_ok:
                     _diag.append(
                         f"bypass llego al endpoint (status {status_bypass}) pero confirm_string "
-                        f"'{confirm_string}' no aparece en la respuesta -- el lab puede no estar "
+                        f"'{confirm_string}' no aparece en la respuesta con bypass (o ya estaba sin bypass) -- el lab puede no estar "
                         f"sirviendo el recurso esperado en '{endpoint}'"
                     )
                     # Semantic analysis: even without confirm_string, check if
@@ -10296,6 +10361,24 @@ def run_request_chain(
                         expect_status is not None)
                     res.verified = _status_ok and _confirm_ok and _has_real_assertion
                     res.ok = True
+                    # Same negative-control guard as the other confirm_string call sites: if the
+                    # confirm_string is the ONLY content assertion (no timing, no explicit status)
+                    # and it is already present on the bare endpoint/site root with no chain
+                    # input, it is boilerplate and not exploit-specific evidence.
+                    _chain_bl_hit = False
+                    if (res.verified and confirm and _confirm_timing is None
+                            and expect_status is None):
+                        _chain_bl_hit = _confirm_string_in_baseline(
+                            confirm, base_url, ep, method=method, headers=hdrs or None,
+                            target_url=url)
+                        if _chain_bl_hit:
+                            res.verified = False
+                            step_ev["confirm_in_baseline"] = True
+                            _step(f"    confirm_string '{confirm[:40]}' ya presente en la "
+                                  f"baseline sin payload -- no es evidencia especifica")
+                            res.detail = (
+                                f"request-chain no verificado: confirm_string '{confirm[:40]}' "
+                                f"tambien aparece en la respuesta base de {ep} sin el exploit")
                     if res.verified:
                         res.detail = (
                             f"request-chain VERIFICADO: {len(steps)} paso(s), "
@@ -10303,6 +10386,8 @@ def run_request_chain(
                             + (f", confirm_string='{confirm}' presente" if confirm else "")
                         )
                         _step(f"  request-chain VERIFICADO en {len(steps)} pasos")
+                    elif _chain_bl_hit:
+                        pass  # detail already set by the baseline guard above
                     elif _status_ok and _confirm_ok and not _has_real_assertion:
                         res.detail = (
                             f"request-chain no verificado: step final {method} {ep} → HTTP "
@@ -10425,7 +10510,27 @@ def verify_generic_header_bypass_candidates(
                 r'|"access_token"\s*:|"auth"\s*:)',
                 body_normal[:2000]
             ))
-            string_hit = (confirm_string and confirm_string in body_normal) or _body_has_sensitive
+            # Negative control: a confirm_string that also appears on a random non-existent
+            # path or the site root is boilerplate (error-page / layout text), not proof the
+            # endpoint leaks data. Unreachable controls -> unknown -> don't block.
+            _cs_boiler = False
+            if confirm_string and confirm_string in body_normal:
+                _ctrl_paths = ["/" + secrets.token_hex(8) + "-binoracle-nx"]
+                if endpoint.strip("/"):
+                    _ctrl_paths.append("/")
+                for _cp in _ctrl_paths:
+                    try:
+                        _cr = _http_request("GET", base_url + _cp, timeout=10,
+                                            allow_redirects=False)
+                    except Exception:
+                        continue
+                    if confirm_string in (getattr(_cr, "text", "") or ""):
+                        _cs_boiler = True
+                        step(f"  confirm_string aparece tambien en {_cp} (control negativo) "
+                             "-- boilerplate, no es evidencia")
+                        break
+            string_hit = (bool(confirm_string) and not _cs_boiler
+                          and confirm_string in body_normal) or _body_has_sensitive
             if string_hit:
                 ok_res = WpVerifyResult()
                 ok_res.verified = True
@@ -10476,6 +10581,11 @@ def verify_generic_header_bypass_candidates(
             blocked = status_normal not in range(200, 300)
             bypassed = status_bypass in range(200, 300) or _cand_redirect_bypass
             string_ok = (not confirm_string) or (confirm_string in body_bypass)
+            # Negative control: a confirm_string already in the blocked (un-bypassed) response
+            # is generic page text, not evidence the bypass reached protected content.
+            if confirm_string and string_ok and confirm_string in body_normal:
+                step(f"  confirm_string '{confirm_string}' ya presente SIN bypass -- ignorado")
+                string_ok = False
 
             cand_res = WpVerifyResult()
             cand_res.evidence = {
@@ -11877,6 +11987,34 @@ def verify_generic_http_confirm(
                 _alt_resp = _http_request(m, _alt_url, **_alt_kwargs)
                 _alt_body = _alt_resp.text if hasattr(_alt_resp, "text") else ""
                 if confirm_string.lower() in _alt_body.lower():
+                    # Same baseline/negative-control guard as the primary endpoint match
+                    # above (~linea 11698-11746): this alt-endpoint variant (trailing-slash
+                    # toggle or parent-path truncation) can land on a totally different page
+                    # (directory index, default error page, install-wizard redirect target)
+                    # that coincidentally contains confirm_string as boilerplate -- and this
+                    # request still carries the ORIGINAL exploit's query_params/post_data, so
+                    # it is not even a "clean" request on its own. Without this check, a
+                    # non-exploit-specific confirm_string reached verified=True here with
+                    # weaker evidence standards than the sibling branch a few lines above.
+                    _alt_had_payload = bool(
+                        (m == "GET" and query_params) or (m != "GET" and post_data))
+                    try:
+                        if _alt_had_payload:
+                            _alt_baseline_hit = _confirm_string_in_baseline(
+                                confirm_string, base_url, _alt_ep, method=m, headers=hdrs,
+                                target_url=_alt_url)
+                        else:
+                            _alt_baseline_hit = _confirm_string_in_baseline(
+                                confirm_string, base_url, "/", method=m, headers=hdrs,
+                                fallback_to_root=False, target_url=_alt_url)
+                    except Exception:
+                        _alt_baseline_hit = None
+
+                    if _alt_baseline_hit is True:
+                        step(f"endpoint alternativo {_alt_ep}: confirm_string tambien en "
+                             f"baseline -- descartado como inconcluso, no verificado")
+                        continue
+
                     res.verified = True
                     res.ok = True
                     res.detail = (f"confirm_string {confirm_string!r} encontrado en la respuesta "
@@ -11886,6 +12024,7 @@ def verify_generic_http_confirm(
                         "confirm_string": confirm_string,
                         "status_code": _alt_resp.status_code if hasattr(_alt_resp, "status_code") else 200,
                         "url": _alt_url, "metodo": m, "endpoint_alt": _alt_ep,
+                        "baseline_checked": _alt_baseline_hit is False,
                     }
                     _add_exploit_evidence(
                         res=res, method=m, url=_alt_url, resp_or_body=_alt_resp,
@@ -12544,7 +12683,15 @@ def verify_generic_jwt_bypass(
                 continue
             step(f"  respuesta: status={st} len={len(body)}")
             confirmed = False
-            if confirm_string and confirm_string in body:
+            # Baseline/boilerplate guard: confirm_string is only exploit-specific evidence
+            # if it is NOT also present on the unauthenticated baseline response fetched
+            # above -- same hardening verify_generic_ldap_injection/nosql_injection apply to
+            # their own control response, and _confirm_string_in_baseline() generalizes for
+            # every other confirm_string call site. Without this, any confirm_string that is
+            # boilerplate on EVERY response to this endpoint (error page, generic nav text)
+            # produced a guaranteed false VERIFIED regardless of whether the forged JWT was
+            # actually accepted.
+            if confirm_string and confirm_string in body and confirm_string not in _baseline_body:
                 confirmed = True
             elif not confirm_string and st in (200, 201, 202, 204):
                 # Only flag if the endpoint was NOT already publicly accessible
@@ -12681,7 +12828,14 @@ def verify_generic_nosql_injection(
             step(f"  respuesta: status={st} len={len(body)}")
 
             confirmed = False
-            if confirm_string and confirm_string in body:
+            # Baseline/boilerplate guard: confirm_string is only exploit-specific evidence if
+            # it is NOT also present in the control response (invalid creds, no injection) --
+            # same hardening verify_generic_ldap_injection gives its own confirm_string check
+            # right below (mirrors this function), and _confirm_string_in_baseline() gives
+            # the other confirm_string call sites. NoSQL already fetches its own control
+            # response (body_ctrl) above as the negative control for the status/length diffs
+            # below, so that SAME response is reused here instead of a second generic probe.
+            if confirm_string and confirm_string in body and confirm_string not in body_ctrl:
                 confirmed = True
             elif not confirm_string and st in (200, 201, 202) and st_ctrl not in (200, 201, 202):
                 confirmed = True
@@ -12992,7 +13146,18 @@ def verify_generic_csrf(
         # Only mark verified=True when confirm_string is present in the response —
         # a bare 2xx without proof of state mutation is not sufficient: many APIs
         # return 200 even when rejecting CSRF (error in body, but 200 status).
-        if confirm_string and confirm_string in body:
+        # Baseline/boilerplate guard: a confirm_string that already appears on a bare
+        # request to this same endpoint (no attacker body/headers at all) is generic
+        # page content, not proof the cross-origin mutation actually executed -- same
+        # hardening every other confirm_string call site gets via this shared helper
+        # (see its docstring); without it, any confirm_string that is boilerplate on
+        # this endpoint's default/error response produced a guaranteed false VERIFIED
+        # regardless of whether the CSRF attack itself did anything.
+        _csrf_baseline_hit = _confirm_string_in_baseline(
+            confirm_string, base_url, endpoint, method=http_method,
+            target_url=base_url.rstrip("/") + endpoint,
+        )
+        if confirm_string and confirm_string in body and _csrf_baseline_hit is not True:
             res.verified = True
             res.ok = True
             res.detail = (f"CSRF CONFIRMADO: peticion cross-origin sin token aceptada "
@@ -13246,9 +13411,36 @@ def verify_generic_business_logic(
         if confirm_string:
             _SUCCESS_SIGNALS.add(confirm_string.lower())
 
+        # Negative-control baseline (docstring promises "status diferente al control" but
+        # the generic-word signals below were never actually checked against anything --
+        # the legitimate control above is EXPECTED to succeed, so it can't serve as a
+        # negative control for the generic words. Use a request that must be rejected by
+        # any correctly functioning server regardless of business-logic bugs (non-numeric
+        # price/qty) to see whether these generic words are boilerplate that appears on
+        # this target's error pages too -- without this, a template that always renders
+        # "total"/"cart" (e.g. in a shared layout/header) would make every attack_case
+        # falsely register as accepted, same class of bug as _confirm_string_in_baseline
+        # guards against elsewhere in this file.
+        _hard_reject_st, _hard_reject_body = _send_bl(
+            {price_param: "not_a_number", qty_param: "not_a_number"})
+        step(f"BL hard-reject baseline (price/qty=not_a_number): "
+             f"status={_hard_reject_st} len={len(_hard_reject_body)}")
+        _generic_signals_unreliable = (
+            _hard_reject_st in (200, 201, 202)
+            and any(s in _hard_reject_body.lower() for s in _SUCCESS_SIGNALS
+                    if s != (confirm_string.lower() if confirm_string else ""))
+        )
+        if _generic_signals_unreliable:
+            step("generic success words tambien aparecen con parametros invalidos -- "
+                 "no son evidencia fiable en este target, se requiere confirm_string explicito")
+
         def _is_success(st: int, body: str) -> bool:
             if confirm_string and confirm_string in body:
-                return True
+                # Still require it to be exploit-specific: a confirm_string already present
+                # in the hard-reject baseline is boilerplate, not confirmation.
+                return confirm_string not in _hard_reject_body
+            if _generic_signals_unreliable:
+                return False
             if st in (200, 201, 202) and any(s in body.lower() for s in _SUCCESS_SIGNALS):
                 return True
             return False
@@ -13650,6 +13842,21 @@ def verify_generic_multistep(
 
         # Final step: check overall confirm_string
         final_body = body_text  # from last step
+        # Same negative-control guard as the other confirm_string call sites: a
+        # confirm_string already present on the bare final endpoint (no chain input) is
+        # boilerplate, not exploit-specific evidence.
+        _ms_bl_hit = False
+        if confirm_string and confirm_string in final_body:
+            _ms_bl_hit = bool(_confirm_string_in_baseline(
+                confirm_string, base_url, endpoint, method=method,
+                headers=headers or None, target_url=url))
+            if _ms_bl_hit:
+                step(f"confirm_string '{confirm_string[:40]}' ya presente en la baseline "
+                     f"sin payload -- no es evidencia especifica")
+                res.detail = (f"multi-step chain no verificado: confirm_string "
+                              f"'{confirm_string[:40]}' tambien aparece en la respuesta base "
+                              f"de {endpoint} sin el exploit")
+                return res
         if confirm_string and confirm_string in final_body:
             res.verified = True
             res.ok = True
@@ -13819,6 +14026,23 @@ def verify_generic_mass_assignment(
 
         step(f"  baseline status={baseline_status} len={len(baseline_body_text)}")
 
+        # Negative-control guard: capture which admin signals / confidence the
+        # UNMODIFIED registration already produces, so a boilerplate response
+        # (echoed defaults, framework scaffolding) isn't mistaken for proof that
+        # the privileged fields we inject later actually took effect.
+        _baseline_admin_signals = {
+            s for s in _MASS_ASSIGN_ADMIN_SIGNALS if s.lower() in baseline_body_text.lower()
+        }
+        try:
+            _baseline_analysis = _analyze_response_body(
+                baseline_body_text, "missing-authorization",
+                payload="", confirm_string=confirm_string,
+                status_code=baseline_status,
+            )
+            _baseline_confidence = _baseline_analysis.get("partial_confidence", 0)
+        except Exception:
+            _baseline_confidence = 0
+
         # Extract JWT from baseline response for Phase 3 (profile read)
         baseline_jwt = ""
         try:
@@ -13862,18 +14086,31 @@ def verify_generic_mass_assignment(
                 # 4xx might mean fields were rejected (good) or bad input (noise)
                 continue
 
-            # Check confirm_string first
-            string_ok = confirm_string and confirm_string in body_text
-            # Check for admin field signals in response
-            admin_signals = [s for s in _MASS_ASSIGN_ADMIN_SIGNALS if s.lower() in body_text.lower()]
+            # Check confirm_string first -- negative-control guard: must appear in the
+            # probe response AND be ABSENT from the clean baseline, otherwise it's just
+            # boilerplate every registration returns regardless of the injected fields.
+            string_ok = bool(confirm_string and confirm_string in body_text
+                              and confirm_string not in baseline_body_text)
+            # Check for admin field signals in response, same baseline guard applied
+            admin_signals = [
+                s for s in _MASS_ASSIGN_ADMIN_SIGNALS
+                if s.lower() in body_text.lower() and s not in _baseline_admin_signals
+            ]
             # Semantic analysis
             analysis = _analyze_response_body(
                 body_text, "missing-authorization",
                 payload=_json.dumps(field_set), confirm_string=confirm_string,
                 status_code=st,
             )
+            _analysis_confidence = analysis.get("partial_confidence", 0)
+            # Analysis-only fallback also needs to beat the baseline's own score --
+            # otherwise a generically "interesting" response (present with or without
+            # the injected privileged fields) would wrongly stand in for proof.
+            _analysis_ok = (not confirm_string and not admin_signals
+                             and _analysis_confidence >= 0.90
+                             and _analysis_confidence > _baseline_confidence)
 
-            if string_ok or admin_signals or (not confirm_string and not admin_signals and analysis.get("partial_confidence", 0) >= 0.90):
+            if string_ok or admin_signals or _analysis_ok:
                 res.verified = True
                 res.ok = True
                 res.evidence = {
@@ -13941,6 +14178,23 @@ def verify_generic_mass_assignment(
         # ── Phase 2b: try PUT/PATCH update on existing user profile ───────────
         if baseline_jwt and profile_endpoint:
             step(f"[mass-assign] fase 2b: PUT/PATCH profile en {profile_endpoint}")
+            # Negative-control guard: read the profile BEFORE any privileged-field
+            # update so update_signals below only counts signals that are NEW after
+            # the PUT/PATCH, not ones the profile already echoes unconditionally.
+            _baseline_profile_signals: set = set()
+            try:
+                rb = _http_request(
+                    "GET", base_url.rstrip("/") + profile_endpoint,
+                    headers={"Authorization": f"Bearer {baseline_jwt}"},
+                    timeout=10,
+                )
+                _baseline_profile_body = getattr(rb, "text", "") or ""
+                _baseline_profile_signals = {
+                    s for s in _MASS_ASSIGN_ADMIN_SIGNALS
+                    if s.lower() in _baseline_profile_body.lower()
+                }
+            except Exception:
+                pass
             for field_set in _MASS_ASSIGN_FIELD_SETS[:4]:  # Top priority sets only
                 update_body = _json.dumps(field_set)
                 for m_method in ("PUT", "PATCH"):
@@ -13959,6 +14213,7 @@ def verify_generic_mass_assignment(
                             update_signals = [
                                 s for s in _MASS_ASSIGN_ADMIN_SIGNALS
                                 if s.lower() in update_body_text.lower()
+                                and s not in _baseline_profile_signals
                             ]
                             if update_signals and len(update_signals) >= 2:
                                 field_names = ", ".join(str(k) for k in field_set)
@@ -14150,7 +14405,12 @@ def verify_generic_php_object_injection(
                     step(f"VERIFICADO: POI canary via param={param}")
                     return res
 
-                if confirm_string and confirm_string in body:
+                if confirm_string and confirm_string in body and (
+                        _confirm_string_in_baseline(
+                            confirm_string, base_url, endpoint, method=m,
+                            target_url=full_url) is not True):
+                    # Baseline guard: bare endpoint (no injected param) must NOT already
+                    # contain confirm_string, else it is boilerplate, not unserialize() proof.
                     res.verified = True
                     res.ok = True
                     res.evidence = {
@@ -14680,22 +14940,39 @@ def verify_generic_information_disclosure(
                         boot.base_url + endpoint, timeout=10, allow_redirects=False)
                     _cs_body = _cs_resp.text or ""
                     if _cs_resp.status_code < 500 and confirm_string.lower() in _cs_body.lower():
-                        res.verified = True
-                        res.ok = True
-                        res.confidence = "confirmed"
-                        res.detail = (
-                            f"VERIFICADO: confirm_string '{confirm_string}' presente en "
-                            f"respuesta de {endpoint} (HTTP {_cs_resp.status_code})")
-                        res.evidence.update({
-                            "endpoint": endpoint,
-                            "status_code": _cs_resp.status_code,
-                            "confirm_string": confirm_string,
-                            "body_snippet": _cs_body[:200],
-                        })
-                        step(f"VERIFICADO — confirm_string '{confirm_string}' en body de {endpoint}")
-                        return res
-                    step(f"confirm_string '{confirm_string}' no encontrado en {endpoint} "
-                         f"(HTTP {_cs_resp.status_code}) — continuando con otras verificaciones")
+                        # Negative-control baseline guard: the disclosure endpoint IS the probe
+                        # here (no payload variant to compare against), so a confirm_string that
+                        # is generic/boilerplate text present everywhere on this app (nav, footer,
+                        # a common error word) would otherwise "confirm" a leak on ANY app that
+                        # merely serves that text. Mirrors the same false-positive class already
+                        # fixed for the SQLi/SSRF/etc. fast-paths via _confirm_string_in_baseline:
+                        # fall back to the site root, since the endpoint itself has nothing to
+                        # strip the "exploit" from.
+                        _cs_baseline_hit = _confirm_string_in_baseline(
+                            confirm_string, boot.base_url, endpoint,
+                            method=http_method.upper() if http_method else "GET",
+                            target_url=boot.base_url + endpoint,
+                        )
+                        if _cs_baseline_hit is not True:
+                            res.verified = True
+                            res.ok = True
+                            res.confidence = "confirmed"
+                            res.detail = (
+                                f"VERIFICADO: confirm_string '{confirm_string}' presente en "
+                                f"respuesta de {endpoint} (HTTP {_cs_resp.status_code})")
+                            res.evidence.update({
+                                "endpoint": endpoint,
+                                "status_code": _cs_resp.status_code,
+                                "confirm_string": confirm_string,
+                                "body_snippet": _cs_body[:200],
+                            })
+                            step(f"VERIFICADO — confirm_string '{confirm_string}' en body de {endpoint}")
+                            return res
+                        step(f"confirm_string '{confirm_string}' tambien presente en baseline "
+                             f"(sin disclosure) -- boilerplate, no es evidencia; continuando")
+                    else:
+                        step(f"confirm_string '{confirm_string}' no encontrado en {endpoint} "
+                             f"(HTTP {_cs_resp.status_code}) — continuando con otras verificaciones")
                 except Exception as _cs_e:
                     step(f"confirm_string check error: {_cs_e}")
 
@@ -14802,7 +15079,12 @@ def verify_generic_information_disclosure(
                     step(f"VERIFICADO — information disclosure en {_ep}: canario/secreto presente")
                     return res
                 # Check for generic sensitive key leakage
-                if confirm_string and confirm_string in body:
+                if confirm_string and confirm_string in body and (
+                        _confirm_string_in_baseline(
+                            confirm_string, boot.base_url, "/", fallback_to_root=False,
+                            target_url=boot.base_url + _ep) is not True):
+                    # Baseline guard: the site root must not already contain confirm_string
+                    # (boilerplate present everywhere is not evidence of disclosure).
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -15481,6 +15763,16 @@ def verify_generic_broken_access_control(
         with lab.running() as boot:
             import requests as _rq
 
+            # Negative control: a confirm_string that is already boilerplate on the site
+            # root (nav/footer/error copy) is not evidence of unauthorized access. Checked
+            # once against "/" so every probe below (BOLA, path variants, bypass headers)
+            # shares the same guard. None (unreachable root) = unknown, not a downgrade.
+            _bac_boilerplate = bool(confirm_string) and (
+                _confirm_string_in_baseline(confirm_string, boot.base_url, "/") is True)
+            if _bac_boilerplate:
+                step(f"  confirm_string '{confirm_string}' presente en la pagina raiz -- "
+                     f"texto generico, no se usa como prueba de acceso no autorizado")
+
             # --- BOLA (IDOR) sequential-ID probe ---
             if bola_id_param:
                 for _victim_id in (bola_victim_id, "1", "2", "3"):
@@ -15493,7 +15785,7 @@ def verify_generic_broken_access_control(
                     try:
                         _bola_r = _rq.get(_bola_url, timeout=10)
                         _bola_body = _bola_r.text or ""
-                        if confirm_string and confirm_string in _bola_body:
+                        if confirm_string and not _bac_boilerplate and confirm_string in _bola_body:
                             res.verified = True
                             res.ok = True
                             res.evidence.update({
@@ -15514,7 +15806,8 @@ def verify_generic_broken_access_control(
                 try:
                     _pv_r = _rq.request(http_method.upper(), boot.base_url + _pv, timeout=10)
                     _pv_body = _pv_r.text or ""
-                    if confirm_string and confirm_string in _pv_body and _pv_r.status_code in range(200, 400):
+                    if (confirm_string and not _bac_boilerplate and confirm_string in _pv_body
+                            and _pv_r.status_code in range(200, 400)):
                         res.verified = True
                         res.ok = True
                         res.evidence.update({
@@ -15538,7 +15831,8 @@ def verify_generic_broken_access_control(
                     body = r.text or ""
                     # Success: 200 or 201 where we'd expect 401/403, with confirm_string
                     _is_success = r.status_code in (200, 201, 204)
-                    _has_confirm = bool(confirm_string and confirm_string in body)
+                    _has_confirm = bool(confirm_string and not _bac_boilerplate
+                                         and confirm_string in body)
                     _deny_body = any(w in body.lower() for w in
                                      ("unauthorized", "forbidden", "access denied",
                                       "not allowed", "permission denied"))
@@ -15890,6 +16184,18 @@ def verify_generic_race_condition(
             _meth = http_method.upper()
             _url = boot.base_url + endpoint
 
+            # Negative control: a confirm_string that the endpoint already returns for a bare
+            # request (no race params) is its normal/idempotent response or boilerplate, so
+            # seeing it in >=2 concurrent responses proves nothing about a double execution.
+            _race_cs = confirm_string
+            if confirm_string:
+                if _confirm_string_in_baseline(
+                        confirm_string, boot.base_url, endpoint, method=_meth,
+                        target_url=_url) is True:
+                    step(f"confirm_string '{confirm_string}' ya presente en peticion base sin "
+                         f"parametros de carrera -- no prueba doble ejecucion, se ignora")
+                    _race_cs = ""
+
             # Use a Barrier so all threads release simultaneously (Last Frame Sync technique)
             # This maximises the probability of the race window being hit
             def _make_burst(n: int, barrier: _thr.Barrier) -> list:
@@ -15945,8 +16251,13 @@ def verify_generic_race_condition(
                 _results.extend(_batch)
 
                 # Check after each burst
-                for r in _batch:
-                    if confirm_string and confirm_string in r.get("body", ""):
+                # A single response containing confirm_string is the endpoint's normal
+                # success path, not a race: >=2 concurrent responses within the same
+                # burst must carry it to prove the action executed more than once.
+                _burst_hits = [x for x in _batch
+                               if _race_cs and _race_cs in x.get("body", "")]
+                if len(_burst_hits) >= 2:
+                    for r in _burst_hits[:1]:
                         _all_statuses = [x["status"] for x in _results]
                         _uniq = {s for s in _all_statuses if s != -1}
                         _ok_count = sum(1 for s in _all_statuses if s in (200, 201, 204))
@@ -15988,7 +16299,7 @@ def verify_generic_race_condition(
                         pass
                 # Count how many bursts saw confirm_string — if ≥2 it's proven
                 _confirm_hits = sum(1 for r in _results
-                                    if confirm_string and confirm_string in r.get("body", ""))
+                                    if _race_cs and _race_cs in r.get("body", ""))
                 _double_proven = _dr_key_found or _confirm_hits >= 2
                 if not _double_proven:
                     # Can't distinguish race from a naturally idempotent endpoint
@@ -16127,17 +16438,38 @@ def verify_generic_account_takeover(
                 return res
 
             if confirm_string and confirm_string in _reset_body:
-                res.verified = True
-                res.ok = True
-                res.evidence.update({
-                    "endpoint": endpoint,
-                    "trigger_status": r_reset.status_code,
-                    "confirm_string_found": True,
-                    "respuesta_cuerpo_recorte": _reset_body[:400],
-                })
-                step(f"VERIFICADO — account takeover: confirm_string '{confirm_string[:30]}' "
-                     f"encontrada al trigger reset")
-                return res
+                # Negative-control guard (reuses the same _confirm_string_in_baseline()
+                # helper already relied on by verify_generic_http_confirm's primary/alt-endpoint
+                # matches, generalized here): this request is the BARE, unmodified password-reset
+                # trigger (just the victim's own email, no attacker-controlled manipulation at
+                # all) -- any app with a working reset flow returns SOME response here whether or
+                # not the underlying token-prediction/host-header-poisoning vulnerability
+                # actually exists. A boilerplate confirm_string ("reset link sent", "check your
+                # inbox") must not be mistaken for account-takeover evidence just because it also
+                # shows up on this unmanipulated request -- the real evidence is a predictable
+                # token or a poisoned link actually working, checked further below.
+                try:
+                    _ato_baseline_hit = _confirm_string_in_baseline(
+                        confirm_string, boot.base_url, endpoint, method=http_method,
+                        target_url=boot.base_url + endpoint)
+                except Exception:
+                    _ato_baseline_hit = None
+                if _ato_baseline_hit is not True:
+                    res.verified = True
+                    res.ok = True
+                    res.evidence.update({
+                        "endpoint": endpoint,
+                        "trigger_status": r_reset.status_code,
+                        "confirm_string_found": True,
+                        "baseline_checked": _ato_baseline_hit is False,
+                        "respuesta_cuerpo_recorte": _reset_body[:400],
+                    })
+                    step(f"VERIFICADO — account takeover: confirm_string '{confirm_string[:30]}' "
+                         f"encontrada al trigger reset")
+                    return res
+                step(f"confirm_string '{confirm_string[:30]}' tambien presente en la peticion "
+                     f"baseline (sin manipular) -- descartado como evidencia por si solo, "
+                     f"continuando con tokens predecibles / host-header poisoning...")
 
             # Check if reset response leaks the token directly (IDOR on reset endpoint)
             _leaked_tokens = re.findall(r'["\']?(?:token|reset_token|code)["\']?\s*[:=]\s*["\']?([a-fA-F0-9\-]{6,64})["\']?',
@@ -16596,13 +16928,33 @@ def verify_generic_missing_authorization(
                 except Exception:
                     return None
 
+            # Negative control: a confirm_string that already appears on a page unrelated
+            # to the protected endpoint (random non-existent path, site root) is
+            # boilerplate (error-page / layout text), not proof the endpoint leaks data
+            # without auth. Unreachable controls -> unknown -> don't block.
+            _ctrl_paths = ["/" + _sec.token_hex(8) + "-binoracle-nx"]
+            if endpoint.strip("/"):
+                _ctrl_paths.append("/")
+            _cs_boiler = False
+            if confirm_string:
+                for _cp in _ctrl_paths:
+                    _cr = _probe(boot.base_url + _cp, "GET", {})
+                    if _cr is not None and confirm_string in _cr[1]:
+                        _cs_boiler = True
+                        step(f"confirm_string aparece tambien en {_cp} (control negativo) "
+                             "-- boilerplate, no es evidencia")
+                        break
+
+            def _cs_hit(_b: str) -> bool:
+                return bool(confirm_string) and not _cs_boiler and confirm_string in _b
+
             # --- Phase 1: unauthenticated (original method) ---
             for _m in _METHODS_TO_TRY[:3]:
                 _result = _probe(boot.base_url + endpoint, _m, {})
                 if _result is None:
                     continue
                 _status, body = _result
-                if confirm_string and confirm_string in body:
+                if _cs_hit(body):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -16658,7 +17010,7 @@ def verify_generic_missing_authorization(
                 if _result is None:
                     continue
                 _status, body = _result
-                if confirm_string and confirm_string in body and _status in range(200, 400):
+                if _cs_hit(body) and _status in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -16678,7 +17030,7 @@ def verify_generic_missing_authorization(
                 if _result is None:
                     continue
                 _status, body = _result
-                if confirm_string and confirm_string in body and _status in range(200, 400):
+                if _cs_hit(body) and _status in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -16712,6 +17064,13 @@ def verify_generic_missing_authorization(
                 if _status in range(200, 400) and (not confirm_string or confirm_string in body):
                     _baseline = _probe(boot.base_url + endpoint, http_method.upper(), {})
                     _base_status = _baseline[0] if _baseline else 999
+                    # Negative control: a confirm_string already present in the blocked
+                    # (un-bypassed) 401/403 body is generic error text, not bypass evidence.
+                    if (confirm_string and _baseline and len(_baseline) > 1
+                            and confirm_string in (_baseline[1] or "")):
+                        step(f"confirm_string '{confirm_string}' ya presente SIN header de bypass "
+                             f"-- no es evidencia del bypass middleware, se ignora")
+                        continue
                     if _base_status in (401, 403) and _status in range(200, 400):
                         res.verified = True
                         res.ok = True
@@ -16742,7 +17101,7 @@ def verify_generic_missing_authorization(
                              "Accept": "application/json"},
                     timeout=10, allow_redirects=False)
                 _jstatus, _jbody = _r_json.status_code, _r_json.text or ""
-                if confirm_string and confirm_string in _jbody and _jstatus in range(200, 400):
+                if _cs_hit(_jbody) and _jstatus in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -16819,7 +17178,7 @@ def verify_generic_missing_authorization(
                 if _result is None:
                     continue
                 _status, body = _result
-                if confirm_string and confirm_string in body:
+                if _cs_hit(body):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -16839,7 +17198,7 @@ def verify_generic_missing_authorization(
                 if _result is None:
                     continue
                 _status, body = _result
-                if confirm_string and confirm_string in body and _status in range(200, 400):
+                if _cs_hit(body) and _status in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({

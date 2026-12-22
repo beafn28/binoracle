@@ -65,6 +65,19 @@ def _get_directus_token(base_url: str, step) -> Optional[str]:
     return None
 
 
+def _chain_final_confirm_is_baseline(confirm_string, base_url, ep, method, hdrs, url):
+    """Negative control for a request_chain's final step: True when confirm_string is already
+    present on the bare endpoint (no auth/cookies/body) -- boilerplate, not exploit evidence."""
+    try:
+        from .genericverify import _confirm_string_in_baseline
+        _anon = {k: v for k, v in (hdrs or {}).items()
+                 if k.lower() not in ("authorization", "cookie")}
+        return bool(_confirm_string_in_baseline(
+            confirm_string, base_url, ep, method=method, headers=_anon or None, target_url=url))
+    except Exception:
+        return False
+
+
 def _run_request_chain(base_url: str, chain: list, bearer: Optional[str],
                         step) -> tuple:
     """Execute a request_chain, returning (verified, confirm_string_found, body_snippet).
@@ -174,9 +187,20 @@ def _run_request_chain(base_url: str, chain: list, bearer: Optional[str],
                               "vars": vars_}
             if cs:
                 if cs in body_text:
+                    if (not expect_status
+                            and _chain_final_confirm_is_baseline(cs, base_url, ep, method, hdrs, url)):
+                        final_evidence["confirm_in_baseline"] = True
+                        return False, (f"chain final: '{cs}' tambien aparece en la respuesta base "
+                                       f"de {ep} sin el exploit -- no es evidencia especifica"), final_evidence
                     return True, f"VERIFICADO: '{cs}' en respuesta Directus (chain)", final_evidence
                 return False, f"chain final: '{cs}' no encontrado — HTTP {status}", final_evidence
-            return True, f"chain final: HTTP {status} OK (no confirm_string)", final_evidence
+            # No confirm_string: a bare HTTP status on the final step is never proof of
+            # anything (a misconfigured step hitting "/" or any public route returns 2xx on
+            # every live instance). Same rule as the WordPress chain runner -- require an
+            # explicit confirmation signal instead of verifying on status alone.
+            return False, (f"chain final: HTTP {status} pero sin confirm_string -- una respuesta "
+                           f"HTTP exitosa sola no prueba nada, el paso final necesita una señal "
+                           f"de confirmacion real"), final_evidence
 
     return False, "request_chain vacío", {}
 
@@ -446,8 +470,19 @@ def verify_directus_web_cve(
         res.evidence["body_snippet"] = (r.text or "")[:300]
         res.evidence["endpoint"] = target_url
 
+        # Negative-control baseline guard: confirm_string also present on the same endpoint with no
+        # payload applied is generic page text, not exploit evidence.
+        _static_hit = None
+        if r.status_code in (200, 201, 204) and confirm_string in (r.text or "") and confirm_string:
+            from .genericverify import _confirm_string_in_baseline
+            _static_hit = _confirm_string_in_baseline(
+                confirm_string, base_url, endpoint, method=http_method.upper(), target_url=target_url)
+            if _static_hit:
+                res.evidence["not_verified_reason"] = (
+                    "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
+                    "contenido generico, no prueba de explotacion")
         if r.status_code in (200, 201, 204):
-            if confirm_string and confirm_string in (r.text or ""):
+            if confirm_string and not _static_hit and confirm_string in (r.text or ""):
                 res.verified = True
                 res.ok = True
                 res.confidence = "confirmed"

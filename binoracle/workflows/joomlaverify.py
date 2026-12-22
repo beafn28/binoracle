@@ -63,7 +63,7 @@ from typing import Callable, List, Optional, Tuple, TYPE_CHECKING
 if TYPE_CHECKING:
     import requests
 
-from .wpverify import (WpVerifyResult, _docker_daemon_ok, _lab_host, _pick_param,
+from .wpverify import (WpVerifyResult, _docker_daemon_ok, _http_request, _lab_host, _pick_param,
                        _screenshot_response, _token, _XssBrowserSession, _ID_HINTS, _EMAIL_HINTS,
                        _PASS_HINTS, _PATH_HINTS, _CMD_HINTS, _SQLI_HINTS, _URL_HINTS, _XSS_HINTS,
                        _XML_HINTS, _REDIRECT_HINTS, _FILE_UPLOAD_HINTS,
@@ -2293,8 +2293,10 @@ def verify_joomla_file_upload(
             entry["url_publica"] = candidate_url
             step(f"'{fname}' se guardo en {found_path}; pidiendolo directo para ver si se EJECUTA...")
             try:
-                import requests as _requests
-                r2 = _requests.get(candidate_url, timeout=15)
+                # _http_request (no requests.get directo): misma razon que verify_joomla_exposure
+                # mas abajo -- reintenta si el contenedor recien subido el fichero aun no responde
+                # del todo, y enruta por Burp MCP si esta configurado, igual que el resto.
+                r2 = _http_request("GET", candidate_url, timeout=15)
             except Exception as e:
                 entry["error_peticion_directa"] = str(e)
                 tried.append(entry)
@@ -2571,10 +2573,14 @@ def verify_joomla_exposure(
         _params_dict = parameters if isinstance(parameters, dict) else (
             dict.fromkeys(parameters or [], "") if parameters else {})
         step(f"probando acceso a {ep} en Joomla instalado (confirm_string={confirm_string!r})...")
-        import requests as _rq
-        import requests.exceptions as _rqe
         try:
-            resp = _rq.request(
+            # _http_request (no requests.request directo): punto unico de entrada HTTP
+            # compartido por TODOS los verificadores -- reintenta automaticamente si el
+            # laboratorio Joomla+MySQL recien levantado aun no esta listo del todo (error
+            # TCP transitorio a mitad de verificacion) y, si hay un Burp MCP configurado
+            # (ver configure_burp_mcp en wpverify.py), enruta esta peticion por ahi igual
+            # que el resto en vez de saltarselo con una llamada directa a requests.
+            resp = _http_request(
                 m, url, allow_redirects=True, timeout=20, verify=False,
                 data=_params_dict if m != "GET" and _params_dict else None,
                 params=_params_dict if m == "GET" and _params_dict else None)
@@ -2584,7 +2590,21 @@ def verify_joomla_exposure(
             _cs_in_body = _cs_lower in body.lower()
             _body_escaped = body.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&#039;", "'").replace("&quot;", '"')
             _cs_unescaped = _cs_lower in _body_escaped.lower() and "&lt;" + _cs_lower[:3] not in body.lower()
-            if _cs_in_body or _cs_unescaped:
+            _static_hit = None
+            if (_cs_in_body or _cs_unescaped) and _params_dict:
+                # Negative control: with attacker-supplied params, the confirm string must
+                # not already be present on the bare endpoint (generic page text).
+                from .genericverify import _confirm_string_in_baseline
+                _static_hit = _confirm_string_in_baseline(
+                    confirm_string, base_url, ep, method=m, target_url=url)
+            if _static_hit:
+                res.ok = True
+                res.evidence["not_verified_reason"] = (
+                    "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
+                    "contenido generico de la pagina, no prueba de explotacion")
+                res.detail = "LEAD (no confirmado): confirm_string presente tambien en baseline"
+                res.evidence["body_excerpt"] = body[:300]
+            elif _cs_in_body or _cs_unescaped:
                 res.verified = True
                 res.ok = True
                 res.confidence = "confirmed"
@@ -2599,7 +2619,9 @@ def verify_joomla_exposure(
                 res.detail = (f"confirm_string {confirm_string!r} no encontrado en {ep} "
                               f"(HTTP {resp.status_code})")
                 res.evidence["body_excerpt"] = body[:300]
-        except _rqe.RequestException as e:
+        except Exception as e:
+            # Exception generica (no solo requests.exceptions.RequestException): _http_request
+            # puede enrutar por Burp MCP (BurpMCPError) en vez de requests directo -- ver arriba.
             res.detail = f"error HTTP al acceder a {ep}: {e}"
     finally:
         lab.teardown()

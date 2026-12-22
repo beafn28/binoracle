@@ -241,6 +241,16 @@ def stage_public_poc(ref_url: str, on_step: Optional[Callable[[str], None]] = No
 class PocRunResult:
     ok: bool = False            # el intento corrio hasta el final sin error de infraestructura
     verified: bool = False      # SOLO True si el lab/oraculo confirmo exito real, nunca el LLM
+                                 # NI el PoC de un tercero -- esta funcion nunca la fija a True por
+                                 # si misma (ver poc_claimed_success); el caller la fija solo tras
+                                 # una comprobacion independiente contra el lab real.
+    poc_claimed_success: bool = False  # EVIDENCIA, no veredicto: el propio PoC (codigo de un
+                                 # tercero, no confiable) imprimio un marcador "VERIFIED" en su
+                                 # salida. Un PoC de GitHub puede imprimir eso sin haber explotado
+                                 # nada de verdad (bravuconeria en el script, o simplemente roto) --
+                                 # igual de no confiable que dejar que el LLM decida. El caller DEBE
+                                 # confirmarlo contra el lab (p.ej. un segundo login, un canario
+                                 # propio) antes de fijar `verified`.
     engine: str = ""            # 'docker' u otro mecanismo de aislamiento usado
     detail: str = ""
     logs: List[str] = field(default_factory=list)
@@ -376,9 +386,21 @@ def run_poc_in_sandbox(staged: StagedPoc, lab_target_container: str,
                 # quien de verdad decide `verified`; esta funcion solo deja la evidencia cruda.
                 res.detail = out[-400:]
                 if "VERIFIED" in out and "NOT_VERIFIED" not in out:
-                    res.verified = True
-                    step(f"[poc] marcador VERIFIED visto en la salida (engine={engine}) -- "
-                         "el caller debe confirmarlo contra el lab antes de darlo por bueno")
+                    # Bug real: esto ponia res.verified = True directamente a partir de un
+                    # marcador impreso por el PROPIO PoC de un tercero (run_cmd_candidates solo
+                    # ejecuta el exploit descargado tal cual -- ver propose_run_commands /
+                    # _heuristic_run_commands, ninguno anade una comprobacion independiente), lo
+                    # que contradecia el comentario de dos lineas mas arriba ("esta funcion solo
+                    # deja la evidencia cruda") y la regla del proyecto de que solo un
+                    # lab/oraculo real fija el veredicto -- un PoC publico de GitHub puede
+                    # imprimir "VERIFIED"/"Exploit successful" sin haber explotado nada
+                    # (bravuconeria del script, o simplemente roto), exactamente el mismo
+                    # problema que dejar que el LLM decida. Se deja SOLO como evidencia; `verified`
+                    # sigue en False hasta que el caller confirme contra el lab de verdad.
+                    res.poc_claimed_success = True
+                    step(f"[poc] el PoC (tercero, no confiable) imprimio su propio marcador "
+                         f"VERIFIED en la salida (engine={engine}) -- NO se fija verified: el "
+                         "caller debe confirmarlo contra el lab real antes de darlo por bueno")
                     break
     except TimeoutError as e:
         res.available = False
@@ -405,6 +427,9 @@ class CveExploitDevResult:
     cve_id: str = ""
     branch: str = ""             # "public_poc" | "build_from_description" | "no_path"
     verified: bool = False
+    poc_claimed_success: bool = False  # EVIDENCIA (ver PocRunResult.poc_claimed_success): el
+                                 # PoC de terceros se autodeclaro exitoso en su salida -- nunca
+                                 # suficiente por si solo para fijar `verified`.
     available: bool = True
     detail: str = ""
     logs: List[str] = field(default_factory=list)
@@ -445,6 +470,7 @@ def develop_cve_exploit(cve_id: str, lab_target_container: str = "", llm=None, c
             run = run_poc_in_sandbox(staged, lab_target_container, cmds, budget=budget, on_step=step)
             res.available = run.available
             res.verified = run.verified
+            res.poc_claimed_success = run.poc_claimed_success
             res.detail = run.detail
             res.logs = run.logs
         finally:

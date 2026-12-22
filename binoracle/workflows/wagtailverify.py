@@ -221,8 +221,23 @@ def verify_wagtail_web_cve(
         res.evidence.update({"status": status, "body_snippet": body_text[:300],
                              "endpoint": target_url, "vuln_class": vuln_class})
 
-        string_ok = (not confirm_string) or (confirm_string in body_text)
+        # string_ok solo es True con confirm_string real presente en el cuerpo: sin el,
+        # 'bypassed and string_ok' se reducia a 'cualquier 2xx' => verified=True sin prueba.
+        string_ok = bool(confirm_string) and (confirm_string in body_text)
         bypassed = status in range(200, 300)
+
+        # Negative-control baseline guard: a confirm_string that is also present on the same
+        # endpoint with no payload applied is generic page text, not exploit evidence.
+        _static_hit = None
+        if bypassed and confirm_string and string_ok:
+            from .genericverify import _confirm_string_in_baseline
+            _static_hit = _confirm_string_in_baseline(
+                confirm_string, base_url, endpoint, method=m, target_url=target_url)
+            if _static_hit:
+                string_ok = False
+                res.evidence["not_verified_reason"] = (
+                    "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
+                    "contenido generico, no prueba de explotacion")
 
         # Missing-auth comparison
         if _vc == "missing-authorization" and not auth_required and bypassed:

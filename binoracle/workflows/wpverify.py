@@ -594,6 +594,19 @@ def _scan_rest_routes(plugin_source_dir: str) -> list:
     return results[:20]  # cap to avoid flooding step output
 
 
+def _chain_final_confirm_is_baseline(confirm_string, base_url, ep, method, hdrs, url):
+    """Negative control for a request_chain's final step: True when confirm_string is already
+    present on the bare endpoint (no auth/cookies/body) -- boilerplate, not exploit evidence."""
+    try:
+        from .genericverify import _confirm_string_in_baseline
+        _anon = {k: v for k, v in (hdrs or {}).items()
+                 if k.lower() not in ("authorization", "cookie")}
+        return bool(_confirm_string_in_baseline(
+            confirm_string, base_url, ep, method=method, headers=_anon or None, target_url=url))
+    except Exception:
+        return False
+
+
 def _wp_run_request_chain(
     base_url: str,
     chain: list,
@@ -735,6 +748,11 @@ def _wp_run_request_chain(
             cs = sd.get("confirm_string", "")
             if cs:
                 if cs in body_text:
+                    if (not expect_st and _confirm_timing is None
+                            and _chain_final_confirm_is_baseline(cs, base_url, ep, method, hdrs, url)):
+                        final_evidence["confirm_in_baseline"] = True
+                        return False, (f"wp-chain[{idx}] '{cs}' tambien aparece en la respuesta base "
+                                       f"de {ep} sin el exploit -- no es evidencia especifica"), final_evidence
                     return True, f"wp-chain VERIFICADO: '{cs}' en respuesta", final_evidence
                 return False, f"wp-chain[{idx}] '{cs}' no encontrado — HTTP {r.status_code}", final_evidence
             if _confirm_timing is not None:
@@ -1800,6 +1818,7 @@ class _Lab:
         # igual que mysql_ready (~7.5 min): confirmado en vivo que 80x3s (4 min) tampoco bastaba
         # en Apple Silicon -- Apache/PHP bajo emulacion amd64 puede tardar varios minutos en
         # responder al primer arranque, igual que le pasaba a MySQL.
+        import urllib.error
         import urllib.request
         url = f"http://{_lab_host()}:{port}/wp-login.php"
         for _ in range(tries):
@@ -1807,6 +1826,11 @@ class _Lab:
                 with urllib.request.urlopen(url, timeout=5) as r:
                     if r.status < 500:
                         return True
+            except urllib.error.HTTPError as e:
+                # urlopen raises on 4xx (403 from a hardening plugin/WAF, 404 on a relocated
+                # login page): the server IS answering -- same rule as drupal/joomla http_ready.
+                if e.code < 500:
+                    return True
             except Exception:
                 pass
             time.sleep(delay)
@@ -3726,9 +3750,27 @@ def _bootstrap_lab(lab: "_Lab", plugin_source_dir: str, slug: str, step, res: Wp
         if slug not in _ap_out:
             step("WP-CLI murio en el hook de activacion antes de escribir active_plugins -- "
                  "forzando activacion via eval (el plugin SI esta en el volumen)...")
+            # Discover the real main plugin file instead of assuming slug/slug.php -- that
+            # assumption fails whenever the main file has a different name (e.g.
+            # sms-alert/sms-alert-main.php), which would make this force-write target a path
+            # WordPress never recognizes and abort a lab whose actual exploit code is fine.
+            _r_find_main_se = lab.wp_cli("eval",
+                f"$dir = WP_PLUGIN_DIR . '/{slug}'; "
+                f"$found = ''; "
+                f"if (is_dir($dir)) {{ "
+                f"  foreach (glob($dir . '/*.php') as $f) {{ "
+                f"    $h = @file_get_contents($f, false, null, 0, 8192); "
+                f"    if ($h && preg_match('/Plugin Name\\s*:/i', $h)) {{ "
+                f"      $found = basename(dirname($f)) . '/' . basename($f); break; "
+                f"    }} "
+                f"  }} "
+                f"}} "
+                f"echo $found ?: '{slug}/{slug}.php';",
+                "--skip-plugins", "--skip-themes", timeout=15)
+            _main_file_se = ((_r_find_main_se.stdout or "").strip() or f"{slug}/{slug}.php")
             _r_force = lab.wp_cli("eval",
                 f"$current = (array)get_option('active_plugins'); "
-                f"$s = '{slug}/{slug}.php'; "
+                f"$s = '{_main_file_se}'; "
                 f"if (!in_array($s, $current)) {{ $current[] = $s; sort($current); "
                 f"update_option('active_plugins', $current); }} "
                 f"echo in_array($s, (array)get_option('active_plugins')) ? 'OK' : 'FAIL';",
@@ -6619,10 +6661,12 @@ def verify_wordpress_lfi(
             poison_ua = f"<?php system('echo {marker}'); ?>"
             step(f"envenenando log de Apache con PHP en User-Agent (marcador {marker!r})...")
             try:
-                import requests as _requests
-                _requests.get(boot.base_url + "/", headers={"User-Agent": poison_ua}, timeout=10)
+                # _http_request (no requests.get directo): mismo punto unico de entrada que el
+                # resto de verificadores -- reintenta en errores TCP transitorios y enruta por
+                # Burp MCP si esta configurado, en vez de saltarselo con una llamada directa.
+                _http_request("GET", boot.base_url + "/", headers={"User-Agent": poison_ua}, timeout=10)
                 # /proc/self/environ also reflects X-Forwarded-For; cover configs that strip UA
-                _requests.get(boot.base_url + "/", headers={"X-Forwarded-For": poison_ua}, timeout=10)
+                _http_request("GET", boot.base_url + "/", headers={"X-Forwarded-For": poison_ua}, timeout=10)
                 time.sleep(1)
             except Exception:
                 pass
@@ -14356,8 +14400,10 @@ def verify_wordpress_file_upload(
                     if found_path:
                         rel = found_path.replace("/var/www/html", "", 1)
                         candidate_url = boot.base_url + rel
-                        import requests as _requests
-                        r2 = _requests.get(candidate_url, timeout=15)
+                        # _http_request (no requests.get directo): mismo punto unico de entrada
+                        # que el resto -- reintenta si el contenedor recien subido el fichero aun
+                        # no responde del todo, y enruta por Burp MCP si esta configurado.
+                        r2 = _http_request("GET", candidate_url, timeout=15)
                         pattern = re.compile(rf"(?<!\d){expected}(?!\d)")
                         executed = bool(pattern.search(r2.text or ""))
                         htaccess_evidence.update({"filename": fname, "url_publica": candidate_url,
@@ -14980,8 +15026,29 @@ def verify_wordpress_missing_auth_probe(
                           f"activa en esta version; probable version ya parchada")
         else:
             res.ok = True
-            # Si hay confirm_string y aparece en el body, el information-disclosure esta probado
-            if confirm_string and confirm_string.lower() in body.lower():
+            # Si hay confirm_string y aparece en el body, el information-disclosure esta probado.
+            # Negative-control guard: confirm_string es texto aportado por el analista y puede
+            # ser contenido generico de WordPress (texto de nav, footer, pagina de error estandar)
+            # que aparece en CUALQUIER respuesta, con o sin el endpoint vulnerable. Antes de
+            # confiar en el match, comprobar que la cadena NO aparece ya en una respuesta anonima
+            # a la home page (sin el endpoint/exploit) — si aparece alli, es boilerplate, no
+            # evidencia especifica de information-disclosure. Mismo patron que
+            # _confirm_string_in_baseline en genericverify.py.
+            _confirm_hit = bool(confirm_string and confirm_string.lower() in body.lower())
+            _confirm_in_baseline = False
+            if _confirm_hit:
+                try:
+                    _bl_r = anon_sess.get(boot.base_url + "/", timeout=15, allow_redirects=True)
+                    _confirm_in_baseline = confirm_string.lower() in (_bl_r.text or "").lower()
+                except Exception:
+                    _confirm_in_baseline = False  # unreachable baseline: don't block on it
+            if _confirm_hit and _confirm_in_baseline:
+                res.detail = (f"sonda no-auth: cadena de confirmacion '{confirm_string}' "
+                              f"aparece en el body del endpoint PERO TAMBIEN en la home page "
+                              f"anonima sin ningun exploit — es contenido generico/boilerplate, "
+                              f"no evidencia especifica de information disclosure")
+                res.evidence["confirm_string_in_baseline"] = True
+            elif _confirm_hit:
                 res.verified = True
                 res.detail = (f"sonda no-auth: endpoint responde HTTP {status} con la cadena "
                               f"de confirmacion '{confirm_string}' en el body — information "
@@ -15988,7 +16055,15 @@ def verify_wordpress_idor(
         res.evidence["idor_body_snippet"] = _exploit_body[:300]
 
         _secret_found = _secret_content in _exploit_body
-        _confirm_found = (confirm_string and confirm_string.lower() in _exploit_body.lower())
+        # Negative-control guard: confirm_string is analyst-provided and may be generic
+        # WordPress boilerplate (nav/footer text, standard error page) present on ANY
+        # response, not specific evidence of the IDOR. _permalink_r (step 2's control
+        # request, already fetched) gives a baseline from the SAME site with no exploit —
+        # if confirm_string is already there, it isn't exploit-specific. Same pattern as
+        # _confirm_string_in_baseline in genericverify.py.
+        _confirm_found = bool(
+            confirm_string and confirm_string.lower() in _exploit_body.lower()
+            and confirm_string.lower() not in (_permalink_r.text or "").lower())
         _idor_succeeded = _secret_found or _confirm_found
 
         # 4. ID enumeration: probe adjacent IDs to show enumeration surface

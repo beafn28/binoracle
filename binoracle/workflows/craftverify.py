@@ -24,6 +24,23 @@ _CRAFT_ADMIN_PASSWORD = "Binoracle123!Test"
 _CRAFT_ADMIN_NAME = "binoracle"
 
 
+
+def _canary_path_clean(path, base_url, confirm, step) -> "str | None":
+    """Negative control for canary GET checks: if `confirm` is ALREADY on the canary path
+    before the attack is sent, a later hit proves nothing (boilerplate / pre-existing page),
+    so return None to disable canary verification for that path. Otherwise return `path`."""
+    if not path or not confirm:
+        return path
+    try:
+        _pre = _http_request("GET", base_url + path, timeout=10)
+        if confirm in (_pre.text or ""):
+            step(f"  craftverify: canary {path} ya contiene confirm_string ANTES del ataque -- "
+                 "no sirve como prueba, se descarta")
+            return None
+    except Exception:
+        pass
+    return path
+
 def detect_craft(source_dir: str) -> bool:
     """Return True if source looks like a Craft CMS project OR library."""
     import json as _j
@@ -210,6 +227,9 @@ def verify_craft_web_cve(
     # If confirm_string was the nonce placeholder (now a number), or was empty and
     # the endpoint had a nonce, fall back to checking the nonce itself in the response.
     _nonce_confirm = confirm_string if confirm_string else (_nonce_val if _had_nonce else "")
+    # A confirm_string containing the per-run nonce can never be boilerplate (random value);
+    # only analyst-supplied static strings need the negative-control baseline check.
+    _confirm_is_static = bool(confirm_string) and _nonce_val not in confirm_string
 
     # Prefer generic lab: Craft's Docker setup takes >3min; for most CVEs
     # (path traversal, XSS, SQLi) the generic PHP lab is faster and sufficient.
@@ -255,6 +275,8 @@ def verify_craft_web_cve(
             _post_attack_path_gen = None
             if isinstance(parameters, dict) and "{post_attack_path}" in parameters:
                 _post_attack_path_gen = parameters.pop("{post_attack_path}")
+                _post_attack_path_gen = _canary_path_clean(
+                    _post_attack_path_gen, base_url, confirm_string or _nonce_confirm, step)
 
             target_url = base_url + endpoint
             headers = {}
@@ -296,7 +318,20 @@ def verify_craft_web_cve(
             body_text = r.text or ""
             _effective_confirm = confirm_string or _nonce_confirm
             if r.status_code in (200, 201, 500):
-                if _effective_confirm and _effective_confirm in body_text:
+                _static_hit = None
+                if (_effective_confirm and _effective_confirm in body_text
+                        and _confirm_is_static and _effective_confirm == confirm_string):
+                    from .genericverify import _confirm_string_in_baseline
+                    _static_hit = _confirm_string_in_baseline(
+                        confirm_string, base_url, endpoint, method=http_method,
+                        target_url=target_url)
+                if _static_hit:
+                    res.ok = True
+                    res.evidence["not_verified_reason"] = (
+                        "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
+                        "contenido generico de la pagina, no prueba de explotacion")
+                    res.detail = "LEAD (no confirmado): confirm_string presente tambien en baseline"
+                elif _effective_confirm and _effective_confirm in body_text:
                     res.verified = True
                     res.ok = True
                     res.confidence = "confirmed"
@@ -389,14 +424,27 @@ def verify_craft_web_cve(
             _run(["docker", "run", "-d", "--rm", "--name", container,
                   "-p", f"{_CRAFT_PORT}:{_CRAFT_PORT}", _cache_tag], timeout=30)
 
+            # Poll until the port is open, acotado por budget_s -- mismo patron de
+            # bucle de espera ya corregido en pythonverify/wagtailverify/ghostverify/
+            # directusverify/railsverify (budget_s ignorado + sin manejo de timeout:
+            # este bucle en concreto ni siquiera comprobaba el presupuesto ni tenia un
+            # `else` que detuviera la ejecucion si el puerto nunca abria -- seguia
+            # adelante en silencio usando base_url igualmente).
             import socket as _sock
             host = _lab_host()
-            for _ in range(60):
+            _craft_boot_deadline = _t0 + budget_s
+            for _i in range(60):
                 try:
                     with _sock.create_connection((host, _CRAFT_PORT), timeout=1):
                         break
                 except OSError:
+                    if time.time() >= _craft_boot_deadline:
+                        res.detail = f"Timeout esperando puerto {_CRAFT_PORT} (budget_s agotado)"
+                        return res
                     time.sleep(1)
+            else:
+                res.detail = f"Timeout esperando puerto {_CRAFT_PORT}"
+                return res
 
             base_url = f"http://{host}:{_CRAFT_PORT}"
 
@@ -458,6 +506,8 @@ def verify_craft_web_cve(
             _post_attack_path = None
             if isinstance(parameters, dict) and "{post_attack_path}" in parameters:
                 _post_attack_path = parameters.pop("{post_attack_path}")
+                _post_attack_path = _canary_path_clean(
+                    _post_attack_path, base_url, confirm_string or _nonce_confirm, step)
 
             target_url = base_url + endpoint
             headers = {}
@@ -498,7 +548,20 @@ def verify_craft_web_cve(
             body_text = r.text or ""
             _effective_confirm = confirm_string or _nonce_confirm
             if r.status_code in (200, 201, 500):
-                if _effective_confirm and _effective_confirm in body_text:
+                _static_hit = None
+                if (_effective_confirm and _effective_confirm in body_text
+                        and _confirm_is_static and _effective_confirm == confirm_string):
+                    from .genericverify import _confirm_string_in_baseline
+                    _static_hit = _confirm_string_in_baseline(
+                        confirm_string, base_url, endpoint, method=http_method,
+                        target_url=target_url)
+                if _static_hit:
+                    res.ok = True
+                    res.evidence["not_verified_reason"] = (
+                        "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
+                        "contenido generico de la pagina, no prueba de explotacion")
+                    res.detail = "LEAD (no confirmado): confirm_string presente tambien en baseline"
+                elif _effective_confirm and _effective_confirm in body_text:
                     res.verified = True
                     res.ok = True
                     res.confidence = "confirmed"

@@ -8,8 +8,17 @@ que de verdad disparase un SIGFPE (division por cero, overflow de entero con cie
 habria degradado siempre a 'no confirmado' sin que nada en el codigo lo señalara -- un falso
 negativo silencioso de la misma familia que los bugs de infraestructura ya documentados en
 ROADMAP.md (make install, libpcre2-dev, git submodules), solo que aqui en el propio oraculo de
-deteccion de crash en vez de en el Dockerfile de build."""
-from binoracle.workflows.binaryverify import _CRASH_EXIT_CODES, _CRASH_SIGNAL_NAMES
+deteccion de crash en vez de en el Dockerfile de build.
+
+Nota de fusion (2026-12-22): una sesion concurrente corrigio, en paralelo e independientemente,
+que 137 (SIGKILL) y 131 (SIGQUIT) NUNCA debieron estar en este set -- ambas señales pueden
+llegar DESDE FUERA del proceso (OOM-killer, --pids-limit, un `docker kill` externo), nunca
+porque el binario corrompio memoria. Los dos arreglos (el de SIGFPE aqui, el de SIGKILL/SIGQUIT
+en la otra sesion) se fusionaron sin conflicto semantico real: ambos tocaban el mismo
+diccionario pero corregian problemas distintos y compatibles."""
+from binoracle.workflows.binaryverify import (
+    _CRASH_EXIT_CODES, _CRASH_SIGNAL_NAMES, _EXCLUDED_NON_MEMORY_SIGNAL_CODES,
+)
 
 
 def test_sigfpe_exit_code_is_136_not_138():
@@ -20,10 +29,21 @@ def test_sigfpe_exit_code_is_136_not_138():
 
 
 def test_common_crash_signals_are_all_present():
-    # SIGILL(4)->132, SIGABRT(6)->134, SIGBUS(7)->135, SIGFPE(8)->136, SIGKILL(9)->137,
-    # SIGSEGV(11)->139 -- los seis fallos de memoria/ejecucion mas comunes en un proceso C/C++.
-    for code in (132, 134, 135, 136, 137, 139):
+    # SIGILL(4)->132, SIGABRT(6)->134, SIGBUS(7)->135, SIGFPE(8)->136, SIGSEGV(11)->139 --
+    # las cinco señales de corrupcion de memoria/aritmetica invalida ENTREGADAS AL PROPIO
+    # PROCESO. SIGKILL(137)/SIGQUIT(131) se comprueban aparte: deliberadamente EXCLUIDAS.
+    for code in (132, 134, 135, 136, 139):
         assert code in _CRASH_EXIT_CODES, f"exit code {code} deberia tratarse como crash"
+
+
+def test_sigkill_and_sigquit_are_excluded_not_treated_as_crash():
+    # 137 (SIGKILL) y 131 (SIGQUIT) pueden llegar desde FUERA del proceso (OOM-killer,
+    # --pids-limit, un 'docker kill' externo) -- nunca porque el binario corrompio memoria.
+    # Tratarlos como crash confirmaria falsos positivos por agotamiento de recursos.
+    for code in (131, 137):
+        assert code not in _CRASH_EXIT_CODES, (
+            f"exit code {code} no deberia tratarse como crash de corrupcion de memoria")
+        assert code in _EXCLUDED_NON_MEMORY_SIGNAL_CODES
 
 
 def test_signal_names_cover_every_crash_exit_code():

@@ -4616,7 +4616,7 @@ def _llm_rehypothesis(
 
 # ── MAIN ENTRY POINT ──────────────────────────────────────────────────────────
 
-def run_full_chain(
+def _run_full_chain_impl(
     cve_id:               str,
     binary:               str   = "",
     lang:                 str   = "es",
@@ -6368,6 +6368,21 @@ def run_full_chain(
     _save_chain_to_history(result)
 
     return result
+
+
+def run_full_chain(*args, **kwargs) -> "ChainResult":
+    """Envoltorio de _run_full_chain_impl que garantiza (try/finally) que el watchdog F27
+    (signal.alarm) nunca sobreviva a la llamada. La implementacion tiene muchos `return`
+    tempranos y rutas de excepcion que se saltaban la cancelacion del final: la alarma
+    pendiente disparaba TimeoutError ~1500s despues en codigo ajeno (p.ej. otro test)."""
+    try:
+        return _run_full_chain_impl(*args, **kwargs)
+    finally:
+        try:
+            import signal as _sigw
+            _sigw.alarm(0)
+        except (AttributeError, OSError, ValueError):
+            pass  # Windows / no es el hilo principal
 
 
 def _notify_verified(cve_id: str, result: "ChainResult") -> None:

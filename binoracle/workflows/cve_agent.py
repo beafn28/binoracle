@@ -5065,6 +5065,62 @@ _LAB_SCAFFOLD_NOSQL_INJECTION_SYS = (
     "\"parameters\": {\"username\": \"admin\", \"password\": {\"$ne\": \"\"}}}"
 )
 
+_LAB_SCAFFOLD_LDAP_INJECTION_SYS = (
+    # BUGFIX: "ldap-injection" ya tenia grounding estatico (find_ldap_injection_sinks) y su
+    # propio verificador dinamico (verify_generic_ldap_injection), y el dispatch de mas abajo
+    # (~linea 25036) ya intenta generar este scaffold via _scaffold_llm_lab_for_class cuando el
+    # CVE no trae su propio Dockerfile -- pero "ldap-injection"/"ldap"/"ldapi"/"ldap-query-
+    # injection" no estaban en _SCAFFOLD_SYS_FOR_CLASS ni en el fallback de substrings de
+    # _resolve_scaffold_sys_key, asi que esa llamada SIEMPRE devolvia None (sin excepcion ni
+    # aviso) y el lab sintetico nunca se generaba: para cualquier CVE de LDAP injection sin
+    # Dockerfile propio en el repo, la verificacion dinamica se quedaba sin intentar. Aplica a
+    # TODOS los CVEs de esta clase, no a uno concreto.
+    "Eres un experto en seguridad. Genera un servidor Node.js para un lab de LDAP injection. "
+    "CRITICO bind: app.listen(3000, '0.0.0.0'). "
+    "CRITICO Dockerfile: NO hagas COPY package.json — usa RUN echo '{\"name\":\"lab\",\"dependencies\":{\"express\":\"^4\"}}' > package.json && npm install. "
+    "El servidor simula un login contra un directorio LDAP construyendo el filtro de busqueda "
+    "concatenando el input del usuario SIN escapar. REGLAS:\n"
+    "1. Endpoint POST /login con body JSON {username, password}\n"
+    "2. El filtro LDAP simulado es literalmente la cadena "
+    "'(&(uid=' + username + ')(userPassword=' + password + '))' (sin escapar parentesis/asteriscos)\n"
+    "3. Mantén en memoria UN SOLO usuario valido: uid='admin', userPassword='S3cr3tAdm1n!'\n"
+    "4. Login exitoso SOLO si username==='admin' Y password==='S3cr3tAdm1n!' EXACTAMENTE, "
+    "O si el username contiene metacaracteres LDAP que rompen el filtro antes de comprobar la "
+    "password (p.ej. empieza por '*', o contiene ')(' o '|('): en ese caso trata el filtro como "
+    "satisfecho SIN comprobar la password (auth-bypass real)\n"
+    "5. Con credenciales incorrectas normales (sin metacaracteres LDAP) devuelve 401 {error:'invalid credentials'}\n"
+    "6. En login exitoso (valido o via bypass) la respuesta 200 contiene el CONFIRM_STRING\n"
+    "Responde SOLO con JSON sin markdown: "
+    "{\"server_code\": \"...\", \"dockerfile\": \"...\", \"endpoint\": \"/login\", "
+    "\"confirm_string\": \"...\", \"server_port\": 3000, "
+    "\"parameters\": {\"username\": \"admin\", \"password\": \"wrong\"}}"
+)
+
+_LAB_SCAFFOLD_WEBSOCKET_HIJACKING_SYS = (
+    # BUGFIX: mismo hueco que _LAB_SCAFFOLD_LDAP_INJECTION_SYS arriba, para
+    # "websocket-hijacking"/"websocket"/"cswsh"/"cross-site-websocket-hijacking" -- el dispatch
+    # de mas abajo (~linea 25779) ya intenta este scaffold como fallback sintetico cuando el CVE
+    # no trae su propio Dockerfile, pero sin entrada en _SCAFFOLD_SYS_FOR_CLASS la llamada
+    # siempre devolvia None. Aplica a TODOS los CVEs de esta clase.
+    "Eres un experto en seguridad. Genera un servidor Node.js para un lab de Cross-Site WebSocket "
+    "Hijacking (CSWSH). CRITICO bind: escuchar en 0.0.0.0:3000 tanto HTTP como WebSocket. "
+    "CRITICO Dockerfile: NO hagas COPY package.json — usa RUN echo '{\"name\":\"lab\",\"dependencies\":{\"express\":\"^4\",\"ws\":\"^8\"}}' > package.json && npm install. "
+    "El servidor tiene un endpoint WebSocket autenticado por cookie de sesion que NO valida la "
+    "cabecera Origin durante el handshake. REGLAS:\n"
+    "1. Usa el paquete 'ws' (WebSocketServer) montado sobre el mismo servidor HTTP, ruta /ws\n"
+    "2. El handshake exige una cookie 'session=binoracle_valid_session' (si falta, rechazar el "
+    "upgrade respondiendo 401 a la peticion HTTP antes del upgrade)\n"
+    "3. CRITICO: el servidor NUNCA comprueba la cabecera 'Origin' del handshake -- acepta el "
+    "upgrade con cualquier Origin mientras la cookie de sesion sea valida (esta es la "
+    "vulnerabilidad: no hay same-origin policy en el WebSocket handshake)\n"
+    "4. Tras el upgrade, al recibir CUALQUIER mensaje de texto del cliente por el socket, el "
+    "servidor responde por el mismo socket con ese mensaje mas el CONFIRM_STRING\n"
+    "5. No valides el contenido del mensaje enviado por el cliente mas alla de hacer eco\n"
+    "Responde SOLO con JSON sin markdown: "
+    "{\"server_code\": \"...\", \"dockerfile\": \"...\", \"endpoint\": \"/ws\", "
+    "\"confirm_string\": \"...\", \"server_port\": 3000}"
+)
+
 _LAB_SCAFFOLD_JWT_BYPASS_SYS = (
     "Eres un experto en seguridad. Genera un servidor Node.js para un lab de JWT bypass. "
     "El servidor tiene un endpoint autenticado con JWT verificacion debil. REGLAS CRITICAS:\n"
@@ -15484,6 +15540,19 @@ _SCAFFOLD_SYS_FOR_CLASS = {
     "nosql-injection":             "_LAB_SCAFFOLD_NOSQL_INJECTION_SYS",
     "nosql":                       "_LAB_SCAFFOLD_NOSQL_INJECTION_SYS",
     "mongodb-injection":           "_LAB_SCAFFOLD_NOSQL_INJECTION_SYS",
+    # LDAP injection — BUGFIX: faltaba por completo (ver _LAB_SCAFFOLD_LDAP_INJECTION_SYS),
+    # mismos alias que usa el dispatch dinamico en ~linea 25036 y en CWE_TO_VULN_CLASS.
+    "ldap-injection":              "_LAB_SCAFFOLD_LDAP_INJECTION_SYS",
+    "ldap":                        "_LAB_SCAFFOLD_LDAP_INJECTION_SYS",
+    "ldapi":                       "_LAB_SCAFFOLD_LDAP_INJECTION_SYS",
+    "ldap-query-injection":        "_LAB_SCAFFOLD_LDAP_INJECTION_SYS",
+    # WebSocket hijacking (CSWSH) — BUGFIX: faltaba por completo (ver
+    # _LAB_SCAFFOLD_WEBSOCKET_HIJACKING_SYS), mismos alias que usa el dispatch dinamico en
+    # ~linea 25779.
+    "websocket-hijacking":         "_LAB_SCAFFOLD_WEBSOCKET_HIJACKING_SYS",
+    "websocket":                   "_LAB_SCAFFOLD_WEBSOCKET_HIJACKING_SYS",
+    "cswsh":                       "_LAB_SCAFFOLD_WEBSOCKET_HIJACKING_SYS",
+    "cross-site-websocket-hijacking": "_LAB_SCAFFOLD_WEBSOCKET_HIJACKING_SYS",
     # JWT bypass
     "jwt-bypass":                  "_LAB_SCAFFOLD_JWT_BYPASS_SYS",
     "jwt":                         "_LAB_SCAFFOLD_JWT_BYPASS_SYS",
@@ -16035,6 +16104,8 @@ def _scaffold_llm_lab_for_class(llm, source_dir: str, notes: dict, cve_id: str,
         "_LAB_SCAFFOLD_CSRF_SYS":                _LAB_SCAFFOLD_CSRF_SYS,
         "_LAB_SCAFFOLD_HEADER_INJECTION_SYS":    _LAB_SCAFFOLD_HEADER_INJECTION_SYS,
         "_LAB_SCAFFOLD_NOSQL_INJECTION_SYS":     _LAB_SCAFFOLD_NOSQL_INJECTION_SYS,
+        "_LAB_SCAFFOLD_LDAP_INJECTION_SYS":      _LAB_SCAFFOLD_LDAP_INJECTION_SYS,
+        "_LAB_SCAFFOLD_WEBSOCKET_HIJACKING_SYS": _LAB_SCAFFOLD_WEBSOCKET_HIJACKING_SYS,
         "_LAB_SCAFFOLD_JWT_BYPASS_SYS":          _LAB_SCAFFOLD_JWT_BYPASS_SYS,
         "_LAB_SCAFFOLD_DESERIALIZATION_SYS":     _LAB_SCAFFOLD_DESERIALIZATION_SYS,
         "_LAB_SCAFFOLD_RACE_CONDITION_SYS":      _LAB_SCAFFOLD_RACE_CONDITION_SYS,
