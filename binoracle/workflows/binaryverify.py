@@ -38,14 +38,34 @@ from typing import Callable, List, Optional
 
 from .wpverify import WpVerifyResult, _run, _docker_daemon_ok, _token
 
-# Señales de crash universales: exit codes
+# Señales de crash universales: exit codes (128 + numero de señal POSIX, confirmado contra
+# la tabla real de signal(7) en Linux x86_64 -- bug real encontrado validando CVE-2026-75466
+# (libjpeg-turbo, division-by-zero en alloc_sarray() -> SIGFPE): el 138 de aqui NUNCA fue el
+# exit code de SIGFPE (128+8=136, no 138 -- 138 es en realidad SIGUSR1); con el valor erroneo,
+# CUALQUIER PoC real que de verdad dispare un SIGFPE (division por cero, overflow de entero con
+# ciertos flags) habria degradado siempre a 'no confirmado' sin que nada en el codigo lo
+# senalara. Corregido a 136, y anadidos SIGBUS (135, acceso desalineado o memoria mapeada mas
+# alla del fichero -- memoria corrupta tambien, mismo espiritu que SIGSEGV) y SIGILL (132,
+# instruccion ilegal -- puede surgir de saltar a memoria corrupta/no ejecutable). "131" se
+# dejaba como "SIGCOREDUMP", una senal que no existe en POSIX -- 131 es en realidad SIGQUIT;
+# se mantiene en el set porque ocasionalmente aparece en crashes reales via un volcado forzado,
+# pero ya no bajo ese nombre erroneo.
 _CRASH_EXIT_CODES: frozenset[int] = frozenset({
+    132,   # SIGILL   — illegal instruction (often a corrupted/hijacked jump target)
     134,   # SIGABRT  — malloc() detected heap corruption, assert() failed
-    139,   # SIGSEGV  — segmentation fault
-    138,   # SIGFPE   — floating-point exception (raro, incluido por completitud)
+    135,   # SIGBUS   — misaligned/invalid memory access, often indistinguishable from SIGSEGV
+    136,   # SIGFPE   — floating-point exception (integer division by zero, INT_MIN/-1, etc.)
     137,   # SIGKILL  desde el kernel (OOM/seccomp)
-    131,   # SIGCOREDUMP en algunos sistemas
+    139,   # SIGSEGV  — segmentation fault
+    131,   # SIGQUIT  (ocasional volcado forzado en algunos sistemas)
 })
+
+# Nombre de señal legible para el mensaje de detalle -- mantenido en sincronia con
+# _CRASH_EXIT_CODES de arriba (exit_code = 128 + numero de señal POSIX).
+_CRASH_SIGNAL_NAMES: dict[int, str] = {
+    131: "SIGQUIT", 132: "SIGILL", 134: "SIGABRT", 135: "SIGBUS",
+    136: "SIGFPE", 137: "SIGKILL", 139: "SIGSEGV",
+}
 
 # Patrones en stdout/stderr que confirman corrupcion de memoria
 _GENERIC_CRASH_PATTERNS: tuple[str, ...] = (
@@ -297,7 +317,7 @@ def verify_binary_crash_in_docker(
         # 3) Exit code de crash = confirmacion primaria
         if exit_code in _CRASH_EXIT_CODES:
             res.verified = True
-            crash_signal = {134: "SIGABRT", 139: "SIGSEGV"}.get(exit_code, f"signal-{exit_code}")
+            crash_signal = _CRASH_SIGNAL_NAMES.get(exit_code, f"signal-{exit_code}")
             matched_pat = next((p for p in _crash_pats if p.lower() in combined_out.lower()), None)
             res.detail = (
                 f"CRASH confirmado: exit_code={exit_code} ({crash_signal})"
