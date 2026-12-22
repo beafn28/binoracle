@@ -786,7 +786,7 @@ The flagship direction: prove impact end to end.
 
 ## CVE verification engine (ongoing)
 
-Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to eleven real CVEs verified end-to-end across three projects (seven LibreDWG, two WebAssembly Binaryen, two FreeType): two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback, one (CVE-2026-90622) the first confirmed via a compiled researcher-published C reproducer instead of an existing CLI tool, CVE-2025-14957 and CVE-2026-8257 the first from a project other than LibreDWG, CVE-2026-50811 the first whose original report is framed as an information leak rather than a crash, and the latest (CVE-2026-23865) the first whose reporter attached a complete ready-to-run reproduction bundle rather than just a description. A real, maintainer-confirmed, fixed FreeType vulnerability (GitLab issue #1459) was ALSO verified end-to-end with identical rigor but deliberately left out of this count -- it never got a CVE ID assigned at all, and counting it would overclaim what this document is about (see the correction note further down for detail on both this and the off-by-one caught on 2026-12-22 in the ordinal labels below; the CVE IDs and their evidence were never wrong, only some section headings' ordinal words).
+Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified end-to-end against real, ephemeral Docker labs -- hard dynamic evidence required, never a claim without it (counts are live from `binoracle_batch_reports/CVE-*.json`, re-checked 2026-12-21; update this line whenever that corpus grows instead of letting it go stale again). Started as mostly WordPress plugins; now also covers Drupal, Ghost, Strapi, Directus, Craft CMS, and plain Python/Node/Ruby targets with their own Dockerfile/compose. The separate memory-corruption/native track below (real C/C++ projects built from source, never a package or a synthetic harness) is up to twelve real CVEs verified end-to-end across four projects (seven LibreDWG, two WebAssembly Binaryen, two FreeType, one OpenJPEG): two (CVE-2026-9504 and CVE-2026-15182) only confirmable thanks to the new AddressSanitizer build fallback, one (CVE-2026-90622) the first confirmed via a compiled researcher-published C reproducer instead of an existing CLI tool, CVE-2025-14957 and CVE-2026-8257 the first from a project other than LibreDWG, CVE-2026-50811 the first whose original report is framed as an information leak rather than a crash, CVE-2026-23865 the first whose reporter attached a complete ready-to-run reproduction bundle rather than just a description, and the latest (CVE-2026-107080, OpenJPEG) the first encoder-side bug (triggered by the caller's own image/tile geometry, no malicious input file at all) and the first verified against a real fix that exists only on the reporter's fork because the upstream PR isn't merged yet. A real, maintainer-confirmed, fixed FreeType vulnerability (GitLab issue #1459) was ALSO verified end-to-end with identical rigor but deliberately left out of this count -- it never got a CVE ID assigned at all, and counting it would overclaim what this document is about (see the correction note further down for detail on both this and the off-by-one caught on 2026-12-22 in the ordinal labels below; the CVE IDs and their evidence were never wrong, only some section headings' ordinal words).
 
 - **Memory-corruption/native CVE corpus is still at zero.** (Update, later the same sprint: no
   longer true -- see "The memory-corruption CVE corpus is no longer at zero" below, CVE-2026-
@@ -1787,6 +1787,35 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   (CVE-2026-15520, CVE-2026-84383, CVE-2026-9501, CVE-2026-15184, CVE-2026-9504, CVE-2026-15182,
   CVE-2026-90622, CVE-2025-14957, CVE-2026-8257, CVE-2026-50811, CVE-2026-23865), across three
   distinct real projects (LibreDWG, WebAssembly Binaryen, FreeType).
+
+- **Twelfth real memory-corruption CVE verified end to end, CVE-2026-107080 (OpenJPEG,
+  `opj_dwt_encode_and_deinterleave_v` in `src/lib/openjp2/dwt.c`, heap buffer
+  overflow/underflow in the forward 5/3 wavelet-transform vertical pass when a tile's
+  resolution level has zero height) -- the fourth distinct project in this corpus
+  (LibreDWG, Binaryen, FreeType, now OpenJPEG), and the first encoder-side bug (every
+  previous CVE here was triggered decoding/reading a malicious file; this one is triggered
+  by the caller's own choice of image/tile geometry when ENCODING, no malicious input file
+  involved at all).** Real PoC: the maintainers' own non-regression test
+  (`tests/test_empty_resolution_encode.c`, 281 lines, calls only the public
+  `opj_create_compress`/`opj_encode`/... API with four hardcoded geometries, two vulnerable
+  and two as controls) from the real, still-open fix pull request
+  `uclouvain/openjpeg#1674`. **Honest caveat on the "patch commit" used**: as of this
+  writing that PR is NOT YET MERGED into `uclouvain/openjpeg` -- `git log` on the real
+  upstream repo's `dwt.c` shows nothing past 2026-04-24, well before this bug was even
+  reported (2026-10). The PR's commits exist only on the reporter's fork
+  (`agenthandler/openjpeg`, branch `fix-dwt-encode-v-zero-height`, head commit
+  `843b78e2712edab13bbda30662465d443a062716`), so `repo_url`/`patch_commit` for this run
+  pointed at that fork, not upstream -- still 100% real, unmodified source (a GitHub fork is
+  a verbatim clone plus additional real commits, nothing fabricated), just not yet part of
+  the canonical project history. `poc_cmd="/tmp/test"` (the compiled test binary takes no
+  arguments; it encodes all four geometries in one process, which is what makes the damage
+  visible -- a single encode round-trips cleanly, exactly as the test's own comment
+  explains). Vulnerable (fork) commit: `exit=134 (SIGABRT)`, glibc's own allocator catching
+  the heap corruption after repeated encodes in the same process -- `"corrupted size vs.
+  prev_size"`, the exact signature the issue's own report predicted, with no sanitizer
+  involved at all; patched (fork) commit, same binary: clean exit=0, all four geometries
+  round-trip. `verified=True` with a real crash and a real negative control, against the
+  real fix, even though that fix is still pending upstream merge.
 
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
