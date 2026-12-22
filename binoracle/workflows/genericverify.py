@@ -13298,23 +13298,20 @@ def verify_generic_crlf_injection(
             step(f"CRLF: payload {payload[:50]!r} → status={st}")
 
             resp_hdrs_lower = {k.lower(): v for k, v in (resp_hdrs or {}).items()}
-            # Confirm: injected header appears in response HEADERS (primary — no FP risk).
-            # Body check is secondary and only valid if the app doesn't echo the raw param.
+            # Confirm ONLY by a response header that the server really emitted as its own
+            # header line: a header NAMED like the canary carrying the canary value, or a
+            # Set-Cookie whose cookie NAME is the canary token. The canary appearing merely
+            # inside some other header's value (e.g. a Location header that reflects the raw
+            # percent-encoded payload) or in the body (decoded param echoed back) is
+            # reflection, not header injection, and used to produce a false VERIFIED on any
+            # open-redirect / echo endpoint.
+            _cv = canary_value.lower()
             _header_hit = (
-                canary_header.lower() in resp_hdrs_lower
-                or any(canary_value.lower() in str(v).lower()
-                       for v in resp_hdrs_lower.values())
-                or ("set-cookie" in resp_hdrs_lower
-                    and canary_value.lower() in resp_hdrs_lower.get("set-cookie", "").lower())
+                _cv in str(resp_hdrs_lower.get(canary_header.lower(), "")).lower()
+                or re.search(rf"(?i)(?:^|[,;\s]){re.escape(_cv)}=",
+                             str(resp_hdrs_lower.get("set-cookie", ""))) is not None
             )
-            # Body check: only valid if the canary appears as an HTTP header line
-            # (i.e. "X-Injected-By: binoracle-crlf-xxx"), not just reflected as plain text
-            _body_hit = (
-                canary_value.lower() in body.lower()
-                and re.search(rf"(?i){re.escape(canary_header)}\s*:\s*{re.escape(canary_value)}",
-                              body) is not None
-            )
-            injected = _header_hit or _body_hit
+            injected = _header_hit
 
             if injected:
                 res.verified = True
