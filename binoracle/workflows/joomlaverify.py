@@ -2287,8 +2287,10 @@ def verify_joomla_file_upload(
             entry["url_publica"] = candidate_url
             step(f"'{fname}' se guardo en {found_path}; pidiendolo directo para ver si se EJECUTA...")
             try:
-                import requests as _requests
-                r2 = _requests.get(candidate_url, timeout=15)
+                # _http_request (no requests.get directo): misma razon que verify_joomla_exposure
+                # mas abajo -- reintenta si el contenedor recien subido el fichero aun no responde
+                # del todo, y enruta por Burp MCP si esta configurado, igual que el resto.
+                r2 = _http_request("GET", candidate_url, timeout=15)
             except Exception as e:
                 entry["error_peticion_directa"] = str(e)
                 tried.append(entry)
