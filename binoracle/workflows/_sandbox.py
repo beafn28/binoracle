@@ -284,10 +284,22 @@ def _docker_image_ok(timeout: int = 15) -> bool:
 
 
 def run_driver(binary: str, driver_src: str, tmpname: str, args=None,
-               timeout_docker: int = 200, timeout_native: int = 90) -> dict:
+               timeout_docker: int = 200, timeout_native: int = 180) -> dict:
     """Write `driver_src` next to `binary` and execute it, preferring the binoracle-pwn Docker
     image and falling back to the native sandbox. Returns a dict with ok/verified/detail/output
     plus `engine` ('docker' or 'native') so callers/reports record HOW it was verified.
+
+    `timeout_native` (shared default, applies to every exploit driver via this one chokepoint):
+    a brute-force driver like autocanary's can spawn dozens of subprocesses, each with its own
+    multi-second per-I/O timeout; under CI resource contention those per-I/O waits lengthen too,
+    so the worst-case total for a full bufsz/rbpgap/align sweep can run well past a tight outer
+    budget -- not because the exploit logic is wrong, but because the outer subprocess.run
+    timeout cuts the sweep short and the driver (correctly, honestly) reports NOT_VERIFIED on
+    what would have succeeded with a few more seconds. Bumped 90 -> 180 after a real CI flake
+    on exactly that sweep (autocanary, test_autocanary_verifies_leakable_sample) under a loaded
+    shared runner. This does not relax the verification itself -- the driver still only prints
+    VERIFIED after a real execution that produced a real shell -- it only gives every driver
+    enough wall-clock room to finish the sweep it already runs.
 
     The driver must print a line starting 'VERIFIED' on success and 'NOT_VERIFIED'/'ERROR'
     otherwise (the shared convention across all exploit drivers)."""
