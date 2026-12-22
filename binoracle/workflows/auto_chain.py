@@ -1650,7 +1650,28 @@ def _build_from_source_dockerfile(repo_url: str, commit_hash: str) -> str:
     el mismo patron de fallo que los codecs de libheif: el build no falla, el PoC real nunca
     alcanza la ruta vulnerable. PCRE2 es una dependencia opcional generica (muchas herramientas
     de parsing/busqueda de texto la enlazan via pkg-config si esta disponible), no una bandera
-    especifica de LibreDWG."""
+    especifica de LibreDWG.
+
+    Tercer bug del mismo tipo, encontrado intentando validar CVE-2025-14957 (WebAssembly
+    Binaryen, IRBuilder::makeLocalGet, null deref): el build con cmake nunca fallaba, pero el
+    binario resultante (`wasm-opt`) nunca se producia -- `poc_cmd` fallaba con "wasm-opt: not
+    found" (exit 127), el mismo sintoma de infraestructura que el bug de `make install` de
+    arriba, pero con una causa distinta. Dos anadidos genericos, ninguno especifico de
+    Binaryen: (1) `git submodule update --init --recursive` tras el checkout -- CMakeLists.txt
+    de Binaryen tiene `option(BUILD_TESTS "..." ON)` por defecto, que anade
+    `third_party/googletest` via `add_subdirectory`; sin el submodulo inicializado esa carpeta
+    esta vacia y la configuracion de cmake aborta entera (nada se construye, ni siquiera
+    wasm-opt, que no depende de los tests en absoluto) -- confirmado leyendo el CMakeLists.txt
+    real del proyecto. `git submodule update` en un repo sin submodulos (el caso comun) no hace
+    nada y nunca falla, asi que es seguro para cualquier proyecto. (2) `-DBUILD_TESTS=OFF
+    -DBUILD_FUZZTEST=OFF -DENABLE_WERROR=OFF` anadidos a la invocacion de cmake -- evita
+    depender de submodulos solo-para-tests en el primer lugar (mas rapido tambien, un beneficio
+    real dado lo lento que es un build en frio bajo emulacion linux/amd64) y evita que
+    advertencias del compilador (que varian segun version/toolchain, nunca garantizadas
+    identicas al CI del proyecto original) rompan el build entero via -Werror. Una variable
+    `-D` que el proyecto no define (`BUILD_TESTS` en un proyecto sin esa opcion) es ignorada
+    silenciosamente por cmake, nunca un error -- confirmado, estos flags son inocuos para
+    cualquier otro proyecto que no los use (LibreDWG, libheif, etc. simplemente los ignoran)."""
     return (
         f"FROM ubuntu:22.04\n"
         f"ENV DEBIAN_FRONTEND=noninteractive\n"
@@ -1662,10 +1683,12 @@ def _build_from_source_dockerfile(repo_url: str, commit_hash: str) -> str:
         f"WORKDIR /src\n"
         f"RUN git clone {repo_url}.git . || git clone {repo_url} .\n"
         f"RUN git checkout {commit_hash}\n"
+        f"RUN git submodule update --init --recursive --depth 1 || true\n"
         f"RUN (test -x ./autogen.sh && ./autogen.sh) || "
         f"(test -f configure.ac && autoreconf -fi) || true\n"
         f"RUN (test -x ./configure && ./configure) || "
-        f"(test -f CMakeLists.txt && cmake -B build .) || true\n"
+        f"(test -f CMakeLists.txt && cmake -DBUILD_TESTS=OFF -DBUILD_FUZZTEST=OFF "
+        f"-DENABLE_WERROR=OFF -B build .) || true\n"
         f"RUN make -j4 || (test -d build && cmake --build build -j4) || true\n"
         # Bug real encontrado en vivo validando CVE-2026-9501 (LibreDWG, decompress_R2004_section,
         # reachable assertion): sin esto, el binario compilado se queda dentro del arbol de build
@@ -1719,11 +1742,13 @@ def _build_from_source_dockerfile_asan(repo_url: str, commit_hash: str) -> str:
         f"WORKDIR /src\n"
         f"RUN git clone {repo_url}.git . || git clone {repo_url} .\n"
         f"RUN git checkout {commit_hash}\n"
+        f"RUN git submodule update --init --recursive --depth 1 || true\n"
         f"RUN (test -x ./autogen.sh && ./autogen.sh) || "
         f"(test -f configure.ac && autoreconf -fi) || true\n"
         f"RUN (test -x ./configure && ./configure) || "
         f"(test -f CMakeLists.txt && cmake -DCMAKE_C_FLAGS=\"$CFLAGS\" "
         f"-DCMAKE_CXX_FLAGS=\"$CXXFLAGS\" -DCMAKE_EXE_LINKER_FLAGS=\"$LDFLAGS\" "
+        f"-DBUILD_TESTS=OFF -DBUILD_FUZZTEST=OFF -DENABLE_WERROR=OFF "
         f"-B build .) || true\n"
         f"RUN make -j4 || (test -d build && cmake --build build -j4) || true\n"
         f"RUN (make install || (test -d build && cmake --install build) || true) && ldconfig || true\n"

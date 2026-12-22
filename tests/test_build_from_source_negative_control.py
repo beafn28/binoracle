@@ -113,6 +113,42 @@ def test_build_from_source_dockerfile_includes_libpcre2_dev():
     assert "libpcre2-dev" in body
 
 
+def test_build_from_source_dockerfile_initializes_git_submodules_and_skips_cmake_tests():
+    # Regresion real, encontrada intentando validar CVE-2025-14957 (WebAssembly Binaryen,
+    # IRBuilder::makeLocalGet, null deref): el build con cmake nunca fallaba (sin "docker
+    # build fallo" en el detail), pero poc_cmd fallaba con "wasm-opt: not found" (exit 127) --
+    # el binario nunca se producia. Causa real: CMakeLists.txt de Binaryen tiene
+    # option(BUILD_TESTS "..." ON) por defecto, que hace add_subdirectory(third_party/
+    # googletest) -- sin el submodulo git inicializado esa carpeta esta vacia y la
+    # configuracion de cmake aborta ENTERA, asi que nada se construye, ni siquiera wasm-opt
+    # (que no depende de los tests). `git submodule update --init --recursive` en un repo sin
+    # submodulos (el caso comun) no hace nada y nunca falla -- seguro para cualquier proyecto.
+    # `-DBUILD_TESTS=OFF` evita depender de submodulos solo-para-tests desde el principio (mas
+    # rapido tambien); una `-D` que el proyecto no define es ignorada silenciosamente por
+    # cmake, nunca un error.
+    body = _build_from_source_dockerfile("https://github.com/WebAssembly/binaryen", "abc1234")
+    assert "git submodule update --init --recursive" in body
+    assert "-DBUILD_TESTS=OFF" in body
+    assert "-DBUILD_FUZZTEST=OFF" in body
+    assert "-DENABLE_WERROR=OFF" in body
+    # El submodule update debe correr DESPUES del checkout del commit exacto -- un submodulo
+    # inicializado contra el commit equivocado (p.ej. el de HEAD de main en vez del commit
+    # vulnerable) seria tan malo como no inicializarlo.
+    assert body.index("git checkout abc1234") < body.index("git submodule update")
+
+
+def test_build_from_source_dockerfile_asan_also_initializes_submodules_and_skips_tests():
+    # Mismo fix que arriba, aplicado tambien a la variante ASan -- ambas rutas comparten la
+    # misma estructura de Dockerfile generica, asi que un gap de infraestructura real en una
+    # (Binaryen necesita ambas: el build normal para confirmar que compila y la variante ASan
+    # para bugs de memoria que no crashean sin instrumentacion) tiene que estar arreglado en
+    # las dos o la que falte seguira produciendo el mismo "wasm-opt: not found".
+    body = _build_from_source_dockerfile_asan("https://github.com/WebAssembly/binaryen", "abc1234")
+    assert "git submodule update --init --recursive" in body
+    assert "-DBUILD_TESTS=OFF" in body
+    assert "-DENABLE_WERROR=OFF" in body
+
+
 def test_build_from_source_dockerfile_runs_make_install():
     # Regresion real, confirmada en vivo validando CVE-2026-9501 (LibreDWG,
     # decompress_R2004_section, reachable assertion): sin `make install`, el binario
