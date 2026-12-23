@@ -1552,7 +1552,8 @@ _HEREDOC_C_SOURCE_RE = re.compile(
 
 
 def _ensure_compile_step_for_written_c_source(
-        setup_cmds: List[str], poc_cmd: str, pkg_name: str) -> List[str]:
+        setup_cmds: List[str], poc_cmd: str, pkg_name: str,
+        extra_written_sources: Optional[List[str]] = None) -> List[str]:
     """Si el LLM escribio un fichero .c/.cc/.cpp via heredoc en setup_cmds (p.ej. "cat >
     /tmp/poc.c <<'EOF' ... EOF") pero NUNCA incluyo un comando de compilacion que lo
     referencie (ni en el propio setup_cmds ni en poc_cmd), anade uno generico de respaldo --
@@ -1581,9 +1582,18 @@ def _ensure_compile_step_for_written_c_source(
     del LLM si funciono) -- y si el LLM SI puso un intento de compilacion propio, ese intento
     se vuelve no-fatal (se le antepone un `test -f {base} ||` identico, nunca se le quita ni
     se reescribe su contenido) para que un fallo suyo no aborte la fase de setup entera antes
-    de que el intento de respaldo llegue a correr."""
+    de que el intento de respaldo llegue a correr.
+
+    extra_written_sources: rutas .c/.cc/.cpp que SE SABE que ya estan escritas en el
+    contenedor pero NO via un heredoc detectable por _HEREDOC_C_SOURCE_RE -- el caso real
+    (CVE-2026-50811, 12va pasada): el driver real se escribe VERBATIM via
+    _chunked_base64_write_cmds (para evitar que el LLM lo "retranscriba" con errores, ver el
+    comentario en _auto_binary_stage donde se fija _real_driver_path), asi que esta funcion
+    nunca lo veria por si sola sin esto -- y sin verlo, nunca anadiria su propio intento de
+    compilacion de respaldo si el LLM tampoco lo hace."""
     written_sources = [m.group(1) for cmd in setup_cmds
                        for m in [_HEREDOC_C_SOURCE_RE.search(cmd)] if m]
+    written_sources += [s for s in (extra_written_sources or []) if s not in written_sources]
     if not written_sources:
         return setup_cmds
     result: List[str] = []
@@ -2423,6 +2433,8 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     _real_poc_binary_name = ""
     _real_poc_binary_bytes = b""
     _real_poc_binary_path = ""
+    _real_driver_bytes = b""
+    _real_driver_path = ""
     if getattr(cve_info, "has_public_exploit", False) and getattr(cve_info, "exploit_refs", None):
         step("  exploit publico existe: descargando y leyendo el PoC real para el lab de "
              "binario (antes de pedir poc_cmd/setup_cmds al LLM)...")
@@ -2529,8 +2541,28 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                             _driver_name, _driver_bytes = _driver_candidates[0]
                             try:
                                 _real_poc_text = _driver_bytes.decode("utf-8", errors="replace")
-                                step(f"  driver real del mismo adjunto ({_driver_name}) dado "
-                                    f"al LLM como contexto para generar poc_cmd/setup_cmds")
+                                # Confirmado en vivo (CVE-2026-50811, FreeType, 10ma-11ma
+                                # pasada): dar el driver como TEXTO DE CONTEXTO para que el
+                                # LLM lo "reescriba" via heredoc en setup_cmds es poco fiable
+                                # -- un modelo local de 7B no siempre transcribe 200+ lineas de
+                                # C caracter a caracter sin error; confirmado a mano: el .c
+                                # escrito dentro del contenedor tenia una cadena sin cerrar en
+                                # una linea que el fichero real NUNCA tiene, un error de
+                                # transcripcion del LLM, no del fichero original. Si el driver
+                                # viene de un adjunto REAL (bytes exactos, no una descripcion),
+                                # se escribe el mismo VERBATIM via el mecanismo ya usado para
+                                # el payload binario (_chunked_base64_write_cmds, nunca
+                                # corrompe nada porque nunca pasa por la generacion del LLM) --
+                                # el LLM solo necesita generar el paso de COMPILAR ese fichero
+                                # ya escrito, nunca reescribirlo.
+                                _real_driver_bytes = _driver_bytes
+                                _driver_ext2 = os.path.splitext(_driver_name)[1] or ".c"
+                                _real_driver_path = f"/tmp/driver{_driver_ext2}"
+                                step(f"  driver real del mismo adjunto ({_driver_name}) -- se "
+                                    f"escribira VERBATIM en {_real_driver_path} (nunca via "
+                                    f"heredoc generado por el LLM, para evitar errores de "
+                                    f"transcripcion); dado tambien como contexto para que el "
+                                    f"LLM genere el paso de compilacion y poc_cmd")
                             except Exception:
                                 pass
         except Exception as _e_issue:
@@ -2596,6 +2628,15 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                 "for that exact target is ALSO written by setup_cmds -- running a build tool "
                 "with no source tree and no toolchain installed always fails with a generic "
                 "'command not found', proving nothing either way. "
+                + (f"The REAL driver/harness source given below has ALREADY been written "
+                   f"VERBATIM, byte-for-byte, at '{_real_driver_path}' -- do NOT write a "
+                   f"heredoc for it yourself (retyping 100+ lines of real C from memory risks "
+                   f"introducing a transcription error, like a broken string literal, that "
+                   f"breaks compilation of an otherwise-correct file). setup_cmds only needs "
+                   f"the compile step for that exact path (e.g. 'gcc -O0 -g {_real_driver_path} "
+                   f"-o /tmp/driver $(pkg-config --cflags --libs <pkg> 2>/dev/null)'), and "
+                   f"poc_cmd runs the resulting compiled binary. "
+                   if _real_driver_path else "")
                 + ("If a REAL PUBLIC PoC's source is included below (between ---POC--- markers), "
                    "it already contains the exact working command/payload -- DERIVE poc_cmd/"
                    "setup_cmds/crash_pattern from its ACTUAL content (reuse its real file "
@@ -2892,6 +2933,19 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     if _real_poc_binary_path and _real_poc_binary_bytes:
         setup_cmds = (_chunked_base64_write_cmds(_real_poc_binary_path, _real_poc_binary_bytes)
                        + setup_cmds)
+    # Mismo mecanismo, ahora para el DRIVER/harness .c real (ver el comentario arriba donde se
+    # fija _real_driver_path/_real_driver_bytes): escrito VERBATIM, nunca via un heredoc
+    # generado por el LLM, que confirmado en vivo (CVE-2026-50811) puede introducir un error de
+    # transcripcion real (una cadena sin cerrar) al "reescribir" 100+ lineas de C de memoria. Si
+    # el LLM, pese a la instruccion del prompt, TAMBIEN escribio su propio heredoc para el mismo
+    # fichero (un setup_cmds entry que coincide con _HEREDOC_C_SOURCE_RE para esta misma ruta),
+    # se descarta ese heredoc del LLM -- la version verbatim ya antepuesta gana siempre.
+    if _real_driver_path and _real_driver_bytes:
+        setup_cmds = [c for c in setup_cmds
+                     if not (_HEREDOC_C_SOURCE_RE.search(c) and
+                             _HEREDOC_C_SOURCE_RE.search(c).group(1) == _real_driver_path)]
+        setup_cmds = (_chunked_base64_write_cmds(_real_driver_path, _real_driver_bytes)
+                       + setup_cmds)
 
     # Estrategia PREFERIDA cuando aplica -- ver _try_build_from_source_strategy: clonar y
     # compilar el proyecto REAL en el commit exacto que la CVE nombra, con control negativo
@@ -2929,7 +2983,8 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             f"fuente ('make install' ya deja la libreria real recien compilada disponible): "
             f"{', '.join(c[:50] for c in _moved_for_source_build)}")
     _setup_cmds_for_source_build = _ensure_compile_step_for_written_c_source(
-        _setup_cmds_for_source_build, poc_cmd, pkg_name)
+        _setup_cmds_for_source_build, poc_cmd, pkg_name,
+        extra_written_sources=[_real_driver_path] if _real_driver_path else None)
     _poc_cmd_for_source_build = _ensure_poc_cmd_passes_real_poc_path(
         poc_cmd, _real_poc_binary_path)
     if _poc_cmd_for_source_build != poc_cmd:
@@ -2986,7 +3041,9 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                  f"{', '.join(c[:50] for c in _moved_installs)}")
 
     _setup_cmds_before_compile_fix = len(setup_cmds)
-    setup_cmds = _ensure_compile_step_for_written_c_source(setup_cmds, poc_cmd, pkg_name)
+    setup_cmds = _ensure_compile_step_for_written_c_source(
+        setup_cmds, poc_cmd, pkg_name,
+        extra_written_sources=[_real_driver_path] if _real_driver_path else None)
     if len(setup_cmds) > _setup_cmds_before_compile_fix:
         step("  el LLM escribio un driver .c/.cpp pero nunca lo compilo en su plan -- "
             "anadiendo un paso de compilacion generico de respaldo antes de ejecutar el PoC")

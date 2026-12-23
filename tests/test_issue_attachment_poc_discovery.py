@@ -379,21 +379,26 @@ def test_auto_binary_stage_falls_back_to_issue_attachment_when_nvd_has_no_public
         result=result, step=steps_logged.append, llm=llm,
     )
     assert any("PoC real encontrado via adjunto de issue" in s for s in steps_logged), steps_logged
-    # El payload real (.ttf) debe ser el fichero inyectado, NUNCA el driver .c -- confirmado
-    # revisando los setup_cmds generados realmente (no solo el mensaje de log, y no poc_cmd --
-    # el fake LLM de este test es estatico y no "ve" la instruccion del prompt real de usar
-    # _real_poc_binary_path, asi que su poc_cmd no es representativo aqui).
+    # El payload real (.ttf) y el driver real (.c) deben inyectarse AMBOS, cada uno VERBATIM
+    # via base64 -- confirmado revisando los setup_cmds generados realmente (no solo el
+    # mensaje de log, y no poc_cmd -- el fake LLM de este test es estatico y no "ve" la
+    # instruccion del prompt real de usar _real_poc_binary_path, asi que su poc_cmd no es
+    # representativo aqui). Ya NO es cierto que "el driver .c nunca se inyecta" -- ver el
+    # test de generalizacion mas abajo: escribirlo verbatim (en vez de dejar que el LLM lo
+    # reescriba via heredoc) es precisamente el arreglo a un bug real de transcripcion
+    # (CVE-2026-50811).
     import base64 as _b64
+
+    def _decode_writes(setup_cmds, dest_path):
+        b64_cmds = [c for c in setup_cmds if c.startswith("echo ") and "base64 -d >>" in c
+                   and dest_path in c]
+        return b"".join(
+            _b64.b64decode(c.split("echo ", 1)[1].split(" | base64 -d >>", 1)[0])
+            for c in b64_cmds)
+
     setup_cmds = captured.get("setup_cmds", [])
-    assert setup_cmds and setup_cmds[0] == "rm -f /tmp/poc.ttf", setup_cmds
-    b64_cmds = [c for c in setup_cmds if c.startswith("echo ") and "base64 -d >>" in c]
-    assert b64_cmds, f"no se encontraron comandos de escritura base64: {setup_cmds}"
-    decoded = b"".join(
-        _b64.b64decode(c.split("echo ", 1)[1].split(" | base64 -d >>", 1)[0])
-        for c in b64_cmds)
-    assert decoded == b"FAKEFONTBYTES" * 100
-    assert not any("poc.c" in cmd for cmd in setup_cmds), (
-        "el driver .c no deberia inyectarse como si fuera el payload")
+    assert _decode_writes(setup_cmds, "/tmp/poc.ttf") == b"FAKEFONTBYTES" * 100
+    assert _decode_writes(setup_cmds, "/tmp/driver.c") == b"int main(){return 0;}"
 
 
 def test_auto_binary_stage_prefers_the_poc_named_driver_over_a_generic_utility(monkeypatch):
@@ -448,3 +453,73 @@ def test_auto_binary_stage_prefers_the_poc_named_driver_over_a_generic_utility(m
     assert "REAL exploit driver" in all_prompt_text, (
         "la LLM debe recibir el driver con 'poc' en el nombre, no la utilidad generica")
     assert "generic dump utility" not in all_prompt_text
+
+
+def test_auto_binary_stage_writes_the_driver_verbatim_and_discards_the_llms_own_heredoc(
+        monkeypatch):
+    """Regresion real (CVE-2026-50811, FreeType, 10ma-11ma pasada del pipeline 100%
+    autonomo): dar el driver real como TEXTO DE CONTEXTO para que el LLM lo "reescriba" via
+    heredoc en setup_cmds no es fiable -- confirmado a mano: el .c escrito dentro del
+    contenedor por el LLM tenia una cadena sin cerrar en una linea que el fichero original
+    NUNCA tiene, un error de transcripcion real del modelo (7B local), no del fichero. El
+    driver ahora se escribe VERBATIM el mismo (mismo mecanismo que el payload binario), y
+    si el LLM TAMBIEN escribio su propio heredoc para la MISMA ruta (pese a la instruccion
+    del prompt de no hacerlo), ese heredoc del LLM se descarta -- la version verbatim gana
+    siempre."""
+    from binoracle.workflows import auto_chain, binaryverify
+
+    def fake_fetch_via_issue(repo_url, patch_commit, timeout=20):
+        return [("ft_info_leak_poc.c", b"/* REAL VERBATIM BYTES, never retyped */"),
+                ("crash_reproducer_rep01.font", b"FAKEFONTBYTES" * 100)]
+
+    monkeypatch.setattr(auto_chain, "fetch_poc_members_via_issue_attachment", fake_fetch_via_issue)
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["setup_cmds"] = setup_cmds or []
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            import json as _j
+            if json_mode:
+                return _j.dumps({
+                    "package": "freetype", "version": "2.14.3", "os": "ubuntu",
+                    # El LLM TAMBIEN escribe su propio heredoc (incorrecto/retranscrito) para
+                    # la MISMA ruta verbatim -- debe descartarse, no duplicarse ni usarse.
+                    "setup_cmds": [
+                        "cat > /tmp/driver.c <<'EOF'\n/* LLM retyped this WRONG */\nEOF",
+                    ],
+                    "poc_cmd": "/tmp/driver", "crash_pattern": "",
+                })
+            return "/tmp/driver /tmp/poc.font 20"
+
+    cve_info = _InfoWithPatchNoPublicExploit(
+        "FreeType FT_Get_Var_Design_Coordinates OOB read heap info leak",
+        references=[{"url": "https://gitlab.freedesktop.org/freetype/freetype/-/commit/"
+                            "5a280ecde6f324de0d226261036e736e0cb49a71"}],
+    )
+    result = ChainResult(cve_id="CVE-2026-TESTVERBATIM", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2026-TESTVERBATIM", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=_FakeLLM(),
+    )
+    setup_cmds = captured.get("setup_cmds", [])
+    assert setup_cmds, "verify_binary_crash_via_dockerfile nunca se llego a invocar"
+    assert not any("LLM retyped this WRONG" in c for c in setup_cmds), (
+        "el heredoc (potencialmente corrupto) del LLM para la misma ruta debe descartarse")
+    import base64 as _b64
+    b64_cmds = [c for c in setup_cmds if c.startswith("echo ") and "base64 -d >>" in c
+               and "/tmp/driver.c" in c]
+    assert b64_cmds, f"el driver no se escribio verbatim via base64: {setup_cmds}"
+    decoded = b"".join(
+        _b64.b64decode(c.split("echo ", 1)[1].split(" | base64 -d >>", 1)[0])
+        for c in b64_cmds)
+    assert decoded == b"/* REAL VERBATIM BYTES, never retyped */"
+    # El guardarrail de compilacion debe seguir anadiendo su propio intento de respaldo para
+    # esta ruta, aunque no haya un heredoc detectable (se escribio via base64, no heredoc).
+    assert any("pkg-config --cflags --libs freetype" in c for c in setup_cmds), (
+        f"falta el intento de compilacion de respaldo para la ruta verbatim: {setup_cmds}")
