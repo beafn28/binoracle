@@ -4962,7 +4962,13 @@ def _render_timeline(result: ChainResult, lang: str = "es") -> str:
             "| Etapa | Estado | Duración |" if es else "| Stage | Status | Duration |",
             "|-------|--------|----------|"]
     for s in result.steps:
-        icon = "✓" if s.status == "ok" else ("⊘" if s.status == "skip" else
+        # 'verified' tambien es un estado de EXITO (ver add_step("binary_auto_lab",
+        # "verified", ...)) -- confirmado en vivo (CVE-2025-14957, WebAssembly Binaryen): un
+        # CVE verificado al 98% de confianza, con un crash real confirmado, mostraba este
+        # paso con el icono de FALLO (solo "ok" caia en la rama de exito, "verified" caia
+        # por defecto en la de fallo) -- contradiciendo el veredicto real justo al lado, en
+        # el propio texto del detalle ("crash via build-from-source + negative control").
+        icon = "✓" if s.status in ("ok", "verified") else ("⊘" if s.status == "skip" else
                "⚠" if s.status == "warn" else "✗")
         rows.append(f"| `{s.name}` | {icon} {s.status} | {s.elapsed:.1f}s |")
     rows.append(f"| **Total** | | **{result.elapsed_s:.1f}s** |")
@@ -5100,7 +5106,13 @@ def _render_chain_log(result: ChainResult, lang: str = "es",
 
     out.append("\n### " + ("Pasos" if es else "Steps"))
     for s in result.steps:
-        icon = "✓" if s.status == "ok" else ("⊘" if s.status == "skip" else
+        # 'verified' tambien es un estado de EXITO (ver add_step("binary_auto_lab",
+        # "verified", ...)) -- confirmado en vivo (CVE-2025-14957, WebAssembly Binaryen): un
+        # CVE verificado al 98% de confianza, con un crash real confirmado, mostraba este
+        # paso con el icono de FALLO (solo "ok" caia en la rama de exito, "verified" caia
+        # por defecto en la de fallo) -- contradiciendo el veredicto real justo al lado, en
+        # el propio texto del detalle ("crash via build-from-source + negative control").
+        icon = "✓" if s.status in ("ok", "verified") else ("⊘" if s.status == "skip" else
                "⚠" if s.status == "warn" else "✗")
         out.append(f"- {icon} `{s.name}` — {s.detail} [{s.elapsed:.1f}s]")
     parts.append("\n".join(out))
