@@ -621,3 +621,25 @@ def test_source_build_strategy_gets_sanitized_setup_cmds_not_the_raw_llm_ones(mo
     assert any("gcc" in c or "cc " in c or " cc" in c for c in setup_cmds), (
         f"debe conservar (o anadir) un paso de compilacion real: {setup_cmds}")
     assert any("descartando instalacion" in s for s in steps_logged), steps_logged
+
+
+def test_ensure_poc_cmd_passes_real_poc_path_appends_when_missing():
+    # Regresion real (CVE-2026-23865, FreeType, 9na pasada por el pipeline 100% autonomo):
+    # el driver compilado acepta la ruta del PoC por argv[1] y cae a su propio valor por
+    # defecto (una ruta relativa al repo del investigador, inexistente en el contenedor)
+    # cuando se invoca sin argumentos -- el LLM genero poc_cmd='/tmp/poc' sin el argumento.
+    from binoracle.workflows.auto_chain import _ensure_poc_cmd_passes_real_poc_path
+    assert _ensure_poc_cmd_passes_real_poc_path("/tmp/poc", "/tmp/poc.ttf") == (
+        "/tmp/poc /tmp/poc.ttf")
+
+
+def test_ensure_poc_cmd_passes_real_poc_path_is_a_noop_when_already_present():
+    from binoracle.workflows.auto_chain import _ensure_poc_cmd_passes_real_poc_path
+    cmd = "/tmp/poc /tmp/poc.ttf 64"
+    assert _ensure_poc_cmd_passes_real_poc_path(cmd, "/tmp/poc.ttf") == cmd
+
+
+def test_ensure_poc_cmd_passes_real_poc_path_is_a_noop_without_a_known_path():
+    from binoracle.workflows.auto_chain import _ensure_poc_cmd_passes_real_poc_path
+    assert _ensure_poc_cmd_passes_real_poc_path("/tmp/poc", "") == "/tmp/poc"
+    assert _ensure_poc_cmd_passes_real_poc_path("", "/tmp/poc.ttf") == ""

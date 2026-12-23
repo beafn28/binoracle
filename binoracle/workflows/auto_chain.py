@@ -1603,6 +1603,29 @@ def _ensure_compile_step_for_written_c_source(
     return setup_cmds + extra if extra else setup_cmds
 
 
+def _ensure_poc_cmd_passes_real_poc_path(poc_cmd: str, real_poc_path: str) -> str:
+    """Si se conoce la ruta REAL del PoC inyectado (`real_poc_path`, p.ej. '/tmp/poc.ttf' via
+    fetch_poc_members_via_issue_attachment/fetch_public_poc_binary_files) pero poc_cmd NUNCA
+    la menciona, se la antepone como argumento final -- sin esto, un driver compilado que
+    acepta la ruta del PoC por argv[1] (como todos los reproductores reales vistos esta
+    sesion) cae a su propio valor por defecto cuando se invoca sin argumentos, que casi nunca
+    existe dentro del contenedor (suele ser una ruta relativa al repositorio original del
+    investigador, p.ej. 'tests/poc_itemvar_store/poc_itemvar.ttf'), asi que el driver sale
+    limpio sin haber llegado siquiera a abrir el fichero real.
+
+    Confirmado en vivo corriendo el pipeline 100% autonomo de principio a fin nueve veces
+    seguidas (CVE-2026-23865, FreeType): tras arreglar la compilacion del driver real
+    (runner.c), el LLM genero poc_cmd='/tmp/poc' -- SIN el argumento -- y el driver imprimio
+    literalmente "No font path argument given, using default: tests/poc_itemvar_store/
+    poc_item..." y salio con exit=0, sin crash, sin haber tocado el fichero real inyectado en
+    '/tmp/poc.ttf'. Best-effort, deliberadamente conservador: solo actua si real_poc_path NO
+    aparece ya en poc_cmd (nunca duplica un argumento que el LLM si incluyo) y si poc_cmd no
+    esta vacio (nada que arreglar sin un poc_cmd base)."""
+    if not real_poc_path or not poc_cmd or real_poc_path in poc_cmd:
+        return poc_cmd
+    return f"{poc_cmd} {real_poc_path}"
+
+
 _GIT_DESCRIBE_COMMIT_RE = re.compile(r'-g([0-9a-f]{7,40})\b', re.I)
 _BARE_COMMIT_MENTION_RE = re.compile(r'\bcommit\s+([0-9a-f]{7,40})\b', re.I)
 _PATCH_COMMIT_URL_RE = re.compile(
@@ -2773,8 +2796,13 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             f"{', '.join(c[:50] for c in _moved_for_source_build)}")
     _setup_cmds_for_source_build = _ensure_compile_step_for_written_c_source(
         _setup_cmds_for_source_build, poc_cmd, pkg_name)
+    _poc_cmd_for_source_build = _ensure_poc_cmd_passes_real_poc_path(
+        poc_cmd, _real_poc_binary_path)
+    if _poc_cmd_for_source_build != poc_cmd:
+        step(f"  poc_cmd no mencionaba la ruta real del PoC inyectado -- anadiendola como "
+            f"argumento: {_poc_cmd_for_source_build}")
     _source_build_wr = _try_build_from_source_strategy(
-        cve_info, poc_cmd, crash_pattern, _setup_cmds_for_source_build, step)
+        cve_info, _poc_cmd_for_source_build, crash_pattern, _setup_cmds_for_source_build, step)
     if _source_build_wr is not None:
         wr = _source_build_wr
         if wr.verified:
@@ -2786,14 +2814,14 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             parts.append(
                 f"## Lab Binario Auto-generado (build desde código fuente real)\n\n"
                 f"**Proyecto**: `{pkg_name}`  \n"
-                f"**PoC**: `{poc_cmd}`  \n"
+                f"**PoC**: `{_poc_cmd_for_source_build}`  \n"
                 f"**Resultado**: VERIFICADO — crash confirmado compilando el proyecto REAL en "
                 f"el commit vulnerable exacto que nombra la CVE, sin crash en el commit del "
                 f"parche con el mismo PoC (control negativo)\n\n"
                 f"```\n{wr.detail}\n```")
             _capture_binary_verify_screenshot(
                 result, cve_id, "VERIFICADO (build desde fuente + control negativo)",
-                f"Proyecto: {pkg_name}\nPoC: {poc_cmd}\n\n{wr.detail}",
+                f"Proyecto: {pkg_name}\nPoC: {_poc_cmd_for_source_build}\n\n{wr.detail}",
                 "VERIFICADO", step)
         else:
             step(f"  build-desde-fuente-real no confirmó: "
@@ -2803,7 +2831,7 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             parts.append(
                 f"## Lab Binario Auto-generado (build desde código fuente real)\n\n"
                 f"**Proyecto**: `{pkg_name}`  \n"
-                f"**PoC**: `{poc_cmd}`  \n"
+                f"**PoC**: `{_poc_cmd_for_source_build}`  \n"
                 f"**Resultado**: no confirmado — {wr.detail[:300] if wr.detail else '?'}")
         parts.append("\n*Auto-lab: proyecto clonado y compilado desde su código fuente real en "
                      "el commit exacto que nombra la CVE, con control negativo obligatorio "
