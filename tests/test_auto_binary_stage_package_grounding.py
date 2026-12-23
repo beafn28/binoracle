@@ -707,7 +707,7 @@ def test_source_build_strategy_discards_a_redundant_git_clone_from_the_llm(monke
     setup_cmds = captured.get("setup_cmds", [])
     assert not any("git clone" in c for c in setup_cmds), (
         f"el 'git clone' redundante no deberia llegar al build-desde-fuente: {setup_cmds}")
-    assert any("descartando 'git clone' redundante" in s for s in steps_logged), steps_logged
+    assert any("descartando paso(s) de build de PROYECTO redundante" in s for s in steps_logged), steps_logged
 
 
 def test_git_clone_target_dir_from_implicit_and_explicit_destination():
@@ -835,6 +835,50 @@ def test_source_build_strategy_discards_a_redundant_mkdir_build_from_the_llm(mon
     setup_cmds = captured.get("setup_cmds", [])
     assert not any(c.strip() == "mkdir build" for c in setup_cmds), (
         f"el 'mkdir build' redundante no deberia llegar al build-desde-fuente: {setup_cmds}")
+
+
+def test_source_build_strategy_discards_a_redundant_cd_build_and_cmake_from_the_llm(
+        monkeypatch):
+    """Regresion real (CVE-2025-14957, WebAssembly Binaryen, un paso mas alla de 'mkdir
+    build'): el LLM anadio 'cd build' + 'cmake .. -DCMAKE_BUILD_TYPE=Release ...' (sus
+    PROPIOS flags, distintos de los que el Dockerfile ya uso) -- cmake rechaza reconfigurar
+    un build dir YA configurado con flags distintos sin borrar antes la cache (exit 1).
+    Ambos deben descartarse via _discard_redundant_project_build_steps."""
+    from binoracle.workflows import binaryverify
+    from binoracle.workflows.auto_chain import _discard_redundant_project_build_steps
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["setup_cmds"] = setup_cmds or []
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    llm = _FakePackageInferLLM({
+        "package": "binaryen", "version": "125", "os": "generic",
+        "setup_cmds": ["cd build", "cmake .. -DCMAKE_BUILD_TYPE=Release -DENABLE_WERROR=OFF"],
+        "poc_cmd": "./wasm-opt repro -o /dev/null",
+        "crash_pattern": "",
+    })
+    cve_info = _InfoWithPatchCommitOnly(
+        "WebAssembly Binaryen IRBuilder::makeLocalGet null pointer dereference",
+        references=[{"url": "https://github.com/WebAssembly/binaryen/commit/"
+                            "6fb2b917a79578ab44cf3b900a6da4c27251e0d4"}],
+    )
+    result = ChainResult(cve_id="CVE-2025-TESTCMAKE", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2025-TESTCMAKE", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    setup_cmds = captured.get("setup_cmds", [])
+    assert not any(c.strip() == "cd build" for c in setup_cmds), setup_cmds
+    assert not any(c.strip().startswith("cmake ") for c in setup_cmds), setup_cmds
+    # Pass-through directo de la funcion: un 'make check' con target explicito NO debe
+    # descartarse (podria ser un paso legitimo y especifico), solo un 'make' a secas.
+    assert _discard_redundant_project_build_steps(["make check"], lambda m: None) == [
+        "make check"]
+    assert _discard_redundant_project_build_steps(["make", "make -j4"], lambda m: None) == []
 
 
 def test_ensure_poc_cmd_passes_real_poc_path_appends_when_missing():

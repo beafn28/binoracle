@@ -1546,6 +1546,68 @@ _GIT_CHECKOUT_CMD_RE = re.compile(r'\bgit\s+checkout\b', re.I)
 # que el LLM necesite para otra cosa, p.ej. crear una carpeta para escribir un fichero de
 # entrada.
 _MKDIR_BUILD_CMD_RE = re.compile(r'^\s*mkdir\s+(?:-p\s+)?build\s*$', re.I)
+# Cuarto bug de la misma familia, misma CVE (CVE-2025-14957, WebAssembly Binaryen), un paso
+# mas adelante todavia: tras descartar clone/checkout/mkdir build, el LLM seguia anadiendo
+# 'cd build' + 'cmake .. -DCMAKE_BUILD_TYPE=Release ...' (sus PROPIOS flags, distintos de los
+# que ya uso el Dockerfile) -- cmake rechaza reconfigurar un build dir YA configurado con
+# flags distintos sin borrar antes la cache (exit 1). El patron de fondo es siempre el mismo:
+# _build_from_source_dockerfile* YA clona, YA hace checkout del commit correcto, YA configura
+# y YA construye el proyecto COMPLETO por su cuenta -- cualquier paso de build a nivel de
+# PROYECTO que el LLM anada en setup_cmds (no a nivel de SU PROPIO harness/driver, que si
+# puede necesitar compilarse) es por definicion redundante, y en el peor caso (checkout)
+# activamente peligroso. '_cd build' solo cuando es LITERALMENTE 'cd build' a secas (nunca un
+# cd que forme parte de un comando mas largo y util).
+_CD_BUILD_CMD_RE = re.compile(r'^\s*cd\s+build\s*$', re.I)
+_PROJECT_CMAKE_OR_CONFIGURE_CMD_RE = re.compile(
+    r'^\s*(?:cmake\b|\.\/configure\b|\.\/autogen\.sh\b|autoreconf\b)', re.I)
+# 'make' a secas (o solo con -jN) construye TODO el proyecto por defecto -- redundante, el
+# Dockerfile ya lo hizo. Deliberadamente NO cubre 'make <target>' con un target explicito
+# (podria ser un target legitimo y especifico que el LLM de verdad necesita, p.ej. 'make
+# check' para un test concreto -- no asumir que SIEMPRE es redundante solo por empezar con
+# 'make').
+_BARE_MAKE_CMD_RE = re.compile(r'^\s*make(?:\s+-j\d*)?\s*$', re.I)
+
+
+def _discard_redundant_project_build_steps(
+        setup_cmds: List[str], step: Callable) -> List[str]:
+    """Descarta de 'setup_cmds' cualquier paso de build a nivel de PROYECTO que el LLM haya
+    anadido de mas para la estrategia de build-desde-fuente: 'git clone'/'git checkout' (y el
+    'cd <dir>' huerfano que deja un clone descartado), 'mkdir build'/'cd build', y una
+    invocacion de 'cmake'/'./configure'/'autoreconf'/'./autogen.sh'/'make' a secas sin
+    ningun target. Todos comparten la misma causa real: _build_from_source_dockerfile* YA
+    clona, hace checkout del commit EXACTO que decide esta estrategia, configura y construye
+    el proyecto completo por su cuenta (con red, dentro del propio 'docker build') -- el LLM,
+    sin saber que esta estrategia es distinta de la generica (donde SI tiene que montar el
+    build el mismo), repite ese trabajo via 'docker exec' (sin red, contra un arbol ya
+    construido), que en el mejor caso falla ruidosamente y en el peor (un 'git checkout' al
+    commit equivocado) falla en SILENCIO, cambiando que codigo se compila sin ningun error
+    visible. Nunca toca un paso que si sea especifico del PoC/driver del propio LLM (escribir
+    un fichero via heredoc, compilar UN harness ad-hoc, etc.) -- solo los patrones de
+    construccion del PROYECTO ENTERO, que siempre son redundantes aqui."""
+    _discarded_clones = [c for c in setup_cmds if _GIT_CLONE_CMD_RE.search(c)]
+    _clone_dirs = {_git_clone_target_dir(c) for c in _discarded_clones}
+    _clone_dirs.discard("")
+
+    def _is_redundant(c: str) -> bool:
+        if _GIT_CLONE_CMD_RE.search(c) or _GIT_CHECKOUT_CMD_RE.search(c):
+            return True
+        if _MKDIR_BUILD_CMD_RE.search(c) or _CD_BUILD_CMD_RE.search(c):
+            return True
+        if _PROJECT_CMAKE_OR_CONFIGURE_CMD_RE.search(c) or _BARE_MAKE_CMD_RE.search(c):
+            return True
+        _parts = c.strip().split()
+        if (len(_parts) == 2 and _parts[0] == "cd" and _parts[1] in _clone_dirs):
+            return True
+        return False
+
+    _discarded = [c for c in setup_cmds if _is_redundant(c)]
+    if not _discarded:
+        return setup_cmds
+    step(f"  descartando paso(s) de build de PROYECTO redundante(s) del LLM para el "
+        f"build-desde-fuente (el Dockerfile generado ya clona, hace checkout del commit "
+        f"exacto, configura y construye el proyecto completo por su cuenta): "
+        f"{', '.join(c[:60] for c in _discarded)}")
+    return [c for c in setup_cmds if not _is_redundant(c)]
 _GIT_CLONE_ARGS_RE = re.compile(
     r'\bgit\s+clone\b\s+(?:-\S+\s+)*(?P<url>\S+)(?:\s+(?P<dir>\S+))?', re.I)
 
@@ -3123,48 +3185,8 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
         step(f"  descartando instalacion(es) de paquete redundante(s) para el build-desde-"
             f"fuente ('make install' ya deja la libreria real recien compilada disponible): "
             f"{', '.join(c[:50] for c in _moved_for_source_build)}")
-    _discarded_clones = [c for c in _setup_cmds_for_source_build if _GIT_CLONE_CMD_RE.search(c)]
-    if _discarded_clones:
-        # Mismo bug, un paso mas adelante (CVE-2025-14957, WebAssembly Binaryen): tras
-        # descartar el 'git clone' redundante, el LLM TAMBIEN habia anadido un 'cd <dir>'
-        # huerfano para entrar al directorio que ese clone iba a crear ('cd binaryen', el
-        # mismo nombre que git le habria dado al repo) -- sin el clone, ese directorio nunca
-        # existe (el WORKDIR real del Dockerfile es '/src', el proyecto se clona AHI
-        # directamente, nunca en un subdirectorio con el nombre del repo), asi que el 'cd'
-        # solitario falla (exit 2, 'No such file or directory') y aborta la fase de setup
-        # igual que el clone que ya se quito. Se descarta tambien cualquier 'cd <mismo-dir>'
-        # SOLITARIO (sin ningun '&&'/';' encadenado -- un cd que SI forma parte de un comando
-        # mas largo podria seguir aportando algo util, no se toca).
-        _clone_dirs = {_git_clone_target_dir(c) for c in _discarded_clones}
-        _clone_dirs.discard("")
-        _discarded_cds = [c for c in _setup_cmds_for_source_build
-                          if c.strip().split() and c.strip().split()[0] == "cd"
-                          and len(c.strip().split()) == 2
-                          and c.strip().split()[1] in _clone_dirs]
-        _setup_cmds_for_source_build = [c for c in _setup_cmds_for_source_build
-                                        if not _GIT_CLONE_CMD_RE.search(c)
-                                        and c not in _discarded_cds]
-        step(f"  descartando 'git clone' redundante del LLM para el build-desde-fuente (el "
-            f"Dockerfile generado ya clona y construye el proyecto real en /src): "
-            f"{', '.join(c[:60] for c in _discarded_clones + _discarded_cds)}")
-    _discarded_checkouts = [c for c in _setup_cmds_for_source_build
-                            if _GIT_CHECKOUT_CMD_RE.search(c)]
-    if _discarded_checkouts:
-        _setup_cmds_for_source_build = [c for c in _setup_cmds_for_source_build
-                                        if not _GIT_CHECKOUT_CMD_RE.search(c)]
-        step(f"  descartando 'git checkout' redundante del LLM para el build-desde-fuente "
-            f"(el Dockerfile ya deja el arbol en el commit vulnerable EXACTO que decide esta "
-            f"estrategia -- un checkout propio del LLM podria cambiarlo silenciosamente al "
-            f"commit equivocado, p.ej. el del parche): "
-            f"{', '.join(c[:60] for c in _discarded_checkouts)}")
-    _discarded_mkdir_build = [c for c in _setup_cmds_for_source_build
-                              if _MKDIR_BUILD_CMD_RE.search(c)]
-    if _discarded_mkdir_build:
-        _setup_cmds_for_source_build = [c for c in _setup_cmds_for_source_build
-                                        if not _MKDIR_BUILD_CMD_RE.search(c)]
-        step(f"  descartando 'mkdir build' redundante del LLM para el build-desde-fuente "
-            f"(el Dockerfile ya ejecuta 'cmake -B build .', que crea ese directorio): "
-            f"{', '.join(c[:60] for c in _discarded_mkdir_build)}")
+    _setup_cmds_for_source_build = _discard_redundant_project_build_steps(
+        _setup_cmds_for_source_build, step)
     _setup_cmds_for_source_build = _ensure_compile_step_for_written_c_source(
         _setup_cmds_for_source_build, poc_cmd, pkg_name,
         extra_written_sources=[_real_driver_path] if _real_driver_path else None)
