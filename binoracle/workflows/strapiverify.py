@@ -474,7 +474,13 @@ def verify_strapi_unauth(
                 res.evidence["not_verified_reason"] = (
                     "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
                     "contenido generico, no prueba de explotacion")
-        if confirm_string and not _static_hit and confirm_string in unauth_body:
+        if (confirm_string and not _static_hit and confirm_string in unauth_body
+                and not (200 <= unauth_status < 300)):
+            # Una pagina de error (4xx/5xx) que refleja la cadena no prueba acceso sin auth.
+            res.evidence["not_verified_reason"] = (
+                f"confirm_string en respuesta HTTP {unauth_status} (no 2xx) -- "
+                "un error reflejado no demuestra acceso no autenticado")
+        elif confirm_string and not _static_hit and confirm_string in unauth_body:
             res.verified = True
             res.ok = True
             res.confidence = "confirmed"
