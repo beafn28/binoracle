@@ -374,6 +374,7 @@ def verify_binary_crash_via_dockerfile(
     timeout_means_vulnerable: bool = False,
     on_step: Optional[Callable[[str], None]] = None,
     budget_s: float = 600.0,
+    no_cache: bool = False,
 ) -> WpVerifyResult:
     """Como verify_binary_crash_in_docker, pero CONSTRUYE la imagen localmente a partir de un
     Dockerfile generado en tiempo de ejecucion. Permite instalar una version EXACTA de un
@@ -395,7 +396,25 @@ def verify_binary_crash_via_dockerfile(
                      arrancar un servicio: `comando & sleep 1` (el '&' lo manda a background
                      DENTRO del mismo `docker exec`, que por lo demas es sincrono; el sleep da
                      tiempo a que el puerto este listo antes del siguiente comando/del PoC).
-    """
+
+    no_cache: pasa '--no-cache' a 'docker build'. Por defecto False (reusar la cache de capas
+                     de Docker es deseable para un Dockerfile de apt-install, rapido y
+                     determinista). Bug real encontrado en vivo probando la autonomia completa
+                     del pipeline contra CVE-2026-50811 (FreeType) varias veces seguidas: el
+                     Dockerfile de build-desde-fuente (ver _build_from_source_dockerfile en
+                     auto_chain.py) usa '|| true' genericamente en cada paso de configure/make/
+                     install para tolerar proyectos sin ese target/herramienta -- si en una
+                     ejecucion ANTERIOR alguno de esos pasos fallo de verdad (p.ej. un git
+                     clone con un hipo de red transitorio), la capa resultante SIGUE
+                     devolviendo exit 0 (gracias al '|| true') y Docker la cachea como exitosa
+                     para siempre, mientras el Dockerfile no cambie -- cada ejecucion POSTERIOR
+                     de la MISMA CVE reutiliza esa capa rota indefinidamente, un falso negativo
+                     silencioso que nunca se autocorrige (confirmado: 'docker builder prune -af'
+                     + una build limpia manual con el mismo Dockerfile si compilo freetype
+                     correctamente). El caller de build-desde-fuente pasa no_cache=True por
+                     esta misma razon -- el coste (una build completa en frio en vez de
+                     reusar capas, ~1-3 min extra) es aceptable frente a una CVE que nunca mas
+                     podria verificarse de otra forma."""
     step = on_step or (lambda _m: None)
     res = WpVerifyResult()
 
@@ -424,8 +443,9 @@ def verify_binary_crash_via_dockerfile(
             # explicitamente pasa un budget_s mayor (como la estrategia de build-desde-fuente,
             # que SABE que un build real puede tardar varios minutos) aproveche mas tiempo.
             r_build = subprocess.run(
-                ["docker", "build", "--platform", "linux/amd64",
-                 "-t", image_tag, build_dir],
+                ["docker", "build", "--platform", "linux/amd64"]
+                + (["--no-cache"] if no_cache else [])
+                + ["-t", image_tag, build_dir],
                 capture_output=True, text=True, errors="replace",
                 timeout=min(900, budget_s * 0.5),
             )

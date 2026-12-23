@@ -2279,7 +2279,8 @@ def _try_build_from_source_strategy(
     wr_vuln = verify_binary_crash_via_dockerfile(
         dockerfile_body=dockerfile_fn(repo_url, vulnerable_commit),
         poc_cmd=poc_cmd, crash_patterns=crash_patterns,
-        setup_cmds=setup_cmds, on_step=step, timeout_seconds=30, budget_s=1800.0)
+        setup_cmds=setup_cmds, on_step=step, timeout_seconds=30, budget_s=1800.0,
+        no_cache=True)
     if not wr_vuln.verified:
         # CVE-2026-9504 real (LibreDWG, bit_convert_TU, heap-OOB-read de 1-2 bytes): el build
         # normal compilo y corrio el PoC real sin problema (no es un fallo de Dockerfile), pero
@@ -2296,7 +2297,8 @@ def _try_build_from_source_strategy(
             wr_vuln_asan = verify_binary_crash_via_dockerfile(
                 dockerfile_body=dockerfile_fn(repo_url, vulnerable_commit),
                 poc_cmd=poc_cmd, crash_patterns=crash_patterns,
-                setup_cmds=setup_cmds, on_step=step, timeout_seconds=30, budget_s=1800.0)
+                setup_cmds=setup_cmds, on_step=step, timeout_seconds=30, budget_s=1800.0,
+                no_cache=True)
             if wr_vuln_asan.verified:
                 wr_vuln = wr_vuln_asan
             else:
@@ -2313,7 +2315,8 @@ def _try_build_from_source_strategy(
     wr_patched = verify_binary_crash_via_dockerfile(
         dockerfile_body=dockerfile_fn(repo_url, patch_commit),
         poc_cmd=poc_cmd, crash_patterns=crash_patterns,
-        setup_cmds=setup_cmds, on_step=step, timeout_seconds=30, budget_s=1800.0)
+        setup_cmds=setup_cmds, on_step=step, timeout_seconds=30, budget_s=1800.0,
+        no_cache=True)
 
     if "docker build fallo" in (wr_patched.detail or ""):
         step("  el control negativo no pudo construirse (commit del parche) -- NO se marca "

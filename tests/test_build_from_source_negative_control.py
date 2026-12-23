@@ -517,3 +517,31 @@ def test_build_from_source_dockerfile_asan_sets_sanitizer_flags():
     assert "abort_on_error=1" in body, (
         "sin esto, ASan por defecto termina con exit=1 (no una signal de crash reconocida) en "
         "vez de abortar con SIGABRT")
+
+
+def test_strategy_always_passes_no_cache_true_to_verify_binary_crash_via_dockerfile(
+        monkeypatch):
+    """Regresion real (CVE-2026-50811, FreeType, pipeline 100% autonomo, 5ta-6ta pasada):
+    el Dockerfile de build-desde-fuente (_build_from_source_dockerfile) usa '|| true'
+    genericamente en cada paso de configure/make/install para tolerar proyectos sin ese
+    target -- si en una ejecucion ANTERIOR ese paso fallo de verdad (p.ej. un git clone con
+    un hipo de red transitorio), la capa sigue devolviendo exit 0 y Docker la cachea como
+    exitosa PARA SIEMPRE mientras el Dockerfile no cambie: cada verificacion POSTERIOR de la
+    MISMA CVE reutiliza la capa rota indefinidamente, un falso negativo silencioso que nunca
+    se autocorrige. Confirmado en vivo: 'docker builder prune -af' + una build manual con el
+    mismo Dockerfile compilo freetype correctamente -- la build en si no estaba mal, la capa
+    CACHEADA de una ejecucion previa si. Esta estrategia debe pasar siempre no_cache=True,
+    nunca reusar la cache de capas de Docker para este Dockerfile en particular."""
+    from binoracle.workflows import binaryverify
+    calls = []
+
+    def fake_verify(dockerfile_body, poc_cmd, no_cache=False, **kw):
+        calls.append(no_cache)
+        return WpVerifyResult(ok=True, available=True, verified=False,
+                              detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+    _try_build_from_source_strategy(_info_with_patch(), "/tmp/poc.dwg", "", [], lambda m: None)
+    assert calls, "verify_binary_crash_via_dockerfile nunca se llego a invocar"
+    assert all(no_cache is True for no_cache in calls), (
+        f"todas las llamadas deben pasar no_cache=True, se vio: {calls}")
