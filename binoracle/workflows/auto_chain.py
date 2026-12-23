@@ -1565,7 +1565,10 @@ _PROJECT_CMAKE_OR_CONFIGURE_CMD_RE = re.compile(
 # (podria ser un target legitimo y especifico que el LLM de verdad necesita, p.ej. 'make
 # check' para un test concreto -- no asumir que SIEMPRE es redundante solo por empezar con
 # 'make').
-_BARE_MAKE_CMD_RE = re.compile(r'^\s*make(?:\s+-j\d*)?\s*$', re.I)
+# '-j\S*' (no solo '-j\d*'): confirmado en vivo (CVE-2025-14957, WebAssembly Binaryen) que el
+# LLM a veces usa 'make -j$(nproc)' (sustitucion de comando para el numero real de nucleos,
+# no un literal), que '\d*' no cubria -- seguia pasando el filtro como si tuviera un target.
+_BARE_MAKE_CMD_RE = re.compile(r'^\s*make(?:\s+-j\S*)?\s*$', re.I)
 
 
 def _discard_redundant_project_build_steps(

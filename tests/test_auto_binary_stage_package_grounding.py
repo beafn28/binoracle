@@ -879,6 +879,11 @@ def test_source_build_strategy_discards_a_redundant_cd_build_and_cmake_from_the_
     assert _discard_redundant_project_build_steps(["make check"], lambda m: None) == [
         "make check"]
     assert _discard_redundant_project_build_steps(["make", "make -j4"], lambda m: None) == []
+    # Regresion real (CVE-2025-14957, WebAssembly Binaryen): 'make -j$(nproc)' (sustitucion de
+    # comando para el numero real de nucleos) debia descartarse igual que 'make -j4' -- el
+    # regex original solo cubria '-j' seguido de digitos literales.
+    assert _discard_redundant_project_build_steps(
+        ["make -j$(nproc)"], lambda m: None) == []
 
 
 def test_ensure_poc_cmd_passes_real_poc_path_appends_when_missing():
