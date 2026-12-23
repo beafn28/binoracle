@@ -925,6 +925,47 @@ def test_ensure_poc_cmd_passes_real_poc_path_is_a_noop_without_a_known_path():
     assert _ensure_poc_cmd_passes_real_poc_path("", "/tmp/poc.ttf") == ""
 
 
+def test_ensure_poc_cmd_passes_real_poc_path_replaces_an_exact_extensionless_basename():
+    # Regresion real (CVE-2025-14957, WebAssembly Binaryen): el PoC real publicado no tiene
+    # NINGUNA extension ('repro', no 'poc.wasm'). poc_cmd='./wasm-opt repro -o /dev/null' ya
+    # referenciaba 'repro' EXACTAMENTE (correctamente derivado del texto real de la issue),
+    # pero real_poc_path es '/tmp/repro' -- ni 'ya presente' (la ruta completa nunca aparece
+    # literal) ni el chequeo por extension (ambos sin extension) lo detectaban antes.
+    from binoracle.workflows.auto_chain import _ensure_poc_cmd_passes_real_poc_path
+    assert _ensure_poc_cmd_passes_real_poc_path(
+        "wasm-opt repro -o /dev/null", "/tmp/repro"
+    ) == "wasm-opt /tmp/repro -o /dev/null"
+
+
+def test_fetch_poc_blob_link_from_text_downloads_a_markdown_linked_github_blob(monkeypatch):
+    # Regresion real (CVE-2025-14957, WebAssembly Binaryen): el cuerpo de la issue de GitHub
+    # (ya dado como _real_poc_text via fetch_public_poc_source) enlaza el PoC real desde un
+    # repo de scratch DISTINTO y sin relacion aparente con el proyecto -- 'Download Link:
+    # [repro](https://github.com/oneafter/1204/blob/main/af1)'. '/blob/' es la vista
+    # renderizada de GitHub (HTML, nunca los bytes reales) -- debe reescribirse a
+    # 'raw.githubusercontent.com' para traer el contenido real.
+    from binoracle.workflows import auto_chain
+
+    captured_urls = []
+
+    def fake_download_bytes(url, timeout=20, max_bytes=20_000_000):
+        captured_urls.append(url)
+        return b"FAKE_WASM_BYTES"
+
+    monkeypatch.setattr(auto_chain, "_download_bytes", fake_download_bytes)
+    text = ("### Reproduce\n```\n./wasm-opt repro -o /dev/null\n```\n"
+           "Download Link: [repro](https://github.com/oneafter/1204/blob/main/af1)\n")
+    result = auto_chain._fetch_poc_blob_link_from_text(text)
+    assert result == ("repro", b"FAKE_WASM_BYTES")
+    assert captured_urls == ["https://raw.githubusercontent.com/oneafter/1204/main/af1"]
+
+
+def test_fetch_poc_blob_link_from_text_returns_none_without_a_blob_link():
+    from binoracle.workflows.auto_chain import _fetch_poc_blob_link_from_text
+    assert _fetch_poc_blob_link_from_text("no link here at all") is None
+    assert _fetch_poc_blob_link_from_text("") is None
+
+
 def test_auto_binary_stage_strips_markdown_fence_from_generated_poc_cmd(monkeypatch):
     """Regresion real (CVE-2026-50811, FreeType, pipeline 100% autonomo): cuando el primer
     LLM call no da poc_cmd, _auto_binary_stage hace una SEGUNDA llamada .chat(json_mode=False)

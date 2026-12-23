@@ -1799,9 +1799,23 @@ def _ensure_poc_cmd_passes_real_poc_path(poc_cmd: str, real_poc_path: str) -> st
         return poc_cmd
     if real_poc_path in poc_cmd:
         return poc_cmd
+    tokens = poc_cmd.split(" ")
+    real_basename = os.path.basename(real_poc_path)
+    # Bug real distinto, mismo sintoma (CVE-2025-14957, WebAssembly Binaryen): el fichero real
+    # no tenia extension en absoluto (el investigador lo publico como 'repro', un nombre
+    # arbitrario, no 'poc.wasm') -- poc_cmd YA referenciaba 'repro' EXACTAMENTE (derivado
+    # correctamente del texto real de la issue), pero real_poc_path es '/tmp/repro', asi que
+    # ni el chequeo de 'ya presente' (la ruta completa no aparece literal) ni el de abajo
+    # (que exige una extension compartida, inexistente aqui) lo detectaban -- se quedaba
+    # apendiendo '/tmp/repro' como argumento extra inutil, dejando 'repro' (sin ruta, nunca
+    # escrito en ningun sitio) como el argumento que el binario de verdad lee. Se comprueba
+    # primero una coincidencia EXACTA de nombre base (sin extension en juego).
+    for i, tok in enumerate(tokens):
+        if tok == real_basename and tok != real_poc_path:
+            tokens[i] = real_poc_path
+            return " ".join(tokens)
     ext = os.path.splitext(real_poc_path)[1]
     if ext:
-        tokens = poc_cmd.split(" ")
         for i, tok in enumerate(tokens):
             if tok.lower().endswith(ext.lower()) and tok != real_poc_path:
                 tokens[i] = real_poc_path
@@ -2145,6 +2159,38 @@ def _download_bytes(url: str, timeout: int = 20,
 _MIRROR_OF_RE = re.compile(
     r'(?:Official\s+)?Mirror\s+of:?\s*(?:<a[^>]*href="|\[[^\]]*\]\()?'
     r'(https://(?:github\.com|gitlab\.[^/"\')\s]+)/[^\s"\'\)<]+)', re.IGNORECASE)
+
+_GITHUB_BLOB_LINK_RE = re.compile(
+    r'\[([^\]]*)\]\((https://github\.com/[^/\s]+/[^/\s]+/blob/[^)\s]+)\)', re.IGNORECASE)
+
+
+def _fetch_poc_blob_link_from_text(text: str, timeout: int = 20,
+                                   max_bytes: int = 20_000_000) -> Optional[Tuple[str, bytes]]:
+    """Busca en 'text' (normalmente el body de una issue de GitHub ya dado como _real_poc_text
+    via fetch_public_poc_source) un enlace markdown a un fichero RAW en un repo de GitHub
+    ('[nombre](https://github.com/<owner>/<repo>/blob/<branch>/<path>)') y lo descarga como
+    bytes crudos. Devuelve (nombre, bytes) o None si no hay ninguno o la descarga falla.
+
+    Tercer patron real de hosting de PoC encontrado esta sesion, distinto de los otros dos ya
+    cubiertos (fetch_public_poc_binary_files para adjuntos listados como referencia NVD,
+    fetch_poc_members_via_issue_attachment para adjuntos subidos DIRECTAMENTE a una issue):
+    aqui el cuerpo de la propia issue, en texto libre, enlaza a un fichero alojado en un repo
+    DISTINTO y sin relacion aparente con el proyecto (confirmado en vivo, CVE-2025-14957,
+    WebAssembly Binaryen: 'Download Link: [repro](https://github.com/oneafter/1204/blob/main/
+    af1)') -- un patron comun cuando el investigador sube el PoC a un repo propio de scratch
+    en vez de adjuntarlo a la issue directamente. '/blob/' es la vista RENDERIZADA de GitHub
+    (HTML, nunca los bytes reales) -- se reescribe a 'raw.githubusercontent.com' (o
+    '?raw=true' como alternativa) para traer el contenido real."""
+    m = _GITHUB_BLOB_LINK_RE.search(text or "")
+    if not m:
+        return None
+    link_name, blob_url = m.group(1).strip() or "repro", m.group(2)
+    raw_url = re.sub(r'^https://github\.com/([^/]+)/([^/]+)/blob/',
+                     r'https://raw.githubusercontent.com/\1/\2/', blob_url)
+    data = _download_bytes(raw_url, timeout=timeout, max_bytes=max_bytes)
+    if not data:
+        return None
+    return link_name, data
 
 
 def _resolve_canonical_repo_url(repo_url: str, timeout: int = 15) -> str:
@@ -2682,6 +2728,25 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                      f"reconstruya su contenido")
         except Exception as _e_bin:
             step(f"  no se pudo buscar PoC binario real: {_e_bin}")
+
+        # Confirmado en vivo (CVE-2025-14957, WebAssembly Binaryen): fetch_public_poc_binary_
+        # files de arriba solo mira las URLs de 'exploit_refs' (adjuntos listados como
+        # referencia NVD) -- nunca el TEXTO del propio cuerpo de la issue, que aqui enlazaba
+        # el payload real desde un repo de scratch distinto ('Download Link: [repro](...)').
+        # Sin esto, poc_cmd='./wasm-opt repro -o /dev/null' (correctamente derivado del texto
+        # real) siempre fallaba con "Fatal: Failed opening 'repro'" -- el comando era
+        # correcto, el fichero que referenciaba simplemente nunca se escribia en ningun sitio.
+        if not _real_poc_binary_bytes and _real_poc_text:
+            try:
+                _blob = _fetch_poc_blob_link_from_text(_real_poc_text)
+                if _blob:
+                    _real_poc_binary_name, _real_poc_binary_bytes = _blob
+                    _real_poc_binary_path = f"/tmp/{_real_poc_binary_name}"
+                    step(f"  payload real encontrado via enlace en el cuerpo de la issue "
+                        f"({_real_poc_binary_name}, {len(_real_poc_binary_bytes)} bytes) -- "
+                        f"se inyectara tal cual en {_real_poc_binary_path}")
+            except Exception as _e_blob:
+                step(f"  no se pudo descargar el PoC enlazado en el texto: {_e_blob}")
 
     # Ultimo recurso cuando NADA de lo anterior encontro un PoC real -- incluso cuando NVD no
     # marca esta CVE como "has_public_exploit" en absoluto (confirmado en vivo, CVE-2026-23865:
