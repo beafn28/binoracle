@@ -762,6 +762,81 @@ def test_source_build_strategy_discards_an_orphaned_cd_after_discarding_the_clon
         f"tambien: {setup_cmds}")
 
 
+def test_source_build_strategy_discards_a_redundant_git_checkout_from_the_llm(monkeypatch):
+    """Regresion real (CVE-2025-14957, WebAssembly Binaryen, mismo run que el 'git clone'
+    arriba, un comando mas adelante): el LLM TAMBIEN anadio su propio 'git checkout <hash>'
+    a setup_cmds -- pero el Dockerfile generado YA deja el arbol en el commit VULNERABLE
+    exacto que decide _try_build_from_source_strategy (puede ser '<parche>~1'). El LLM no
+    sabe nada de ese '~1' y usa el hash literal que la CVE menciona, que suele ser el del
+    PARCHE -- de tener exito, habria cambiado SILENCIOSAMENTE el codigo a compilar al ya
+    arreglado, sin ningun error visible. Debe descartarse siempre, igual que el clone."""
+    from binoracle.workflows import binaryverify
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["setup_cmds"] = setup_cmds or []
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    llm = _FakePackageInferLLM({
+        "package": "binaryen", "version": "125", "os": "generic",
+        "setup_cmds": ["git checkout 6fb2b917a79578ab44cf3b900a6da4c27251e0d4"],
+        "poc_cmd": "./wasm-opt repro -o /dev/null",
+        "crash_pattern": "",
+    })
+    cve_info = _InfoWithPatchCommitOnly(
+        "WebAssembly Binaryen IRBuilder::makeLocalGet null pointer dereference",
+        references=[{"url": "https://github.com/WebAssembly/binaryen/commit/"
+                            "6fb2b917a79578ab44cf3b900a6da4c27251e0d4"}],
+    )
+    result = ChainResult(cve_id="CVE-2025-TESTCHECKOUT", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2025-TESTCHECKOUT", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    setup_cmds = captured.get("setup_cmds", [])
+    assert not any("git checkout" in c for c in setup_cmds), (
+        f"el 'git checkout' redundante no deberia llegar al build-desde-fuente: {setup_cmds}")
+
+
+def test_source_build_strategy_discards_a_redundant_mkdir_build_from_the_llm(monkeypatch):
+    """Regresion real (CVE-2025-14957, WebAssembly Binaryen, mismo run, un paso mas
+    adelante): el LLM TAMBIEN anadio 'mkdir build' a setup_cmds -- pero el Dockerfile
+    generado ya ejecuta 'cmake -B build .' (Binaryen tiene CMakeLists.txt), que YA crea ese
+    directorio. 'mkdir build' sin '-p' posterior falla (exit 1, 'File exists')."""
+    from binoracle.workflows import binaryverify
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["setup_cmds"] = setup_cmds or []
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    llm = _FakePackageInferLLM({
+        "package": "binaryen", "version": "125", "os": "generic",
+        "setup_cmds": ["mkdir build"],
+        "poc_cmd": "./wasm-opt repro -o /dev/null",
+        "crash_pattern": "",
+    })
+    cve_info = _InfoWithPatchCommitOnly(
+        "WebAssembly Binaryen IRBuilder::makeLocalGet null pointer dereference",
+        references=[{"url": "https://github.com/WebAssembly/binaryen/commit/"
+                            "6fb2b917a79578ab44cf3b900a6da4c27251e0d4"}],
+    )
+    result = ChainResult(cve_id="CVE-2025-TESTMKDIR", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2025-TESTMKDIR", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    setup_cmds = captured.get("setup_cmds", [])
+    assert not any(c.strip() == "mkdir build" for c in setup_cmds), (
+        f"el 'mkdir build' redundante no deberia llegar al build-desde-fuente: {setup_cmds}")
+
+
 def test_ensure_poc_cmd_passes_real_poc_path_appends_when_missing():
     # Regresion real (CVE-2026-23865, FreeType, 9na pasada por el pipeline 100% autonomo):
     # el driver compilado acepta la ruta del PoC por argv[1] y cae a su propio valor por

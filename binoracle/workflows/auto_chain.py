@@ -1519,6 +1519,33 @@ _PKG_INSTALL_CMD_RE = re.compile(
 # 128, el codigo generico de git para "fatal"), abortando TODA la fase de setup por un paso
 # que nunca aportaba nada util de todos modos.
 _GIT_CLONE_CMD_RE = re.compile(r'\bgit\s+clone\b', re.I)
+# Bug real distinto, encontrado en la MISMA CVE (CVE-2025-14957, WebAssembly Binaryen), un
+# paso mas adelante del git clone redundante: el LLM TAMBIEN anadio su propio 'git checkout
+# <hash>' a setup_cmds -- pero el Dockerfile generado por _build_from_source_dockerfile* YA
+# hace 'git checkout {vulnerable_commit}' (el commit VULNERABLE, que puede ser '<parche>~1'
+# si no hay un commit vulnerable explicito en la CVE, ver _extract_vulnerable_commit_hash).
+# El LLM no sabe nada de ese '~1' -- su propio 'git checkout' normalmente usa el hash
+# LITERAL que la CVE menciona, que suele ser el del PARCHE, no el del padre vulnerable.
+# Confirmado en vivo: el LLM genero 'git checkout 6fb2b917a79578ab...' (el commit del parche
+# exacto) via docker exec DESPUES de que el Dockerfile ya dejara el arbol en el commit
+# vulnerable ('~1') -- de haber tenido exito, habria cambiado SILENCIOSAMENTE el codigo a
+# compilar al YA ARREGLADO, sin ningun error visible, el peor tipo de fallo posible para este
+# proyecto (un falso negativo -- o peor, un falso positivo si por casualidad el PoC tambien
+# fallara igual en ambos commits). Se descarta siempre para esta estrategia, igual que el
+# clone -- el commit correcto ya lo decide el propio Dockerfile generado, nunca el LLM.
+_GIT_CHECKOUT_CMD_RE = re.compile(r'\bgit\s+checkout\b', re.I)
+# Tercer bug de la misma familia, en la MISMA CVE (CVE-2025-14957, WebAssembly Binaryen): el
+# LLM tambien anadio 'mkdir build' a setup_cmds -- pero _build_from_source_dockerfile* ya
+# ejecuta 'cmake -B build .' dentro del propio Dockerfile para cualquier proyecto con
+# CMakeLists.txt (Binaryen lo es), lo que YA crea (y configura) ese directorio. Un 'mkdir
+# build' (sin '-p') posterior falla (exit 1, 'File exists') porque el directorio YA esta ahi
+# -- el mismo patron exacto que el 'git clone'/'git checkout' redundantes: el LLM no sabe lo
+# que el Dockerfile generado ya hace por su cuenta, y vuelve a hacerlo mal, aqui con un
+# comando que ni siquiera es tolerante a que el directorio ya exista. Deliberadamente
+# estrecho (solo 'mkdir build', nunca cualquier mkdir) para no descartar un mkdir legitimo
+# que el LLM necesite para otra cosa, p.ej. crear una carpeta para escribir un fichero de
+# entrada.
+_MKDIR_BUILD_CMD_RE = re.compile(r'^\s*mkdir\s+(?:-p\s+)?build\s*$', re.I)
 _GIT_CLONE_ARGS_RE = re.compile(
     r'\bgit\s+clone\b\s+(?:-\S+\s+)*(?P<url>\S+)(?:\s+(?P<dir>\S+))?', re.I)
 
@@ -3120,6 +3147,24 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
         step(f"  descartando 'git clone' redundante del LLM para el build-desde-fuente (el "
             f"Dockerfile generado ya clona y construye el proyecto real en /src): "
             f"{', '.join(c[:60] for c in _discarded_clones + _discarded_cds)}")
+    _discarded_checkouts = [c for c in _setup_cmds_for_source_build
+                            if _GIT_CHECKOUT_CMD_RE.search(c)]
+    if _discarded_checkouts:
+        _setup_cmds_for_source_build = [c for c in _setup_cmds_for_source_build
+                                        if not _GIT_CHECKOUT_CMD_RE.search(c)]
+        step(f"  descartando 'git checkout' redundante del LLM para el build-desde-fuente "
+            f"(el Dockerfile ya deja el arbol en el commit vulnerable EXACTO que decide esta "
+            f"estrategia -- un checkout propio del LLM podria cambiarlo silenciosamente al "
+            f"commit equivocado, p.ej. el del parche): "
+            f"{', '.join(c[:60] for c in _discarded_checkouts)}")
+    _discarded_mkdir_build = [c for c in _setup_cmds_for_source_build
+                              if _MKDIR_BUILD_CMD_RE.search(c)]
+    if _discarded_mkdir_build:
+        _setup_cmds_for_source_build = [c for c in _setup_cmds_for_source_build
+                                        if not _MKDIR_BUILD_CMD_RE.search(c)]
+        step(f"  descartando 'mkdir build' redundante del LLM para el build-desde-fuente "
+            f"(el Dockerfile ya ejecuta 'cmake -B build .', que crea ese directorio): "
+            f"{', '.join(c[:60] for c in _discarded_mkdir_build)}")
     _setup_cmds_for_source_build = _ensure_compile_step_for_written_c_source(
         _setup_cmds_for_source_build, poc_cmd, pkg_name,
         extra_written_sources=[_real_driver_path] if _real_driver_path else None)
