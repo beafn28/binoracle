@@ -1821,6 +1821,31 @@ def _download_bytes(url: str, timeout: int = 20,
         return None
 
 
+_MIRROR_OF_RE = re.compile(
+    r'(?:Official\s+)?Mirror\s+of:?\s*(?:<a[^>]*href="|\[[^\]]*\]\()?'
+    r'(https://(?:github\.com|gitlab\.[^/"\')\s]+)/[^\s"\'\)<]+)', re.IGNORECASE)
+
+
+def _resolve_canonical_repo_url(repo_url: str, timeout: int = 15) -> str:
+    """Si `repo_url` es un espejo de solo lectura (muy comun en gitlab.com para proyectos
+    cuyo desarrollo real vive en otra instancia de GitLab), devuelve la URL del repo CANONICO
+    leyendo el propio README/pagina del proyecto -- el patron real, confirmado a mano
+    (gitlab.com/freetype/freetype): 'Official Mirror of: <a href="https://gitlab.
+    freedesktop.org/freetype/freetype">...'. Devuelve '' si no se encuentra ese patron (repo
+    normal, no es un espejo, o la peticion falla) -- best-effort, nunca lanza.
+
+    Motivacion real (CVE-2026-23865): NVD enlaza el commit del parche SOLO en el espejo
+    gitlab.com/freetype/freetype, pero el rastreador de issues de ESE espejo devuelve 404 --
+    la issue real (con el adjunto del PoC) solo existe en gitlab.freedesktop.org/freetype/
+    freetype, el proyecto canonico. Sin este paso, fetch_poc_members_via_issue_attachment
+    fallaba en silencio contra el espejo sin intentar nunca el host correcto."""
+    html = _download(repo_url, timeout=timeout)
+    if not html:
+        return ""
+    m = _MIRROR_OF_RE.search(html)
+    return m.group(1).rstrip("/") if m else ""
+
+
 def fetch_poc_members_via_issue_attachment(repo_url: str, patch_commit: str,
                                            timeout: int = 20
                                            ) -> List[Tuple[str, bytes]]:
@@ -1830,34 +1855,47 @@ def fetch_poc_members_via_issue_attachment(repo_url: str, patch_commit: str,
     parecen PoC/driver real; si no, lo devuelve tal cual como un unico candidato.
 
     Confirmado en vivo (CVE-2026-23865, FreeType): esta es exactamente la cadena manual que
-    encontro el PoC real de esta CVE esta sesion (freetype.tar.gz, adjunto a la issue #1382
-    de gitlab.com que el propio commit del parche cierra) -- el pipeline 100% autonomo
-    (`binoracle cve CVE-2026-23865`, sin pistas manuales) nunca daba este salto y concluia
-    'PoC=0, gap=True' pese a que un PoC real y completo SI era alcanzable.
+    encontro el PoC real de esta CVE esta sesion (freetype.tar.gz, adjunto a la issue #1382 de
+    gitlab.freedesktop.org/freetype/freetype que el propio commit del parche cierra) -- el
+    pipeline 100% autonomo (`binoracle cve CVE-2026-23865`, sin pistas manuales) nunca daba
+    este salto y concluia 'PoC=0, gap=True' pese a que un PoC real y completo SI era
+    alcanzable. NVD solo da el commit del parche en su espejo de gitlab.com (sin rastreador de
+    issues publico, ver _resolve_canonical_repo_url) -- si el host original no da ni numero de
+    issue ni adjuntos, reintenta UNA vez contra el proyecto canonico resuelto desde ese mismo
+    espejo, antes de rendirse.
 
     Devuelve [] si no hay numero de issue, no hay adjuntos, o ningun adjunto produce
     candidatos utiles -- best-effort, nunca lanza, nunca sustituye las vias ya existentes
     (fetch_public_poc_source/fetch_public_poc_binary_files en cve_agent.py), es un
     complemento para cuando esas no encuentran nada porque la CVE misma no enlaza un PoC."""
-    issue_num = _find_issue_number_from_commit_message(repo_url, patch_commit, timeout=timeout)
-    if not issue_num:
-        return []
-    attach_urls = _fetch_issue_attachment_urls(repo_url, issue_num, timeout=timeout)
-    found: List[Tuple[str, bytes]] = []
-    for url in attach_urls[:3]:
-        data = _download_bytes(url, timeout=max(timeout, 60))
-        if not data:
-            continue
-        archive_members = _extract_poc_members_from_archive(data)
-        if archive_members:
-            found.extend(archive_members)
-        else:
-            name = url.rsplit("/", 1)[-1] or "poc.bin"
-            if len(data) <= 8_000_000:
-                found.append((name, data))
-        if len(found) >= 6:
-            break
-    return found[:6]
+    def _try(url: str) -> List[Tuple[str, bytes]]:
+        issue_num = _find_issue_number_from_commit_message(url, patch_commit, timeout=timeout)
+        if not issue_num:
+            return []
+        attach_urls = _fetch_issue_attachment_urls(url, issue_num, timeout=timeout)
+        found: List[Tuple[str, bytes]] = []
+        for a_url in attach_urls[:3]:
+            data = _download_bytes(a_url, timeout=max(timeout, 60))
+            if not data:
+                continue
+            archive_members = _extract_poc_members_from_archive(data)
+            if archive_members:
+                found.extend(archive_members)
+            else:
+                name = a_url.rsplit("/", 1)[-1] or "poc.bin"
+                if len(data) <= 8_000_000:
+                    found.append((name, data))
+            if len(found) >= 6:
+                break
+        return found[:6]
+
+    found = _try(repo_url)
+    if found:
+        return found
+    canonical = _resolve_canonical_repo_url(repo_url, timeout=timeout)
+    if canonical and canonical != repo_url:
+        found = _try(canonical)
+    return found
 
 
 def _chunked_base64_write_cmds(dest_path: str, data: bytes, chunk_size: int = 65536) -> List[str]:

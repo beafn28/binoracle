@@ -21,6 +21,7 @@ from binoracle.workflows.auto_chain import (
     _extract_poc_members_from_archive,
     _find_issue_number_from_commit_message,
     _fetch_issue_attachment_urls,
+    _resolve_canonical_repo_url,
     fetch_poc_members_via_issue_attachment,
 )
 from binoracle.workflows.wpverify import WpVerifyResult
@@ -229,6 +230,76 @@ def test_fetch_poc_members_via_issue_attachment_full_chain(monkeypatch):
         "https://github.com/owner/repo", "abc123")
     names = {n for n, _ in members}
     assert names == {"poc.dwg", "driver.c"}
+
+
+def test_resolve_canonical_repo_url_finds_official_mirror_link(monkeypatch):
+    # Patron real confirmado a mano (gitlab.com/freetype/freetype): el README del espejo
+    # incluye un enlace "Official Mirror of:" al proyecto canonico.
+    from binoracle.workflows import auto_chain
+    fake_html = ('<p data-sourcepos="1:1-1:1" dir="auto">Official Mirror of: '
+                '<a data-sourcepos="1:21-1:68" '
+                'href="https://gitlab.freedesktop.org/freetype/freetype" '
+                'rel="nofollow noreferrer noopener" target="_blank">https://gitlab.'
+                'freedesktop.org/freetype/freetype</a></p>')
+    monkeypatch.setattr(auto_chain, "_download", lambda url, timeout=15: fake_html)
+    assert _resolve_canonical_repo_url("https://gitlab.com/freetype/freetype") == (
+        "https://gitlab.freedesktop.org/freetype/freetype")
+
+
+def test_resolve_canonical_repo_url_returns_empty_for_a_non_mirror_repo(monkeypatch):
+    from binoracle.workflows import auto_chain
+    monkeypatch.setattr(auto_chain, "_download",
+                       lambda url, timeout=15: "<p>A normal project README, no mirror.</p>")
+    assert _resolve_canonical_repo_url("https://github.com/owner/repo") == ""
+
+
+def test_fetch_poc_members_via_issue_attachment_falls_back_to_canonical_mirror(monkeypatch):
+    """Regresion real (CVE-2026-23865): NVD solo enlaza el commit del parche en el espejo de
+    solo lectura gitlab.com/freetype/freetype, cuyo rastreador de issues no existe (404) --
+    la issue real con el adjunto del PoC solo vive en el proyecto canonico,
+    gitlab.freedesktop.org/freetype/freetype. Sin este fallback, la cadena fallaba en
+    silencio contra el espejo sin intentar nunca el host correcto."""
+    from binoracle.workflows import auto_chain
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("poc_itemvar.ttf", b"FAKEFONTBYTES" * 10)
+        zf.writestr("runner.c", b"int main(){return 0;}")
+    zip_bytes = buf.getvalue()
+
+    calls = {"mirror_issue_attempts": 0, "canonical_issue_attempts": 0}
+
+    def fake_download(url, timeout=15):
+        if url == "https://gitlab.com/freetype/freetype":
+            # El propio README del espejo apunta al proyecto canonico.
+            return ('Official Mirror of: <a href="https://gitlab.freedesktop.org/freetype/'
+                    'freetype">https://gitlab.freedesktop.org/freetype/freetype</a>')
+        if "gitlab.com/api/v4/projects/freetype%2Ffreetype/repository/commits/" in url:
+            calls["mirror_issue_attempts"] += 1
+            return None  # el espejo de solo lectura no sirve ni la API de commits
+        if "gitlab.freedesktop.org/api/v4/projects/freetype%2Ffreetype/repository/commits/" in url:
+            calls["canonical_issue_attempts"] += 1
+            return '{"message": "Fix it.\\n\\nFixes issue #1382."}'
+        if "gitlab.freedesktop.org/freetype/freetype/-/issues/1382" in url:
+            return ('[freetype.tar.gz](/uploads/2bfeb1a9b196e822e8af091d33bfe77a/'
+                    'freetype.tar.gz) avatar/7950/FT.png')
+        return None
+
+    def fake_download_bytes(url, timeout=20, max_bytes=70_000_000):
+        assert "freetype.tar.gz" in url
+        return zip_bytes
+
+    monkeypatch.setattr(auto_chain, "_download", fake_download)
+    monkeypatch.setattr(auto_chain, "_download_bytes", fake_download_bytes)
+
+    members = fetch_poc_members_via_issue_attachment(
+        "https://gitlab.com/freetype/freetype",
+        "fc85a255849229c024c8e65f536fe1875d84841c")
+    names = {n for n, _ in members}
+    assert names == {"poc_itemvar.ttf", "runner.c"}
+    assert calls["mirror_issue_attempts"] == 1, "deberia intentar el espejo original primero"
+    assert calls["canonical_issue_attempts"] == 1, (
+        "deberia reintentar contra el proyecto canonico tras fallar en el espejo")
 
 
 def test_fetch_poc_members_via_issue_attachment_no_issue_number_returns_empty(monkeypatch):
