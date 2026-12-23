@@ -830,3 +830,42 @@ def test_ensure_poc_cmd_uses_real_driver_binary_is_a_noop_without_a_known_path()
     from binoracle.workflows.auto_chain import _ensure_poc_cmd_uses_real_driver_binary
     assert _ensure_poc_cmd_uses_real_driver_binary("/tmp/poc", "") == "/tmp/poc"
     assert _ensure_poc_cmd_uses_real_driver_binary("", "/tmp/driver") == ""
+
+
+def test_auto_binary_stage_strips_inline_backticks_from_generated_poc_cmd(monkeypatch):
+    """Regresion real (CVE-2026-15520, LibreDWG, sin PoC publico alcanzable por ningun canal
+    automatico conocido): el modelo a veces envuelve el comando ENTERO en un unico par de
+    backticks de 'codigo inline' de markdown, una sola linea, nunca un fence de bloque de
+    triple backtick ('`./libredwg -d /path/to/vulnerable/file.dwg`') -- el guardarrail del
+    fence de bloque (que exige '```' + salto de linea) no lo detectaba, dejando el backtick
+    inicial pegado al nombre del binario ('`./libredwg'), rompiendo la invocacion del shell."""
+    from binoracle.workflows import binaryverify
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            import json as _j
+            if json_mode:
+                return _j.dumps({
+                    "package": "libredwg", "version": "", "os": "ubuntu",
+                    "poc_cmd": "", "crash_pattern": "",
+                })
+            return "`./libredwg -d /tmp/poc.dwg`"
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["poc_cmd"] = poc_cmd
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    cve_info = "LibreDWG decompress_R2004_section assertion failure, heap corruption"
+    result = ChainResult(cve_id="CVE-2026-15520", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2026-15520", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=_FakeLLM(),
+    )
+    assert captured.get("poc_cmd"), "verify_binary_crash_via_dockerfile nunca se llego a invocar"
+    assert "`" not in captured["poc_cmd"], (
+        f"las comillas invertidas no se limpiaron del poc_cmd generado: {captured['poc_cmd']!r}")
+    assert captured["poc_cmd"].startswith("./libredwg"), captured["poc_cmd"]

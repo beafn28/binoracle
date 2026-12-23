@@ -2951,6 +2951,17 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             _fence_m = re.match(r'^```[a-zA-Z]*\s*\n(.*?)(?:\n```)?\s*$', _resp2, re.DOTALL)
             if _fence_m:
                 _resp2 = _fence_m.group(1).strip()
+            # Segundo bug real del mismo tipo (CVE-2026-15520, LibreDWG, sin PoC publico
+            # alcanzable por ningun canal conocido): el modelo a veces envuelve el comando
+            # entero en un unico par de backticks de "codigo inline" en vez de un fence de
+            # bloque ('`./libredwg -d /path/to/vulnerable/file.dwg`', una sola linea, backtick
+            # inicial y final, nunca un '```' de bloque) -- el fence de arriba no lo detecta
+            # (exige triple backtick + salto de linea). Sin esto, poc_cmd se quedaba con el
+            # backtick inicial pegado al nombre del binario ('`./libredwg'), rompiendo la
+            # invocacion del shell igual que el bug del fence de bloque.
+            _inline_m = re.match(r'^`([^`\n]+)`$', _resp2)
+            if _inline_m:
+                _resp2 = _inline_m.group(1).strip()
             poc_cmd = _resp2.split("\n")[0][:200]
         except Exception:
             poc_cmd = f"{pkg_name} --version"
