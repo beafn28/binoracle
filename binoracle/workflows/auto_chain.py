@@ -1599,6 +1599,267 @@ def _repo_and_patch_commit_from_patch_urls(patch_urls: List[str]) -> Tuple[str, 
     return "", ""
 
 
+_FIXES_ISSUE_RE = re.compile(
+    r'\b(?:fixes?|closes?|resolves?)\s+(?:issue\s*)?#(\d+)\b', re.IGNORECASE)
+
+
+def _find_issue_number_from_commit_message(repo_url: str, commit_hash: str,
+                                            timeout: int = 15) -> str:
+    """Dado un repo_url + commit_hash ya resueltos (via _repo_and_patch_commit_from_patch_urls),
+    trae el MENSAJE del commit (no el diff) y busca un patron 'Fixes #N'/'Closes issue #N'/
+    'Resolves #N' para encontrar el numero de issue que ese commit cierra. Devuelve '' si no
+    hay match o si la peticion falla (best-effort, nunca lanza).
+
+    Motivacion real (CVE-2026-23865, FreeType): NVD no enlazaba NINGUN PoC para esta CVE, solo
+    el commit del parche (como URL de GitLab, ver _PATCH_COMMIT_URL_GITLAB_RE arriba) -- el
+    PoC real (un .tar.gz con fuente/driver reales) solo es alcanzable SIGUIENDO el propio
+    mensaje del commit ('Fixes issue #1382') hasta esa issue, que SI tiene el adjunto. El
+    pipeline 100% autonomo (`binoracle cve <ID>`, sin ninguna pista manual) nunca encontraba
+    este PoC real precisamente porque nunca daba este salto -- confirmado en vivo corriendo el
+    pipeline real de principio a fin, no solo leyendo el codigo."""
+    try:
+        if "github.com" in repo_url:
+            m = re.search(r"github\.com/([^/]+)/([^/]+)", repo_url)
+            if not m:
+                return ""
+            api_url = f"https://api.github.com/repos/{m.group(1)}/{m.group(2)}/commits/{commit_hash}"
+            raw = _download(api_url, timeout=timeout)
+            if not raw:
+                return ""
+            import json as _j
+            msg = (_j.loads(raw).get("commit", {}) or {}).get("message", "")
+        elif re.search(r"gitlab\.[^/]+/", repo_url):
+            m = re.search(r"(gitlab\.[^/]+)/(.+)", repo_url)
+            if not m:
+                return ""
+            host, path = m.group(1), m.group(2).strip("/")
+            import urllib.parse as _up
+            api_url = (f"https://{host}/api/v4/projects/{_up.quote(path, safe='')}"
+                      f"/repository/commits/{commit_hash}")
+            raw = _download(api_url, timeout=timeout)
+            if not raw:
+                return ""
+            import json as _j
+            msg = _j.loads(raw).get("message", "") or _j.loads(raw).get("title", "")
+        else:
+            return ""
+        m_fix = _FIXES_ISSUE_RE.search(msg or "")
+        return m_fix.group(1) if m_fix else ""
+    except Exception:
+        return ""
+
+
+def _fetch_issue_attachment_urls(repo_url: str, issue_number: str,
+                                  timeout: int = 15) -> List[str]:
+    """Dado un repo_url + numero de issue (de _find_issue_number_from_commit_message),
+    construye la URL de esa issue (GitHub o cualquier instancia de GitLab) y extrae URLs de
+    adjuntos reales de su HTML renderizado -- el mismo patron ya usado a mano esta sesion para
+    traer PoC.zip/freetype.tar.gz desde issues de gitlab.freedesktop.org/gitlab.com.
+
+    GitHub: adjuntos aparecen como 'github.com/user-attachments/(files|assets)/...' en el
+    markdown ya renderizado. GitLab: dos formas distintas vistas de verdad en la misma
+    sesion -- (a) ya resuelta, 'href="/-/project/<id>/uploads/<hash>/<nombre>"' en el HTML
+    renderizado de la descripcion; (b) markdown CRUDO sin resolver,
+    '[nombre](/uploads/<hash>/<nombre>)' (confirmado en vivo, issue #1382 de
+    gitlab.freedesktop.org/freetype/freetype -- la ruta del markdown fuente NUNCA lleva el
+    prefijo '/-/project/<id>', y pedirla tal cual devuelve 302 a login: sin ese prefijo NO es
+    descargable sin sesion). Para (b) hace falta resolver el <id> numerico del proyecto desde
+    la MISMA pagina (aparece en 'avatar/<id>/' o '"entity_id":<id>'). Ninguna de las dos
+    formas es nunca una URL absoluta -- siempre hay que anteponer 'https://<host>'. Best-
+    effort: devuelve [] si la issue no existe, no tiene adjuntos, o la peticion falla."""
+    if not issue_number:
+        return []
+    try:
+        if "github.com" in repo_url:
+            issue_url = f"{repo_url.rstrip('/')}/issues/{issue_number}"
+            html = _download(issue_url, timeout=timeout)
+            if not html:
+                return []
+            return list(dict.fromkeys(re.findall(
+                r'https://github\.com/user-attachments/(?:files|assets)/\S+?(?=["\'\s)])',
+                html)))
+        m = re.search(r"(gitlab\.[^/]+)/(.+)", repo_url)
+        if not m:
+            return []
+        host, path = m.group(1), m.group(2).strip("/")
+        issue_url = f"https://{host}/{path}/-/issues/{issue_number}"
+        html = _download(issue_url, timeout=timeout)
+        if not html:
+            return []
+        rels = list(dict.fromkeys(
+            re.findall(r'(/-/project/\d+/uploads/[0-9a-f]+/[^"\'\s)]+)', html)))
+        urls = [f"https://{host}{r}" for r in rels]
+        # Forma (b): markdown crudo sin el prefijo '/-/project/<id>' -- solo las que no
+        # vinieran ya cubiertas por la forma (a) de arriba (mismo hash de upload).
+        bare = re.findall(r'\((/uploads/[0-9a-f]+/[^"\'\s)]+)\)', html)
+        bare = [b for b in dict.fromkeys(bare) if not any(b in u for u in urls)]
+        if bare:
+            m_id = (re.search(r'avatar/(\d+)/', html) or re.search(r'"entity_id":(\d+)', html))
+            if m_id:
+                urls.extend(f"https://{host}/-/project/{m_id.group(1)}{b}" for b in bare)
+        return urls
+    except Exception:
+        return []
+
+
+_POC_ARCHIVE_MEMBER_EXT = (
+    ".dwg", ".dxf", ".heic", ".heif", ".avif", ".png", ".jpg", ".jpeg", ".gif", ".bmp",
+    ".tiff", ".tif", ".webp", ".ico", ".pdf", ".ttf", ".otf", ".woff", ".woff2", ".wasm",
+    ".bin", ".dat", ".font", ".j2k", ".jp2", ".c", ".cc", ".cpp", ".h", ".hpp", ".py",
+)
+
+
+def _extract_poc_members_from_archive(data: bytes, max_files: int = 6,
+                                      max_bytes_per_file: int = 8_000_000
+                                      ) -> List[Tuple[str, bytes]]:
+    """Dados los bytes crudos de un fichero descargado que RESULTA ser un archivo zip o
+    tar/tar.gz (no un payload PoC suelto), extrae un conjunto acotado de miembros que
+    parecen ser el PoC real (payload binario) o su driver/generador (.c/.cpp/.py) --
+    nunca TODO el archivo (el .tar.gz real de CVE-2026-107080/CVE-2026-23865 traia el
+    repositorio entero de 62MB de FreeType junto al PoC de unos pocos KB).
+
+    max_bytes_per_file por defecto en 8MB, no 3MB: confirmado a mano contra el .tar.gz REAL de
+    CVE-2026-23865 -- su PoC real (`poc_itemvar.ttf`) pesa 4.4MB, por encima de un primer tope
+    de 3MB que lo descartaba en silencio (ni siquiera llegaba a aparecer como candidato, pese
+    a matchear 'poc' en el nombre correctamente) sin que nada lo senalara como demasiado
+    grande -- simplemente desaparecia. La inyeccion via _chunked_base64_write_cmds ya maneja
+    ficheros de este tamano sin problema (confirmado en la verificacion manual real de esa
+    misma CVE esta sesion).
+
+    Heuristica: cualquier miembro bajo max_bytes_per_file cuya extension este en
+    _POC_ARCHIVE_MEMBER_EXT es candidato. Un binario prebuilt (p.ej.
+    'ft_get_design_dump.prebuilt-linux-x86_64', visto de verdad en el PoC.zip de
+    CVE-2026-50811) no tiene extension reconocida y se descarta solo -- nunca se usa un
+    binario precompilado, siempre se compila el driver real desde su fuente, igual que el
+    resto de este motor exige construir el proyecto real en vez de confiar en un artefacto
+    ya compilado por un tercero.
+
+    Los candidatos se ORDENAN antes de aplicar max_files -- los que tienen 'poc' en su propio
+    NOMBRE DE FICHERO o en el nombre de su carpeta PADRE INMEDIATA (nunca en un ancestro mas
+    arriba) van primero. Confirmado necesario a mano, dos veces, con el .tar.gz REAL de
+    CVE-2026-23865 (no uno sintetico): primero, sin ninguna priorizacion, max_files se llenaba
+    con los primeros .c del arbol del proyecto (src/...) en vez de con el PoC real en
+    tests/poc_itemvar_store/. Despues de anadir la priorizacion por 'poc' en la ruta COMPLETA,
+    max_files se llenaba en cambio con ficheros .ttf de prueba de un tema totalmente distinto
+    (fuentes de muestra "roboto-flex-fonts" bajo una subcarpeta "out/proof/..." ANIDADA varios
+    niveles dentro de tests/poc_itemvar_store/ -- esa ruta completa SI contiene 'poc' como
+    substring heredado del ancestro, pero esos ficheros no son el PoC en absoluto). Restringir
+    la coincidencia a 'nombre propio o carpeta padre inmediata' (no cualquier ancestro) separa
+    correctamente poc_itemvar.ttf/runner.c (carpeta padre 'poc_itemvar_store') de ese ruido
+    anidado (carpeta padre 'proof', sin 'poc').
+
+    Devuelve [] si `data` no es un zip/tar(.gz) reconocible o no contiene ningun miembro
+    que pase el filtro. Best-effort, nunca lanza."""
+    import io
+
+    def _is_poc_path(name: str) -> bool:
+        parts = name.replace("\\", "/").split("/")
+        basename = parts[-1].lower()
+        parent = parts[-2].lower() if len(parts) >= 2 else ""
+        return "poc" in basename or "poc" in parent
+
+    def _candidates_zip(zf):
+        for info in zf.infolist():
+            name = info.filename
+            if info.is_dir() or not name.lower().endswith(_POC_ARCHIVE_MEMBER_EXT):
+                continue
+            if info.file_size > max_bytes_per_file or info.file_size == 0:
+                continue
+            yield name, info
+
+    def _candidates_tar(tf):
+        for member in tf.getmembers():
+            if not member.isfile() or not member.name.lower().endswith(
+                    _POC_ARCHIVE_MEMBER_EXT):
+                continue
+            if member.size > max_bytes_per_file or member.size == 0:
+                continue
+            yield member.name, member
+
+    def _rank(name_candidate_pair):
+        return 0 if _is_poc_path(name_candidate_pair[0]) else 1
+
+    found: List[Tuple[str, bytes]] = []
+    try:
+        if data[:2] == b"PK":
+            import zipfile
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                ranked = sorted(_candidates_zip(zf), key=_rank)
+                for name, info in ranked[:max_files]:
+                    try:
+                        found.append((os.path.basename(name), zf.read(info)))
+                    except Exception:
+                        continue
+        else:
+            import tarfile
+            with tarfile.open(fileobj=io.BytesIO(data)) as tf:
+                ranked = sorted(_candidates_tar(tf), key=_rank)
+                for name, member in ranked[:max_files]:
+                    fh = tf.extractfile(member)
+                    if not fh:
+                        continue
+                    found.append((os.path.basename(name), fh.read()))
+    except Exception:
+        return []
+    return found
+
+
+def _download_bytes(url: str, timeout: int = 20,
+                    max_bytes: int = 70_000_000) -> Optional[bytes]:
+    """Como _download, pero para contenido BINARIO (nunca decodifica como texto -- _download
+    hace .decode(errors='replace'), que corrompe cualquier payload real -- un zip/tar.gz, una
+    fuente .dwg/.ttf, etc. -- en cuanto se le aplica ese roundtrip, el mismo problema de fondo
+    que ya motiva _POC_BINARY_EXT en cve_agent.py). max_bytes por defecto cubre el caso real
+    (freetype.tar.gz de CVE-2026-23865 son ~63MB) sin dejar de acotar algo; best-effort, nunca
+    lanza."""
+    try:
+        import urllib.request
+        req = urllib.request.Request(url, headers={"User-Agent": "binoracle-chain/0.4"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read(max_bytes)
+    except Exception:
+        return None
+
+
+def fetch_poc_members_via_issue_attachment(repo_url: str, patch_commit: str,
+                                           timeout: int = 20
+                                           ) -> List[Tuple[str, bytes]]:
+    """Cadena completa, para cuando NVD no enlaza NINGUN PoC (ver _find_issue_number_from_
+    commit_message): commit del parche -> su propio mensaje -> numero de issue que cierra ->
+    adjuntos de esa issue -> si un adjunto es un zip/tar(.gz), extrae los miembros que
+    parecen PoC/driver real; si no, lo devuelve tal cual como un unico candidato.
+
+    Confirmado en vivo (CVE-2026-23865, FreeType): esta es exactamente la cadena manual que
+    encontro el PoC real de esta CVE esta sesion (freetype.tar.gz, adjunto a la issue #1382
+    de gitlab.com que el propio commit del parche cierra) -- el pipeline 100% autonomo
+    (`binoracle cve CVE-2026-23865`, sin pistas manuales) nunca daba este salto y concluia
+    'PoC=0, gap=True' pese a que un PoC real y completo SI era alcanzable.
+
+    Devuelve [] si no hay numero de issue, no hay adjuntos, o ningun adjunto produce
+    candidatos utiles -- best-effort, nunca lanza, nunca sustituye las vias ya existentes
+    (fetch_public_poc_source/fetch_public_poc_binary_files en cve_agent.py), es un
+    complemento para cuando esas no encuentran nada porque la CVE misma no enlaza un PoC."""
+    issue_num = _find_issue_number_from_commit_message(repo_url, patch_commit, timeout=timeout)
+    if not issue_num:
+        return []
+    attach_urls = _fetch_issue_attachment_urls(repo_url, issue_num, timeout=timeout)
+    found: List[Tuple[str, bytes]] = []
+    for url in attach_urls[:3]:
+        data = _download_bytes(url, timeout=max(timeout, 60))
+        if not data:
+            continue
+        archive_members = _extract_poc_members_from_archive(data)
+        if archive_members:
+            found.extend(archive_members)
+        else:
+            name = url.rsplit("/", 1)[-1] or "poc.bin"
+            if len(data) <= 8_000_000:
+                found.append((name, data))
+        if len(found) >= 6:
+            break
+    return found[:6]
+
+
 def _chunked_base64_write_cmds(dest_path: str, data: bytes, chunk_size: int = 65536) -> List[str]:
     """Genera una lista de comandos de shell (para usar como `setup_cmds` de
     verify_binary_crash_in_docker/via_dockerfile) que escriben `data` -- bytes arbitrarios, p.ej.
@@ -2001,6 +2262,45 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                      f"reconstruya su contenido")
         except Exception as _e_bin:
             step(f"  no se pudo buscar PoC binario real: {_e_bin}")
+
+    # Ultimo recurso cuando NADA de lo anterior encontro un PoC real -- incluso cuando NVD no
+    # marca esta CVE como "has_public_exploit" en absoluto (confirmado en vivo, CVE-2026-23865:
+    # NVD nunca enlaza ningun PoC para esta CVE, asi que el bloque de arriba ni se intentaba).
+    # El commit del parche SI suele existir (lo resuelve _find_patch_urls/_repo_and_patch_
+    # commit_from_patch_urls, el mismo par que usa _try_build_from_source_strategy mas abajo) y
+    # su propio mensaje a veces cierra una issue con un PoC real adjunto que NVD nunca
+    # referencia -- ver fetch_poc_members_via_issue_attachment para la cadena completa.
+    if not _real_poc_binary_bytes and not _real_poc_text:
+        try:
+            _repo_url_fb, _patch_commit_fb = _repo_and_patch_commit_from_patch_urls(
+                _find_patch_urls(cve_info))
+            if _repo_url_fb and _patch_commit_fb:
+                _issue_members = fetch_poc_members_via_issue_attachment(
+                    _repo_url_fb, _patch_commit_fb)
+                if _issue_members:
+                    # El PRIMER miembro no es necesariamente el payload (puede ser el driver
+                    # .c/.py, ver _POC_ARCHIVE_MEMBER_EXT -- confirmado a mano, CVE-2026-50811:
+                    # el orden real trae el driver .c antes que la fuente .font). Prioriza un
+                    # miembro de formato de PAYLOAD real (imagen/fuente/documento/etc., nunca
+                    # .c/.cc/.cpp/.h/.hpp/.py) como el fichero a inyectar; los .c/.py restantes
+                    # son drivers/generadores -- se registran para el informe, no se inyectan
+                    # (compilarlos ya lo intenta el LLM via setup_cmds mas abajo si hace falta).
+                    _driver_ext = (".c", ".cc", ".cpp", ".h", ".hpp", ".py")
+                    _payload_members = [(n, d) for n, d in _issue_members
+                                        if not n.lower().endswith(_driver_ext)]
+                    _primary = _payload_members[0] if _payload_members else _issue_members[0]
+                    _real_poc_binary_name, _real_poc_binary_bytes = _primary
+                    _ext = os.path.splitext(_real_poc_binary_name)[1] or ".bin"
+                    _real_poc_binary_path = f"/tmp/poc{_ext}"
+                    _others = [n for n, _d in _issue_members if n != _real_poc_binary_name]
+                    step(f"  PoC real encontrado via adjunto de issue (NVD no lo enlazaba): "
+                        f"{_real_poc_binary_name} ({len(_real_poc_binary_bytes)} bytes) en "
+                        f"{_repo_url_fb} -- se inyectara tal cual en {_real_poc_binary_path}")
+                    if _others:
+                        step(f"  ficheros adicionales del mismo adjunto (posible driver/"
+                            f"generador, no inyectados automaticamente): {', '.join(_others)}")
+        except Exception as _e_issue:
+            step(f"  no se pudo buscar PoC via adjunto de issue: {_e_issue}")
 
     if not pkg_name:
         step("  sin nombre de paquete en llm_notes — infiriendo del CVE...")
