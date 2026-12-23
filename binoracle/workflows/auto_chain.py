@@ -1650,9 +1650,35 @@ def _ensure_poc_cmd_passes_real_poc_path(poc_cmd: str, real_poc_path: str) -> st
     poc_item..." y salio con exit=0, sin crash, sin haber tocado el fichero real inyectado en
     '/tmp/poc.ttf'. Best-effort, deliberadamente conservador: solo actua si real_poc_path NO
     aparece ya en poc_cmd (nunca duplica un argumento que el LLM si incluyo) y si poc_cmd no
-    esta vacio (nada que arreglar sin un poc_cmd base)."""
-    if not real_poc_path or not poc_cmd or real_poc_path in poc_cmd:
+    esta vacio (nada que arreglar sin un poc_cmd base).
+
+    Segundo bug real del mismo sintoma, distinto mecanismo (CVE-2026-50811, FreeType,
+    sexta-septima pasada): el driver real (ft_leak_standalone.c) documenta su propio uso en
+    un comentario de cabecera ('usage: %s <poc_font.ttf> [runs]\\n  poc_font :
+    crash_reproducer_rep01.font'), y el LLM, generando poc_cmd a partir de ese comentario,
+    copio LITERALMENTE el nombre de ejemplo ('poc_font.font') como si fuera un argumento
+    real -- poc_cmd='/tmp/ft_leak_standalone poc_font.font 20'. Como YA habia un argumento
+    con pinta de ruta de PoC (aunque fuera el equivocado), el chequeo anterior (solo APENDICE
+    si real_poc_path esta ausente del todo) nunca lo tocaba: el driver intentaba
+    fopen('poc_font.font') -- un fichero que nunca existe en el contenedor -- y salia con
+    exit=1 ANTES de llegar siquiera a abrir el fichero real, en vez del argumento extra
+    inutil que se le anadia al final. Ahora, si existe algun argumento (separado por
+    espacios) que termine con la MISMA extension que real_poc_path pero no sea el propio
+    real_poc_path, se REEMPLAZA ese argumento en su sitio en vez de limitarse a anadir uno
+    nuevo al final -- cubre el patron real de "el LLM copio el nombre de ejemplo del propio
+    comentario de uso del driver", generico para cualquier extension, no especifico de
+    '.font'/'.ttf'."""
+    if not real_poc_path or not poc_cmd:
         return poc_cmd
+    if real_poc_path in poc_cmd:
+        return poc_cmd
+    ext = os.path.splitext(real_poc_path)[1]
+    if ext:
+        tokens = poc_cmd.split(" ")
+        for i, tok in enumerate(tokens):
+            if tok.lower().endswith(ext.lower()) and tok != real_poc_path:
+                tokens[i] = real_poc_path
+                return " ".join(tokens)
     return f"{poc_cmd} {real_poc_path}"
 
 

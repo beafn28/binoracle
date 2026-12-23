@@ -732,3 +732,28 @@ def test_auto_binary_stage_strips_markdown_fence_from_generated_poc_cmd(monkeypa
     assert "```" not in captured["poc_cmd"], (
         f"el fence de markdown no se limpio del poc_cmd generado: {captured['poc_cmd']!r}")
     assert captured["poc_cmd"].startswith("/tmp/ft_leak_standalone"), captured["poc_cmd"]
+
+
+def test_ensure_poc_cmd_passes_real_poc_path_replaces_a_placeholder_looking_argument():
+    # Regresion real (CVE-2026-50811, FreeType, 6ta-7ma pasada por el pipeline 100%
+    # autonomo): el driver real documenta su propio uso en un comentario ("usage: %s
+    # <poc_font.ttf> [runs]\n  poc_font : crash_reproducer_rep01.font") y el LLM copio
+    # LITERALMENTE el nombre de ejemplo como si fuera la ruta real -- poc_cmd=
+    # '/tmp/ft_leak_standalone poc_font.font 20'. Como YA habia un argumento con la misma
+    # extension, el chequeo viejo (solo apendice si la ruta real esta AUSENTE del todo)
+    # nunca lo arreglaba -- el driver hacia fopen('poc_font.font'), un fichero inexistente,
+    # ANTES de llegar al real inyectado en /tmp/poc.font. Debe REEMPLAZAR el argumento
+    # equivocado en su sitio, no anadir uno nuevo al final.
+    from binoracle.workflows.auto_chain import _ensure_poc_cmd_passes_real_poc_path
+    assert _ensure_poc_cmd_passes_real_poc_path(
+        "/tmp/ft_leak_standalone poc_font.font 20", "/tmp/poc.font"
+    ) == "/tmp/ft_leak_standalone /tmp/poc.font 20"
+
+
+def test_ensure_poc_cmd_passes_real_poc_path_still_appends_when_no_placeholder_exists():
+    # Pass-through del comportamiento original (cero regresion): si poc_cmd no menciona
+    # NINGUN fichero con la misma extension, se sigue apendiendo al final como antes.
+    from binoracle.workflows.auto_chain import _ensure_poc_cmd_passes_real_poc_path
+    assert _ensure_poc_cmd_passes_real_poc_path(
+        "/tmp/poc --verbose", "/tmp/poc.font"
+    ) == "/tmp/poc --verbose /tmp/poc.font"
