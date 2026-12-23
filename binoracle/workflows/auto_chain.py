@@ -2464,6 +2464,23 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                         if not _driver_candidates:
                             _driver_candidates = [(n, d) for n, d in _issue_members
                                                   if n.lower().endswith(".py")]
+                        # Confirmado en vivo (CVE-2026-50811, FreeType): el mismo adjunto
+                        # traia DOS .c -- 'ft_get_design_dump.c' (una utilidad de inspeccion
+                        # generica, siempre sale limpio/exit=0, nunca dispara el bug real) y
+                        # 'ft_info_leak_poc.c' (el disparador real de la CVE -- heap spray +
+                        # FT_Get_Var_Design_Coordinates con num_coords fuera de rango ->
+                        # fuga de un puntero de libc). Tomar simplemente el primero del orden
+                        # de la lista eligio el utilitario por casualidad. Si hay varios
+                        # candidatos, prioriza el que tenga 'poc'/'crash'/'exploit'/'trigger'/
+                        # 'repro' en el nombre -- la misma señal de nombre de fichero que
+                        # _is_poc_path ya usa para elegir el PAYLOAD, aplicada aqui al DRIVER.
+                        if len(_driver_candidates) > 1:
+                            def _driver_name_score(pair):
+                                n = pair[0].lower()
+                                return 0 if re.search(
+                                    r'poc|crash|exploit|trigger|repro', n) else 1
+                            _driver_candidates = sorted(_driver_candidates,
+                                                        key=_driver_name_score)
                         if _driver_candidates:
                             _driver_name, _driver_bytes = _driver_candidates[0]
                             try:

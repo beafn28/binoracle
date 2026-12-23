@@ -394,3 +394,57 @@ def test_auto_binary_stage_falls_back_to_issue_attachment_when_nvd_has_no_public
     assert decoded == b"FAKEFONTBYTES" * 100
     assert not any("poc.c" in cmd for cmd in setup_cmds), (
         "el driver .c no deberia inyectarse como si fuera el payload")
+
+
+def test_auto_binary_stage_prefers_the_poc_named_driver_over_a_generic_utility(monkeypatch):
+    """Regresion real (CVE-2026-50811, FreeType): el mismo adjunto de issue trae DOS .c --
+    'ft_get_design_dump.c' (una utilidad de inspeccion generica que nunca dispara el bug
+    real) y 'ft_info_leak_poc.c' (el disparador REAL de la CVE: heap spray + llamada con
+    num_coords fuera de rango). Tomar sin mas el primero de la lista elegia el utilitario
+    por casualidad -- el LLM, viendo solo ese codigo inofensivo como contexto, nunca podia
+    generar un poc_cmd/setup_cmds que de verdad disparara el bug. Cuando hay varios
+    candidatos .c, debe preferirse el que tenga 'poc'/'crash'/'exploit'/'trigger'/'repro' en
+    el nombre, confirmado inspeccionando el contenido del prompt real que recibe la LLM."""
+    from binoracle.workflows import auto_chain, binaryverify
+
+    def fake_fetch_via_issue(repo_url, patch_commit, timeout=20):
+        # Mismo orden real observado en vivo: la utilidad generica aparece ANTES que el
+        # driver real con 'poc' en el nombre.
+        return [("ft_get_design_dump.c", b"/* generic dump utility, never crashes */"),
+                ("ft_info_leak_poc.c", b"/* REAL exploit driver: heap spray + OOB read */"),
+                ("crash_reproducer_rep01.font", b"FAKEFONTBYTES" * 100)]
+
+    monkeypatch.setattr(auto_chain, "fetch_poc_members_via_issue_attachment", fake_fetch_via_issue)
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    captured_prompts = []
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            import json as _j
+            captured_prompts.append(messages)
+            return _j.dumps({
+                "package": "freetype", "version": "2.14.3", "os": "ubuntu",
+                "poc_cmd": "/tmp/poc /tmp/poc.font", "crash_pattern": "",
+            })
+
+    llm = _FakeLLM()
+    cve_info = _InfoWithPatchNoPublicExploit(
+        "FreeType FT_Get_Var_Design_Coordinates OOB read heap info leak",
+        references=[{"url": "https://gitlab.freedesktop.org/freetype/freetype/-/commit/"
+                            "5a280ecde6f324de0d226261036e736e0cb49a71"}],
+    )
+    result = ChainResult(cve_id="CVE-2026-TESTDRIVER", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2026-TESTDRIVER", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    all_prompt_text = " ".join(
+        str(getattr(m, "content", m)) for msgs in captured_prompts for m in msgs)
+    assert "REAL exploit driver" in all_prompt_text, (
+        "la LLM debe recibir el driver con 'poc' en el nombre, no la utilidad generica")
+    assert "generic dump utility" not in all_prompt_text
