@@ -65,6 +65,31 @@ def test_extract_vulnerable_commit_hash_absent_returns_empty():
     assert _extract_vulnerable_commit_hash(info) == ""
 
 
+def test_extract_vulnerable_commit_hash_rejects_a_before_qualified_fix_commit():
+    # Regresion real (CVE-2026-50811, FreeType, pipeline 100% autonomo): la descripcion dice
+    # literalmente "versions before commit 5a280ecde6f3..." -- ese hash es el commit del
+    # PARCHE (confirmado: es el MISMO que _find_patch_urls/NVD ya dan como fix commit), NO
+    # el vulnerable -- el texto dice justo lo contrario, "antes de" ese commit. Sin esto,
+    # _try_build_from_source_strategy construia y probaba el PoC contra el codigo YA
+    # ARREGLADO: el heap-spray del PoC nunca podia filtrar nada (0/20, no un fallo de
+    # infraestructura), un falso negativo silencioso e indistinguible de un PoC que de
+    # verdad no funciona. Debe devolver '' -- deja que el fallback existente
+    # ('patch_commit~1') calcule el padre correctamente.
+    info = _Info(description=(
+        "An out-of-bounds read vulnerability exists in FreeType 2.14.3 and versions before "
+        "commit 5a280ecde6f324de0d226261036e736e0cb49a71 in src/truetype/ttgxvar.c, in the "
+        "TT_Get_Var_Design implementation used by FT_Get_Var_Design_Coordinates"))
+    assert _extract_vulnerable_commit_hash(info) == ""
+
+
+def test_extract_vulnerable_commit_hash_still_accepts_an_unqualified_commit_mention():
+    # Pass-through (cero regresion): sin un calificador "before"/"prior to" delante, una
+    # mencion directa de commit se sigue aceptando tal cual como antes.
+    info = _Info(description=(
+        "A vulnerability was introduced in commit abc1234def and fixed later."))
+    assert _extract_vulnerable_commit_hash(info) == "abc1234def"
+
+
 def test_repo_and_patch_commit_from_patch_urls_real_shape():
     urls = ["https://github.com/LibreDWG/libredwg/commit/"
             "3d0f9fc2eddbd6579c99af3111c37c98f03475d0.diff"]

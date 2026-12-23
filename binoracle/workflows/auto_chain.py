@@ -1684,6 +1684,20 @@ def _ensure_poc_cmd_passes_real_poc_path(poc_cmd: str, real_poc_path: str) -> st
 
 _GIT_DESCRIBE_COMMIT_RE = re.compile(r'-g([0-9a-f]{7,40})\b', re.I)
 _BARE_COMMIT_MENTION_RE = re.compile(r'\bcommit\s+([0-9a-f]{7,40})\b', re.I)
+# Confirmado en vivo (CVE-2026-50811, FreeType): la descripcion dice literalmente "versions
+# before commit 5a280ecde6f3..." -- ese hash es el commit del PARCHE (el mismo que ya da
+# _find_patch_urls/NVD), NO el vulnerable; el texto dice justo lo contrario ("antes de" ese
+# commit, no "en" ese commit). _BARE_COMMIT_MENTION_RE, sin distinguir esto, devolvia el
+# commit del parche como si fuera el vulnerable -- _try_build_from_source_strategy terminaba
+# construyendo y probando el PoC contra el codigo YA ARREGLADO, asi que el heap-spray nunca
+# podia filtrar nada (0/20 leaks reales, no un fallo de infraestructura). Esta señal de
+# calificador ("before"/"prior to"/"older than"/"anterior a"/"antes de" inmediatamente antes
+# de "commit X") hace que el match se descarte del todo -- deja que el fallback ya existente
+# en _try_build_from_source_strategy ('f"{patch_commit}~1"') calcule el padre correctamente,
+# en vez de intentar adivinar la aritmetica de commits aqui.
+_VULN_COMMIT_BEFORE_QUALIFIER_RE = re.compile(
+    r'\b(?:before|prior\s+to|older\s+than|anterior\s+a|antes\s+de)\s+commit\s+'
+    r'([0-9a-f]{7,40})\b', re.I)
 _PATCH_COMMIT_URL_RE = re.compile(
     r'(https://github\.com/[^/]+/[^/]+)/commit/([0-9a-f]{7,40})\.diff')
 # Misma forma que la de arriba, para cualquier instancia de GitLab -- ver el comentario en
@@ -1713,7 +1727,9 @@ def _extract_vulnerable_commit_hash(cve_info) -> str:
         return m.group(1)
     m2 = _BARE_COMMIT_MENTION_RE.search(text)
     if m2:
-        return m2.group(1)
+        m3 = _VULN_COMMIT_BEFORE_QUALIFIER_RE.search(text)
+        if not m3 or m3.group(1).lower() != m2.group(1).lower():
+            return m2.group(1)
     return ""
 
 
