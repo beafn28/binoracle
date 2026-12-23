@@ -18617,6 +18617,25 @@ def verify_generic_websocket_hijacking(
         _attack_confirmed = attack["upgraded"] and (
             not confirm_string or confirm_string in attack["frame_payload"])
 
+        # Negative control: CSWSH needs the victim's AMBIENT credential to matter. Without any
+        # cookie, or if the same handshake works anonymously (legit Origin, no cookie), the WS
+        # is simply public -- accepting a foreign Origin proves nothing about session hijack.
+        if _attack_confirmed:
+            if not auth_cookie:
+                _attack_confirmed = False
+                res.limitations.append("sin auth_cookie: no hay credencial ambiental que "
+                                       "secuestrar; un WS sin autenticacion no es CSWSH")
+            else:
+                anon = _ws_handshake_and_probe(host, port, ws_path, legit_origin,
+                                               "", send_message)
+                res.evidence["anon_status_line"] = anon["status_line"]
+                if anon["upgraded"] and (
+                        not confirm_string or confirm_string in anon["frame_payload"]):
+                    _attack_confirmed = False
+                    res.limitations.append("el handshake SIN cookie tambien reproduce la "
+                                           "evidencia: el WS es publico, la cookie no es lo "
+                                           "que concede acceso (no CSWSH)")
+
         if _attack_confirmed:
             res.verified = True
             res.ok = True
