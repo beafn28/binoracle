@@ -1582,12 +1582,24 @@ def _ensure_compile_step_for_written_c_source(
             continue  # el LLM SI recordo compilarlo -- no tocar nada
         compiler = "c++" if src.endswith((".cc", ".cpp")) else "cc"
         pkg = pkg_name or ""
+        # Tres intentos en cascada, mismo patron usado a mano repetidas veces esta sesion
+        # validando CVEs de FreeType/OpenJPEG/libjpeg: (1) pkg-config con el nombre de
+        # paquete tal cual -- funciona cuando el .pc instalado se llama igual (libdwg,
+        # libopenjp2...); (2) pkg-config con un '2' anadido -- convencion real y comun de
+        # varias bibliotecas (FreeType instala su .pc como 'freetype2', no 'freetype';
+        # confirmado a mano validando CVE-2026-50811/23865) cuyo nombre de paquete apt/
+        # distro no coincide con el nombre de su modulo pkg-config; (3) enlace -l desnudo +
+        # include por defecto como ultimo recurso generico, sin asumir nada especifico de
+        # ningun proyecto.
         extra.append(
             f"{compiler} -O0 -g $CFLAGS {src} -o {base} "
             f"$(pkg-config --cflags --libs {pkg} 2>/dev/null) $LDFLAGS "
-            f"2>{base}_cc.log || "
+            f"2>{base}_cc1.log || "
+            f"{compiler} -O0 -g $CFLAGS {src} -o {base} "
+            f"$(pkg-config --cflags --libs {pkg}2 2>/dev/null) $LDFLAGS "
+            f"2>{base}_cc2.log || "
             f"({compiler} -O0 -g $CFLAGS {src} -o {base} -l{pkg} $LDFLAGS "
-            f"2>>{base}_cc.log || cat {base}_cc.log)")
+            f"2>{base}_cc3.log || cat {base}_cc1.log {base}_cc2.log {base}_cc3.log)")
     return setup_cmds + extra if extra else setup_cmds
 
 

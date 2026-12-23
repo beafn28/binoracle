@@ -172,6 +172,23 @@ def test_ensure_compile_step_adds_one_when_llm_forgot_to_compile_the_driver():
     assert "freetype" in new_cmd  # pkg-config/-l con el nombre real del paquete, no generico
 
 
+def test_ensure_compile_step_tries_pkg_name_plus_2_as_fallback():
+    """Regresion real, confirmada en vivo corriendo el pipeline 100% autonomo de principio a
+    fin ocho veces seguidas (CVE-2026-23865, FreeType): el primer intento de compilar
+    (pkg-config --cflags --libs freetype) fallaba en silencio porque FreeType instala su
+    fichero .pc como 'freetype2', no 'freetype' -- el nombre de paquete que la extraccion del
+    CVE da (el nombre apt/distro real) no siempre coincide con el nombre de su modulo
+    pkg-config. El comando generado debe intentar tambien '<pkg>2' antes de caer al enlace
+    -l desnudo como ultimo recurso."""
+    setup_cmds = ["cat > /tmp/poc.c <<'EOF'\nint main(){return 0;}\nEOF"]
+    result = _ensure_compile_step_for_written_c_source(setup_cmds, "/tmp/poc", "freetype")
+    new_cmd = result[-1]
+    assert "pkg-config --cflags --libs freetype " in new_cmd or \
+        "pkg-config --cflags --libs freetype 2" in new_cmd
+    assert "pkg-config --cflags --libs freetype2" in new_cmd
+    assert "-lfreetype" in new_cmd  # ultimo recurso, enlace desnudo
+
+
 def test_ensure_compile_step_is_a_noop_when_llm_already_compiled_it():
     """Pass-through: si el LLM SI recordo compilar el .c que escribio, no se toca nada."""
     setup_cmds = [
