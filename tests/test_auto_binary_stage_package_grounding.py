@@ -710,6 +710,58 @@ def test_source_build_strategy_discards_a_redundant_git_clone_from_the_llm(monke
     assert any("descartando 'git clone' redundante" in s for s in steps_logged), steps_logged
 
 
+def test_git_clone_target_dir_from_implicit_and_explicit_destination():
+    from binoracle.workflows.auto_chain import _git_clone_target_dir
+    assert _git_clone_target_dir(
+        "git clone https://github.com/WebAssembly/binaryen.git") == "binaryen"
+    assert _git_clone_target_dir(
+        "git clone https://github.com/WebAssembly/binaryen.git /tmp/custom") == "/tmp/custom"
+    assert _git_clone_target_dir("echo not a clone") == ""
+
+
+def test_source_build_strategy_discards_an_orphaned_cd_after_discarding_the_clone(
+        monkeypatch):
+    """Regresion real (CVE-2025-14957, WebAssembly Binaryen, un paso mas alla del 'git clone'
+    redundante ya arreglado): el LLM tambien anadio 'cd binaryen' -- el mismo nombre de
+    directorio que el 'git clone' (ya descartado) habria creado. Sin ese clone, 'cd binaryen'
+    siempre falla (exit 2, el WORKDIR real del Dockerfile es '/src', el proyecto se clona
+    AHI directamente) y aborta la fase de setup igual que el clone original."""
+    from binoracle.workflows import binaryverify
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["setup_cmds"] = setup_cmds or []
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    llm = _FakePackageInferLLM({
+        "package": "binaryen", "version": "125", "os": "generic",
+        "setup_cmds": [
+            "git clone https://github.com/WebAssembly/binaryen.git",
+            "cd binaryen",
+        ],
+        "poc_cmd": "./wasm-opt repro -o /dev/null",
+        "crash_pattern": "",
+    })
+    cve_info = _InfoWithPatchCommitOnly(
+        "WebAssembly Binaryen IRBuilder::makeLocalGet null pointer dereference",
+        references=[{"url": "https://github.com/WebAssembly/binaryen/commit/"
+                            "6fb2b917a79578ab44cf3b900a6da4c27251e0d4"}],
+    )
+    result = ChainResult(cve_id="CVE-2025-TESTCD", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2025-TESTCD", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    setup_cmds = captured.get("setup_cmds", [])
+    assert not any("git clone" in c for c in setup_cmds), setup_cmds
+    assert not any(c.strip() == "cd binaryen" for c in setup_cmds), (
+        f"el 'cd' huerfano hacia el directorio del clone descartado deberia descartarse "
+        f"tambien: {setup_cmds}")
+
+
 def test_ensure_poc_cmd_passes_real_poc_path_appends_when_missing():
     # Regresion real (CVE-2026-23865, FreeType, 9na pasada por el pipeline 100% autonomo):
     # el driver compilado acepta la ruta del PoC por argv[1] y cae a su propio valor por

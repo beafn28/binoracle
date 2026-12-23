@@ -1519,6 +1519,22 @@ _PKG_INSTALL_CMD_RE = re.compile(
 # 128, el codigo generico de git para "fatal"), abortando TODA la fase de setup por un paso
 # que nunca aportaba nada util de todos modos.
 _GIT_CLONE_CMD_RE = re.compile(r'\bgit\s+clone\b', re.I)
+_GIT_CLONE_ARGS_RE = re.compile(
+    r'\bgit\s+clone\b\s+(?:-\S+\s+)*(?P<url>\S+)(?:\s+(?P<dir>\S+))?', re.I)
+
+
+def _git_clone_target_dir(cmd: str) -> str:
+    """Nombre del directorio al que 'git clone <url> [dir]' deja el repo: el argumento
+    explicito de destino si se dio, o si no el nombre base del repo (quitando '.git') --
+    exactamente la misma convencion que usa git. Devuelve '' si cmd no es un git clone."""
+    m = _GIT_CLONE_ARGS_RE.search(cmd)
+    if not m:
+        return ""
+    if m.group("dir"):
+        return m.group("dir")
+    url = m.group("url")
+    base = url.rstrip("/").rsplit("/", 1)[-1]
+    return base[:-4] if base.endswith(".git") else base
 
 
 def _move_pkg_installs_from_setup_to_dockerfile(
@@ -3082,11 +3098,28 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             f"{', '.join(c[:50] for c in _moved_for_source_build)}")
     _discarded_clones = [c for c in _setup_cmds_for_source_build if _GIT_CLONE_CMD_RE.search(c)]
     if _discarded_clones:
+        # Mismo bug, un paso mas adelante (CVE-2025-14957, WebAssembly Binaryen): tras
+        # descartar el 'git clone' redundante, el LLM TAMBIEN habia anadido un 'cd <dir>'
+        # huerfano para entrar al directorio que ese clone iba a crear ('cd binaryen', el
+        # mismo nombre que git le habria dado al repo) -- sin el clone, ese directorio nunca
+        # existe (el WORKDIR real del Dockerfile es '/src', el proyecto se clona AHI
+        # directamente, nunca en un subdirectorio con el nombre del repo), asi que el 'cd'
+        # solitario falla (exit 2, 'No such file or directory') y aborta la fase de setup
+        # igual que el clone que ya se quito. Se descarta tambien cualquier 'cd <mismo-dir>'
+        # SOLITARIO (sin ningun '&&'/';' encadenado -- un cd que SI forma parte de un comando
+        # mas largo podria seguir aportando algo util, no se toca).
+        _clone_dirs = {_git_clone_target_dir(c) for c in _discarded_clones}
+        _clone_dirs.discard("")
+        _discarded_cds = [c for c in _setup_cmds_for_source_build
+                          if c.strip().split() and c.strip().split()[0] == "cd"
+                          and len(c.strip().split()) == 2
+                          and c.strip().split()[1] in _clone_dirs]
         _setup_cmds_for_source_build = [c for c in _setup_cmds_for_source_build
-                                        if not _GIT_CLONE_CMD_RE.search(c)]
+                                        if not _GIT_CLONE_CMD_RE.search(c)
+                                        and c not in _discarded_cds]
         step(f"  descartando 'git clone' redundante del LLM para el build-desde-fuente (el "
             f"Dockerfile generado ya clona y construye el proyecto real en /src): "
-            f"{', '.join(c[:60] for c in _discarded_clones)}")
+            f"{', '.join(c[:60] for c in _discarded_clones + _discarded_cds)}")
     _setup_cmds_for_source_build = _ensure_compile_step_for_written_c_source(
         _setup_cmds_for_source_build, poc_cmd, pkg_name,
         extra_written_sources=[_real_driver_path] if _real_driver_path else None)
