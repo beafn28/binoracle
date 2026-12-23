@@ -1604,7 +1604,6 @@ def _ensure_compile_step_for_written_c_source(
             # mas abajo NUNCA llegaba a correr, identico al bug original.
             cmd = f"test -f {base_compiled} || ({cmd}) || true"
         result.append(cmd)
-    already_has_binary_check = " ".join(result)
     extra: List[str] = []
     for src in written_sources:
         base = os.path.splitext(src)[0]
