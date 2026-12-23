@@ -1880,6 +1880,75 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
      the real, fully unattended `binoracle cve <ID>` path, and it does not yet reach
      `verified=True` on its own for a case this engine CAN verify once given the right PoC.
 
+  **The gap from run 3 WAS built (see `fetch_poc_members_via_issue_attachment` above), and
+  the test continued for seven more runs, fixing one more real bug after each failure, until
+  the fully unattended `binoracle cve CVE-2026-23865` run reached `verified=True` on its
+  own -- zero manual input, 98% engine confidence.**
+  4. Fourth run (after wiring the new issue-attachment PoC discovery into
+     `_auto_binary_stage`): found nothing, silently, in ~0.6s -- too fast for the real chain
+     to have run. Root cause: NVD's patch-commit reference points at `gitlab.com/freetype/
+     freetype`, a read-only mirror whose issue tracker 404s; the real issue (with the PoC
+     attachment) only exists on the canonical project, `gitlab.freedesktop.org/freetype/
+     freetype`. Fixed: `_resolve_canonical_repo_url` reads the mirror's own README for its
+     "Official Mirror of: <a href=...>" line (a real, common GitLab convention) and retries
+     there when the first host yields nothing.
+  5. Fifth run: correctly found and injected the real PoC font (`poc_itemvar.ttf`,
+     confirmed in the log: `"PoC real encontrado via adjunto de issue"`) -- but the LLM,
+     seeing only the payload's path and no driver code, invented a nonsensical
+     `poc_cmd='freetype-config --cflags | xargs gcc -o /tmp/poc /tmp/poc.c'` referencing a
+     `/tmp/poc.c` that was never written anywhere. Fixed: feed the real driver's source
+     (`runner.c`, preferring `.c`/`.cpp` over a `.py` fixture generator found in the same
+     attachment) into `_real_poc_text`, the same mechanism already used to give the LLM a
+     GitHub-sourced PoC's real code to adapt from.
+  6. Sixth run: the LLM now wrote a real, correct `/tmp/poc.c` (real FreeType includes,
+     real API calls) via heredoc -- but its multi-step plan never included the `gcc -o
+     /tmp/poc /tmp/poc.c ...` compile step; `poc_cmd` ran `/tmp/poc` as expected and got
+     `exit=127 "not found"`. A small local model doesn't always reliably chain a
+     "write + compile + run" plan in one response. Fixed: `_ensure_compile_step_for_
+     written_c_source`, a generic guardrail that detects "a .c/.cc/.cpp was heredoc'd,
+     nothing compiles it" and appends a best-effort `pkg-config`-based compile command.
+  7. Seventh run: the LLM this time put the compile step directly into `poc_cmd` itself
+     (`gcc -o /tmp/poc /tmp/poc.c -lfreetype && /tmp/poc`, a reasonable plan) but ALSO added
+     its own `setup_cmd`, `"apt-get install -y libfreetype6-dev"` -- redundant (the
+     build-from-source strategy already runs `make install` with network access during its
+     own `docker build`) and doomed to fail (`exit 100`, no network inside the already-
+     launched `--network none` container). `_move_pkg_installs_from_setup_to_dockerfile`
+     already existed to catch exactly this pattern, and the previous fix's compile-step
+     guardrail already existed too -- but BOTH were only ever called *after*
+     `_try_build_from_source_strategy`, never in time for it. Fixed: apply both, on a
+     dedicated copy of `setup_cmds`, right before that call.
+  8. Eighth run: both guardrails fired correctly this time (the redundant `apt-get`
+     discarded, a real compile step appended by the engine itself) -- but the compile still
+     failed silently. Root cause: FreeType installs its `pkg-config` module as `freetype2`,
+     not `freetype` -- the package name this engine extracts from a CVE (the real apt/distro
+     name) doesn't always match its `pkg-config` module name, the exact mismatch hit by hand
+     multiple times this session validating FreeType/OpenJPEG CVEs manually. Fixed: added a
+     second `pkg-config` attempt trying `<pkg_name>2` before the bare `-l` last resort.
+  9. Ninth run: the compile finally succeeded and the driver actually RAN (`"ejecutando
+     PoC: /tmp/poc"`, no longer "not found") -- but `poc_cmd='/tmp/poc'` had no argument, so
+     the driver fell back to its own default font path (`"No font path argument given,
+     using default: tests/poc_itemvar_store/poc_itemvar.ttf"`, a path relative to the
+     researcher's own repo that doesn't exist in the container) and exited cleanly without
+     ever opening the real font injected at `/tmp/poc.ttf`. Fixed: `_ensure_poc_cmd_passes_
+     real_poc_path` appends the known real PoC path as a final argument when `poc_cmd`
+     never mentions it.
+  10. **Tenth run: `binoracle cve CVE-2026-23865` -- nothing but the CVE ID -- reached
+      `verified=True` entirely on its own.** `poc_cmd="/tmp/poc /tmp/poc.ttf"` against the
+      vulnerable commit: `"Segmentation fault", exit=139 (SIGSEGV)`; the mandatory negative
+      control against the patched commit, same compiled driver, same font: `exit=0,
+      "FT_Set_Var_Design_Coordinates completed"`. `"BINARIO VERIFICADO (build desde fuente
+      real + control negativo): freetype crash confirmado"`. Engine confidence: 98%.
+
+  Five real, generic bugs found and fixed across runs 4-9, each one discovered only by
+  actually running the full unattended pipeline and reading what it really did -- not by
+  reasoning about the code in the abstract. None of the fixes are specific to FreeType or to
+  this one CVE (a GitLab-mirror canonical-host resolver, a driver-source-to-LLM feed, a
+  write-but-never-compiled guardrail, a `pkg-config` module-name fallback, and a
+  PoC-path-argument guardrail are all equally applicable to any future CVE that reaches the
+  same code paths). This is, as far as this corpus's own history goes, the first CVE this
+  engine has ever verified completely unattended, from nothing but a CVE ID, with zero
+  hand-fed `poc_cmd`/patch-commit/PoC-file research -- exactly what was asked for.
+
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
   construction. Two real false-positive patterns were found and fixed this sprint, both by the
