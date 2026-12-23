@@ -978,9 +978,6 @@ def _detect_cms_fingerprint(source_dir: str) -> Optional[str]:
             # Keystone: dep "@keystone-6/core" or "@keystonejs/keystone"
             if any(k.startswith(("@keystone-6/", "@keystonejs/")) for k in deps_all):
                 return "keystone"
-            # Vite: dep "vite" or name contains "vite"
-            if "vite" in deps_all or "vite" in name:
-                return "vite"
             # Hono: dep "hono"
             if "hono" in deps_all:
                 return "hono"
@@ -1002,6 +999,18 @@ def _detect_cms_fingerprint(source_dir: str) -> Optional[str]:
             # Astro: dep "astro"
             if "astro" in deps_all:
                 return "astro"
+            # Vite: dep "vite" or name contains "vite" -- checked LAST among the JS
+            # framework fingerprints on purpose. "vite" is the build tool bundled as a
+            # devDependency by most of the frameworks above (SvelteKit and Nuxt/Nitro
+            # projects virtually always list "vite" alongside "@sveltejs/kit"/"nuxt";
+            # Remix's Vite plugin and many Astro setups do too), so checking it FIRST
+            # (as this did before) shadowed every one of those more specific, more
+            # accurate fingerprints with the generic "vite" catch-all -- the wrong
+            # Dockerfile/startup heuristic got picked for every such app. Keeping this
+            # check last makes it a true fallback: it only fires for a bare
+            # Vite-only project that matched none of the named frameworks above.
+            if "vite" in deps_all or "vite" in name:
+                return "vite"
         except (OSError, ValueError, KeyError):
             pass
     # PHP CMS detection via composer.json
