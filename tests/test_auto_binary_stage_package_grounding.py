@@ -205,11 +205,38 @@ def test_ensure_compile_step_protects_llms_own_compile_attempt_and_adds_a_fallba
     ]
     result = _ensure_compile_step_for_written_c_source(setup_cmds, "/tmp/poc", "freetype")
     assert result[0] == setup_cmds[0]  # el heredoc nunca se toca
-    assert result[1] == "test -f /tmp/poc || (gcc -o /tmp/poc /tmp/poc.c -lfreetype)", (
+    assert result[1] == "test -f /tmp/poc || (gcc -o /tmp/poc /tmp/poc.c -lfreetype) || true", (
         "el intento del LLM se protege tal cual, nunca se reescribe su contenido")
     assert len(result) == 3, "debe anadirse un intento de respaldo en cascada detras"
     assert result[2].startswith("test -f /tmp/poc || cc")
     assert "pkg-config --cflags --libs freetype" in result[2]
+
+
+def test_ensure_compile_step_wrapped_llm_attempt_never_aborts_even_if_everything_fails():
+    """Prueba de shell REAL (no mockeada): confirma que el bug exacto encontrado en vivo
+    (CVE-2026-50811, segunda pasada) esta de verdad arreglado -- 'test -f X || (Y)' SIN un
+    '|| true' final devuelve el exit code de Y si Y tambien falla, abortando la fase de
+    setup igual que antes, solo un paso mas tarde. Ejecuta el comando protegido real en un
+    shell de verdad (sh -c) con un comando Y que garantizado falla (gcc contra un .c
+    inexistente) y comprueba que el exit code del propio comando protegido es SIEMPRE 0."""
+    import subprocess
+    setup_cmds = [
+        "cat > /tmp/__does_not_exist__.c <<'EOF'\nint main(){return 0;}\nEOF",
+        # El "intento del LLM": referencia un .c que no se escribira donde cc lo busca
+        # (garantiza que este tambien falle), igual que el -lz equivocado del caso real.
+        "gcc -o /tmp/__does_not_exist__ /tmp/__does_not_exist__.c -lno-such-lib-xyz",
+    ]
+    # pkg_name deliberadamente sin sentido para que las tres cascadas del respaldo TAMBIEN
+    # fallen -- el escenario mas adverso posible.
+    result = _ensure_compile_step_for_written_c_source(
+        setup_cmds, "/tmp/__does_not_exist__", "no-such-package-xyz")
+    for cmd in result:
+        if cmd == setup_cmds[0]:
+            continue  # el heredoc no es el comando bajo prueba aqui
+        r = subprocess.run(["sh", "-c", cmd], capture_output=True, timeout=10)
+        assert r.returncode == 0, (
+            f"el comando protegido NUNCA debe devolver distinto de 0, incluso si todos los "
+            f"intentos de compilacion internos fallan: {cmd!r} -> exit {r.returncode}")
 
 
 def test_ensure_compile_step_is_a_noop_when_no_c_source_was_written():

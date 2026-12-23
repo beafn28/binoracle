@@ -1596,8 +1596,13 @@ def _ensure_compile_step_for_written_c_source(
             base_compiled = os.path.splitext(src_compiled)[0]
             # Mismo comando del LLM tal cual, solo protegido para que un fallo suyo (p.ej. la
             # libreria equivocada, ver CVE-2026-50811 arriba) no aborte toda la fase de setup
-            # -- se deja intentar igual, por si acaso SI funciona.
-            cmd = f"test -f {base_compiled} || ({cmd})"
+            # -- se deja intentar igual, por si acaso SI funciona. El '|| true' final es
+            # OBLIGATORIO, no cosmetico: sin el, 'test -f X || (Y)' devuelve el exit code de
+            # Y si Y tambien falla (test -f X es falso -> se evalua (Y) -> (Y) falla -> TODA
+            # la expresion falla) -- exactamente el mismo abort que se queria evitar, solo
+            # que un paso mas tarde. Confirmado en vivo: sin esto, el intento de respaldo de
+            # mas abajo NUNCA llegaba a correr, identico al bug original.
+            cmd = f"test -f {base_compiled} || ({cmd}) || true"
         result.append(cmd)
     already_has_binary_check = " ".join(result)
     extra: List[str] = []
