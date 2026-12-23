@@ -2045,6 +2045,106 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   are found by actually running the pipeline end-to-end and reading what it really did, never
   by reasoning about the code from the outside.
 
+- **[M] Third full-autonomy milestone, a THIRD distinct project (WebAssembly Binaryen, not
+  FreeType): CVE-2025-14957, `IRBuilder::makeLocalGet` null-pointer dereference. Nine runs,
+  nine more real generic bugs, ending in `VERIFICADO` at 98% engine confidence, entirely
+  unattended -- also the first run to produce the real step-by-step screenshots (see the
+  feature below) for a non-FreeType project.** Run immediately after CVE-2026-50811 to keep
+  testing generalization across codebases (also tried CVE-2026-15520, GNU LibreDWG, which
+  has no public PoC reachable through ANY automated channel -- an honest, unfixable "no PoC
+  found" gap, not a bug, left as `NO CONFIRMADO`; one small generic fix from that attempt,
+  stripping inline-code backticks from a generated `poc_cmd`, is listed among the nine below).
+  All nine bugs share the same root cause, a new one not seen validating FreeType: the
+  generated Dockerfile for the build-from-source strategy already clones, checks out the
+  exact commit, configures, and fully builds the ENTIRE project with network access -- but
+  the LLM, following its general "install a toolchain, write a harness, compile it" playbook
+  (written for the *other*, generic-Dockerfile strategy, where the LLM genuinely does have to
+  assemble the build itself), kept re-doing that same project-level work in `setup_cmds`,
+  which runs with no network against an already-fully-built tree.
+  1. `git clone https://github.com/WebAssembly/binaryen.git /tmp/binaryen` in setup_cmds --
+     redundant (the Dockerfile already clones into `/src`) and doomed (no network in the
+     already-launched container), aborting the whole setup phase on the first failure.
+  2. The LLM's inline-code-backtick bug (CVE-2026-15520, GNU LibreDWG, no public PoC found
+     by any channel): the WHOLE command wrapped in a single pair of backticks on one line
+     ("`` `./libredwg -d /path/to/vulnerable/file.dwg` ``"), not a triple-backtick block --
+     the existing fence-stripping regex (built for CVE-2026-50811's block-fence case) never
+     matched a single-backtick inline-code wrap. This CVE still can't reach `VERIFIED`
+     without a real PoC, but the backtick fix is fully generic.
+  3. The orphaned `cd binaryen` left after discarding the clone above -- same directory name
+     git would have created, now nonexistent, aborting setup exactly like the clone did.
+  4. `git checkout 6fb2b917a79578ab...` -- the PATCH commit's own hash, taken literally from
+     the CVE/patch URL, added by the LLM on top of a Dockerfile that already checks out the
+     correct VULNERABLE commit (which can be `<patch>~1` when the CVE names no explicit
+     vulnerable commit, something the LLM has no way to know). Worse than the others: on
+     success this doesn't fail loudly, it silently swaps the tree to the ALREADY-PATCHED code
+     with zero visible error -- the single most dangerous failure mode found all session (a
+     false negative, or a false positive if the PoC happened to behave identically on both).
+  5. `mkdir build` -- the Dockerfile already runs `cmake -B build .` for any CMakeLists.txt
+     project, which already creates that directory; a plain `mkdir` (no `-p`) then fails
+     outright (exit 1, File exists).
+  6. `cd build` + `cmake .. -DCMAKE_BUILD_TYPE=Release ...` with the LLM's own flags, distinct
+     from what the Dockerfile already configured the SAME build directory with -- cmake
+     refuses to reconfigure an existing cache with different flags without clearing it first
+     (exit 1). All five of 1/3/4/5/6 were consolidated into one
+     `_discard_redundant_project_build_steps` instead of staying five separate ad-hoc filters
+     -- one place to reason about "any project-level build step the LLM adds here is always
+     redundant, sometimes dangerous," rather than five.
+  7. A bare `make -j$(nproc)` slipped through that same filter's first version, which only
+     matched `-j` followed by literal digits, not a command substitution for the real core
+     count; widened to `-j\S*`. A later run also had `AFL_USE_ASAN=1 make -j$(nproc)` (an
+     inline environment-variable assignment copied from the issue's own fuzzing build
+     instructions) slip through the same way, needing a second widening to allow leading
+     `VAR=value` tokens before `make`.
+  8. Once the project finally built clean, `poc_cmd='./wasm-opt repro -o /dev/null'` still
+     failed ("./wasm-opt: not found") despite `make` having compiled it successfully -- the
+     Dockerfile's `make install`/`cmake --install build` step leaves the real tool on the
+     standard `$PATH` (e.g. `/usr/local/bin`), never in the later `docker exec` session's
+     working directory, which a leading `./` forces the shell to search instead. Stripped
+     generically for the source-build strategy, mirroring the reasoning already established
+     for LibreDWG's `dwgread` in this same function family.
+  9. Even with `wasm-opt` now resolvable, it failed opening `'repro'` -- a THIRD distinct
+     PoC-hosting pattern, on top of the two already handled (an attachment listed as an NVD
+     reference; a file uploaded directly to a GitHub issue): the issue's own body TEXT linked
+     the real malformed `.wasm` file hosted in an unrelated scratch repo as plain markdown
+     prose ("Download Link: `[repro](https://github.com/oneafter/1204/blob/main/af1)`").
+     `poc_cmd` was already correctly derived from that same text -- the command was right,
+     the file it named was simply never written anywhere. `_fetch_poc_blob_link_from_text`
+     rewrites GitHub's rendered-HTML `/blob/` URL to `raw.githubusercontent.com` and downloads
+     the real bytes. Surfaced a second bug in the same area: the real file has NO extension at
+     all (`repro`, not `poc.wasm`), which neither of the existing poc_cmd-path guardrails
+     (exact-match, or matching-extension) could handle -- fixed by checking for an exact
+     basename match first.
+
+  Real log evidence from the 9th and final run: `poc_cmd='wasm-opt /tmp/repro -o /dev/null'`
+  against the vulnerable commit crashed with a real assertion failure (`wasm-opt: /src/src/
+  wasm/wasm.cpp:1603: bool wasm::Function::isVar(wasm::Index):`, SIGABRT, exit 134); the same
+  command against the patched commit instead hit the patch's own new input-validation error
+  (`[parse exception: invalid local.get index (at 0:38)] Fatal: error parsing wasm`, exit 1,
+  no crash) -- a different, non-matching failure mode, exactly what a real version-dependent
+  fix looks like. Final verdict `VERIFICADO`, engine confidence 98%. Binaryen's build is
+  genuinely slow under this machine's amd64 emulation (roughly 650-1600s per fresh
+  no-cache build, sometimes consuming most of a single strategy call's 1800s budget on its
+  own) -- several of the nine runs above needed the full budget just to reach the point where
+  the NEXT bug could even surface, a real cost of testing generalization against a large
+  C++ codebase rather than a logic flaw in itself.
+
+- **[S] Real step-by-step evidence screenshots, requested directly after reviewing the first
+  two full-autonomy milestones above.** The "visual evidence" screenshot already rendered
+  only real data (stdout/stderr/exit_code captured from an actual Docker run, never
+  fabricated), but it showed just `wr.detail`, a one-line summary, as a single image -- the
+  full real evidence from BOTH runs (vulnerable commit AND the patched negative control) was
+  already being captured into each `WpVerifyResult`'s own `evidence` dict, but
+  `_try_build_from_source_strategy` discarded the patched run's evidence entirely right after
+  checking `wr_patched.verified`, so the report/screenshots could only ever show the
+  vulnerable side, never the full "before vs. after" that is what actually proves a negative
+  control. `wr_patched.evidence` is now preserved as `evidence['patched_control_evidence']`,
+  and `_capture_binary_verify_steps_screenshots` renders two separate real images instead of
+  one: step 1/2 (the real PoC run against the vulnerable commit, full stdout/stderr/exit
+  code/signal name) and step 2/2 (the same PoC against the patched commit, same real fields,
+  clean). Confirmed embedded in the generated report for both CVE-2026-50811 and this
+  CVE-2025-14957 Binaryen run above. No new evidence fabricated anywhere -- this only exposes
+  data that was already captured from real Docker runs but never rendered.
+
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
   construction. Two real false-positive patterns were found and fixed this sprint, both by the
