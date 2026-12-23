@@ -2735,8 +2735,34 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     # (la pieza que CVE-2022-37434 demostro que faltaba). Devuelve None sin tocar nada cuando no
     # hay un commit vulnerable exacto o un commit de parche conocidos -- la inmensa mayoria de
     # CVEs, que siguen el resto de estrategias exactamente igual que antes.
+    # Saneado especifico de esta estrategia, SOLO sobre una copia de setup_cmds (nunca sobre
+    # la variable original: las demas estrategias mas abajo siguen necesitando su propio
+    # 'setup_cmds'/'dockerfile_body' sin tocar si esta no aplica). Dos problemas reales
+    # confirmados en vivo corriendo el pipeline 100% autonomo de principio a fin, 6 y 7 veces
+    # seguidas (CVE-2026-23865, FreeType):
+    #   (1) el LLM a veces anade 'apt-get install -y lib<pkg>-dev' a setup_cmds para poder
+    #       enlazar el driver que el mismo escribio -- pero _try_build_from_source_strategy
+    #       ya corre 'make install' DENTRO del Dockerfile que construye (con red, durante
+    #       docker build), asi que la libreria real recien compilada ya esta instalada antes
+    #       de que ningun setup_cmd corra; ese apt-get es redundante Y esta condenado a
+    #       fallar sin excepcion contra el contenedor ya lanzado (--network none, exit 100).
+    #       _move_pkg_installs_from_setup_to_dockerfile ya detecta este patron de comando,
+    #       pero solo se llamaba mas abajo, DESPUES de esta estrategia -- nunca a tiempo para
+    #       ella. Aqui se descarta sin mas (nunca se mueve a ningun Dockerfile: esta
+    #       estrategia construye el suyo propio, generico, en _build_from_source_dockerfile*,
+    #       no el 'dockerfile_body' que usan las demas estrategias).
+    #   (2) _ensure_compile_step_for_written_c_source (ver arriba) tenia el mismo problema de
+    #       orden -- solo se llamaba mas abajo, nunca a tiempo para esta estrategia.
+    _setup_cmds_for_source_build, _, _moved_for_source_build = (
+        _move_pkg_installs_from_setup_to_dockerfile(setup_cmds, ""))
+    if _moved_for_source_build:
+        step(f"  descartando instalacion(es) de paquete redundante(s) para el build-desde-"
+            f"fuente ('make install' ya deja la libreria real recien compilada disponible): "
+            f"{', '.join(c[:50] for c in _moved_for_source_build)}")
+    _setup_cmds_for_source_build = _ensure_compile_step_for_written_c_source(
+        _setup_cmds_for_source_build, poc_cmd, pkg_name)
     _source_build_wr = _try_build_from_source_strategy(
-        cve_info, poc_cmd, crash_pattern, setup_cmds, step)
+        cve_info, poc_cmd, crash_pattern, _setup_cmds_for_source_build, step)
     if _source_build_wr is not None:
         wr = _source_build_wr
         if wr.verified:

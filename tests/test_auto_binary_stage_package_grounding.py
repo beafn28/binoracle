@@ -542,3 +542,65 @@ def test_run_report_stage_embeds_binary_screenshots_as_markdown_images():
     md = _run_report_stage(result, step=lambda m: None, lang="es", save=False)
     assert "data:image/png;base64,ZmFrZS1wbmctYnl0ZXM=" in md
     assert "CVE-2026-TEST4: VERIFICADO (lab Docker)" in md
+
+
+class _InfoWithPatchCommitOnly:
+    """cve_info minimo con solo .references (commit del parche real) -- dispara la
+    estrategia _try_build_from_source_strategy, sin exploit_refs/has_public_exploit."""
+
+    def __init__(self, description, references):
+        self.description = description
+        self.has_public_exploit = False
+        self.exploit_refs = []
+        self.references = references
+
+    def __str__(self):
+        return self.description
+
+
+def test_source_build_strategy_gets_sanitized_setup_cmds_not_the_raw_llm_ones(monkeypatch):
+    """Regresion real, confirmada en vivo corriendo el pipeline 100% autonomo de principio a
+    fin siete veces seguidas (CVE-2026-23865, FreeType): _move_pkg_installs_from_setup_to_
+    dockerfile y _ensure_compile_step_for_written_c_source solo se llamaban DESPUES de
+    _try_build_from_source_strategy -- nunca a tiempo para ella. El LLM anadio 'apt-get
+    install -y libfreetype6-dev' a setup_cmds (redundante: _try_build_from_source_strategy
+    ya corre 'make install' con red durante el propio docker build) y la build-desde-fuente
+    fallo con 'comando de setup fallo (codigo 100)' -- apt-get sin red dentro del 'docker
+    exec' ya lanzado. _try_build_from_source_strategy debe recibir setup_cmds YA sin ese
+    comando (nunca movido a ningun Dockerfile -- esta estrategia construye el suyo propio)."""
+    from binoracle.workflows import binaryverify
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["setup_cmds"] = setup_cmds or []
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    llm = _FakePackageInferLLM({
+        "package": "freetype",
+        "version": "2.14.1",
+        "os": "ubuntu",
+        "setup_cmds": ["apt-get install -y libfreetype6-dev",
+                      "cat > /tmp/poc.c <<'EOF'\nint main(){return 0;}\nEOF"],
+        "poc_cmd": "gcc -o /tmp/poc /tmp/poc.c -lfreetype && /tmp/poc",
+        "crash_pattern": "",
+    })
+    cve_info = _InfoWithPatchCommitOnly(
+        "Integer overflow in FreeType tt_var_load_item_variation_store",
+        references=[{"url": "https://gitlab.freedesktop.org/freetype/freetype/-/commit/"
+                            "fc85a255849229c024c8e65f536fe1875d84841c"}],
+    )
+    steps_logged = []
+    result = ChainResult(cve_id="CVE-2026-TESTORDER", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2026-TESTORDER", cve_info=cve_info, llm_notes={},
+        result=result, step=steps_logged.append, llm=llm,
+    )
+    setup_cmds = captured.get("setup_cmds", [])
+    assert not any("apt-get install" in c for c in setup_cmds), (
+        f"el apt-get redundante no deberia llegar al build-desde-fuente: {setup_cmds}")
+    assert any("gcc" in c or "cc " in c or " cc" in c for c in setup_cmds), (
+        f"debe conservar (o anadir) un paso de compilacion real: {setup_cmds}")
+    assert any("descartando instalacion" in s for s in steps_logged), steps_logged
