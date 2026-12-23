@@ -757,3 +757,52 @@ def test_ensure_poc_cmd_passes_real_poc_path_still_appends_when_no_placeholder_e
     assert _ensure_poc_cmd_passes_real_poc_path(
         "/tmp/poc --verbose", "/tmp/poc.font"
     ) == "/tmp/poc --verbose /tmp/poc.font"
+
+
+def test_auto_binary_stage_discards_only_the_placeholder_compile_line_not_the_whole_stage(
+        monkeypatch):
+    """Regresion real (CVE-2026-50811, FreeType, 9na pasada del pipeline 100% autonomo): el
+    LLM copio LITERALMENTE la notacion de placeholder del comentario de documentacion del
+    driver real ('gcc -O2 -o ft_leak_standalone ft_leak_standalone.c -I<ft-include>
+    -L<ft-lib> -lfreetype') como si fuera un comando real. La red de seguridad de
+    placeholders (_sanitize_poc_cmd_placeholders) lo detecto bien, pero abortaba la fase
+    ENTERA ('return \"\"') -- tirando tambien el heredoc que SI escribio bien el .c, e
+    impidiendo que _ensure_compile_step_for_written_c_source (que corre mas abajo, SIN
+    depender del intento roto del LLM) llegara siquiera a aplicarse. Debe descartar SOLO esa
+    linea de compilacion con el placeholder, nunca la fase completa -- el lab Docker debe
+    seguir adelante."""
+    from binoracle.workflows import binaryverify
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["setup_cmds"] = setup_cmds or []
+        captured["poc_cmd"] = poc_cmd
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    llm = _FakePackageInferLLM({
+        "package": "freetype", "version": "2.14.3", "os": "ubuntu",
+        "setup_cmds": [
+            "cat > /tmp/ft_leak_standalone.c <<'EOF'\nint main(){return 0;}\nEOF",
+            "gcc -O2 -o /tmp/ft_leak_standalone /tmp/ft_leak_standalone.c -I<ft-include> "
+            "-L<ft-lib> -lfreetype",
+        ],
+        "poc_cmd": "/tmp/ft_leak_standalone /tmp/poc.font 20",
+        "crash_pattern": "",
+    })
+    cve_info = "FreeType FT_Get_Var_Design_Coordinates OOB read heap info leak"
+    result = ChainResult(cve_id="CVE-2026-50811", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2026-50811", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    assert "setup_cmds" in captured, (
+        "el lab Docker nunca se llego a invocar -- la fase entera se aborto en vez de "
+        "descartar solo la linea de compilacion rota")
+    assert not any("<ft-include>" in c or "<ft-lib>" in c for c in captured["setup_cmds"]), (
+        "el placeholder sin resolver no debe sobrevivir en los setup_cmds finales")
+    assert any("cat >" in c for c in captured["setup_cmds"]), (
+        "el heredoc que SI escribio bien el .c debe seguir presente"
+    )

@@ -2855,6 +2855,27 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     for _sc in setup_cmds:
         _sc_clean, _sc_blocked = _sanitize_poc_cmd_placeholders(_sc, dockerfile_body)
         if _sc_blocked:
+            # Confirmado en vivo (CVE-2026-50811, FreeType, 9na pasada): el LLM copio
+            # LITERALMENTE la notacion de placeholder del propio comentario de documentacion
+            # del driver ("Build: gcc -O2 -o ft_leak_standalone ft_leak_standalone.c
+            # -I<ft-include> -L<ft-lib> ...") como si fuera un comando de compilacion real --
+            # esta red de seguridad lo detecto correctamente (bien: nunca se ejecuta a ciegas
+            # con <ft-include> sin resolver), pero abortar la fase ENTERA tira tambien el
+            # heredoc que SI escribio bien el .c, dejando que
+            # _ensure_compile_step_for_written_c_source nunca llegue a aplicarse -- ese
+            # guardarrail YA SABE compilar genericamente sin depender de este intento roto del
+            # LLM. Si el comando bloqueado es especificamente una invocacion de compilador
+            # (gcc/cc/clang/g++/c++), basta con DESCARTAR esa linea sola (nunca abortar la fase
+            # entera por ella) y dejar que el guardarrail de compilacion, que corre mas abajo,
+            # anada su propio intento en cascada en su lugar. Para cualquier otro tipo de
+            # comando bloqueado (p.ej. un placeholder de host/puerto de red), el abort total
+            # sigue siendo el comportamiento correcto -- no hay un guardarrail generico
+            # equivalente para eso.
+            if re.search(r'\b(?:gcc|cc|clang|g\+\+|c\+\+)\b', _sc):
+                step(f"  descartando comando de compilacion con placeholder sin resolver "
+                    f"(el guardarrail de compilacion generico anadira el suyo propio): "
+                    f"{_sc_blocked} (setup_cmds: {_sc[:60]!r})")
+                continue
             step(f"  {_sc_blocked} (setup_cmds: {_sc[:60]!r})")
             result.add_step("binary_auto_lab", "skip", _sc_blocked)
             return ""
