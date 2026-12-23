@@ -806,3 +806,27 @@ def test_auto_binary_stage_discards_only_the_placeholder_compile_line_not_the_wh
     assert any("cat >" in c for c in captured["setup_cmds"]), (
         "el heredoc que SI escribio bien el .c debe seguir presente"
     )
+
+
+def test_ensure_poc_cmd_uses_real_driver_binary_replaces_the_wrong_executable():
+    # Regresion real (CVE-2026-50811, FreeType): el driver real se escribe VERBATIM en una
+    # ruta FIJA ('/tmp/driver.c' -> compilado a '/tmp/driver'), pero el LLM genera poc_cmd a
+    # partir del comentario de USO del propio driver ('usage: %s <poc_font.ttf> [runs]',
+    # donde %s es el nombre de ejemplo del fichero original, 'ft_leak_standalone') -- debe
+    # reemplazar el PRIMER token (el ejecutable) por la ruta real que de verdad se compila.
+    from binoracle.workflows.auto_chain import _ensure_poc_cmd_uses_real_driver_binary
+    assert _ensure_poc_cmd_uses_real_driver_binary(
+        "/tmp/ft_leak_standalone /tmp/poc.font 20", "/tmp/driver"
+    ) == "/tmp/driver /tmp/poc.font 20"
+
+
+def test_ensure_poc_cmd_uses_real_driver_binary_is_a_noop_when_already_correct():
+    from binoracle.workflows.auto_chain import _ensure_poc_cmd_uses_real_driver_binary
+    cmd = "/tmp/driver /tmp/poc.font 20"
+    assert _ensure_poc_cmd_uses_real_driver_binary(cmd, "/tmp/driver") == cmd
+
+
+def test_ensure_poc_cmd_uses_real_driver_binary_is_a_noop_without_a_known_path():
+    from binoracle.workflows.auto_chain import _ensure_poc_cmd_uses_real_driver_binary
+    assert _ensure_poc_cmd_uses_real_driver_binary("/tmp/poc", "") == "/tmp/poc"
+    assert _ensure_poc_cmd_uses_real_driver_binary("", "/tmp/driver") == ""

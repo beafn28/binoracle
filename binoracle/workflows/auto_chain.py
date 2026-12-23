@@ -1692,6 +1692,28 @@ def _ensure_poc_cmd_passes_real_poc_path(poc_cmd: str, real_poc_path: str) -> st
     return f"{poc_cmd} {real_poc_path}"
 
 
+def _ensure_poc_cmd_uses_real_driver_binary(poc_cmd: str, real_driver_binary_path: str) -> str:
+    """Si el driver real se escribio VERBATIM en una ruta FIJA (ver _real_driver_path en
+    _auto_binary_stage) y por tanto se compila SIEMPRE al mismo binario conocido (p.ej.
+    '/tmp/driver'), reemplaza el PRIMER token de poc_cmd (el ejecutable) por esa ruta --
+    nunca deja que el nombre que el LLM eligio sobreviva si no coincide.
+
+    Bug real, confirmado en vivo (CVE-2026-50811, FreeType, pasada tras la escritura verbatim
+    del driver): el LLM genera poc_cmd a partir del comentario de USO del propio driver real
+    ('usage: %s <poc_font.ttf> [runs]', donde '%s' es el nombre de ejemplo del propio fichero,
+    'ft_leak_standalone') -- pero el binario que de verdad se compila esta en la ruta FIJA que
+    este pipeline decidio ('/tmp/driver', nunca '/tmp/ft_leak_standalone'), asi que poc_cmd
+    invocaba un ejecutable que nunca existe ('/tmp/ft_leak_standalone: not found', exit 127)
+    pese a que el binario real SI se compilo correctamente, solo que con otro nombre."""
+    if not real_driver_binary_path or not poc_cmd:
+        return poc_cmd
+    tokens = poc_cmd.split(" ")
+    if not tokens or tokens[0] == real_driver_binary_path:
+        return poc_cmd
+    tokens[0] = real_driver_binary_path
+    return " ".join(tokens)
+
+
 _GIT_DESCRIBE_COMMIT_RE = re.compile(r'-g([0-9a-f]{7,40})\b', re.I)
 _BARE_COMMIT_MENTION_RE = re.compile(r'\bcommit\s+([0-9a-f]{7,40})\b', re.I)
 # Confirmado en vivo (CVE-2026-50811, FreeType): la descripcion dice literalmente "versions
@@ -3046,6 +3068,14 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     if _poc_cmd_for_source_build != poc_cmd:
         step(f"  poc_cmd no mencionaba la ruta real del PoC inyectado -- anadiendola como "
             f"argumento: {_poc_cmd_for_source_build}")
+    if _real_driver_path:
+        _real_driver_binary_path = os.path.splitext(_real_driver_path)[0]
+        _poc_cmd_before_driver_fix = _poc_cmd_for_source_build
+        _poc_cmd_for_source_build = _ensure_poc_cmd_uses_real_driver_binary(
+            _poc_cmd_for_source_build, _real_driver_binary_path)
+        if _poc_cmd_for_source_build != _poc_cmd_before_driver_fix:
+            step(f"  poc_cmd invocaba un ejecutable distinto del que de verdad se compila "
+                f"({_real_driver_binary_path}) -- corrigiendo: {_poc_cmd_for_source_build}")
     _source_build_wr = _try_build_from_source_strategy(
         cve_info, _poc_cmd_for_source_build, crash_pattern, _setup_cmds_for_source_build, step)
     if _source_build_wr is not None:
