@@ -1560,26 +1560,49 @@ def _ensure_compile_step_for_written_c_source(
     '/tmp/poc') y fallaba con 'not found' (exit 127), degradando honestamente a 'no
     confirmado' pese a que el driver escrito ERA correcto.
 
-    Confirmado en vivo corriendo el pipeline 100% autonomo de principio a fin seis veces
-    seguidas (CVE-2026-23865, FreeType): tras arreglar que el LLM viera el driver real (ver
-    fetch_poc_members_via_issue_attachment), el LLM SI escribio el .c correcto (includes
-    reales de FreeType, llamadas reales a la API) pero se olvido el paso de 'gcc -o /tmp/poc
-    /tmp/poc.c ...' en su plan -- un modelo local pequeno no siempre encadena de forma
-    fiable un plan de varios pasos (escribir + compilar + ejecutar) en una sola respuesta.
-    Este es un guardarrail GENERICO (detecta el patron "se escribio un .c, nada lo compila",
-    no esta CVE en concreto) -- si ya existe un paso de compilacion real (el LLM SI lo
-    recordo), esta funcion no hace nada."""
+    Confirmado en vivo corriendo el pipeline 100% autonomo de principio a fin varias veces
+    seguidas, contra DOS CVEs distintas de FreeType (CVE-2026-23865 y CVE-2026-50811): dos
+    formas reales y distintas de fallar sin un compilador que funcione.
+    (a) CVE-2026-23865: el LLM SI escribio el .c correcto (includes reales de FreeType,
+        llamadas reales a la API) pero se olvido el paso de 'gcc -o /tmp/poc /tmp/poc.c ...'
+        en su plan por completo -- un modelo local pequeno no siempre encadena de forma
+        fiable un plan de varios pasos (escribir + compilar + ejecutar) en una sola
+        respuesta.
+    (b) CVE-2026-50811: el LLM SI escribio el .c Y SI incluyo un 'gcc -o /tmp/poc /tmp/poc.c
+        -lz' -- pero enlazando con zlib ('-lz'), nada que ver con FreeType, asi que la
+        compilacion fallaba (exit 1) y `verify_binary_crash_via_dockerfile` aborta TODA la
+        fase de setup en el primer comando que devuelve distinto de 0 -- ningun comando
+        posterior llega a correr, ni siquiera uno de respaldo que ya estuviera anadido
+        DESPUES del de LLM.
+    Por (b), el guardarrail original (saltarse todo si YA existe alguna referencia de
+    compilacion, sin comprobar si esa compilacion de verdad funciona) no basta. Este
+    guardarrail ahora SIEMPRE anade su propio intento en cascada, pero protegido con
+    `test -f {base} ||` para no recompilar si el binario YA existe (p.ej. porque el comando
+    del LLM si funciono) -- y si el LLM SI puso un intento de compilacion propio, ese intento
+    se vuelve no-fatal (se le antepone un `test -f {base} ||` identico, nunca se le quita ni
+    se reescribe su contenido) para que un fallo suyo no aborte la fase de setup entera antes
+    de que el intento de respaldo llegue a correr."""
     written_sources = [m.group(1) for cmd in setup_cmds
                        for m in [_HEREDOC_C_SOURCE_RE.search(cmd)] if m]
     if not written_sources:
         return setup_cmds
-    already_compiled = " ".join(setup_cmds) + " " + (poc_cmd or "")
+    result: List[str] = []
+    for cmd in setup_cmds:
+        m_compile = re.search(
+            r'\b(?:gcc|cc|clang|g\+\+|c\+\+)\b[^\n]*(' +
+            '|'.join(re.escape(s) for s in written_sources) + r')', cmd)
+        if m_compile and not cmd.lstrip().startswith("test -f"):
+            src_compiled = m_compile.group(1)
+            base_compiled = os.path.splitext(src_compiled)[0]
+            # Mismo comando del LLM tal cual, solo protegido para que un fallo suyo (p.ej. la
+            # libreria equivocada, ver CVE-2026-50811 arriba) no aborte toda la fase de setup
+            # -- se deja intentar igual, por si acaso SI funciona.
+            cmd = f"test -f {base_compiled} || ({cmd})"
+        result.append(cmd)
+    already_has_binary_check = " ".join(result)
     extra: List[str] = []
     for src in written_sources:
         base = os.path.splitext(src)[0]
-        if re.search(r'\b(?:gcc|cc|clang|g\+\+|c\+\+)\b[^\n]*' + re.escape(src),
-                     already_compiled):
-            continue  # el LLM SI recordo compilarlo -- no tocar nada
         compiler = "c++" if src.endswith((".cc", ".cpp")) else "cc"
         pkg = pkg_name or ""
         # Tres intentos en cascada, mismo patron usado a mano repetidas veces esta sesion
@@ -1590,8 +1613,10 @@ def _ensure_compile_step_for_written_c_source(
         # confirmado a mano validando CVE-2026-50811/23865) cuyo nombre de paquete apt/
         # distro no coincide con el nombre de su modulo pkg-config; (3) enlace -l desnudo +
         # include por defecto como ultimo recurso generico, sin asumir nada especifico de
-        # ningun proyecto.
+        # ningun proyecto. `test -f {base} ||` al principio: no vuelve a compilar si el
+        # intento del LLM (si lo hubo) ya dejo el binario listo.
         extra.append(
+            f"test -f {base} || "
             f"{compiler} -O0 -g $CFLAGS {src} -o {base} "
             f"$(pkg-config --cflags --libs {pkg} 2>/dev/null) $LDFLAGS "
             f"2>{base}_cc1.log || "
@@ -1599,8 +1624,9 @@ def _ensure_compile_step_for_written_c_source(
             f"$(pkg-config --cflags --libs {pkg}2 2>/dev/null) $LDFLAGS "
             f"2>{base}_cc2.log || "
             f"({compiler} -O0 -g $CFLAGS {src} -o {base} -l{pkg} $LDFLAGS "
-            f"2>{base}_cc3.log || cat {base}_cc1.log {base}_cc2.log {base}_cc3.log)")
-    return setup_cmds + extra if extra else setup_cmds
+            f"2>{base}_cc3.log || cat {base}_cc1.log {base}_cc2.log {base}_cc3.log 2>/dev/null "
+            f"|| true)")
+    return result + extra
 
 
 def _ensure_poc_cmd_passes_real_poc_path(poc_cmd: str, real_poc_path: str) -> str:

@@ -189,14 +189,27 @@ def test_ensure_compile_step_tries_pkg_name_plus_2_as_fallback():
     assert "-lfreetype" in new_cmd  # ultimo recurso, enlace desnudo
 
 
-def test_ensure_compile_step_is_a_noop_when_llm_already_compiled_it():
-    """Pass-through: si el LLM SI recordo compilar el .c que escribio, no se toca nada."""
+def test_ensure_compile_step_protects_llms_own_compile_attempt_and_adds_a_fallback():
+    """Regresion real, confirmada en vivo corriendo el pipeline 100% autonomo de principio a
+    fin (CVE-2026-50811, FreeType): el LLM SI escribio un intento de compilacion propio
+    ('gcc -o /tmp/poc /tmp/poc.c -lz'), pero enlazando con la libreria EQUIVOCADA (zlib, no
+    FreeType) -- fallaba con exit 1, y `verify_binary_crash_via_dockerfile` aborta TODA la
+    fase de setup en el primer comando que falla, asi que ningun comando de respaldo
+    POSTERIOR llegaba a correr nunca. Ya no basta con "no tocar nada si el LLM SI lo
+    recordo": su propio intento debe volverse no-fatal (protegido con 'test -f <bin> ||'
+    sin reescribir su contenido) y SIEMPRE debe anadirse un intento de respaldo en cascada
+    detras, tambien protegido para no recompilar si el del LLM SI funciono."""
     setup_cmds = [
         "cat > /tmp/poc.c <<'EOF'\nint main(){return 0;}\nEOF",
         "gcc -o /tmp/poc /tmp/poc.c -lfreetype",
     ]
     result = _ensure_compile_step_for_written_c_source(setup_cmds, "/tmp/poc", "freetype")
-    assert result == setup_cmds
+    assert result[0] == setup_cmds[0]  # el heredoc nunca se toca
+    assert result[1] == "test -f /tmp/poc || (gcc -o /tmp/poc /tmp/poc.c -lfreetype)", (
+        "el intento del LLM se protege tal cual, nunca se reescribe su contenido")
+    assert len(result) == 3, "debe anadirse un intento de respaldo en cascada detras"
+    assert result[2].startswith("test -f /tmp/poc || cc")
+    assert "pkg-config --cflags --libs freetype" in result[2]
 
 
 def test_ensure_compile_step_is_a_noop_when_no_c_source_was_written():
@@ -321,7 +334,13 @@ def test_auto_binary_stage_moves_build_essential_install_into_dockerfile(monkeyp
     )
     assert "RUN apt-get install -y build-essential" in captured["dockerfile_body"]
     assert "apt-get install -y build-essential" not in captured["setup_cmds"]
-    assert len(captured["setup_cmds"]) == 2, "los otros dos setup_cmds (no de instalacion) se quedan"
+    # Los otros dos setup_cmds (no de instalacion) se quedan -- el de escritura del .c tal
+    # cual, el de compilacion protegido con 'test -f ... ||' (ver _ensure_compile_step_for_
+    # written_c_source: ya no se deja tal cual sin proteger, pero su CONTENIDO original se
+    # conserva integro) -- mas un intento de respaldo en cascada anadido detras.
+    assert any(c.startswith("cat >") for c in captured["setup_cmds"])
+    assert any("gcc -o /tmp/poc /tmp/poc.c -lz" in c for c in captured["setup_cmds"])
+    assert len(captured["setup_cmds"]) == 3
     assert captured["poc_cmd"] == "/tmp/poc"
 
 
