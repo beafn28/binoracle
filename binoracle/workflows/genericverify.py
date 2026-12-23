@@ -8292,7 +8292,11 @@ def verify_generic_host_header_injection(
             headers_str = " ".join(f"{k}:{v}" for k, v in resp_headers.items())
             body_reflects = evil_host in body and evil_host not in baseline_body
             header_reflects = evil_host in headers_str and evil_host not in baseline_headers_str
-            confirmed = body_reflects or header_reflects
+            # una respuesta 4xx/5xx que ECHA el host rechazado ("Invalid HTTP_HOST header: 'x'",
+            # "400 Bad Request: unknown host x") es justo la defensa funcionando, no una app que
+            # construye URLs con el host del cliente: solo cuenta una respuesta 2xx/3xx.
+            _sc = getattr(resp, "status_code", 0) or 0
+            confirmed = (body_reflects or header_reflects) and 200 <= _sc < 400
             tried.append({"header": hname, "status": resp.status_code,
                          "body_refleja": body_reflects, "cabecera_refleja": header_reflects,
                          "confirmado": confirmed})
