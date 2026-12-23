@@ -669,6 +669,47 @@ def test_source_build_strategy_gets_sanitized_setup_cmds_not_the_raw_llm_ones(mo
     assert any("descartando instalacion" in s for s in steps_logged), steps_logged
 
 
+def test_source_build_strategy_discards_a_redundant_git_clone_from_the_llm(monkeypatch):
+    """Regresion real (CVE-2025-14957, WebAssembly Binaryen, pipeline 100% autonomo): el LLM
+    anadio su PROPIO 'git clone https://github.com/WebAssembly/binaryen.git /tmp/binaryen' a
+    setup_cmds, pese a que _try_build_from_source_strategy YA clona y construye el proyecto
+    real (con red) dentro de su propio Dockerfile generado. Ese clone redundante corre via
+    'docker exec' SIN RED (el contenedor ya esta lanzado), asi que siempre falla (exit 128) y
+    aborta TODA la fase de setup -- igual que el 'apt-get install' redundante arreglado antes
+    para CVE-2026-23865, solo que con 'git clone' en vez de un instalador de paquetes."""
+    from binoracle.workflows import binaryverify
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["setup_cmds"] = setup_cmds or []
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    llm = _FakePackageInferLLM({
+        "package": "binaryen", "version": "125", "os": "generic",
+        "setup_cmds": ["git clone https://github.com/WebAssembly/binaryen.git /tmp/binaryen"],
+        "poc_cmd": "./wasm-opt repro -o /dev/null",
+        "crash_pattern": "",
+    })
+    cve_info = _InfoWithPatchCommitOnly(
+        "WebAssembly Binaryen IRBuilder::makeLocalGet null pointer dereference",
+        references=[{"url": "https://github.com/WebAssembly/binaryen/commit/"
+                            "6fb2b917a79578ab44cf3b900a6da4c27251e0d4"}],
+    )
+    steps_logged = []
+    result = ChainResult(cve_id="CVE-2025-TESTCLONE", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2025-TESTCLONE", cve_info=cve_info, llm_notes={},
+        result=result, step=steps_logged.append, llm=llm,
+    )
+    setup_cmds = captured.get("setup_cmds", [])
+    assert not any("git clone" in c for c in setup_cmds), (
+        f"el 'git clone' redundante no deberia llegar al build-desde-fuente: {setup_cmds}")
+    assert any("descartando 'git clone' redundante" in s for s in steps_logged), steps_logged
+
+
 def test_ensure_poc_cmd_passes_real_poc_path_appends_when_missing():
     # Regresion real (CVE-2026-23865, FreeType, 9na pasada por el pipeline 100% autonomo):
     # el driver compilado acepta la ruta del PoC por argv[1] y cae a su propio valor por

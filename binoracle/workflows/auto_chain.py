@@ -1510,6 +1510,15 @@ def _sanitize_poc_cmd_placeholders(poc_cmd: str, dockerfile_body: str) -> Tuple[
 
 _PKG_INSTALL_CMD_RE = re.compile(
     r'\b(?:apt-get|apt)\s+install\b|\bapk\s+add\b|\b(?:yum|dnf)\s+install\b', re.I)
+# Confirmado en vivo (CVE-2025-14957, WebAssembly Binaryen): el LLM a veces anade su PROPIO
+# 'git clone' a setup_cmds (p.ej. pensando que necesita el codigo fuente el mismo) pese a que
+# la estrategia de build-desde-fuente YA clona y construye el proyecto real en el Dockerfile
+# que ella misma genera -- ese clone redundante en setup_cmds corre via 'docker exec' SIN RED
+# (el contenedor ya esta lanzado con --network none, el mismo motivo que _PKG_INSTALL_CMD_RE
+# de arriba) y/o contra un directorio que puede ya existir, asi que casi siempre falla (exit
+# 128, el codigo generico de git para "fatal"), abortando TODA la fase de setup por un paso
+# que nunca aportaba nada util de todos modos.
+_GIT_CLONE_CMD_RE = re.compile(r'\bgit\s+clone\b', re.I)
 
 
 def _move_pkg_installs_from_setup_to_dockerfile(
@@ -3071,6 +3080,13 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
         step(f"  descartando instalacion(es) de paquete redundante(s) para el build-desde-"
             f"fuente ('make install' ya deja la libreria real recien compilada disponible): "
             f"{', '.join(c[:50] for c in _moved_for_source_build)}")
+    _discarded_clones = [c for c in _setup_cmds_for_source_build if _GIT_CLONE_CMD_RE.search(c)]
+    if _discarded_clones:
+        _setup_cmds_for_source_build = [c for c in _setup_cmds_for_source_build
+                                        if not _GIT_CLONE_CMD_RE.search(c)]
+        step(f"  descartando 'git clone' redundante del LLM para el build-desde-fuente (el "
+            f"Dockerfile generado ya clona y construye el proyecto real en /src): "
+            f"{', '.join(c[:60] for c in _discarded_clones)}")
     _setup_cmds_for_source_build = _ensure_compile_step_for_written_c_source(
         _setup_cmds_for_source_build, poc_cmd, pkg_name,
         extra_written_sources=[_real_driver_path] if _real_driver_path else None)
