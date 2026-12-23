@@ -12853,10 +12853,11 @@ def verify_generic_nosql_injection(
             # below, so that SAME response is reused here instead of a second generic probe.
             if confirm_string and confirm_string in body and confirm_string not in body_ctrl:
                 confirmed = True
-            elif not confirm_string and st in (200, 201, 202) and st_ctrl not in (200, 201, 202):
+            elif not confirm_string and st in (200, 201, 202) and _is_access_denied_status(st_ctrl):
                 confirmed = True
             # Body size alone: require >200B diff AND status is not an error
-            elif not confirm_string and st in (200, 201, 202) and len(body) > len(body_ctrl) + 200:
+            elif (not confirm_string and st in (200, 201, 202) and len(body) > len(body_ctrl) + 200
+                  and (_is_access_denied_status(st_ctrl) or st_ctrl in (200, 201, 202))):
                 confirmed = True
 
             if confirmed:
@@ -13056,9 +13057,10 @@ def verify_generic_ldap_injection(
             # transport -- not an equivalent or better negative control for an auth form).
             if confirm_string and confirm_string in body and confirm_string not in body_ctrl:
                 confirmed = True
-            elif not confirm_string and st in (200, 201, 202) and st_ctrl not in (200, 201, 202):
+            elif not confirm_string and st in (200, 201, 202) and _is_access_denied_status(st_ctrl):
                 confirmed = True
-            elif not confirm_string and st in (200, 201, 202) and len(body) > len(body_ctrl) + 200:
+            elif (not confirm_string and st in (200, 201, 202) and len(body) > len(body_ctrl) + 200
+                  and (_is_access_denied_status(st_ctrl) or st_ctrl in (200, 201, 202))):
                 confirmed = True
 
             if confirmed:
