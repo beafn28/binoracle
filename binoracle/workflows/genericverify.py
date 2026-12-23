@@ -17335,10 +17335,14 @@ def verify_generic_user_enumeration(
                 if sc != -1:
                     existing_sc, existing_body = sc, body
                     _exist_times = [elapsed]
+                    _exist_scs = [sc]
+                    _exist_lens = [len(body)]
                     for _ in range(2):
                         _es2, _eb2, _ee2 = _probe(user)
                         if _es2 != -1:
                             _exist_times.append(_ee2)
+                            _exist_scs.append(_es2)
+                            _exist_lens.append(len(_eb2))
                     existing_elapsed = sorted(_exist_times)[len(_exist_times) // 2]
                     step(f"user-enum: probe existente '{user}' → {sc} ({len(body)} bytes, {existing_elapsed:.3f}s median)")
                     break
@@ -17349,12 +17353,16 @@ def verify_generic_user_enumeration(
 
             # Probe non-existing account (3 times and take median for stability)
             _nonexist_times: list = []
+            _nonexist_scs: list = []
+            _nonexist_lens: list = []
             nonexist_sc, nonexist_body = -1, ""
             for _ in range(3):
                 _ns, _nb, _ne = _probe(_NONEXIST_USER)
                 if _ns != -1:
                     nonexist_sc, nonexist_body = _ns, _nb
                     _nonexist_times.append(_ne)
+                    _nonexist_scs.append(_ns)
+                    _nonexist_lens.append(len(_nb))
             nonexist_elapsed = sorted(_nonexist_times)[len(_nonexist_times) // 2] if _nonexist_times else 0.0
             step(f"user-enum: probe no-existente '{_NONEXIST_USER}' → {nonexist_sc} "
                  f"({len(nonexist_body)} bytes, {nonexist_elapsed:.3f}s)")
@@ -17376,6 +17384,24 @@ def verify_generic_user_enumeration(
                                   f"pero NO para cuenta inexistente")
                     res.evidence["confirm_found"] = True
                     return res
+
+            # Negative control for the status/length oracles: a flaky or rate-limited target
+            # (5xx, 429, 408, or a status that changes between identical repeated probes)
+            # produces differing responses with NO real account oracle. Require each side to
+            # answer consistently across its repeated probes, with no transient-error status.
+            _transient = lambda c: c >= 500 or c in (408, 425, 429)  # noqa: E731
+            _stable = (
+                len(set(_exist_scs)) == 1 and len(set(_nonexist_scs)) == 1
+                and not _transient(existing_sc) and not _transient(nonexist_sc)
+                and max(_exist_lens) - min(_exist_lens) <= 50
+                and (not _nonexist_lens or max(_nonexist_lens) - min(_nonexist_lens) <= 50)
+            )
+            if not _stable:
+                step("user-enum: respuestas inestables/transitorias entre sondeos identicos "
+                     "(5xx/429 o status/longitud variable) -- diferencia no es evidencia fiable")
+                res.detail = ("user-enumeration: respuestas inestables entre sondeos repetidos "
+                              "-- no se pudo confirmar enumeracion")
+                return res
 
             # Check status code difference
             if existing_sc != nonexist_sc and existing_sc != -1 and nonexist_sc != -1:
