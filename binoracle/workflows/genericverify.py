@@ -16988,7 +16988,7 @@ def verify_generic_missing_authorization(
                 if _result is None:
                     continue
                 _status, body = _result
-                if _cs_hit(body):
+                if _cs_hit(body) and _status in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -17212,7 +17212,7 @@ def verify_generic_missing_authorization(
                 if _result is None:
                     continue
                 _status, body = _result
-                if _cs_hit(body):
+                if _cs_hit(body) and _status in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
