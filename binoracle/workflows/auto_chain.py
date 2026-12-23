@@ -2337,6 +2337,31 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                     if _others:
                         step(f"  ficheros adicionales del mismo adjunto (posible driver/"
                             f"generador, no inyectados automaticamente): {', '.join(_others)}")
+                    # Confirmado en vivo (CVE-2026-23865, FreeType, tras arreglar lo de arriba):
+                    # inyectar SOLO el payload (poc.ttf) no basta -- sin ver el driver REAL
+                    # (runner.c: abre el fichero, llama FT_Init_FreeType/FT_New_Face/
+                    # FT_Set_Var_Design_Coordinates), el LLM inventa un poc_cmd generico sin
+                    # sentido ('freetype-config --cflags | xargs gcc -o /tmp/poc /tmp/poc.c',
+                    # un /tmp/poc.c que nunca se escribe en ningun sitio). Prioriza un .c/.cpp
+                    # (el driver que de verdad llama a la API vulnerable) sobre un .py (que
+                    # suele ser solo el GENERADOR del payload, no el disparador del crash) y
+                    # se lo da al LLM como _real_poc_text -- el mismo mecanismo ya usado para
+                    # un PoC de GitHub con codigo fuente real, para que adapte poc_cmd/
+                    # setup_cmds a partir del driver real en vez de inventar uno desde cero.
+                    if not _real_poc_text:
+                        _driver_candidates = [(n, d) for n, d in _issue_members
+                                              if n.lower().endswith((".c", ".cc", ".cpp"))]
+                        if not _driver_candidates:
+                            _driver_candidates = [(n, d) for n, d in _issue_members
+                                                  if n.lower().endswith(".py")]
+                        if _driver_candidates:
+                            _driver_name, _driver_bytes = _driver_candidates[0]
+                            try:
+                                _real_poc_text = _driver_bytes.decode("utf-8", errors="replace")
+                                step(f"  driver real del mismo adjunto ({_driver_name}) dado "
+                                    f"al LLM como contexto para generar poc_cmd/setup_cmds")
+                            except Exception:
+                                pass
         except Exception as _e_issue:
             step(f"  no se pudo buscar PoC via adjunto de issue: {_e_issue}")
 
