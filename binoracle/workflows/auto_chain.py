@@ -1547,6 +1547,50 @@ def _move_pkg_installs_from_setup_to_dockerfile(
     return remaining, dockerfile_body, moved
 
 
+_HEREDOC_C_SOURCE_RE = re.compile(
+    r"cat\s*>\s*(/\S+\.(?:c|cc|cpp))\s*<<", re.IGNORECASE)
+
+
+def _ensure_compile_step_for_written_c_source(
+        setup_cmds: List[str], poc_cmd: str, pkg_name: str) -> List[str]:
+    """Si el LLM escribio un fichero .c/.cc/.cpp via heredoc en setup_cmds (p.ej. "cat >
+    /tmp/poc.c <<'EOF' ... EOF") pero NUNCA incluyo un comando de compilacion que lo
+    referencie (ni en el propio setup_cmds ni en poc_cmd), anade uno generico de respaldo --
+    antes de esto, el PoC corria igualmente (poc_cmd invoca el binario esperado, p.ej.
+    '/tmp/poc') y fallaba con 'not found' (exit 127), degradando honestamente a 'no
+    confirmado' pese a que el driver escrito ERA correcto.
+
+    Confirmado en vivo corriendo el pipeline 100% autonomo de principio a fin seis veces
+    seguidas (CVE-2026-23865, FreeType): tras arreglar que el LLM viera el driver real (ver
+    fetch_poc_members_via_issue_attachment), el LLM SI escribio el .c correcto (includes
+    reales de FreeType, llamadas reales a la API) pero se olvido el paso de 'gcc -o /tmp/poc
+    /tmp/poc.c ...' en su plan -- un modelo local pequeno no siempre encadena de forma
+    fiable un plan de varios pasos (escribir + compilar + ejecutar) en una sola respuesta.
+    Este es un guardarrail GENERICO (detecta el patron "se escribio un .c, nada lo compila",
+    no esta CVE en concreto) -- si ya existe un paso de compilacion real (el LLM SI lo
+    recordo), esta funcion no hace nada."""
+    written_sources = [m.group(1) for cmd in setup_cmds
+                       for m in [_HEREDOC_C_SOURCE_RE.search(cmd)] if m]
+    if not written_sources:
+        return setup_cmds
+    already_compiled = " ".join(setup_cmds) + " " + (poc_cmd or "")
+    extra: List[str] = []
+    for src in written_sources:
+        base = os.path.splitext(src)[0]
+        if re.search(r'\b(?:gcc|cc|clang|g\+\+|c\+\+)\b[^\n]*' + re.escape(src),
+                     already_compiled):
+            continue  # el LLM SI recordo compilarlo -- no tocar nada
+        compiler = "c++" if src.endswith((".cc", ".cpp")) else "cc"
+        pkg = pkg_name or ""
+        extra.append(
+            f"{compiler} -O0 -g $CFLAGS {src} -o {base} "
+            f"$(pkg-config --cflags --libs {pkg} 2>/dev/null) $LDFLAGS "
+            f"2>{base}_cc.log || "
+            f"({compiler} -O0 -g $CFLAGS {src} -o {base} -l{pkg} $LDFLAGS "
+            f"2>>{base}_cc.log || cat {base}_cc.log)")
+    return setup_cmds + extra if extra else setup_cmds
+
+
 _GIT_DESCRIBE_COMMIT_RE = re.compile(r'-g([0-9a-f]{7,40})\b', re.I)
 _BARE_COMMIT_MENTION_RE = re.compile(r'\bcommit\s+([0-9a-f]{7,40})\b', re.I)
 _PATCH_COMMIT_URL_RE = re.compile(
@@ -2740,6 +2784,12 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             step(f"  moviendo {len(_moved_installs)} instalacion(es) de paquete de setup_cmds "
                  f"al Dockerfile (setup_cmds corre sin red, --network none): "
                  f"{', '.join(c[:50] for c in _moved_installs)}")
+
+    _setup_cmds_before_compile_fix = len(setup_cmds)
+    setup_cmds = _ensure_compile_step_for_written_c_source(setup_cmds, poc_cmd, pkg_name)
+    if len(setup_cmds) > _setup_cmds_before_compile_fix:
+        step("  el LLM escribio un driver .c/.cpp pero nunca lo compilo en su plan -- "
+            "anadiendo un paso de compilacion generico de respaldo antes de ejecutar el PoC")
 
     try:
         # Tercera estrategia de lab -- ver docstring de _auto_binary_stage y el comentario

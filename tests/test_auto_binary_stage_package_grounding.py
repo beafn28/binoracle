@@ -18,7 +18,8 @@ y prueban:
   2. Pass-through (cero regresion): el LLM propone un paquete que SI aparece en el texto del
      CVE -- debe aceptarse y seguir el flujo normal hasta el lab Docker (mockeado)."""
 from binoracle.workflows.auto_chain import (
-    ChainResult, _auto_binary_stage, _move_pkg_installs_from_setup_to_dockerfile)
+    ChainResult, _auto_binary_stage, _ensure_compile_step_for_written_c_source,
+    _move_pkg_installs_from_setup_to_dockerfile)
 from binoracle.workflows.wpverify import WpVerifyResult
 
 
@@ -149,6 +150,42 @@ def test_malformed_llm_json_recovers_package_via_regex_fallback_instead_of_abort
     assert not any(s.strip().startswith("LLM error extrayendo paquete:") and "recuperado" not in s
                    for s in steps_logged), (
         "no deberia haber abandonado la etapa tras el fallo de json.loads")
+
+
+def test_ensure_compile_step_adds_one_when_llm_forgot_to_compile_the_driver():
+    """Regresion real, confirmada en vivo corriendo el pipeline 100% autonomo de principio a
+    fin seis veces seguidas (CVE-2026-23865, FreeType): tras darle al LLM el driver .c real,
+    SI lo escribio correctamente (includes reales de FreeType) pero se olvido el paso 'gcc -o
+    /tmp/poc /tmp/poc.c ...' en su plan -- poc_cmd corria igual ('/tmp/poc') y fallaba con
+    'not found' (exit 127), pese a que el driver escrito era correcto. Debe anadir un paso de
+    compilacion generico cuando se escribe un .c via heredoc y nada lo compila."""
+    setup_cmds = [
+        "rm -f /tmp/poc.ttf",
+        "echo RkFLRQ== | base64 -d >> /tmp/poc.ttf",
+        "cat > /tmp/poc.c <<'EOF'\n#include <ft2build.h>\nint main(){return 0;}\nEOF",
+    ]
+    result = _ensure_compile_step_for_written_c_source(setup_cmds, "/tmp/poc", "freetype")
+    assert len(result) == len(setup_cmds) + 1
+    new_cmd = result[-1]
+    assert "/tmp/poc.c" in new_cmd
+    assert "-o /tmp/poc" in new_cmd
+    assert "freetype" in new_cmd  # pkg-config/-l con el nombre real del paquete, no generico
+
+
+def test_ensure_compile_step_is_a_noop_when_llm_already_compiled_it():
+    """Pass-through: si el LLM SI recordo compilar el .c que escribio, no se toca nada."""
+    setup_cmds = [
+        "cat > /tmp/poc.c <<'EOF'\nint main(){return 0;}\nEOF",
+        "gcc -o /tmp/poc /tmp/poc.c -lfreetype",
+    ]
+    result = _ensure_compile_step_for_written_c_source(setup_cmds, "/tmp/poc", "freetype")
+    assert result == setup_cmds
+
+
+def test_ensure_compile_step_is_a_noop_when_no_c_source_was_written():
+    setup_cmds = ["echo hola", "/tmp/poc"]
+    result = _ensure_compile_step_for_written_c_source(setup_cmds, "/tmp/poc", "freetype")
+    assert result == setup_cmds
 
 
 def test_generated_apt_dockerfile_has_unversioned_wildcard_fallback(monkeypatch):
