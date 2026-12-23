@@ -689,3 +689,46 @@ def test_ensure_poc_cmd_passes_real_poc_path_is_a_noop_without_a_known_path():
     from binoracle.workflows.auto_chain import _ensure_poc_cmd_passes_real_poc_path
     assert _ensure_poc_cmd_passes_real_poc_path("/tmp/poc", "") == "/tmp/poc"
     assert _ensure_poc_cmd_passes_real_poc_path("", "/tmp/poc.ttf") == ""
+
+
+def test_auto_binary_stage_strips_markdown_fence_from_generated_poc_cmd(monkeypatch):
+    """Regresion real (CVE-2026-50811, FreeType, pipeline 100% autonomo): cuando el primer
+    LLM call no da poc_cmd, _auto_binary_stage hace una SEGUNDA llamada .chat(json_mode=False)
+    solo para generar el comando de shell -- pese a pedir explicitamente 'ONLY the shell
+    command, no explanation', el modelo local a veces envuelve la respuesta en un fence de
+    markdown ('```sh\\n<comando>\\n```'). El codigo tomaba sin mas 'resp2.strip().split(\"\\n\")
+    [0]', quedandose literalmente con '```sh' -- un comando inexistente que siempre falla con
+    'not found' (exit 127), un falso negativo de FORMATO, no una propiedad real de la CVE."""
+    from binoracle.workflows import binaryverify
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            import json as _j
+            if json_mode:
+                return _j.dumps({
+                    "package": "freetype", "version": "2.14.3", "os": "ubuntu",
+                    "poc_cmd": "", "crash_pattern": "",
+                })
+            # La llamada secundaria SOLO para generar poc_cmd (json_mode=False) -- el modelo
+            # envuelve su respuesta en un fence de markdown pese a la instruccion explicita.
+            return "```sh\n/tmp/ft_leak_standalone /tmp/poc.font 20\n```"
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["poc_cmd"] = poc_cmd
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    cve_info = ("FreeType FT_Get_Var_Design_Coordinates OOB read heap info leak, freetype "
+                "through 2.14.2")
+    result = ChainResult(cve_id="CVE-2026-50811", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2026-50811", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=_FakeLLM(),
+    )
+    assert captured.get("poc_cmd"), "verify_binary_crash_via_dockerfile nunca se llego a invocar"
+    assert "```" not in captured["poc_cmd"], (
+        f"el fence de markdown no se limpio del poc_cmd generado: {captured['poc_cmd']!r}")
+    assert captured["poc_cmd"].startswith("/tmp/ft_leak_standalone"), captured["poc_cmd"]

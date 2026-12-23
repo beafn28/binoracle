@@ -2767,7 +2767,18 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                 Message("user", f"CVE: {cve_id}\n{str(cve_info)[:1500]}" +
                        (f"\n\n---POC---\n{_real_poc_text[:4000]}\n---END POC---"
                         if _real_poc_text else ""))], json_mode=False)
-            poc_cmd = resp2.strip().split("\n")[0][:200]
+            # Bug real (confirmado en vivo, CVE-2026-50811): pese a pedir explicitamente
+            # "ONLY the shell command, no explanation", el modelo local a veces envuelve la
+            # respuesta en un fence de markdown ('```sh\n<comando>\n```'). Tomar sin mas la
+            # primera linea del texto crudo se quedaba literalmente con el fence de apertura
+            # ('```sh'), nunca con el comando real -- poc_cmd pasaba a ser '```sh', un comando
+            # inexistente que siempre falla con 'not found' (exit 127), un falso negativo de
+            # formato, no una propiedad real de la CVE.
+            _resp2 = resp2.strip()
+            _fence_m = re.match(r'^```[a-zA-Z]*\s*\n(.*?)(?:\n```)?\s*$', _resp2, re.DOTALL)
+            if _fence_m:
+                _resp2 = _fence_m.group(1).strip()
+            poc_cmd = _resp2.split("\n")[0][:200]
         except Exception:
             poc_cmd = f"{pkg_name} --version"
 
