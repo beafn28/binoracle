@@ -7081,6 +7081,53 @@ def _run_full_chain_impl(
         step("  [6/8] enrich: presupuesto agotado — omitido")
         result.add_step("enrich", "skip", "budget exhausted")
 
+    # ── Engine confidence score (movido ANTES del informe: confirmado en vivo que
+    # dependia de senales -- result.verified/patch_summary/cvss_score/etc. -- que ya
+    # estan todas fijadas a estas alturas, asi que no hay motivo real para calcularlo
+    # DESPUES de guardar el informe. Bug real: el informe en disco mostraba 'Confianza
+    # del motor: 0% (BAJO)' pese a que la salida final de la CLI, segundos despues,
+    # imprimia el 98% correcto -- el informe se generaba y GUARDABA con el valor por
+    # defecto (0.0) de ChainResult, antes de que este bloque llegara a tocarlo. Para
+    # cualquier lector que solo vea el .md guardado (el caso normal de un triager de
+    # bug bounty), el numero mostrado era sistematicamente erroneo para TODA CVE
+    # binaria/nativa verificada por este camino -- no un caso aislado.
+    # ── Engine confidence score ───────────────────────────────────────────────
+    # Composite score (0–1) summarizing how trustworthy the result is:
+    # - verified dynamically → 0.90 base
+    # - LLM-only hypothesis  → 0.30 base
+    # Bonuses: has patch diff (+0.05), has CVSS (+0.03), CISA KEV (+0.07)
+    # Penalty: error present (-0.20), class=unknown (-0.10)
+    _conf = 0.90 if result.verified else 0.30
+    if result.patch_summary:
+        _conf += 0.05
+    if result.cvss_score:
+        _conf += 0.03
+    if result.in_cisa_kev:
+        _conf += 0.07
+    if result.error:
+        _conf -= 0.20
+    if result.cve_class == "unknown":
+        _conf -= 0.10
+    # Additional evidence bonuses
+    if result.evidence.get("differential_test", {}).get("diff_reason"):
+        _conf += 0.08   # differential confirms with irrefutable evidence
+    if result.evidence.get("autofuzz", {}).get("verified_by_fuzz"):
+        _conf += 0.05   # fuzzer found injection point with ≥90% confidence
+    if result.evidence.get("impact_escalation", {}).get("impact_class") in (
+            "credential_exposure", "admin_access"):
+        _conf += 0.05   # actual credential/admin exposure proven
+    if result.evidence.get("patch_analysis", {}).get("confidence", 0) >= 0.80:
+        _conf += 0.03   # precise patch diff analysis available
+    if result.evidence.get("correlation_hint", {}).get("relevance", 0) >= 0.70:
+        _conf += 0.02   # similar CVE in same project confirmed the pattern
+    # Semantic response analysis bonus: partial match without exact confirm_string
+    _resp_analysis = result.evidence.get("response_analysis", {})
+    if not result.verified and _resp_analysis.get("interesting"):
+        _partial_conf = float(_resp_analysis.get("partial_confidence", 0.0))
+        # Cap contribution at +0.15 so LLM-only cases don't exceed 0.55
+        _conf += min(0.15, _partial_conf * 0.20)
+    result.engine_confidence = round(max(0.0, min(1.0, _conf)), 2)
+
     # ── Stage 7: Report ───────────────────────────────────────────────────────
     result.elapsed_s = time.time() - t0
     result.report_md = _run_report_stage(result, step, lang=lang, save=save_report,
@@ -7138,43 +7185,6 @@ def _run_full_chain_impl(
     step(result.banner())
     if result.report_path:
         step(f"  informe: {result.report_path}")
-
-    # ── Engine confidence score ───────────────────────────────────────────────
-    # Composite score (0–1) summarizing how trustworthy the result is:
-    # - verified dynamically → 0.90 base
-    # - LLM-only hypothesis  → 0.30 base
-    # Bonuses: has patch diff (+0.05), has CVSS (+0.03), CISA KEV (+0.07)
-    # Penalty: error present (-0.20), class=unknown (-0.10)
-    _conf = 0.90 if result.verified else 0.30
-    if result.patch_summary:
-        _conf += 0.05
-    if result.cvss_score:
-        _conf += 0.03
-    if result.in_cisa_kev:
-        _conf += 0.07
-    if result.error:
-        _conf -= 0.20
-    if result.cve_class == "unknown":
-        _conf -= 0.10
-    # Additional evidence bonuses
-    if result.evidence.get("differential_test", {}).get("diff_reason"):
-        _conf += 0.08   # differential confirms with irrefutable evidence
-    if result.evidence.get("autofuzz", {}).get("verified_by_fuzz"):
-        _conf += 0.05   # fuzzer found injection point with ≥90% confidence
-    if result.evidence.get("impact_escalation", {}).get("impact_class") in (
-            "credential_exposure", "admin_access"):
-        _conf += 0.05   # actual credential/admin exposure proven
-    if result.evidence.get("patch_analysis", {}).get("confidence", 0) >= 0.80:
-        _conf += 0.03   # precise patch diff analysis available
-    if result.evidence.get("correlation_hint", {}).get("relevance", 0) >= 0.70:
-        _conf += 0.02   # similar CVE in same project confirmed the pattern
-    # Semantic response analysis bonus: partial match without exact confirm_string
-    _resp_analysis = result.evidence.get("response_analysis", {})
-    if not result.verified and _resp_analysis.get("interesting"):
-        _partial_conf = float(_resp_analysis.get("partial_confidence", 0.0))
-        # Cap contribution at +0.15 so LLM-only cases don't exceed 0.55
-        _conf += min(0.15, _partial_conf * 0.20)
-    result.engine_confidence = round(max(0.0, min(1.0, _conf)), 2)
 
     # ── Lessons: record this CVE's outcome for future runs ────────────────────
     try:

@@ -188,3 +188,36 @@ def test_escapes_nginx_reserved_variables_in_compose_yaml():
 def test_escaping_is_idempotent_safe_for_yaml_without_dollars():
     raw = "services:\n  app:\n    build: .\n    ports:\n      - '8080:8080'\n"
     assert _escape_compose_literal_dollars(raw) == raw
+
+
+# ── Gap 3: engine_confidence computed AFTER the report was already saved ────────
+
+def test_engine_confidence_is_computed_before_the_report_is_generated():
+    """Regresion real (CVE-2025-14957, WebAssembly Binaryen, descubierta leyendo el
+    informe final de un CVE ya verificado por el motor 100% autonomo): el informe
+    guardado en disco mostraba 'Confianza del motor: 0% (BAJO)' pese a que la CLI,
+    segundos despues, imprimia el 98% correcto para la MISMA ejecucion. Causa real:
+    run_full_chain() calculaba result.engine_confidence (una formula que solo
+    depende de senales ya conocidas -- verified/patch_summary/cvss_score/evidence
+    de varios analisis -- ninguna de las cuales se fija DESPUES del informe)
+    DESPUES de llamar a _run_report_stage(), que ya habia guardado el informe con
+    el valor por defecto de ChainResult (0.0). Cualquier lector del .md guardado
+    (el caso normal para un triager de bug bounty, que nunca ve la salida de la
+    CLI) veia un numero sistematicamente erroneo para TODA CVE binaria/nativa
+    verificada por este camino -- no un caso aislado de una sola CVE.
+
+    Esta prueba es deliberadamente estructural (orden de aparicion en el codigo
+    fuente, no un mock del chain completo -- mockear run_full_chain_impl entero
+    exigiria simular NVD/LLM/Docker/informe, demasiado para una regresion de
+    ORDEN) -- confirma que el bloque '# ── Engine confidence score' aparece ANTES
+    que la llamada real a _run_report_stage(result, ...) dentro de
+    _run_full_chain_impl, nunca despues."""
+    import inspect
+    from binoracle.workflows import auto_chain
+    src = inspect.getsource(auto_chain._run_full_chain_impl)
+    conf_idx = src.index("# ── Engine confidence score")
+    report_call_idx = src.index("result.report_md = _run_report_stage(")
+    assert conf_idx < report_call_idx, (
+        "el calculo de engine_confidence debe aparecer ANTES de la llamada a "
+        "_run_report_stage, para que el informe guardado en disco refleje el "
+        "valor real de confianza en vez del 0.0 por defecto de ChainResult")
