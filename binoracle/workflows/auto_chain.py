@@ -2285,6 +2285,55 @@ def _capture_binary_verify_screenshot(
         pass
 
 
+def _format_real_run_evidence(ev: dict) -> str:
+    """Formatea la evidencia REAL de una ejecucion (`WpVerifyResult.evidence`, de
+    verify_binary_crash_via_dockerfile) para una captura paso a paso: comando ejecutado, exit
+    code/señal real, y stdout/stderr reales del contenedor (nunca inventados ni resumidos por
+    un LLM) -- los mismos campos que ya se guardan en evidence, solo re-presentados para la
+    imagen en vez de dejarlos solo en el dict interno."""
+    if not ev:
+        return "(sin evidencia)"
+    from .binaryverify import _CRASH_SIGNAL_NAMES
+    lines = []
+    if ev.get("poc_cmd"):
+        lines.append(f"$ {ev['poc_cmd']}")
+    exit_code = ev.get("exit_code")
+    if exit_code is not None:
+        sig_name = _CRASH_SIGNAL_NAMES.get(exit_code)
+        lines.append(f"[exit code: {exit_code}" + (f" -- {sig_name}]" if sig_name else "]"))
+    for key in ("stdout", "stderr"):
+        v = (ev.get(key) or "").strip()
+        if v:
+            lines.append(f"\n--- {key} ---\n{v[:1500]}")
+    return "\n".join(lines) if lines else "(sin salida)"
+
+
+def _capture_binary_verify_steps_screenshots(
+        result: "ChainResult", cve_id: str, pkg_name: str, poc_cmd: str,
+        wr: "WpVerifyResult", step: Callable) -> None:
+    """Genera una captura REAL por cada paso de la verificacion build-desde-fuente +
+    control-negativo, en vez de una sola imagen con un resumen de una linea (lo que habia
+    antes). Pedido explicitamente tras revisar el resultado de esta sesion: la evidencia de
+    texto YA era real de principio a fin (stdout/stderr/exit_code de un contenedor Docker de
+    verdad, nunca inventada), pero solo se mostraba una captura con wr.detail (un resumen
+    corto) -- nunca la salida REAL completa de cada ejecucion por separado. Genera:
+    (1) PASO 1/2 -- el PoC real contra el commit VULNERABLE (la evidencia ya en wr.evidence).
+    (2) PASO 2/2 -- el MISMO PoC contra el commit PARCHEADO (control negativo), usando la
+        evidencia preservada en wr.evidence['patched_control_evidence'] (ver
+        _try_build_from_source_strategy, donde se guarda en vez de descartarse tras solo
+        comprobar wr_patched.verified)."""
+    _capture_binary_verify_screenshot(
+        result, cve_id, "PASO 1/2 -- PoC contra el commit VULNERABLE",
+        f"Proyecto: {pkg_name}\n\n{_format_real_run_evidence(wr.evidence)}",
+        "VERIFICADO", step)
+    _patched_ev = wr.evidence.get("patched_control_evidence")
+    if _patched_ev:
+        _capture_binary_verify_screenshot(
+            result, cve_id, "PASO 2/2 -- Control negativo (commit PARCHEADO)",
+            f"Proyecto: {pkg_name}\n\n{_format_real_run_evidence(_patched_ev)}",
+            "CONTROL NEGATIVO OK", step)
+
+
 def _try_build_from_source_strategy(
         cve_info, poc_cmd: str, crash_pattern: str, setup_cmds: List[str],
         step: Callable) -> Optional[WpVerifyResult]:
@@ -2389,6 +2438,13 @@ def _try_build_from_source_strategy(
     step("  CONTROL NEGATIVO OK: el commit parcheado NO crashea con el mismo PoC -- el crash "
          "del commit vulnerable es version-dependiente, consistente con esta CVE real")
     wr_vuln.detail = f"{wr_vuln.detail} (control negativo OK: el commit parcheado no crashea)"
+    # Conserva la evidencia REAL del control negativo (stdout/stderr/exit_code del commit
+    # PARCHEADO) -- hasta ahora se descartaba entera en cuanto se comprobaba wr_patched.verified,
+    # asi que el informe/las capturas solo podian mostrar el lado vulnerable, nunca el "antes y
+    # despues" completo que de verdad demuestra el control negativo. _capture_binary_verify_
+    # screenshot (ver _auto_binary_stage) la usa para generar una captura real PASO A PASO
+    # separada, con la salida real del commit parcheado, no solo un resumen de una linea.
+    wr_vuln.evidence["patched_control_evidence"] = dict(wr_patched.evidence)
     return wr_vuln
 
 
@@ -3008,10 +3064,8 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                 f"el commit vulnerable exacto que nombra la CVE, sin crash en el commit del "
                 f"parche con el mismo PoC (control negativo)\n\n"
                 f"```\n{wr.detail}\n```")
-            _capture_binary_verify_screenshot(
-                result, cve_id, "VERIFICADO (build desde fuente + control negativo)",
-                f"Proyecto: {pkg_name}\nPoC: {_poc_cmd_for_source_build}\n\n{wr.detail}",
-                "VERIFICADO", step)
+            _capture_binary_verify_steps_screenshots(
+                result, cve_id, pkg_name, _poc_cmd_for_source_build, wr, step)
         else:
             step(f"  build-desde-fuente-real no confirmó: "
                  f"{wr.detail[:150] if wr.detail else '?'}")
@@ -3132,7 +3186,8 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                          f"```\n{wr.detail}\n```")
             _capture_binary_verify_screenshot(
                 result, cve_id, "VERIFICADO (lab Docker)",
-                f"Paquete: {pkg_name}=={pkg_version}\nPoC: {poc_cmd}\n\n{wr.detail}",
+                f"Paquete: {pkg_name}=={pkg_version}\n\n"
+                f"{_format_real_run_evidence(wr.evidence)}",
                 "VERIFICADO", step)
             # Try to extract the binary from the container and run full analysis
             # (triage + mitigations + ROP chain via _run_binary_stage)

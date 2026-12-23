@@ -26,6 +26,7 @@ from binoracle.workflows.auto_chain import (
     _build_from_source_dockerfile_asan,
     _try_build_from_source_strategy,
     _chunked_base64_write_cmds,
+    _format_real_run_evidence,
 )
 from binoracle.workflows.wpverify import WpVerifyResult
 
@@ -570,3 +571,55 @@ def test_strategy_always_passes_no_cache_true_to_verify_binary_crash_via_dockerf
     assert calls, "verify_binary_crash_via_dockerfile nunca se llego a invocar"
     assert all(no_cache is True for no_cache in calls), (
         f"todas las llamadas deben pasar no_cache=True, se vio: {calls}")
+
+
+def test_strategy_preserves_patched_commit_evidence_for_step_by_step_screenshots(monkeypatch):
+    """Pedido directamente: capturas de evidencia PASO A PASO reales, no solo un resumen de
+    una linea. Antes, en cuanto se comprobaba wr_patched.verified, la evidencia REAL del
+    control negativo (stdout/stderr/exit_code reales del commit PARCHEADO) se descartaba por
+    completo -- el informe y las capturas solo podian mostrar el lado vulnerable. Ahora debe
+    preservarse en wr.evidence['patched_control_evidence'], para que
+    _capture_binary_verify_steps_screenshots pueda generar una captura real distinta para
+    cada paso (vulnerable vs. parcheado)."""
+    from binoracle.workflows import binaryverify
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        if "checkout 0b573035" in dockerfile_body:
+            return WpVerifyResult(
+                ok=True, available=True, verified=True,
+                detail="CRASH confirmado: exit_code=134 (SIGABRT)",
+                evidence={"poc_cmd": poc_cmd, "exit_code": 134,
+                         "stdout": "", "stderr": "malloc(): invalid size (unsorted)"})
+        return WpVerifyResult(
+            ok=True, available=True, verified=False,
+            detail="PoC ejecutado (exit=0) pero sin signal de crash",
+            evidence={"poc_cmd": poc_cmd, "exit_code": 0,
+                     "stdout": "clean run, no crash", "stderr": ""})
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+    wr = _try_build_from_source_strategy(
+        _info_with_patch(), "/tmp/poc.dwg", "", [], lambda m: None)
+    assert wr is not None and wr.verified
+    patched_ev = wr.evidence.get("patched_control_evidence")
+    assert patched_ev is not None, "la evidencia del control negativo debe preservarse"
+    assert patched_ev["exit_code"] == 0
+    assert patched_ev["stdout"] == "clean run, no crash"
+    # La evidencia del lado VULNERABLE tambien debe seguir intacta en wr.evidence (no
+    # sobreescrita por la del parcheado).
+    assert wr.evidence["exit_code"] == 134
+    assert "malloc" in wr.evidence["stderr"]
+
+
+def test_format_real_run_evidence_includes_cmd_exit_code_and_output():
+    ev = {"poc_cmd": "/tmp/poc.dwg", "exit_code": 134,
+         "stdout": "", "stderr": "malloc(): invalid size (unsorted)"}
+    formatted = _format_real_run_evidence(ev)
+    assert "/tmp/poc.dwg" in formatted
+    assert "134" in formatted
+    assert "SIGABRT" in formatted
+    assert "malloc(): invalid size (unsorted)" in formatted
+
+
+def test_format_real_run_evidence_handles_empty_evidence():
+    assert _format_real_run_evidence({}) == "(sin evidencia)"
+    assert _format_real_run_evidence(None) == "(sin evidencia)"
