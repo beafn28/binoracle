@@ -884,6 +884,11 @@ def test_source_build_strategy_discards_a_redundant_cd_build_and_cmake_from_the_
     # regex original solo cubria '-j' seguido de digitos literales.
     assert _discard_redundant_project_build_steps(
         ["make -j$(nproc)"], lambda m: None) == []
+    # Regresion real distinta, misma CVE: 'AFL_USE_ASAN=1 make -j$(nproc)' (una variable de
+    # entorno inline antepuesta a 'make', copiada literalmente de los "Build Commands" que la
+    # propia issue documenta para fuzzing) debe descartarse igual.
+    assert _discard_redundant_project_build_steps(
+        ["AFL_USE_ASAN=1 make -j$(nproc)"], lambda m: None) == []
 
 
 def test_strip_relative_dot_slash_from_poc_cmd_strips_the_executable_prefix():

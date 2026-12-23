@@ -1568,7 +1568,13 @@ _PROJECT_CMAKE_OR_CONFIGURE_CMD_RE = re.compile(
 # '-j\S*' (no solo '-j\d*'): confirmado en vivo (CVE-2025-14957, WebAssembly Binaryen) que el
 # LLM a veces usa 'make -j$(nproc)' (sustitucion de comando para el numero real de nucleos,
 # no un literal), que '\d*' no cubria -- seguia pasando el filtro como si tuviera un target.
-_BARE_MAKE_CMD_RE = re.compile(r'^\s*make(?:\s+-j\S*)?\s*$', re.I)
+# '(?:\w+=\S+\s+)*' delante de 'make': confirmado en vivo (CVE-2025-14957, WebAssembly
+# Binaryen) que el LLM a veces antepone una variable de entorno inline (p.ej.
+# 'AFL_USE_ASAN=1 make -j$(nproc)', copiada literalmente de los "Build Commands" que la
+# propia issue documenta para reproducir el crash bajo AFL/fuzzing) -- sigue siendo un 'make'
+# a secas sin ningun target, el mismo patron redundante, solo con una asignacion de entorno
+# delante que el ancla '^\s*make' original no contemplaba.
+_BARE_MAKE_CMD_RE = re.compile(r'^\s*(?:\w+=\S+\s+)*make(?:\s+-j\S*)?\s*$', re.I)
 
 
 def _discard_redundant_project_build_steps(
