@@ -6233,6 +6233,22 @@ def _screenshot_browser_navigate(url: str) -> Optional[str]:
             pass
 
 
+def _is_access_denied_status(status) -> bool:
+    """True only for a status that can mean "access control refused this request".
+
+    A bypass is only meaningful against a baseline that was really denied. Transport
+    errors (-1), 5xx, 429 and 408 are transient/server faults: a later 2xx after one of
+    those is flakiness, not an authorization bypass, so they must not count as "blocked".
+    """
+    try:
+        st = int(status)
+    except (TypeError, ValueError):
+        return False
+    if st in (408, 425, 429):
+        return False
+    return 300 <= st < 500
+
+
 def _confirm_string_in_baseline(
     confirm_string: str,
     base_url: str,
@@ -9386,7 +9402,7 @@ def verify_generic_header_bypass(
             "respuesta_cuerpo_recorte": body_bypass[:500],
         }
 
-        blocked_normally = status_normal not in range(200, 300)
+        blocked_normally = _is_access_denied_status(status_normal)
         bypassed = status_bypass in range(200, 300) or _redirect_bypass
         # For XSS payloads in confirm_string, also check unescaped reflection
         _xss_reflected = (confirm_string and
@@ -10578,7 +10594,7 @@ def verify_generic_header_bypass_candidates(
             _cand_redirect_bypass = (bool(_cand_loc_norm_login) and not _cand_loc_byp_login
                                      and bool(_loc_bypass_cand) and _loc_bypass_cand != _loc_normal_cand)
 
-            blocked = status_normal not in range(200, 300)
+            blocked = _is_access_denied_status(status_normal)
             bypassed = status_bypass in range(200, 300) or _cand_redirect_bypass
             string_ok = (not confirm_string) or (confirm_string in body_bypass)
             # Negative control: a confirm_string already in the blocked (un-bypassed) response
