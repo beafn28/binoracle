@@ -1949,6 +1949,102 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   engine has ever verified completely unattended, from nothing but a CVE ID, with zero
   hand-fed `poc_cmd`/patch-commit/PoC-file research -- exactly what was asked for.
 
+- **[M] Second full-autonomy run, a genuinely harder and different case: CVE-2026-50811
+  (FreeType, `FT_Get_Var_Design_Coordinates` OOB read -> heap/libc info leak, not a
+  memory-corruption crash). Twelve runs, eight more real generic bugs found and fixed, ending
+  in `VERIFICADO` at 98% engine confidence, entirely unattended.** Run immediately after the
+  CVE-2026-23865 milestone above specifically to test whether those five fixes generalize or
+  were accidentally overfit to that one CVE -- they did NOT fully generalize; this CVE forced
+  eight *more* distinct, equally generic fixes.
+  1. The compile-step guardrail's old "skip entirely if the LLM already attempted a compile"
+     check let a broken LLM attempt (`gcc ... -lz`, the wrong library) through unprotected --
+     `verify_binary_crash_via_dockerfile` aborts the whole setup phase on the first command
+     that returns non-zero, so no later fallback ever got a chance to run. Fixed: wrap the
+     LLM's own attempt in `test -f <bin> || (...)`, and ALWAYS append the cascading fallback
+     after it, both guarded against recompiling if a binary already exists.
+  2. That same wrapper still propagated a failure one step later (`test -f X || (Y)` returns
+     Y's exit code when Y also fails) -- the exact same abort, only delayed. Fixed with a
+     trailing `|| true`, confirmed with a real (non-mocked) `subprocess.run` of the generated
+     command against a guaranteed-to-fail compile.
+  3. The same issue-tracker attachment bundled TWO `.c` files -- a harmless inspection utility
+     (`ft_get_design_dump.c`) and the real exploit driver (`ft_info_leak_poc.c`) -- and taking
+     `driver_candidates[0]` picked the harmless one by file order, so the LLM only ever saw
+     inert code as context. Fixed: prefer a candidate with "poc"/"crash"/"exploit"/"trigger"/
+     "repro" in its filename, the same signal already used to pick the right PAYLOAD.
+  4. `_build_from_source_dockerfile` uses `|| true` generically so it tolerates any project's
+     missing build target -- but that means a step that genuinely failed in an EARLIER run
+     (say, a transient network hiccup during `git clone`) still exits 0 and gets cached by
+     Docker as "successful" forever, since the Dockerfile text never changes. Confirmed by
+     hand: `docker builder prune -af` + a clean rebuild compiled correctly with zero code
+     changes. Fixed: `verify_binary_crash_via_dockerfile` gained a `no_cache` parameter, and
+     the build-from-source strategy's three builds (vulnerable, ASan retry, patched control)
+     always pass it -- a fair price (a few extra minutes) for a CVE that could otherwise never
+     be verified again in that session, however many other fixes land.
+  5. The secondary LLM call that generates `poc_cmd` sometimes wraps its answer in a markdown
+     fence (`` ```sh\n<command>\n``` ``) despite being told "ONLY the shell command" --
+     `resp2.strip().split("\n")[0]` landed on the literal fence opener. Fixed: strip a
+     leading/trailing fence (with an optional language tag) before taking the first line.
+  6. The driver's own header comment documents its usage ("usage: %s <poc_font.ttf> [runs] /
+     poc_font: crash_reproducer_rep01.font"), and the LLM copied that EXAMPLE filename
+     literally into `poc_cmd` -- since an argument that looked like a PoC path was already
+     present, the existing "append only if entirely absent" guardrail never touched it, and
+     the driver's own `fopen("poc_font.font")` failed before ever reaching the real file.
+     Fixed: when no exact match exists, also look for an argument sharing the real path's
+     extension and REPLACE it in place instead of appending a new one.
+  7. This CVE's own NVD description reads "versions before commit 5a280ecde6f3... in
+     src/truetype/ttgxvar.c" -- that hash is the FIX commit (the same one `_find_patch_urls`
+     already resolves), not the vulnerable one; the text says the opposite. The bare-mention
+     regex, with no regard for a preceding qualifier, returned the fix hash as if it were the
+     vulnerable commit, so the strategy built and tested the PoC against the
+     ALREADY-PATCHED code for several runs straight -- a clean, consistent `LEAK_SUCCESS=0/20`
+     that looked exactly like a real PoC that just doesn't work, not an infra bug. Fixed:
+     reject a "before"/"prior to"/"older than" (English and Spanish) qualified match, letting
+     the existing `patch_commit~1` fallback compute the real parent commit.
+  8. Even once the real vulnerable commit, the real driver, and the real font all lined up,
+     the exploit genuinely never crashes by design (an OOB *read* that leaks a pointer, not a
+     write that corrupts memory) -- confirmed directly with a real, non-mocked call to
+     `verify_binary_crash_via_dockerfile`: 20/20 real libc-pointer leaks,
+     `ASLR_BYPASS=CONFIRMED (stable)`, `exit_code=0`. The system prompt's `crash_pattern`
+     instruction only ever said "<string that confirms **crash**>", narrow enough that the
+     LLM left it empty for a bug class with no OS-level crash signal at all. Fixed: reworded
+     to explain crash_pattern does not require an OS crash -- for a non-crashing class (info
+     leak, OOB read, logic/auth bypass) it is whatever distinctive string the driver's own
+     success path prints, and to look at the real driver's own prints when one is given.
+     Confirmed the real local LLM then returned `crash_pattern="ASLR_BYPASS=CONFIRMED"`
+     verbatim.
+  9. One more non-determinism-driven run then had the LLM copy the driver's OWN
+     documentation placeholder notation ("gcc ... -I<ft-include> -L<ft-lib> ...") literally
+     into a setup_cmds compile line. The existing placeholder safety net correctly refused to
+     run it blindly -- but aborted the ENTIRE stage, throwing away the heredoc that had
+     written the .c source correctly too, degrading to the much weaker web-investigation
+     fallback. Fixed: when the specific blocked line is a compiler invocation, discard only
+     that one line (letting the existing compile-step guardrail supply a working replacement)
+     instead of aborting the whole stage -- any other kind of blocked placeholder (network
+     host/port, no equivalent generic guardrail) keeps the original full-abort behavior.
+  10. The deepest fix: giving the LLM the real driver source as prompt CONTEXT and asking it
+      to reproduce it via a heredoc is fundamentally unreliable -- confirmed by temporarily
+      instrumenting the setup phase to log every command's own stdout/stderr (reverted after):
+      the heredoc-written file inside the container had `fatal error ... missing terminating
+      " character` on a line the real 7,919-byte driver never has a string literal on at
+      all. A 7B local model cannot reliably retype 100+ lines of real C from memory without
+      occasionally corrupting it, even when given the real bytes as context. Fixed at the
+      architecture level: when the driver comes from a real attachment (exact bytes, not a
+      description), it is now written VERBATIM via the same `_chunked_base64_write_cmds`
+      mechanism already used for the binary PoC payload, bypassing the LLM's retyping
+      entirely; if the LLM also writes its own heredoc for the same path anyway, that heredoc
+      is discarded in favor of the verbatim one. This was the run that finally reached
+      `VERIFICADO`.
+
+  Real log evidence from the 12th and final run: `crash_pattern='ASLR_BYPASS=CONFIRMED'`
+  matched the vulnerable commit's real output ("*** VERIFICADO: patron de crash
+  'ASLR_BYPASS=CONFIRMED' en salida ***"); the patched commit's negative control exited with
+  a different, non-matching output ("PoC no produjo crash reconocible" -- "CONTROL NEGATIVO
+  OK"); final verdict `VERIFICADO`, engine confidence 98%, 551.9s total. Eight more real,
+  generic bugs on top of the five from CVE-2026-23865 -- none FreeType-specific, none
+  CVE-50811-specific -- confirm the lesson of this whole exercise: autonomous-pipeline bugs
+  are found by actually running the pipeline end-to-end and reading what it really did, never
+  by reasoning about the code from the outside.
+
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
   construction. Two real false-positive patterns were found and fixed this sprint, both by the
