@@ -1831,6 +1831,27 @@ def _ensure_poc_cmd_uses_real_driver_binary(poc_cmd: str, real_driver_binary_pat
     return " ".join(tokens)
 
 
+def _strip_relative_dot_slash_from_poc_cmd(poc_cmd: str) -> str:
+    """Quita un './' inicial del primer token (el ejecutable) de poc_cmd, para la estrategia
+    de build-desde-fuente especificamente -- '_build_from_source_dockerfile*' SIEMPRE corre
+    'make install' (o 'cmake --install build') con red durante el propio 'docker build', que
+    deja el binario real en una ruta de PATH estandar (p.ej. /usr/local/bin), NUNCA en el
+    directorio de trabajo actual del 'docker exec' posterior.
+
+    Bug real, confirmado en vivo (CVE-2025-14957, WebAssembly Binaryen): el build termino sin
+    errores (make SI compilo wasm-opt), pero poc_cmd='./wasm-opt repro -o /dev/null' fallo con
+    './wasm-opt: not found' (exit 127) -- el './' fuerza al shell a buscar SOLO en el
+    directorio actual, que nunca es donde 'make install' deja el binario. Quitando el './' el
+    shell hace la busqueda normal por $PATH, que SI encuentra el binario real instalado."""
+    if not poc_cmd:
+        return poc_cmd
+    tokens = poc_cmd.split(" ")
+    if tokens and tokens[0].startswith("./") and len(tokens[0]) > 2:
+        tokens[0] = tokens[0][2:]
+        return " ".join(tokens)
+    return poc_cmd
+
+
 _GIT_DESCRIBE_COMMIT_RE = re.compile(r'-g([0-9a-f]{7,40})\b', re.I)
 _BARE_COMMIT_MENTION_RE = re.compile(r'\bcommit\s+([0-9a-f]{7,40})\b', re.I)
 # Confirmado en vivo (CVE-2026-50811, FreeType): la descripcion dice literalmente "versions
@@ -3206,6 +3227,12 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
         if _poc_cmd_for_source_build != _poc_cmd_before_driver_fix:
             step(f"  poc_cmd invocaba un ejecutable distinto del que de verdad se compila "
                 f"({_real_driver_binary_path}) -- corrigiendo: {_poc_cmd_for_source_build}")
+    _poc_cmd_before_dotslash_fix = _poc_cmd_for_source_build
+    _poc_cmd_for_source_build = _strip_relative_dot_slash_from_poc_cmd(_poc_cmd_for_source_build)
+    if _poc_cmd_for_source_build != _poc_cmd_before_dotslash_fix:
+        step(f"  poc_cmd usaba una ruta relativa ('./') al ejecutable -- 'make install' ya "
+            f"lo deja en el PATH estandar, no en el directorio de trabajo actual: "
+            f"{_poc_cmd_for_source_build}")
     _source_build_wr = _try_build_from_source_strategy(
         cve_info, _poc_cmd_for_source_build, crash_pattern, _setup_cmds_for_source_build, step)
     if _source_build_wr is not None:

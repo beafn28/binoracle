@@ -886,6 +886,23 @@ def test_source_build_strategy_discards_a_redundant_cd_build_and_cmake_from_the_
         ["make -j$(nproc)"], lambda m: None) == []
 
 
+def test_strip_relative_dot_slash_from_poc_cmd_strips_the_executable_prefix():
+    # Regresion real (CVE-2025-14957, WebAssembly Binaryen): make SI compilo wasm-opt
+    # correctamente, pero poc_cmd='./wasm-opt repro -o /dev/null' fallo con
+    # './wasm-opt: not found' -- 'make install' deja el binario en el PATH estandar
+    # (p.ej. /usr/local/bin), nunca en el directorio de trabajo actual.
+    from binoracle.workflows.auto_chain import _strip_relative_dot_slash_from_poc_cmd
+    assert _strip_relative_dot_slash_from_poc_cmd(
+        "./wasm-opt repro -o /dev/null") == "wasm-opt repro -o /dev/null"
+
+
+def test_strip_relative_dot_slash_from_poc_cmd_is_a_noop_without_the_prefix():
+    from binoracle.workflows.auto_chain import _strip_relative_dot_slash_from_poc_cmd
+    cmd = "/tmp/poc /tmp/poc.ttf"
+    assert _strip_relative_dot_slash_from_poc_cmd(cmd) == cmd
+    assert _strip_relative_dot_slash_from_poc_cmd("") == ""
+
+
 def test_ensure_poc_cmd_passes_real_poc_path_appends_when_missing():
     # Regresion real (CVE-2026-23865, FreeType, 9na pasada por el pipeline 100% autonomo):
     # el driver compilado acepta la ruta del PoC por argv[1] y cae a su propio valor por
