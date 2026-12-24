@@ -44,7 +44,9 @@ jobs:
     # toolchain en vez de bugs reales; esto no toca NINGUNA logica de verificacion ni de
     # dynamic_verify, solo fija el runner a la version contra la que el engine esta validado.
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # 90 (no 60): la suite ya tarda ~54 min; un apt lento (run 51506832527: 29 min) dejaba <30 min
+    # y el job se cancelaba por timeout sin ningun fallo de codigo.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
