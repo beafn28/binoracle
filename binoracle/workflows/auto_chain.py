@@ -2831,7 +2831,16 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     # commit_from_patch_urls, el mismo par que usa _try_build_from_source_strategy mas abajo) y
     # su propio mensaje a veces cierra una issue con un PoC real adjunto que NVD nunca
     # referencia -- ver fetch_poc_members_via_issue_attachment para la cadena completa.
-    if not _real_poc_binary_bytes and not _real_poc_text:
+    #
+    # 'not _real_poc_text' por si solo no basta (CVE-2024-56827, OpenJPEG): fetch_public_poc_
+    # source ya devuelve SIEMPRE "algo" no vacio como ultimo recurso (ver su propio arreglo de
+    # weak/strong), aunque sea boilerplate generico de un repo de tooling sin relacion real
+    # con la CVE -- sin este chequeo, ESTE fallback (que SI podria encontrar un PoC real
+    # adjunto a una issue) nunca se intentaba. Se reutiliza la misma señal de relevancia de
+    # nombre de fichero contra las cabeceras '# <ruta>' que fetch_public_poc_source antepone.
+    from .cve_agent import _POC_RELEVANCE_RE as _poc_rel_re
+    _poc_text_is_weak = bool(_real_poc_text) and not bool(_poc_rel_re.search(_real_poc_text))
+    if not _real_poc_binary_bytes and (not _real_poc_text or _poc_text_is_weak):
         try:
             _repo_url_fb, _patch_commit_fb = _repo_and_patch_commit_from_patch_urls(
                 _find_patch_urls(cve_info))
@@ -2934,10 +2943,26 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     # cualquier otro PoC -- ver _generate_poc_driver_from_patch_diff y _try_build_from_source_
     # strategy. La proveniencia se marca explicitamente para que el informe nunca confunda
     # esto con un PoC publico real.
-    if not _real_poc_binary_bytes and not _real_poc_text:
+    # Bug real, confirmado en vivo (CVE-2024-56827, OpenJPEG): 'not _real_poc_text' por si
+    # solo nunca basta como condicion -- fetch_public_poc_source ya devuelve SIEMPRE "algo"
+    # no vacio como ultimo recurso (ver el arreglo de weak/strong de arriba, para esta misma
+    # CVE), aunque sea boilerplate generico de un repo de tooling (requirements.txt,
+    # README.md...) sin ninguna relacion real con la CVE -- asi que este fallback NUNCA se
+    # alcanzaba, pese a que generar desde el diff real del parche es estrictamente mejor que
+    # derivar poc_cmd de boilerplate irrelevante. Se reutiliza la MISMA señal de relevancia
+    # de nombre de fichero (cve_agent._POC_RELEVANCE_RE) contra las cabeceras '# <ruta>' que
+    # fetch_public_poc_source ya antepone a cada fragmento, para distinguir un texto
+    # genuinamente relacionado con el PoC de puro boilerplate de repo.
+    from .cve_agent import _POC_RELEVANCE_RE as _poc_rel_re
+    _poc_text_is_weak = bool(_real_poc_text) and not bool(_poc_rel_re.search(_real_poc_text))
+    if not _real_poc_binary_bytes and (not _real_poc_text or _poc_text_is_weak):
         _gen_src, _gen_desc = _generate_poc_driver_from_patch_diff(
             cve_id, cve_info, llm_notes, llm, step)
         if _gen_src:
+            if _poc_text_is_weak:
+                step("  el PoC publico leido no parecia relevante para esta CVE (solo "
+                    "boilerplate generico) -- se prefiere el driver generado desde el diff "
+                    "real del parche")
             _real_poc_text = _gen_src
             result.evidence["poc_provenance"] = "generated_by_engine"
             result.evidence["poc_provenance_detail"] = _gen_desc

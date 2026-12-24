@@ -757,3 +757,61 @@ def test_auto_binary_stage_marks_poc_provenance_when_generated_from_patch_diff(m
         result=result, step=lambda m: None, llm=_FakeLLM(),
     )
     assert result.evidence.get("poc_provenance") == "generated_by_engine"
+
+
+def test_auto_binary_stage_still_generates_when_public_poc_text_is_just_boilerplate(
+        monkeypatch):
+    """Regresion real (CVE-2024-56827, OpenJPEG): fetch_public_poc_source ya devuelve
+    SIEMPRE "algo" no vacio como ultimo recurso (su propio arreglo de weak/strong, para esta
+    misma CVE), aunque sea boilerplate generico de un repo de tooling sin relacion real con
+    la CVE -- 'not _real_poc_text' como UNICA condicion para generar desde el diff real
+    nunca se cumplia, pese a que generar desde el diff es estrictamente mejor que derivar
+    poc_cmd de boilerplate irrelevante. Debe generar de todos modos cuando el texto publico
+    encontrado no tiene ninguna señal de relevancia real."""
+    from binoracle.workflows import binaryverify, cve_agent
+
+    def fake_fetch_poc_source(exploit_refs, on_step=None, timeout=60.0):
+        # Simula lo que fetch_public_poc_source YA devuelve para esta CVE real: boilerplate
+        # generico de un repo de tooling, sin ninguna señal de relevancia en sus cabeceras.
+        return "# requirements.txt\nnumpy==1.0\n\n# README.md\ngeneric framework docs"
+
+    monkeypatch.setattr(cve_agent, "fetch_public_poc_source", fake_fetch_poc_source)
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["setup_cmds"] = setup_cmds or []
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            import json as _j
+            if json_mode:
+                return _j.dumps({
+                    "package": "examplelib", "version": "1.0", "os": "ubuntu",
+                    "poc_cmd": "", "crash_pattern": "",
+                })
+            if any("REAL PATCH DIFF" in str(getattr(m, "content", "")) for m in messages):
+                return "#include <string.h>\nint main(){char b[4];strcpy(b,\"AAAAAAAA\");return 0;}"
+            return "/tmp/driver"
+
+    llm_notes = {"patch_diff_analysis": {
+        "raw_diff_snippet": "-    unchecked_copy(dst, src);\n+    if (len > sizeof(dst)) return -1;",
+    }}
+    cve_info = _Info(
+        description="Buffer overflow in examplelib unchecked_copy",
+        references=[{"url": "https://github.com/example/examplelib/commit/"
+                            "abc1234567890abc1234567890abc1234567890"}],
+    )
+    cve_info.has_public_exploit = True
+    cve_info.exploit_refs = [{"url": "https://github.com/someone/generic-benchmark"}]
+    result = ChainResult(cve_id="CVE-2099-TESTWEAK", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2099-TESTWEAK", cve_info=cve_info, llm_notes=llm_notes,
+        result=result, step=lambda m: None, llm=_FakeLLM(),
+    )
+    assert result.evidence.get("poc_provenance") == "generated_by_engine", (
+        "debia haber generado desde el diff real pese a que fetch_public_poc_source ya "
+        "habia devuelto boilerplate no vacio")
