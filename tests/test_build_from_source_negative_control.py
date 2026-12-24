@@ -1045,9 +1045,10 @@ def test_driver_calls_undefined_library_symbol_rejects_a_static_internal_functio
 
     driver = ("#include <stdio.h>\n"
              "int main(){ dwg_read_file(\"x\"); read_2004_compressed_section(0); return 0; }")
-    bad = auto_chain._driver_calls_undefined_library_symbol(
+    bad, reason = auto_chain._driver_calls_undefined_library_symbol(
         driver, "https://github.com/LibreDWG/libredwg")
     assert bad == "read_2004_compressed_section"
+    assert "static" in reason
 
 
 def test_driver_calls_undefined_library_symbol_accepts_a_real_exported_call(
@@ -1063,9 +1064,10 @@ def test_driver_calls_undefined_library_symbol_accepts_a_real_exported_call(
     monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
 
     driver = "#include <stdio.h>\nint main(){ dwg_read_file(\"x\", 0); return 0; }"
-    bad = auto_chain._driver_calls_undefined_library_symbol(
+    bad, reason = auto_chain._driver_calls_undefined_library_symbol(
         driver, "https://github.com/LibreDWG/libredwg")
     assert bad == ""
+    assert reason == ""
 
 
 def test_driver_calls_undefined_library_symbol_ignores_the_drivers_own_helper(
@@ -1089,6 +1091,7 @@ def test_driver_calls_undefined_library_symbol_ignores_the_drivers_own_helper(
     driver = ("#include <stdio.h>\n"
              "static void dump_hex(unsigned char *buf, int n) { }\n"
              "int main(){ dwg_read_file(\"x\", 0); dump_hex(0, 0); return 0; }")
-    bad = auto_chain._driver_calls_undefined_library_symbol(
+    bad, reason = auto_chain._driver_calls_undefined_library_symbol(
         driver, "https://github.com/LibreDWG/libredwg")
     assert bad == ""
+    assert reason == ""

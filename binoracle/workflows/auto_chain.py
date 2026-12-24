@@ -2701,15 +2701,18 @@ _LIBC_COMMON_FUNCS = frozenset({
 
 
 def _driver_calls_undefined_library_symbol(
-        src: str, repo_url: str, timeout: float = 60.0) -> str:
+        src: str, repo_url: str, timeout: float = 60.0) -> Tuple[str, str]:
     """Clona superficialmente el repo REAL (HEAD, no necesita ser el commit exacto -- la API
     publica que un driver deberia llamar es mucho mas estable en el tiempo que los detalles
     internos que el diff parchea) y comprueba que cada identificador que el driver generado
     llama como funcion ('nombre(' en el C generado, excluyendo libc comun) aparece REALMENTE
-    en algun sitio del codigo fuente del proyecto. Devuelve el PRIMER nombre no encontrado
-    (sospechoso de ser alucinado), o "" si todos los candidatos aparecen de verdad o no hay
-    ningun candidato que comprobar (best-effort: nunca bloquea por un fallo de red/clone en
-    si mismo, solo cuando SI se pudo clonar y el nombre genuinamente no aparece).
+    en algun sitio del codigo fuente del proyecto, de dos formas: ausente del todo (probable
+    alucinacion) o presente solo como una definicion 'static' (real, pero nunca exportada, asi
+    que un driver externo no puede enlazarla). Devuelve (nombre, motivo) para el PRIMER
+    candidato sospechoso -- motivo es "no existe en el codigo fuente real" o "es 'static', no
+    exportada" segun cual de los dos -- o ("", "") si todos los candidatos aparecen de forma
+    exportable o no hay ningun candidato que comprobar (best-effort: nunca bloquea por un
+    fallo de red/clone en si mismo, solo cuando SI se pudo clonar y hay evidencia positiva).
 
     Confirmado en vivo (CVE-2026-15520, GNU LibreDWG): un driver generado llamaba a
     'read_2004_compressed_section' -- un nombre plausible pero que NO existe en el proyecto
@@ -2720,7 +2723,7 @@ def _driver_calls_undefined_library_symbol(
     gastar varios minutos en un build real, degrada el mismo resultado final honestamente
     pero mucho mas rapido y con una causa clara en el log."""
     if not repo_url:
-        return ""
+        return "", ""
     # El propio driver puede definirse sus propios helpers (p.ej. 'static void
     # dump_hex(unsigned char *buf, int n)') -- esos NUNCA van a aparecer en el repo real de
     # la biblioteca (viven solo en el driver) y no deberian tratarse como una llamada a la
@@ -2738,13 +2741,13 @@ def _driver_calls_undefined_library_symbol(
         if m.group(1).lower() not in _LIBC_COMMON_FUNCS and len(m.group(1)) > 2
         and m.group(1) not in _defined_in_driver})
     if not _candidates:
-        return ""
+        return "", ""
     try:
         import subprocess
         from .websource import fetch_git_source
         fr = fetch_git_source(repo_url, timeout=timeout)
         if not fr.ok or not fr.local_path:
-            return ""
+            return "", ""
         # Dos pasadas, deliberado: la primera solo CLASIFICA cada candidato (encontrado/no
         # encontrado), nunca decide todavia -- decidir en una sola pasada (rechazar en cuanto
         # se ve el primer no-encontrado) se equivocaba si ESE primer candidato pasaba a ser
@@ -2753,7 +2756,7 @@ def _driver_calls_undefined_library_symbol(
         # nunca deberia importar para esta decision.
         import time as _time
         _deadline = _time.monotonic() + timeout
-        _not_found = []
+        _not_found = []   # lista de (nombre, motivo) -- distinguir "no existe" de "static"
         _found_any = False
         for _name in _candidates:
             # El 'timeout' del parametro cubre el presupuesto TOTAL de esta funcion, no solo
@@ -2777,16 +2780,16 @@ def _driver_calls_undefined_library_symbol(
                     # NUNCA puede enlazarla ('undefined reference' igual que un nombre
                     # inventado desde cero). "existe en el codigo fuente" y "es llamable
                     # desde fuera" son chequeos DISTINTOS -- el primero por si solo no basta.
-                    _not_found.append(_name)
+                    _not_found.append((_name, "es 'static', no exportada"))
             else:
-                _not_found.append(_name)
+                _not_found.append((_name, "no existe en el codigo fuente real"))
         # Solo se rechaza si al menos UN candidato SI aparece en el proyecto real (confirma
         # que el grep/clone funciono de verdad) -- si NINGUNO aparece, es mas probable que el
         # grep/clone tenga un problema (ej. extensiones de fichero distintas de un proyecto
         # no-C) que que TODOS los nombres sean alucinados a la vez.
-        return _not_found[0] if (_found_any and _not_found) else ""
+        return _not_found[0] if (_found_any and _not_found) else ("", "")
     except Exception:
-        return ""
+        return "", ""
 
 
 def _symbol_is_only_static(name: str, local_path: str) -> bool:
@@ -2953,11 +2956,11 @@ def _generate_poc_driver_from_patch_diff(
                 "llama a la API real de la biblioteca) en vez de un driver real -- "
                 "descartado")
             return "", ""
-        _bad_symbol = _driver_calls_undefined_library_symbol(_src, repo_url)
+        _bad_symbol, _bad_reason = _driver_calls_undefined_library_symbol(_src, repo_url)
         if _bad_symbol:
-            step(f"  el driver generado llama a '{_bad_symbol}', que no aparece en ningun "
-                f"sitio del codigo fuente real del proyecto -- probable nombre de funcion "
-                f"alucinado, descartado antes de gastar un build real en ello")
+            step(f"  el driver generado llama a '{_bad_symbol}' ({_bad_reason}) -- "
+                f"nunca se podria enlazar un driver externo contra ella, descartado antes "
+                f"de gastar un build real en ello")
             return "", ""
         step(f"  driver generado por el motor, anclado al diff REAL del parche de {cve_id} "
             f"(ningun PoC publico alcanzable por ningun canal -- sigue exigiendose el "
