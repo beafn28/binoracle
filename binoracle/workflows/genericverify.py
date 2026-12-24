@@ -10704,6 +10704,26 @@ def verify_generic_header_bypass_candidates(
 
 # ── GraphQL helpers ───────────────────────────────────────────────────────────
 
+def _graphql_body_has_errors(body: str) -> bool:
+    """True if a GraphQL JSON response body carries a non-empty top-level
+    'errors' array. GraphQL servers return HTTP 200 even on auth/validation
+    failure, so this is the only reliable 'did it actually fail' signal —
+    far more robust than grepping for specific keywords like 'unauthorized',
+    which misses generic/validation/rate-limit errors and lets a failed
+    mutation or query be mistaken for a successful auth bypass."""
+    import json as _json
+    try:
+        parsed = _json.loads(body)
+        if isinstance(parsed, dict):
+            errs = parsed.get("errors")
+            return bool(errs)
+    except Exception:
+        pass
+    # Fallback for a non-parseable/partial body: look for a real errors array,
+    # not just the substring "errors" (which could appear in unrelated data).
+    return bool(re.search(r'"errors"\s*:\s*\[\s*\{', body))
+
+
 def _graphql_post(base_url: str, endpoint: str, query: str,
                   variables: Optional[dict] = None,
                   auth_header: str = "",
@@ -11004,15 +11024,21 @@ def verify_generic_graphql_bypass(
         res.evidence["base_url"] = base_url
         res.evidence["contenedor"] = container
 
-        confirmed = (s_byp == 200 and confirm_field and confirm_field in byp_body)
+        confirmed = (s_byp == 200 and confirm_field and confirm_field in byp_body
+                     and not _graphql_body_has_errors(byp_body))
         if not confirmed and s_byp == 200 and not confirm_field:
-            # GraphQL always returns 200 — status code alone is not proof.
-            # Require: anon response contained an auth error in body AND bypass body does not.
-            _anon_has_auth_err = bool(re.search(
+            # GraphQL always returns 200 — status code alone is not proof, and
+            # keyword-matching for "unauthorized"/"forbidden" misses generic,
+            # validation or rate-limit errors that GraphQL servers also return
+            # with 200 OK. Require the real signal instead: the anonymous
+            # response actually carries a GraphQL "errors" array (or a non-200/
+            # keyword-matched auth rejection), while the bypass response has
+            # none at all.
+            _anon_has_auth_err = _graphql_body_has_errors(anon_body) or bool(re.search(
                 r'(?i)(unauthorized|unauthenticated|not authorized|access denied|forbidden|'
                 r'must be logged in|login required|permission denied)',
                 anon_body))
-            _byp_has_auth_err = bool(re.search(
+            _byp_has_auth_err = _graphql_body_has_errors(byp_body) or bool(re.search(
                 r'(?i)(unauthorized|unauthenticated|not authorized|access denied|forbidden|'
                 r'must be logged in|login required|permission denied)',
                 byp_body))
@@ -11052,8 +11078,11 @@ def verify_generic_graphql_bypass(
                         _mb_str = (_mb or b"").decode("utf-8", "replace")
                         _has_data = (bool(re.search(r'"data"\s*:\s*\{', _mb_str)) and
                                      "null" not in _mb_str.split('"data"', 1)[-1][:60])
-                        _no_auth_err = not bool(re.search(
-                            r'(?i)(unauthorized|unauthenticated|not authorized|forbidden)', _mb_str))
+                        # Require genuinely no GraphQL "errors" array, not just the
+                        # absence of specific auth keywords — a validation, rate-limit
+                        # or generic GraphQL error also returns HTTP 200 and would
+                        # otherwise be mistaken for a successful unauthenticated write.
+                        _no_auth_err = not _graphql_body_has_errors(_mb_str)
                         if _ms == 200 and _has_data and _no_auth_err:
                             res.verified = True
                             res.ok = True
