@@ -5659,6 +5659,30 @@ def test_auto_chain_classify_recognizes_git_as_a_native_cli_tool():
     assert _classify(_Info(), {}) == "native"
 
 
+def test_auto_chain_classify_recognizes_liblzma_as_a_native_library():
+    # Bug real encontrado en vivo probando CVE-2024-3094 (el backdoor de XZ Utils/
+    # liblzma en la cadena de suministro). La descripcion real de la NVD no tiene
+    # ninguna palabra de _BIN_SIGNALS (no es un crash de memoria, es un backdoor
+    # insertado en tiempo de build) ni de _NATIVE_SIGNALS (antes de este fix) --
+    # puntuaba "unknown" y el pipeline enrutaba eso a WEB INVESTIGATION: el motor
+    # gasto los ~900s completos del presupuesto inventando un servidor Node.js/
+    # Express/SQLite ficticio con un endpoint vulnerable a SQLi, sin ninguna relacion
+    # con un backdoor de build de una libreria C. Texto verbatim de la NVD real.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        description = (
+            "Malicious code was discovered in the upstream tarballs of xz, starting "
+            "with version 5.6.0. Through a series of complex obfuscations, the "
+            "liblzma build process extracts a prebuilt object file from a disguised "
+            "test file existing in the source code, which is then used to modify "
+            "specific functions in the liblzma code. This results in a modified "
+            "liblzma library that can be used by any software linked against this "
+            "library, intercepting and modifying the data interaction with this "
+            "library.")
+    assert _classify(_Info(), {}) == "native"
+
+
 def test_auto_chain_classify_breaks_binary_web_ties_toward_binary():
     # Bug real, encontrado corriendo `investigate CVE-2022-37434` (zlib, heap-based buffer
     # over-read/overflow REAL en inflate.c via inflateGetHeader) de punta a punta: se

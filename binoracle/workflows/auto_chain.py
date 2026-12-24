@@ -763,6 +763,19 @@ _CLI_SIGNALS = ["cli", "command line", "npm package", "pip package", "gem ",
 # "argument", "command injection via flag"...) siguen cubriendo el caso real que esta clase
 # existe para distinguir -- una app web pasando entrada de usuario como argv a un binario.
 _NATIVE_SIGNALS = ["sudo", "openssl", "curl", "bash", "zip", "gzip", "tar", "git",
+                   "liblzma",
+                   # Confirmado en vivo (CVE-2024-3094, el backdoor de XZ Utils/liblzma
+                   # en la cadena de suministro): la descripcion de la NVD ("the liblzma
+                   # build process extracts a prebuilt object file from a disguised test
+                   # file...") no tiene ninguna palabra de _BIN_SIGNALS (no es un crash de
+                   # memoria, es un backdoor insertado en tiempo de build) ni de
+                   # _NATIVE_SIGNALS antes de este fix -- puntuaba 'unknown' y el pipeline
+                   # lo enrutaba a WEB INVESTIGATION: el motor gasto los ~900s completos
+                   # del presupuesto inventando y reconstruyendo un servidor Node.js/
+                   # Express/SQLite ficticio con un endpoint 'sorting' vulnerable a SQLi,
+                   # que no tiene absolutamente nada que ver con un backdoor de build de
+                   # una libreria C. "liblzma" es un nombre de libreria especifico, misma
+                   # categoria de riesgo-cero que "openssl"/"curl" ya en esta lista.
                    "kernel", "linux", "windows", "macos", "firmware",
                    # Confirmado en vivo (CVE-2024-32002, Git RCE via submodule
                    # hooks/symlinks durante `git clone --recurse-submodules`): la
