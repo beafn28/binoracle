@@ -12104,6 +12104,16 @@ def test_redirect_location_is_external_rejects_leading_slash_bypass_attempt():
     assert _redirect_location_is_external("/https://evil.invalid/pwned", "evil.invalid") is False
 
 
+def test_redirect_location_is_external_requires_host_to_be_attacker_domain():
+    from binoracle.workflows.wpverify import _redirect_location_is_external
+    # el dominio aparece solo como etiqueta interior de un host ajeno -> no es del atacante
+    assert _redirect_location_is_external(
+        "https://evil.invalid.legit.com/x", "evil.invalid") is False
+    # subdominio del dominio controlado sigue siendo del atacante
+    assert _redirect_location_is_external(
+        "https://a.evil.invalid/x", "evil.invalid") is True
+
+
 def test_redirect_location_is_external_accepts_real_external_redirect():
     from binoracle.workflows.wpverify import _redirect_location_is_external
     assert _redirect_location_is_external("https://evil.invalid/pwned", "evil.invalid") is True

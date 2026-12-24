@@ -1647,8 +1647,12 @@ def _redirect_location_is_external(location: str, evil_host: str) -> bool:
     netloc = urllib.parse.urlsplit(normalized).netloc
     if not netloc:
         return False
-    host = netloc.rsplit("@", 1)[-1].split(":")[0]
-    return evil_host.lower() in host.lower()
+    host = netloc.rsplit("@", 1)[-1].split(":")[0].lower().rstrip(".")
+    evil = evil_host.lower().rstrip(".")
+    # el host real debe SER el dominio controlado (o un subdominio suyo): si solo lo contiene
+    # como prefijo/etiqueta interior (p.ej. '{evil}.sitio-legitimo.com') el destino es un
+    # dominio de la propia app/terceros, no uno del atacante -> no es open redirect.
+    return host == evil or host.endswith("." + evil)
 
 
 def _token() -> str:
