@@ -2145,6 +2145,42 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   CVE-2025-14957 Binaryen run above. No new evidence fabricated anywhere -- this only exposes
   data that was already captured from real Docker runs but never rendered.
 
+- **[S] Two real report-rendering bugs, found reading a saved report for a CVE the engine had
+  already verified at 98% confidence.** (1) `engine_confidence` was computed by
+  `run_full_chain_impl()` AFTER calling `_run_report_stage()`, which had already saved the
+  report with `ChainResult`'s default of 0.0 -- the saved `.md` read "Confianza del motor: 0%
+  (BAJO)" for every binary/native CVE verified this way, contradicting the real number the CLI
+  printed moments later from the same object. Fixed by moving the (already self-contained)
+  confidence formula to run before the report stage. (2) `add_step("binary_auto_lab",
+  "verified", ...)` uses the status string `"verified"` for a success, but both step-icon
+  renderers only ever recognized the literal string `"ok"` as success -- `"verified"` fell
+  through to the default failure icon (✗), showing it right next to text describing a real,
+  confirmed crash. Both are display-only bugs (the underlying verification was always correct)
+  but both could make a real `VERIFICADO` result look like a failure to anyone who only reads
+  the saved `.md` file -- the normal case for a bug-bounty triager, who never sees the CLI.
+
+- **[S] `fetch_public_poc_source` could hand the LLM generic repo boilerplate instead of real
+  PoC content, found testing a FIFTH different project (CVE-2024-56827, OpenJPEG).** Both of
+  NVD's `exploit_refs` for this CVE are generic tooling/tracker repos with no actual OpenJPEG
+  exploit embedded (SEC-bench, a benchmark-building framework covering hundreds of unrelated
+  CVEs; a Debian security tracker with a sqlite cache) -- walking the cloned repo and taking
+  the first files found in directory order handed the LLM `requirements.txt`/`README.md` as if
+  it were PoC context, and because that non-empty result satisfied the caller's "got
+  something" check, a SECOND ref that might have had something better was never even tried.
+  Candidates are now ranked to prefer a path containing `poc`/`exploit`/`crash`/`repro`/`bug`
+  before reading content, and the ref loop now distinguishes a "strong" match (a relevantly
+  named file was found) from a "weak" one (pure boilerplate), trying every ref before falling
+  back to a weak result as a last resort. This CVE still can't reach `VERIFICADO` without
+  real PoC content -- an honest "no usable public PoC" gap, same shape as GNU LibreDWG's
+  CVE-2026-15520 earlier -- but the ranking/fallback fix is fully generic. Caught two
+  self-inflicted regex bugs writing this fix: a bare substring search matched `repro` inside
+  `preprocessor` and separately never matched `poc` inside `view_poc_results.py` (Python's
+  `\b` treats `_` as a word character) -- fixed with letter-only lookarounds. Also caught,
+  writing the regression test for this, that scoring relevance against the file's ABSOLUTE
+  path let pytest's own tmp-dir naming (which embeds the test function's name) leak into every
+  file's score -- fixed by scoring the path relative to the cloned repo root, removing the
+  same latent risk from a user's own OS temp-directory naming in production.
+
 - **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
   CVE track is the same one stated at the top of this document: no false positives by
   construction. Two real false-positive patterns were found and fixed this sprint, both by the
