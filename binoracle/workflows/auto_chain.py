@@ -762,8 +762,24 @@ _CLI_SIGNALS = ["cli", "command line", "npm package", "pip package", "gem ",
 # construir el binario real como ya sabe hacer. Las palabras que quedan ("command line",
 # "argument", "command injection via flag"...) siguen cubriendo el caso real que esta clase
 # existe para distinguir -- una app web pasando entrada de usuario como argv a un binario.
-_NATIVE_SIGNALS = ["sudo", "openssl", "curl", "bash", "zip", "gzip", "tar",
+_NATIVE_SIGNALS = ["sudo", "openssl", "curl", "bash", "zip", "gzip", "tar", "git",
                    "kernel", "linux", "windows", "macos", "firmware",
+                   # Confirmado en vivo (CVE-2024-32002, Git RCE via submodule
+                   # hooks/symlinks durante `git clone --recurse-submodules`): la
+                   # descripcion de la NVD para este tipo de bug ("repositories with
+                   # submodules can be crafted...", "writing a hook", "symbolic link
+                   # support") no tiene ninguna palabra de _BIN_SIGNALS (no habla de
+                   # heap/buffer/overflow -- es un bug logico de path/symlink, no de
+                   # corrupcion de memoria), asi que puntuaba 'unknown' en las cuatro
+                   # listas y el pipeline lo enrutaba a WEB INVESTIGATION -- el motor
+                   # gasto 650s completos inventando y reconstruyendo servidores HTTP
+                   # Rust/Go ficticios con endpoints como 'GET /api/items?sorting=' que
+                   # no tienen nada que ver con el bug real (un `git clone` local),
+                   # mientras el PoC publico real que SI habia clonado (markuta/
+                   # CVE-2024-32002, amalmurali47/git_rce -- ambos simples repos git con
+                   # submodulos maliciosos) quedaba sin usar. "git" es exactamente la
+                   # misma categoria que "curl"/"openssl"/"tar" ya en esta lista: una
+                   # herramienta CLI nativa, nunca el backend de una app web.
                    # Confirmado en vivo (CVE-2026-127507, Oracle XML DB pre-auth RCE): la NVD
                    # (y en general los avisos tipo Oracle CPU) jamas menciona vocabulario de
                    # memoria (buffer overflow, integer underflow...) en su texto -- esos

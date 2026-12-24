@@ -5634,6 +5634,31 @@ def test_auto_chain_classify_ignores_llm_notes_dict_keys_and_own_vuln_class_gues
     assert _classify(_WPInfo(), {"vuln_class": "sqli", "endpoint": "/wp-json/x/v1/y"}) == "web"
 
 
+def test_auto_chain_classify_recognizes_git_as_a_native_cli_tool():
+    # Bug real encontrado en vivo probando CVE-2024-32002 (Git RCE via submodulos
+    # maliciosos/symlinks durante `git clone --recurse-submodules`, escribe un hook en
+    # .git/ que se ejecuta durante el clone). La descripcion real de la NVD no contiene
+    # ninguna palabra de _BIN_SIGNALS (no es corrupcion de memoria, es un bug logico de
+    # path/symlink) ni de _NATIVE_SIGNALS (antes de este fix) -- puntuaba "unknown" en
+    # las cuatro listas, y el pipeline enrutaba eso a WEB INVESTIGATION: el motor gasto
+    # ~650s completos inventando servidores HTTP ficticios (Rust, luego Go, con
+    # endpoints como 'GET /api/items?sorting=') que no tienen nada que ver con el bug
+    # real, mientras el PoC publico real (un simple repo git con submodulos
+    # maliciosos) ya estaba clonado y sin usar. Texto verbatim de la NVD real.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        description = (
+            "Git is a revision control system. Prior to versions 2.45.1, 2.44.1, "
+            "2.43.4, 2.42.2, 2.41.1, 2.40.2, and 2.39.4, repositories with submodules "
+            "can be crafted in a way that exploits a bug in Git whereby it can be "
+            "fooled into writing files not into the submodule's worktree but into a "
+            ".git/ directory. This allows writing a hook that will be executed while "
+            "the clone operation is still running, giving the user no opportunity to "
+            "inspect the code that is being executed.")
+    assert _classify(_Info(), {}) == "native"
+
+
 def test_auto_chain_classify_breaks_binary_web_ties_toward_binary():
     # Bug real, encontrado corriendo `investigate CVE-2022-37434` (zlib, heap-based buffer
     # over-read/overflow REAL en inflate.c via inflateGetHeader) de punta a punta: se
