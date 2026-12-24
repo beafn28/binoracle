@@ -7008,6 +7008,25 @@ def verify_generic_sqli_blind(
                     if (_t_len is not None and _f_len is not None
                             and _t_len > _f_len and _t_len >= 8
                             and (_t_len - _f_len) >= 6):
+                        # Repeat-confirmation guard: a SINGLE length measurement per
+                        # payload is noise-prone (session tokens, timestamps, ad/content
+                        # rotation, random ordering embedded in the body) -- the exact
+                        # false-positive class already fixed for the time-based path
+                        # below (median of repeated control probes) and for every other
+                        # single-probe signal in this module. Re-send the SAME winning
+                        # pair once more and only accept when the expansion reproduces;
+                        # otherwise this is likely noise, so keep trying other pairs
+                        # instead of verifying on it.
+                        _t_len2 = _bool_send(_exp_t)
+                        _f_len2 = _bool_send(_exp_f)
+                        if not (_t_len2 is not None and _f_len2 is not None
+                                and _t_len2 > _f_len2 and _t_len2 >= 8
+                                and (_t_len2 - _f_len2) >= 6):
+                            step(f"[warn] boolean-blind empty-expansion: diferencia no "
+                                 f"reproducible en la repeticion (TRUE {_t_len}B->{_t_len2}B, "
+                                 f"FALSE {_f_len}B->{_f_len2}B) -- probable ruido, "
+                                 f"siguiente candidato")
+                            continue
                         res.verified = True
                         res.ok = True
                         res.confidence = "probable"
@@ -7060,6 +7079,27 @@ def verify_generic_sqli_blind(
                     if (_true_len is not None and _false_len is not None
                             and abs(_true_len - _false_len) >= _bool_threshold
                             and (_true_near_base or _false_near_base)):
+                        # Repeat-confirmation guard: same noise risk as the empty-
+                        # expansion branch above (and the exact class fixed for the
+                        # time-based path via median-of-repeats) -- a single length
+                        # pair can diverge from pure response noise, not injection.
+                        # Re-send the SAME winning pair once more and require the
+                        # differential (with the same anchor-to-baseline condition)
+                        # to reproduce before verifying; otherwise keep trying pairs.
+                        _true_len2 = _bool_send(_true_p)
+                        _false_len2 = _bool_send(_false_p)
+                        _true_near_base2 = (abs(_true_len2 - _ctrl_len) < _base_tol
+                                            if _true_len2 is not None else False)
+                        _false_near_base2 = (abs(_false_len2 - _ctrl_len) < _base_tol
+                                             if _false_len2 is not None else False)
+                        if not (_true_len2 is not None and _false_len2 is not None
+                                and abs(_true_len2 - _false_len2) >= _bool_threshold
+                                and (_true_near_base2 or _false_near_base2)):
+                            step(f"[warn] boolean-blind: diferencial no reproducible en la "
+                                 f"repeticion (TRUE {_true_len}B->{_true_len2}B, FALSE "
+                                 f"{_false_len}B->{_false_len2}B) -- probable ruido, "
+                                 f"siguiente candidato")
+                            continue
                         res.verified = True
                         res.ok = True
                         res.confidence = "probable"
