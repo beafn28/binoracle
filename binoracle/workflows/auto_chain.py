@@ -2758,6 +2758,17 @@ def _generate_poc_driver_from_patch_diff(
         _fence_m = re.match(r'^```[a-zA-Z]*\s*\n(.*?)(?:\n```)?\s*$', _src, re.DOTALL)
         if _fence_m:
             _src = _fence_m.group(1).strip()
+        # Variante real distinta del mismo problema, confirmada en vivo (CVE-2026-15520):
+        # SIN fence de apertura, el LLM a veces anade de todos modos un '```' SUELTO (sin
+        # pareja) al final del codigo, seguido de un parrafo de explicacion en prosa -- pese
+        # a la instruccion explicita de responder "ONLY the complete C source code, no
+        # explanation". El regex de arriba (que exige un fence de APERTURA balanceado) nunca
+        # detecta esto. Ninguna linea de C real consiste SOLO en tres backticks -- si
+        # aparece una, todo lo que venga despues (el propio '```' y la prosa que lo sigue)
+        # se descarta, quedandose solo con el codigo real que precede.
+        _stray_fence_m = re.search(r'\n```\s*$|\n```\s*\n', _src)
+        if _stray_fence_m:
+            _src = _src[:_stray_fence_m.start()].strip()
         if len(_src) < 50 or "#include" not in _src:
             step("  el driver generado por el LLM no parece C valido -- descartado")
             return "", ""

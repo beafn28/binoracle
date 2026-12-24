@@ -967,3 +967,29 @@ def test_auto_binary_stage_writes_the_generated_driver_verbatim_not_via_llm_here
     assert captured.get("poc_cmd") == "/tmp/generated_driver", (
         f"poc_cmd debia corregirse al nombre real del binario compilado: "
         f"{captured.get('poc_cmd')!r}")
+
+
+def test_generate_poc_driver_from_patch_diff_strips_trailing_fence_and_prose():
+    """Regresion real (CVE-2026-15520, GNU LibreDWG): sin fence de APERTURA (el regex
+    balanceado de arriba no aplica aqui), el LLM a veces anade de todos modos un '```'
+    SUELTO al final del codigo, seguido de un parrafo de explicacion en prosa -- pese a la
+    instruccion explicita de responder solo con el codigo. Ninguna linea de C real consiste
+    SOLO en tres backticks -- todo lo que venga despues de esa linea (el propio fence y la
+    prosa) debe descartarse, quedandose solo con el codigo real que precede."""
+    from binoracle.workflows.auto_chain import _generate_poc_driver_from_patch_diff
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            return ("#include <stdio.h>\nint main(){ char buf[8]; "
+                   "strcpy(buf, \"AAAAAAAAAAAAAAAA\"); return 0; }\n```\n\n"
+                   "This driver triggers the overflow by calling the real API with crafted "
+                   "input, as described in the CVE diff.")
+
+    llm_notes = {"patch_diff_analysis": {
+        "raw_diff_snippet": "-    bad_call(dst, src);\n+    if (len > sizeof(dst)) return -1;",
+    }}
+    src, _ = _generate_poc_driver_from_patch_diff(
+        "CVE-2099-00000", "some CVE", llm_notes, _FakeLLM(), lambda m: None)
+    assert "```" not in src
+    assert "This driver triggers" not in src
+    assert src.rstrip().endswith("}")
