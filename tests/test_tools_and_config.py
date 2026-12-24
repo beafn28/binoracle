@@ -13644,6 +13644,89 @@ def test_fetch_public_poc_source_clones_github_ref_and_reads_text_files(monkeypa
     assert "image.png" not in text
 
 
+def test_fetch_public_poc_source_prioritizes_poc_named_files_over_generic_boilerplate(
+        monkeypatch, tmp_path):
+    """Regresion real (CVE-2024-56827, OpenJPEG): un exploit_ref puede ser un repo GENERICO
+    de benchmark/tooling (confirmado en vivo con SEC-bench, un framework de evaluacion que
+    cubre cientos de CVEs sin ningun PoC real de la CVE en cuestion embebido -- solo scripts
+    de su propia infraestructura: 'requirements.txt', 'README.md', '__init__.py'...).
+    Recorrer el repo con os.walk + sorted(files) (orden alfabetico/de directorio, sin ninguna
+    señal de relevancia) tomaba ese boilerplate generico como si fuera el PoC real. Ahora los
+    candidatos se ordenan para priorizar cualquier ruta con 'poc'/'exploit'/'crash'/'repro'/
+    'bug' -- el fichero con nombre relevante debe aparecer PRIMERO en el texto devuelto, antes
+    que el boilerplate alfabeticamente anterior."""
+    from binoracle.workflows import cve_agent
+    from binoracle.workflows.cvelookup import ExploitRef
+    from binoracle.workflows import websource
+
+    repo_dir = tmp_path / "generic_benchmark_repo"
+    repo_dir.mkdir()
+    # 'a_generic.md' ordena alfabeticamente ANTES que 'z_real_poc.py' -- sin la priorizacion
+    # por relevancia, el walk alfabetico lo elegiria primero.
+    (repo_dir / "a_generic.md").write_text("generic framework documentation, unrelated")
+    (repo_dir / "requirements.txt").write_text("numpy==1.0\nrequests==2.0")
+    (repo_dir / "z_real_poc.py").write_text("# triggers the real heap overflow\nopj_decompress")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=str(repo_dir))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    refs = [ExploitRef(url="https://github.com/someone/generic-benchmark", source="github")]
+    text = cve_agent.fetch_public_poc_source(refs)
+    assert text is not None
+    assert text.split("\n")[0] == "# z_real_poc.py", (
+        f"el fichero con nombre relevante debe leerse primero, se obtuvo: {text[:200]!r}")
+
+
+def test_fetch_public_poc_source_tries_the_next_ref_when_the_first_is_only_boilerplate(
+        monkeypatch, tmp_path):
+    """Mismo bug real, un paso mas alla: si el PRIMER exploit_ref es un repo generico SIN
+    ningun fichero con nombre relevante en absoluto (el caso real exacto de SEC-bench), el
+    resultado (boilerplate puro) no debe aceptarse de inmediato -- debe seguir probando el
+    SEGUNDO ref por si ese SI tiene contenido real, usando el boilerplate del primero solo
+    como ultimo recurso si ningun otro ref da nada mejor."""
+    from binoracle.workflows import cve_agent
+    from binoracle.workflows.cvelookup import ExploitRef
+    from binoracle.workflows import websource
+
+    generic_repo = tmp_path / "generic_repo"
+    generic_repo.mkdir()
+    (generic_repo / "README.md").write_text("generic framework, nothing CVE-specific here")
+
+    real_repo = tmp_path / "real_repo"
+    real_repo.mkdir()
+    (real_repo / "poc_trigger.py").write_text("# triggers the real heap overflow for real")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        local_path = str(generic_repo) if "generic" in url else str(real_repo)
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=local_path)
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    refs = [
+        ExploitRef(url="https://github.com/someone/generic-benchmark", source="github"),
+        ExploitRef(url="https://github.com/someone/real-repo", source="github"),
+    ]
+    text = cve_agent.fetch_public_poc_source(refs)
+    assert text is not None
+    assert "poc_trigger.py" in text, (
+        f"debia haber probado el segundo ref (con contenido real) en vez de aceptar el "
+        f"boilerplate generico del primero: {text[:200]!r}")
+
+
+def test_poc_relevance_regex_rejects_a_coincidental_substring_match():
+    # Regresion real del propio arreglo de arriba: 'repro' aparece como substring LITERAL
+    # dentro de 'preprocessor' ('p-REPRO-cessor') -- un chequeo sin fronteras de palabra
+    # marcaba 'run_preprocessor.sh' como "relevante" por accidente. Y '\b' (fronteras de
+    # palabra estandar) fallaba al REVES: nunca detectaba 'poc' dentro de 'view_poc_results.py'
+    # porque el guion bajo cuenta como \w, sin frontera \b entre '_' y 'p'.
+    from binoracle.workflows.cve_agent import _POC_RELEVANCE_RE
+    assert not _POC_RELEVANCE_RE.search("run_preprocessor.sh")
+    assert not _POC_RELEVANCE_RE.search("build_eval_instances.py")
+    assert _POC_RELEVANCE_RE.search("secb/evaluator/view_poc_results.py")
+    assert _POC_RELEVANCE_RE.search("exploit123.py")
+    assert _POC_RELEVANCE_RE.search("reproducer.c")
+
+
 def test_fetch_public_poc_binary_files_extracts_raw_bytes_unmangled(monkeypatch, tmp_path):
     # Bug real encontrado en vivo validando CVE-2026-9501/9502 (LibreDWG, .dwg real) y
     # CVE-2026-84383 (libheif, .heic real): fetch_public_poc_source solo lee _POC_TEXT_EXT

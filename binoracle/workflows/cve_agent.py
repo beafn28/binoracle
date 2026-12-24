@@ -11394,6 +11394,16 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
 
 
 _POC_TEXT_EXT = (".py", ".php", ".js", ".sh", ".md", ".txt", ".rb", ".pl", ".json", ".yml", ".yaml")
+# Señal de nombre de fichero/ruta para priorizar un candidato PoC real sobre boilerplate
+# generico de un repo (ver fetch_public_poc_source). '(?<![a-zA-Z])...(?![a-zA-Z])' en vez de
+# '\b': confirmado en vivo que '\b' fallaba en ambas direcciones con nombres snake_case
+# reales -- NUNCA detectaba 'poc' dentro de 'view_poc_results.py' (el guion bajo cuenta como
+# \w, asi que no hay frontera \b entre '_' y 'p'), y SI detectaba 'repro' por accidente dentro
+# de 'run_preprocessor.sh' (el regex original, sin frontera alguna, 'repro' aparece como
+# substring literal de 'p-REPRO-cessor'). Esta version solo exige que no haya una letra
+# INMEDIATAMENTE antes/despues -- numeros, '_', '.', '/' si cuentan como separador valido.
+_POC_RELEVANCE_RE = re.compile(
+    r'(?<![a-zA-Z])(?:poc|exploit|crash|repro[a-z]*|bug)(?![a-zA-Z])', re.IGNORECASE)
 _POC_MAX_FILES = 12
 _POC_MAX_BYTES_PER_FILE = 20_000
 _POC_MAX_TOTAL_BYTES = 60_000
@@ -11609,29 +11619,55 @@ def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -
         if not fr.ok or not fr.local_path:
             step(f"  fallo git clone {url}: {getattr(fr, 'error', 'error desconocido')}")
             return None
-        chunks, total, count = [], 0, 0
+        # Bug real, confirmado en vivo (CVE-2024-56827, OpenJPEG): un exploit_ref puede ser un
+        # repo GENERICO de BENCHMARK/herramientas (p.ej. SEC-bench, un framework de evaluacion
+        # que cubre CIENTOS de CVEs distintas de proyectos distintos, sin ningun PoC real de
+        # OpenJPEG embebido en el propio repo -- solo scripts de su propia infraestructura:
+        # 'requirements.txt', 'README.md', 'run_preprocessor.sh', '__init__.py'...). Recorrer
+        # el repo con os.walk + sorted(files) y tomar los primeros _POC_MAX_FILES encontrados,
+        # sin ninguna señal de relevancia, cogia ese boilerplate generico del framework como si
+        # fuera el PoC real -- el LLM derivaba poc_cmd de texto que no tenia nada que ver con
+        # la CVE en cuestion (solo acerto por casualidad de conocimiento general sobre
+        # OpenJPEG, pero el fichero de entrada que referencio nunca se escribio en ningun
+        # sitio). Ahora se listan TODOS los candidatos primero (barato, solo nombres) y se
+        # ordenan para priorizar cualquier ruta con 'poc'/'exploit'/'crash'/'repro'/'bug' --
+        # la misma señal de nombre de fichero ya usada en otros sitios de este proyecto para
+        # elegir el payload/driver correcto entre varios candidatos -- antes de leer contenido
+        # y aplicar los limites de tamano.
+        _candidate_paths = []
         for dirpath, _dirs, files in os.walk(fr.local_path):
             if "/.git" in dirpath:
                 continue
+            for fn in files:
+                if fn.lower().endswith(_POC_TEXT_EXT):
+                    _candidate_paths.append(os.path.join(dirpath, fn))
+        # Puntua la relevancia sobre la ruta RELATIVA al propio repo clonado (fr.local_path),
+        # nunca la ruta absoluta del sistema -- confirmado en vivo escribiendo el test de
+        # regresion de este mismo arreglo: el directorio temporal de pytest incrusta el
+        # NOMBRE de la funcion de test en la ruta absoluta, asi que CUALQUIER fichero dentro
+        # de un test cuyo nombre contuviera 'poc'/'bug'/etc. se marcaba como "relevante" por
+        # igual, sin relacion alguna con su nombre real -- el mismo riesgo existe en
+        # produccion si el directorio temporal del sistema (o del usuario) contiene esas
+        # palabras por casualidad (p.ej. '/tmp/some_bug_report_dir/...'), ruido del sistema
+        # de ficheros que nunca deberia influir en que fichero del REPO es el mas relevante.
+        _candidate_paths.sort(key=lambda p: (
+            0 if _POC_RELEVANCE_RE.search(os.path.relpath(p, fr.local_path)) else 1,
+            p))
+        chunks, total, count = [], 0, 0
+        for fp in _candidate_paths:
             if count >= _POC_MAX_FILES or total >= _POC_MAX_TOTAL_BYTES:
                 break
-            for fn in sorted(files):
-                if count >= _POC_MAX_FILES or total >= _POC_MAX_TOTAL_BYTES:
-                    break
-                if not fn.lower().endswith(_POC_TEXT_EXT):
-                    continue
-                fp = os.path.join(dirpath, fn)
-                try:
-                    with open(fp, "r", encoding="utf-8", errors="replace") as fh:
-                        text = fh.read(_POC_MAX_BYTES_PER_FILE)
-                except OSError:
-                    continue
-                if not text.strip():
-                    continue
-                rel = os.path.relpath(fp, fr.local_path)
-                chunks.append(f"# {rel}\n{text}")
-                total += len(text)
-                count += 1
+            try:
+                with open(fp, "r", encoding="utf-8", errors="replace") as fh:
+                    text = fh.read(_POC_MAX_BYTES_PER_FILE)
+            except OSError:
+                continue
+            if not text.strip():
+                continue
+            rel = os.path.relpath(fp, fr.local_path)
+            chunks.append(f"# {rel}\n{text}")
+            total += len(text)
+            count += 1
         if chunks:
             step(f"PoC publico leido: {count} fichero(s) de {ref.url}")
             return "\n\n".join(chunks)
@@ -11727,6 +11763,19 @@ def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -
 
     # -- iterar todas las fuentes en orden de fiabilidad -------------------
     # 1) GitHub primero (clone completo, contenido mas rico)
+    # Confirmado en vivo (CVE-2024-56827, OpenJPEG): los DOS exploit_refs de esta CVE eran
+    # repos GENERICOS de tooling/tracking (SEC-bench, un framework de benchmark que cubre
+    # cientos de CVEs sin PoC real embebido; un tracker de seguridad de Debian con una cache
+    # sqlite) -- ninguno de los dos tenia nada especifico de OpenJPEG. El primero devolvia
+    # boilerplate generico (requirements.txt, README.md...) que SI pasaba el chequeo "truthy"
+    # de 'if result: return result', asi que el SEGUNDO ref nunca se intentaba siquiera,
+    # aunque hubiera tenido contenido real. Ahora se distingue un resultado FUERTE (alguna
+    # linea '# <ruta>' coincide con 'poc'/'exploit'/'crash'/'repro'/'bug', la misma senal ya
+    # usada para priorizar candidatos arriba) de uno DEBIL (boilerplate generico sin ninguna
+    # señal de relevancia) -- un resultado fuerte se devuelve de inmediato como antes, pero
+    # uno debil solo se GUARDA como ultimo recurso mientras se sigue probando el resto de
+    # refs, por si alguno de ellos SI tiene contenido mejor.
+    _weak_fallback = None
     github_tried = 0
     for ref in refs:
         if getattr(ref, "source", "") != "github":
@@ -11734,7 +11783,13 @@ def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -
         result = _read_git_ref(ref)
         github_tried += 1
         if result:
-            return result
+            _is_strong = bool(re.search(
+                r'^# \S*' + _POC_RELEVANCE_RE.pattern + r'\S*', result,
+                re.IGNORECASE | re.MULTILINE))
+            if _is_strong:
+                return result
+            if _weak_fallback is None:
+                _weak_fallback = result
         if github_tried >= 3:   # max 3 repos GitHub para no tardar demasiado
             break
 
@@ -11758,6 +11813,10 @@ def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -
             if result:
                 return result
 
+    if _weak_fallback is not None:
+        step("  ningun ref dio contenido claramente relevante -- usando el boilerplate "
+            "generico encontrado como ultimo recurso, mejor que nada")
+        return _weak_fallback
     step("ninguna fuente publica de PoC devolvio contenido util -- el LLM razonara desde el CVE")
     return None
 
