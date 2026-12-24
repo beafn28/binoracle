@@ -2302,6 +2302,41 @@ claimed.
   gap: the model can still hallucinate a plausible non-static name that happens to collide
   with something real but semantically unrelated elsewhere in a large codebase -- a smaller
   residual risk than an outright-fake or `static` name, and not yet specifically addressed.
+- **[S] The symbol-verification candidate regex also flagged the driver's own local
+  helpers, a real false-rejection risk found by `/code-review`.** It matched any `name(`
+  in the generated driver indiscriminately, including a helper the driver defines for
+  itself (e.g. `static void dump_hex(...)`) or a local `#define`. Those can never appear
+  in the real library's repo (they only exist inside the driver), so an otherwise-correct
+  driver that calls the real API but also defines its own helper would be rejected as if
+  that helper were a hallucinated library symbol. Fixed by excluding identifiers the
+  driver source itself defines (ANSI-style `name(...) {` and `#define name(`) before
+  treating a name as a library-call candidate. The same review pass also caught a real
+  stored XSS in the unrelated Markdown image renderer added earlier this session
+  (`binoracle/web.py`'s `_md_to_html`: `alt` was escaped, `src` was not) and a chained
+  `apt-get install && <unrelated runtime step>` in `_move_pkg_installs_from_setup_to_
+  dockerfile` moving the whole line into the Dockerfile instead of just the install part --
+  both fixed the same day they were found.
+- **[S] A benchmark results-viewer script wrongly counted as a "strong" public PoC match,
+  blocking the generate-from-diff fallback from ever running for OpenJPEG
+  (CVE-2024-56827).** `secb/evaluator/view_poc_results.py` genuinely contains "poc" as a
+  substring (not a coincidence like `preprocessor`/`bug` were -- the relevance regex is
+  working exactly as designed), but the file itself is SEC-bench's own CLI for displaying
+  success-rate tables across agents (imports `rich`/`datasets`/`loguru`; its docstring
+  literally says "PoC Results Viewer") -- it never contains or constructs the exploit
+  itself. Counting it as "strong" skipped both the weak-fallback scoring and the
+  generate-from-diff fallback entirely, leaving the CVE with no usable path at all. Fixed
+  with a narrow, concretely-grounded exclusion: a "strong" filename match is downgraded
+  if the matched file's own body imports one of those evaluation-dashboard-specific
+  libraries, never present in real exploit code. Re-running the same CVE live afterward
+  confirmed SEC-bench's content now correctly falls through to the weak-fallback path --
+  though the CVE still ends `NO CONFIRMADO`, because the diff that OpenJPEG's own real
+  fix touches is a 3-line, 1-hunk guard clause with no obviously-reachable public entry
+  point for the generator to call; a secondary, not-yet-fixed gap found while verifying
+  this live run: when generation is attempted but refuses or is rejected (no raw diff,
+  `NONE`, non-C, simulation, bad symbol), `_auto_binary_stage`'s wiring logs nothing at
+  all and silently falls back to the pre-existing weak-text poc_cmd flow -- making a
+  tried-and-declined generation attempt indistinguishable from one that was never
+  attempted at all in the chain log.
 
 ### Zero-tolerance false-positive sweeps (ongoing)
 

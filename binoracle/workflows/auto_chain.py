@@ -2872,6 +2872,8 @@ def _generate_poc_driver_from_patch_diff(
     _pd = llm_notes.get("patch_diff_analysis") or {}
     _raw_diff = (_pd.get("raw_diff_snippet") or "").strip()
     if not _raw_diff or len(_raw_diff) < 30:
+        step("  generacion desde el diff: sin un diff real del parche del que partir -- "
+            "no se intenta (nunca se inventa un driver sin ninguna base real)")
         return "", ""
     try:
         from ..llm.base import Message
@@ -3221,6 +3223,17 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             # elimina esta clase ENTERA de fallos para el driver generado tambien.
             _real_driver_bytes = _gen_src.encode("utf-8", errors="replace")
             _real_driver_path = "/tmp/generated_driver.c"
+        else:
+            # Hueco real de transparencia encontrado verificando en vivo CVE-2024-56827
+            # (OpenJPEG): cuando la generacion se intenta pero se niega o se rechaza (sin
+            # diff real, 'NONE', salida no-C, simulacion, simbolo invalido -- cada uno de
+            # ellos YA tiene su propio step() dentro de la funcion), este 'else' no logueaba
+            # nada en absoluto y el flujo seguia en silencio con el texto debil anterior --
+            # un intento de generacion rechazado quedaba indistinguible en el log de uno que
+            # nunca se intento siquiera.
+            step("  generacion desde el diff del parche intentada pero no produjo un driver "
+                "usable (ver el motivo arriba) -- siguiendo con el PoC publico encontrado, "
+                "aunque sea poco relevante")
 
     if not pkg_name:
         step("  sin nombre de paquete en llm_notes — infiriendo del CVE...")

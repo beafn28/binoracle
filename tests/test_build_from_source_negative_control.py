@@ -677,6 +677,23 @@ def test_generate_poc_driver_from_patch_diff_refuses_without_a_real_diff():
     assert src2 == "" and desc2 == ""
 
 
+def test_generate_poc_driver_from_patch_diff_logs_the_refusal_reason(monkeypatch):
+    """Hueco real de transparencia encontrado verificando en vivo CVE-2024-56827 (OpenJPEG):
+    el camino sin diff real devolvia ("", "") totalmente en silencio -- en el pipeline real,
+    el caller solo comprueba 'if _gen_src:' y, si esta vacio, sigue sin loguear NADA, dejando
+    un intento de generacion rechazado indistinguible de uno que nunca se intento siquiera."""
+    from binoracle.workflows.auto_chain import _generate_poc_driver_from_patch_diff
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            raise AssertionError("no deberia llamarse al LLM sin un diff real")
+
+    messages = []
+    _generate_poc_driver_from_patch_diff(
+        "CVE-2099-00000", "some CVE", {}, _FakeLLM(), messages.append)
+    assert any("sin un diff real del parche" in m for m in messages)
+
+
 def test_generate_poc_driver_from_patch_diff_strips_markdown_fence():
     # Mismo bug real ya arreglado para poc_cmd (CVE-2026-15520/50811): el modelo a veces
     # envuelve la respuesta en un fence de markdown pese a la instruccion explicita.
