@@ -1269,3 +1269,31 @@ def test_missing_poc_script_from_real_text_handles_dot_slash_invocation():
     assert found is not None
     assert found[0] == "poc.sh"
     assert b"triggered" in found[1]
+
+
+def test_bare_command_path_rewrites_system_bin_prefix_at_command_position():
+    # Bug real encontrado en vivo probando CVE-2023-4863 (libwebp heap-buffer-overflow): el
+    # LLM genero poc_cmd='cat /tmp/poc.webp | /usr/bin/dwebp -o /dev/null' -- pero el build
+    # real desde fuente (autotools/cmake + make install) deja el binario en
+    # /usr/local/bin/dwebp (en el PATH), nunca en /usr/bin (reservado para paquetes apt, que
+    # libwebp nunca es aqui). Confirmado reproduciendo el build exacto: /usr/bin/dwebp nunca
+    # existio, exit=127 'not found', dos veces (sin y con ASan), pese a que el binario real
+    # SI estaba disponible con solo usar su nombre a secas (resuelto por el PATH).
+    from binoracle.workflows.auto_chain import _bare_command_path_for_build_from_source as f
+
+    assert f("cat /tmp/poc.webp | /usr/bin/dwebp -o /dev/null") == \
+        "cat /tmp/poc.webp | dwebp -o /dev/null"
+    assert f("/usr/bin/dwgread /tmp/poc.dwg") == "dwgread /tmp/poc.dwg"
+    assert f("foo; /bin/bar baz") == "foo; bar baz"
+    assert f("foo && /sbin/baz") == "foo && baz"
+
+
+def test_bare_command_path_leaves_non_command_position_paths_alone():
+    from binoracle.workflows.auto_chain import _bare_command_path_for_build_from_source as f
+
+    # Ya es el nombre a secas -- nada que reescribir.
+    assert f("dwebp -o /dev/null /tmp/poc.webp") == "dwebp -o /dev/null /tmp/poc.webp"
+    # La ruta de sistema aparece como ARGUMENTO, no en posicion de comando -- no tocar.
+    assert f("tool /usr/bin/config.json") == "tool /usr/bin/config.json"
+    assert f("") == ""
+    assert f(None) == ""

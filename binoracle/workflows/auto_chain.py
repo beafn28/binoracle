@@ -716,6 +716,7 @@ _WEB_SIGNALS = [
     # ── eCommerce / SaaS extras ──────────────────────────────────────────────
     "odoo", "erpnext", "dolibarr", "invoiceninja", "snipe-it", "glpi",
     "netbox", "nautobot", "device42", "racktables",
+    "libwebp",
 ]
 _BIN_SIGNALS = [
     "buffer overflow", "heap overflow", "stack overflow", "heap corruption",
@@ -2416,6 +2417,32 @@ def _missing_poc_script_from_real_text(
     return basename, block_m.group(2).encode("utf-8", errors="replace")
 
 
+_SYSTEM_BIN_PREFIX_RE = re.compile(r'(^|[;&|]\s*)(?:/usr/s?bin/|/s?bin/)(\S+)')
+
+
+def _bare_command_path_for_build_from_source(poc_cmd: str) -> str:
+    """Reescribe toda invocacion en POSICION DE COMANDO (al principio de `poc_cmd`, o justo
+    tras ';'/'&'/'|') que use una ruta absoluta de sistema ('/usr/bin/X', '/bin/X',
+    '/usr/sbin/X', '/sbin/X') a solo el nombre del binario ('X'), para usar con
+    `_build_from_source_dockerfile` -- NUNCA tocar un argumento posterior que resulte tener
+    la misma forma de ruta (p.ej. un fichero de entrada), por eso el regex exige el ancla de
+    posicion de comando.
+
+    Bug real confirmado en vivo (CVE-2023-4863, libwebp heap-buffer-overflow): el LLM genero
+    poc_cmd='cat /tmp/poc.webp | /usr/bin/dwebp -o /dev/null' -- pero
+    `_build_from_source_dockerfile` compila el proyecto real con autotools/cmake y
+    `make install`/`cmake --install`, que SIEMPRE deja el binario en el prefix por defecto
+    (/usr/local/bin, que SI esta en el PATH de Ubuntu), nunca en /usr/bin (reservado para
+    paquetes de la distro, que libwebp nunca es aqui). Confirmado reproduciendo el build
+    exacto a mano: dwebp termino instalado en /usr/local/bin/dwebp (ejecutable, en el PATH),
+    pero /usr/bin/dwebp nunca existio -- exit=127 'not found', dos veces (sin y con ASan),
+    pese a que el binario real SI estaba disponible con solo usar su nombre a secas.
+    Reescribir a la ruta ABSOLUTA correcta seria fragil (depende del prefix exacto, que
+    cambia con --prefix/DESTDIR); usar el nombre a secas es generico porque el PATH ya
+    resuelve a donde sea que 'make install' lo haya dejado, para cualquier proyecto."""
+    return _SYSTEM_BIN_PREFIX_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}", poc_cmd or "")
+
+
 def _build_from_source_dockerfile(repo_url: str, commit_hash: str) -> str:
     """Dockerfile GENERICO (sin ninguna bandera de ./configure especifica de un proyecto) que
     clona el repo real y hace checkout al commit EXACTO dado, con un toolchain amplio y una
@@ -2695,6 +2722,13 @@ def _try_build_from_source_strategy(
     if not repo_url or not patch_commit:
         return None
     vulnerable_commit = _extract_vulnerable_commit_hash(cve_info) or f"{patch_commit}~1"
+
+    _rewritten_poc_cmd = _bare_command_path_for_build_from_source(poc_cmd)
+    if _rewritten_poc_cmd != poc_cmd:
+        step(f"  '{poc_cmd}' referenciaba una ruta absoluta de sistema para el binario -- "
+            f"reescrito a '{_rewritten_poc_cmd}' (make install/cmake --install lo deja en "
+            f"/usr/local/bin, que SI esta en el PATH, nunca en /usr/bin de la distro)")
+        poc_cmd = _rewritten_poc_cmd
 
     step(f"  commit vulnerable exacto en la descripcion de la CVE ({vulnerable_commit}) + "
          f"commit del parche conocido ({patch_commit[:12]}) en {repo_url} -- construyendo el "
