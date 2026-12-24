@@ -2966,6 +2966,19 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             _real_poc_text = _gen_src
             result.evidence["poc_provenance"] = "generated_by_engine"
             result.evidence["poc_provenance_detail"] = _gen_desc
+            # Mismo mecanismo de inyeccion VERBATIM ya construido para un driver REAL
+            # (_real_driver_path/_real_driver_bytes), aplicado aqui al driver GENERADO --
+            # confirmado en vivo (CVE-2026-15520, GNU LibreDWG): dar el driver generado como
+            # CONTEXTO para que la LLM lo "reescriba" via su propio heredoc en setup_cmds es
+            # exactamente igual de poco fiable que para un driver real (ver el mismo
+            # problema arreglado para CVE-2026-50811) -- en este caso concreto, la LLM ni
+            # siquiera incluyo el heredoc en absoluto (solo el paso de compilacion,
+            # referenciando un fichero que nunca se escribia en ningun sitio), un modelo
+            # local pequeno no siempre encadena de forma fiable un plan de varios pasos.
+            # Escribiendolo nosotros mismos, byte a byte, en una ruta FIJA conocida,
+            # elimina esta clase ENTERA de fallos para el driver generado tambien.
+            _real_driver_bytes = _gen_src.encode("utf-8", errors="replace")
+            _real_driver_path = "/tmp/generated_driver.c"
 
     if not pkg_name:
         step("  sin nombre de paquete en llm_notes — infiriendo del CVE...")

@@ -858,3 +858,69 @@ def test_auto_binary_stage_fixes_poc_cmd_to_match_a_heredoc_written_driver_name(
     )
     assert captured.get("poc_cmd") == "/tmp/poc", (
         f"poc_cmd debia corregirse al nombre real del binario compilado: {captured.get('poc_cmd')!r}")
+
+
+def test_auto_binary_stage_writes_the_generated_driver_verbatim_not_via_llm_heredoc(
+        monkeypatch):
+    """Regresion real (CVE-2026-15520, GNU LibreDWG, driver generado desde el diff real del
+    parche): el package-inference LLM, con el driver generado dado como CONTEXTO, no
+    incluyo NINGUN heredoc en su propio plan de setup_cmds -- solo un paso de compilacion
+    que referenciaba un fichero ('/tmp/poc.c') que nunca llegaba a escribirse en ningun
+    sitio (exit 1, 'No such file or directory'). Un modelo local pequeno no siempre
+    encadena de forma fiable un plan de varios pasos (escribir + compilar). El driver
+    generado ahora se escribe el mismo VERBATIM (mismo mecanismo ya usado para un driver
+    REAL descargado), eliminando esta clase de fallo tambien para el caso generado."""
+    from binoracle.workflows import binaryverify
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["poc_cmd"] = poc_cmd
+        captured["setup_cmds"] = setup_cmds or []
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            import json as _j
+            # La llamada de generacion (_generate_poc_driver_from_patch_diff) usa
+            # json_mode=False, igual que la de poc_cmd -- hay que distinguirlas por
+            # CONTENIDO, nunca por json_mode, que es el mismo para ambas.
+            if any("REAL PATCH DIFF" in str(getattr(m, "content", "")) for m in messages):
+                return ("#include <string.h>\nint main(){char b[4];"
+                       "strcpy(b,\"AAAAAAAA\");return 0;}")
+            if json_mode:
+                # El LLM NUNCA incluye el heredoc de escritura -- solo el paso de
+                # compilacion, el bug real exacto encontrado en vivo.
+                return _j.dumps({
+                    "package": "libredwg", "version": "", "os": "ubuntu",
+                    "setup_cmds": ["gcc -o /tmp/poc /tmp/poc.c -lz"],
+                    "poc_cmd": "vulnerable_program", "crash_pattern": "",
+                })
+            return "vulnerable_program"
+
+    cve_info = _Info(
+        description="GNU LibreDWG heap overflow in decompress_R2004_section",
+        references=[{"url": "https://github.com/LibreDWG/libredwg/commit/"
+                            "3d0f9fc2eddbd6579c99af3111c37c98f03475d0"}])
+    llm_notes = {"patch_diff_analysis": {
+        "raw_diff_snippet": "-    bad_call(dst, src);\n+    if (len > sizeof(dst)) return -1;",
+    }}
+    result = ChainResult(cve_id="CVE-2099-TESTVERBATIMGEN", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2099-TESTVERBATIMGEN", cve_info=cve_info, llm_notes=llm_notes,
+        result=result, step=lambda m: None, llm=_FakeLLM(),
+    )
+    setup_cmds = captured.get("setup_cmds", [])
+    import base64 as _b64
+    b64_cmds = [c for c in setup_cmds if c.startswith("echo ") and "base64 -d >>" in c
+               and "/tmp/generated_driver.c" in c]
+    assert b64_cmds, f"el driver generado debia escribirse verbatim via base64: {setup_cmds}"
+    decoded = b"".join(
+        _b64.b64decode(c.split("echo ", 1)[1].split(" | base64 -d >>", 1)[0])
+        for c in b64_cmds)
+    assert b"strcpy" in decoded
+    assert captured.get("poc_cmd") == "/tmp/generated_driver", (
+        f"poc_cmd debia corregirse al nombre real del binario compilado: "
+        f"{captured.get('poc_cmd')!r}")
