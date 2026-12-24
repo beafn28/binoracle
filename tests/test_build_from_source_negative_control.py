@@ -714,6 +714,49 @@ def test_generate_poc_driver_from_patch_diff_rejects_non_c_output():
     assert src == "" and desc == ""
 
 
+def test_generate_poc_driver_from_patch_diff_honors_a_none_refusal():
+    """Si el LLM no puede determinar la API publica real de la biblioteca desde el diff
+    (la instruccion explicita del prompt le pide responder 'NONE' en vez de inventar una),
+    debe tratarse como un rechazo honesto -- nunca como un driver real."""
+    from binoracle.workflows.auto_chain import _generate_poc_driver_from_patch_diff
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            return "NONE"
+
+    llm_notes = {"patch_diff_analysis": {
+        "raw_diff_snippet": "-    bad_call();\n+    if (ok) good_call();",
+    }}
+    src, desc = _generate_poc_driver_from_patch_diff(
+        "CVE-2099-00000", "some CVE", llm_notes, _FakeLLM(), lambda m: None)
+    assert src == "" and desc == ""
+
+
+def test_generate_poc_driver_from_patch_diff_rejects_a_simulated_driver():
+    """Regresion real (CVE-2026-15520, GNU LibreDWG): pese a la instruccion explicita de
+    llamar a la API PUBLICA REAL de la biblioteca, el LLM a veces genera un driver que
+    REDEFINE sus propias structs/funciones locales (fingiendo imitar la libreria) y nunca
+    llega a llamar a codigo real -- solo imprime un mensaje de "vulnerabilidad disparada"
+    basado en su propia logica inventada. Esto nunca produciria un falso positivo (el
+    control negativo fallaria igual en ambos commits), pero tampoco podria encontrar nunca
+    un bug real -- se rechaza mecanicamente."""
+    from binoracle.workflows.auto_chain import _generate_poc_driver_from_patch_diff
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            return ("#include <stdio.h>\n"
+                   "// Simulated function to mimic the vulnerable behavior\n"
+                   "void decompress_R2004_section() { printf(\"Vulnerability triggered\\n\"); }\n"
+                   "int main(){ decompress_R2004_section(); return 0; }")
+
+    llm_notes = {"patch_diff_analysis": {
+        "raw_diff_snippet": "-    bad_call();\n+    if (ok) good_call();",
+    }}
+    src, desc = _generate_poc_driver_from_patch_diff(
+        "CVE-2099-00000", "some CVE", llm_notes, _FakeLLM(), lambda m: None)
+    assert src == "" and desc == ""
+
+
 def test_auto_binary_stage_marks_poc_provenance_when_generated_from_patch_diff(monkeypatch):
     """Integracion: cuando NINGUN PoC publico real es alcanzable (ni NVD, ni adjunto de
     issue), _auto_binary_stage debe caer en _generate_poc_driver_from_patch_diff y marcar

@@ -2717,13 +2717,26 @@ def _generate_poc_driver_from_patch_diff(
             "error) on the OLD, vulnerable code but NOT on the fixed code -- base this "
             "strictly on what the diff itself shows is missing (a bounds check, a null "
             "check, a size validation, etc.), never on generic guessing about the CVE class. "
-            "The driver must call the REAL library API (use the real function/struct names "
-            "visible in the diff's file/function context). Prefer a SELF-CONTAINED driver "
-            "that constructs the malicious input entirely in C (a hardcoded byte array, a "
-            "crafted struct, a malicious size/length value) and needs no separate input "
-            "file -- only read a file from argv[1] if the vulnerability genuinely requires "
-            "parsing a specific on-disk file format that would be impractical to embed "
-            "inline. Print nothing misleading on success. "
+            "The driver MUST call the library's own REAL public entry point (#include its "
+            "real header, link its real library, call the actual function a normal caller "
+            "of this library would use to open/parse a file or buffer of this format -- "
+            "e.g. a 'read_file'/'decode'/'parse' style function, NEVER the internal static "
+            "function the diff itself patches, which is usually not even exported) and let "
+            "that real call reach the vulnerable code path naturally through the library's "
+            "own normal control flow. Do NOT redefine, reimplement, or 'simulate' the "
+            "library's own internal types, structs, or functions with fake/local versions "
+            "that only pretend to behave the same way -- if you cannot determine the real "
+            "public entry point and the real types/headers from the diff's file/function "
+            "context, reply with the single word NONE instead of guessing or faking one. "
+            "Success must come ONLY from a real crash/ASan error triggered by that real "
+            "call; never print an invented 'vulnerability triggered'-style message based on "
+            "your own made-up logic. Prefer a SELF-CONTAINED driver that constructs the "
+            "malicious input entirely in C (a hardcoded byte array, a crafted struct, a "
+            "malicious size/length value passed to the real API) and needs no separate "
+            "input file -- only read a file from argv[1] if the vulnerability genuinely "
+            "requires parsing a specific on-disk file format that would be impractical to "
+            "embed inline, and even then pass that file to the library's own real "
+            "file-reading entry point, never parse it yourself. "
             "Reply with ONLY the complete C source code, no explanation, no markdown fence."),
             Message("user", f"CVE: {cve_id}\n{str(cve_info)[:800]}\n\n"
                    f"--- REAL PATCH DIFF (added/removed lines) ---\n{_raw_diff[:3000]}\n"
@@ -2736,6 +2749,10 @@ def _generate_poc_driver_from_patch_diff(
             # para por su cuenta.
             json_mode=False, max_tokens=1800)
         _src = (resp or "").strip()
+        if _src.upper() == "NONE" or _src.upper().startswith("NONE"):
+            step("  el motor no pudo determinar la API publica real de la biblioteca desde "
+                "el diff -- se niega a generar un driver simulado/inventado")
+            return "", ""
         # Mismo bug real ya arreglado para poc_cmd (CVE-2026-15520/2026-50811): el modelo a
         # veces envuelve la respuesta en un fence de markdown pese a la instruccion explicita.
         _fence_m = re.match(r'^```[a-zA-Z]*\s*\n(.*?)(?:\n```)?\s*$', _src, re.DOTALL)
@@ -2743,6 +2760,22 @@ def _generate_poc_driver_from_patch_diff(
             _src = _fence_m.group(1).strip()
         if len(_src) < 50 or "#include" not in _src:
             step("  el driver generado por el LLM no parece C valido -- descartado")
+            return "", ""
+        # Confirmado en vivo (CVE-2026-15520, GNU LibreDWG): pese a la instruccion explicita,
+        # el LLM genero un driver que REDEFINE sus propias structs/funciones locales
+        # ('struct Bit_Chain {...}' dentro de la funcion, una funcion local llamada igual que
+        # la real de la libreria) y nunca llama a la API real en absoluto -- solo imprime un
+        # mensaje de "vulnerabilidad disparada" basado en su propia logica inventada, sin
+        # tocar el codigo real de la biblioteca ni una vez. Esto NUNCA produciria un falso
+        # positivo (el control negativo fallaria igual en ambos commits, ya que ninguno
+        # ejecuta codigo real de la libreria) -- pero tampoco podria ENCONTRAR nunca un bug
+        # real. Rechazo mecanico, basado en las mismas palabras que el propio LLM usa cuando
+        # hace esto (sus propios comentarios lo admiten: "Simulated"/"simulate"), mas fiable
+        # que confiar solo en la instruccion del prompt.
+        if re.search(r'\b(?:simulat\w*|mock\w*|fake\w*|pretend\w*)\b', _src, re.IGNORECASE):
+            step("  el driver generado parece una SIMULACION (logica inventada que nunca "
+                "llama a la API real de la biblioteca) en vez de un driver real -- "
+                "descartado")
             return "", ""
         step(f"  driver generado por el motor, anclado al diff REAL del parche de {cve_id} "
             f"(ningun PoC publico alcanzable por ningun canal -- sigue exigiendose el "
