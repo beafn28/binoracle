@@ -27,6 +27,8 @@ from binoracle.workflows.auto_chain import (
     _try_build_from_source_strategy,
     _chunked_base64_write_cmds,
     _format_real_run_evidence,
+    ChainResult,
+    _auto_binary_stage,
 )
 from binoracle.workflows.wpverify import WpVerifyResult
 
@@ -623,3 +625,135 @@ def test_format_real_run_evidence_includes_cmd_exit_code_and_output():
 def test_format_real_run_evidence_handles_empty_evidence():
     assert _format_real_run_evidence({}) == "(sin evidencia)"
     assert _format_real_run_evidence(None) == "(sin evidencia)"
+
+
+# ── Feature: generate a PoC driver from the real patch diff, as a last resort ──
+
+def test_generate_poc_driver_from_patch_diff_is_grounded_in_the_real_diff(monkeypatch):
+    """Pedido explicitamente por el usuario tras confirmar que varias CVEs reales de esta
+    sesion (GNU LibreDWG CVE-2026-15520, OpenJPEG CVE-2024-56827) no tienen NINGUN PoC
+    publico alcanzable por ningun canal conocido. En vez de dejar que el LLM derive poc_cmd
+    solo de la descripcion en prosa (mucho menos fiable), se genera un driver C anclado al
+    DIFF REAL del parche -- nunca inventado sin ninguna base real. Sin diff real
+    (patch_diff_analysis vacio), debe negarse a generar nada."""
+    from binoracle.workflows.auto_chain import _generate_poc_driver_from_patch_diff
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            # Confirma que el prompt real incluye el diff real, nunca solo la descripcion.
+            user_msg = str(messages[1].content)
+            assert "removed_vulnerable_call(user_input)" in user_msg
+            return ("#include <stdio.h>\n#include <string.h>\n"
+                   "int main(){ char buf[8]; strcpy(buf, \"AAAAAAAAAAAAAAAA\"); return 0; }")
+
+    llm_notes = {"patch_diff_analysis": {
+        "raw_diff_snippet": "-    removed_vulnerable_call(user_input);\n"
+                            "+    if (len > MAX) return -1;\n+    safe_call(user_input, len);",
+    }}
+    src, desc = _generate_poc_driver_from_patch_diff(
+        "CVE-2099-00000", "Buffer overflow in example_lib", llm_notes, _FakeLLM(), lambda m: None)
+    assert "#include" in src
+    assert "strcpy" in src
+    assert "CVE-2099-00000" in desc
+
+
+def test_generate_poc_driver_from_patch_diff_refuses_without_a_real_diff():
+    """Sin un diff REAL del que partir, no se genera nada -- inventar un driver sin NINGUNA
+    base real seria exactamente el 'harness C inventado por el LLM' que el resto del pipeline
+    ya evita deliberadamente en todos los demas caminos."""
+    from binoracle.workflows.auto_chain import _generate_poc_driver_from_patch_diff
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            raise AssertionError("no deberia llamarse al LLM sin un diff real")
+
+    src, desc = _generate_poc_driver_from_patch_diff(
+        "CVE-2099-00000", "some CVE", {}, _FakeLLM(), lambda m: None)
+    assert src == "" and desc == ""
+
+    src2, desc2 = _generate_poc_driver_from_patch_diff(
+        "CVE-2099-00000", "some CVE",
+        {"patch_diff_analysis": {"raw_diff_snippet": "x"}}, _FakeLLM(), lambda m: None)
+    assert src2 == "" and desc2 == ""
+
+
+def test_generate_poc_driver_from_patch_diff_strips_markdown_fence():
+    # Mismo bug real ya arreglado para poc_cmd (CVE-2026-15520/50811): el modelo a veces
+    # envuelve la respuesta en un fence de markdown pese a la instruccion explicita.
+    from binoracle.workflows.auto_chain import _generate_poc_driver_from_patch_diff
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            return ("```c\n#include <stdio.h>\n#include <string.h>\n"
+                   "int main(){ char buf[4]; strcpy(buf, \"AAAAAAAA\"); return 0; }\n```")
+
+    llm_notes = {"patch_diff_analysis": {
+        "raw_diff_snippet": "-    bad_call();\n+    if (ok) good_call();",
+    }}
+    src, _ = _generate_poc_driver_from_patch_diff(
+        "CVE-2099-00000", "some CVE", llm_notes, _FakeLLM(), lambda m: None)
+    assert "```" not in src
+    assert src.startswith("#include")
+
+
+def test_generate_poc_driver_from_patch_diff_rejects_non_c_output():
+    """Si lo que el LLM devuelve no parece C valido (sin '#include', demasiado corto), se
+    descarta -- nunca se inyecta como si fuera un driver real solo porque el LLM respondio
+    algo."""
+    from binoracle.workflows.auto_chain import _generate_poc_driver_from_patch_diff
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            return "I cannot determine a valid reproduction for this."
+
+    llm_notes = {"patch_diff_analysis": {
+        "raw_diff_snippet": "-    bad_call();\n+    if (ok) good_call();",
+    }}
+    src, desc = _generate_poc_driver_from_patch_diff(
+        "CVE-2099-00000", "some CVE", llm_notes, _FakeLLM(), lambda m: None)
+    assert src == "" and desc == ""
+
+
+def test_auto_binary_stage_marks_poc_provenance_when_generated_from_patch_diff(monkeypatch):
+    """Integracion: cuando NINGUN PoC publico real es alcanzable (ni NVD, ni adjunto de
+    issue), _auto_binary_stage debe caer en _generate_poc_driver_from_patch_diff y marcar
+    result.evidence['poc_provenance']='generated_by_engine' -- el informe final SIEMPRE debe
+    poder distinguir un PoC real de uno generado por el motor, nunca mezclarlos."""
+    from binoracle.workflows import binaryverify
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["setup_cmds"] = setup_cmds or []
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="CRASH confirmado: exit_code=134 (SIGABRT)",
+                              evidence={"exit_code": 134})
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            import json as _j
+            if json_mode:
+                return _j.dumps({
+                    "package": "examplelib", "version": "1.0", "os": "ubuntu",
+                    "poc_cmd": "", "crash_pattern": "",
+                })
+            if any("REAL PATCH DIFF" in str(getattr(m, "content", "")) for m in messages):
+                return "#include <string.h>\nint main(){char b[4];strcpy(b,\"AAAAAAAA\");return 0;}"
+            return "/tmp/driver"
+
+    llm_notes = {"patch_diff_analysis": {
+        "raw_diff_snippet": "-    unchecked_copy(dst, src);\n+    if (len > sizeof(dst)) return -1;",
+    }}
+    cve_info = _Info(
+        description="Buffer overflow in examplelib unchecked_copy",
+        references=[{"url": "https://github.com/example/examplelib/commit/"
+                            "abc1234567890abc1234567890abc1234567890"}],
+    )
+    result = ChainResult(cve_id="CVE-2099-TESTGEN", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2099-TESTGEN", cve_info=cve_info, llm_notes=llm_notes,
+        result=result, step=lambda m: None, llm=_FakeLLM(),
+    )
+    assert result.evidence.get("poc_provenance") == "generated_by_engine"

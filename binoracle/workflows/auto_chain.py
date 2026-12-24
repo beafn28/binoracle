@@ -2660,6 +2660,76 @@ def _try_build_from_source_strategy(
     return wr_vuln
 
 
+def _generate_poc_driver_from_patch_diff(
+        cve_id: str, cve_info, llm_notes: dict, llm, step: Callable) -> Tuple[str, str]:
+    """Ultimo recurso, pedido explicitamente, cuando NINGUN PoC publico real es alcanzable
+    por ningun canal conocido (NVD, adjunto de issue, blob enlazado en texto, repo generico de
+    benchmark/tooling -- todos probados y agotados antes de llegar aqui): generar un driver
+    C que intente disparar la CVE, pero NUNCA desde cero/sin fundamento -- siempre anclado al
+    DIFF REAL del parche (`llm_notes['patch_diff_analysis']['raw_diff_snippet']`, las lineas
+    -/+ reales ya extraidas en la Etapa 4), nunca solo la descripcion en prosa de la CVE.
+
+    Devuelve (driver_source, description) -- o ("", "") si no hay diff real del que partir
+    (sin un diff real, ni siquiera se intenta: inventar un driver sin ANINGUNA base real
+    seria exactamente el "harness C inventado por el LLM" que este mismo pipeline ya evito
+    deliberadamente en todos los demas caminos).
+
+    CRITICO, y la razon por la que esto es seguro pese a ser generado: el driver que esta
+    funcion devuelve pasa por el MISMO _try_build_from_source_strategy que cualquier otro
+    poc_cmd -- el control negativo obligatorio (el commit PARCHEADO, con el MISMO driver
+    compilado, NO debe crashear) sigue aplicando exactamente igual. Un driver generado que
+    "funciona por casualidad" (p.ej. crashea por un bug DISTINTO, no relacionado con esta CVE)
+    fallaria el control negativo tan pronto como el commit parcheado tambien crasheara con el
+    mismo input -- degradando honestamente a 'no confirmado', nunca a un falso positivo. La
+    unica diferencia real frente a un PoC real descargado es la PROVENIENCIA: se marca
+    explicitamente en result.evidence['poc_provenance']='generated_by_engine' para que el
+    informe final SIEMPRE distinga un PoC real de uno generado, nunca los mezcle como si
+    fueran la misma clase de evidencia."""
+    _pd = llm_notes.get("patch_diff_analysis") or {}
+    _raw_diff = (_pd.get("raw_diff_snippet") or "").strip()
+    if not _raw_diff or len(_raw_diff) < 30:
+        return "", ""
+    try:
+        from ..llm.base import Message
+        resp = llm.chat([Message("system",
+            "You are given the REAL diff of the exact commit that fixes a security "
+            "vulnerability (the lines below, prefixed with '-' for code that was REMOVED "
+            "because it was vulnerable, and '+' for the new, fixed code that replaces it). "
+            "No public exploit/PoC exists for this CVE through any known channel -- write a "
+            "minimal, STANDALONE C driver program that exercises the EXACT code path the "
+            "removed lines show, in a way that would trigger a crash (segfault/abort/ASan "
+            "error) on the OLD, vulnerable code but NOT on the fixed code -- base this "
+            "strictly on what the diff itself shows is missing (a bounds check, a null "
+            "check, a size validation, etc.), never on generic guessing about the CVE class. "
+            "The driver must call the REAL library API (use the real function/struct names "
+            "visible in the diff's file/function context). Prefer a SELF-CONTAINED driver "
+            "that constructs the malicious input entirely in C (a hardcoded byte array, a "
+            "crafted struct, a malicious size/length value) and needs no separate input "
+            "file -- only read a file from argv[1] if the vulnerability genuinely requires "
+            "parsing a specific on-disk file format that would be impractical to embed "
+            "inline. Print nothing misleading on success. "
+            "Reply with ONLY the complete C source code, no explanation, no markdown fence."),
+            Message("user", f"CVE: {cve_id}\n{str(cve_info)[:800]}\n\n"
+                   f"--- REAL PATCH DIFF (added/removed lines) ---\n{_raw_diff[:3000]}\n"
+                   f"--- END DIFF ---")], json_mode=False)
+        _src = (resp or "").strip()
+        # Mismo bug real ya arreglado para poc_cmd (CVE-2026-15520/2026-50811): el modelo a
+        # veces envuelve la respuesta en un fence de markdown pese a la instruccion explicita.
+        _fence_m = re.match(r'^```[a-zA-Z]*\s*\n(.*?)(?:\n```)?\s*$', _src, re.DOTALL)
+        if _fence_m:
+            _src = _fence_m.group(1).strip()
+        if len(_src) < 50 or "#include" not in _src:
+            step("  el driver generado por el LLM no parece C valido -- descartado")
+            return "", ""
+        step(f"  driver generado por el motor, anclado al diff REAL del parche de {cve_id} "
+            f"(ningun PoC publico alcanzable por ningun canal -- sigue exigiendose el "
+            f"control negativo real antes de marcar verificado)")
+        return _src, f"generado por el motor a partir del diff real del parche de {cve_id}"
+    except Exception as _e_gen:
+        step(f"  no se pudo generar un driver desde el diff del parche: {_e_gen}")
+        return "", ""
+
+
 def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                         result: "ChainResult", step: Callable, llm=None) -> str:
     """Auto-investigate a binary CVE when no --binary path was provided.
@@ -2854,6 +2924,23 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                                 pass
         except Exception as _e_issue:
             step(f"  no se pudo buscar PoC via adjunto de issue: {_e_issue}")
+
+    # Ultimo recurso de TODOS, pedido explicitamente: cuando NINGUN PoC publico real es
+    # alcanzable por ningun canal de los de arriba (NVD, adjunto de issue, blob enlazado en
+    # texto, repo generico de tooling/benchmark -- todos agotados), generar un driver C
+    # anclado al diff REAL del parche en vez de dejar que el LLM derive poc_cmd solo de la
+    # descripcion en prosa de la CVE (lo que ya hacia antes, de forma mucho menos fiable).
+    # Nunca se marca verificado sin pasar por el MISMO control negativo obligatorio que
+    # cualquier otro PoC -- ver _generate_poc_driver_from_patch_diff y _try_build_from_source_
+    # strategy. La proveniencia se marca explicitamente para que el informe nunca confunda
+    # esto con un PoC publico real.
+    if not _real_poc_binary_bytes and not _real_poc_text:
+        _gen_src, _gen_desc = _generate_poc_driver_from_patch_diff(
+            cve_id, cve_info, llm_notes, llm, step)
+        if _gen_src:
+            _real_poc_text = _gen_src
+            result.evidence["poc_provenance"] = "generated_by_engine"
+            result.evidence["poc_provenance_detail"] = _gen_desc
 
     if not pkg_name:
         step("  sin nombre de paquete en llm_notes — infiriendo del CVE...")
@@ -3309,13 +3396,30 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     if _source_build_wr is not None:
         wr = _source_build_wr
         if wr.verified:
-            step(f"  BINARIO VERIFICADO (build desde fuente real + control negativo): "
+            # La proveniencia del PoC (real descargado vs generado por el motor desde el
+            # diff del parche, ver _generate_poc_driver_from_patch_diff) se marca SIEMPRE de
+            # forma explicita en el informe -- el control negativo real es la misma barrera
+            # de seguridad en ambos casos (nunca se confia en un crash sin probar primero que
+            # el commit parcheado NO crashea con el mismo PoC exacto), pero un triager/lector
+            # humano tiene derecho a saber si esta leyendo un exploit publicado por alguien
+            # mas o uno que el motor construyo el mismo a partir del diff.
+            _is_generated_poc = result.evidence.get("poc_provenance") == "generated_by_engine"
+            _poc_provenance_note = (
+                "**⚙ PoC generado por el motor** (ningún PoC público fue alcanzable por "
+                "ningún canal conocido; el driver se construyó a partir del DIFF REAL del "
+                "parche, nunca inventado desde cero -- el control negativo de abajo sigue "
+                "siendo la misma prueba obligatoria que para un PoC real)  \n"
+                if _is_generated_poc else "")
+            step(f"  BINARIO VERIFICADO (build desde fuente real + control negativo"
+                 f"{', PoC generado por el motor' if _is_generated_poc else ''}): "
                  f"{pkg_name} crash confirmado")
             result.verified = True
             result.add_step("binary_auto_lab", "verified",
-                            f"{pkg_name} crash via build-from-source + negative control")
+                            f"{pkg_name} crash via build-from-source + negative control"
+                            + (" (generated PoC)" if _is_generated_poc else ""))
             parts.append(
                 f"## Lab Binario Auto-generado (build desde código fuente real)\n\n"
+                f"{_poc_provenance_note}"
                 f"**Proyecto**: `{pkg_name}`  \n"
                 f"**PoC**: `{_poc_cmd_for_source_build}`  \n"
                 f"**Resultado**: VERIFICADO — crash confirmado compilando el proyecto REAL en "
