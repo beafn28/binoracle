@@ -14853,12 +14853,36 @@ def verify_generic_redos(
         })
 
         if t_evil > 1.5 and ratio >= 5:
-            res.verified = True
-            res.ok = True
-            res.detail = (f"REDOS CONFIRMADO: ratio={ratio:.1f}x — el input malicioso tardo "
-                          f"{t_evil:.2f}s vs {t_safe:.2f}s para el input benigno en '{endpoint}' "
-                          f"(parametro '{inject_param}'). Backtracking catastrofico verificado.")
-            res.confidence = "confirmed"
+            # A single slow measurement can be a cold-start/GC/scheduler hiccup rather than
+            # real catastrophic backtracking (the same class of bug as a flaky baseline probe
+            # giving a false VERIFIED elsewhere in this file). Re-fire the winning payload once
+            # more and re-check a fresh benign baseline before confirming; only set verified=True
+            # if the delay reproduces independently of that single sample.
+            step("re-verificando reproducibilidad: repitiendo payload ganador y baseline "
+                 "para descartar un pico espureo de latencia...")
+            _t_safe2, _st_s2, _, _ = _timed_request(_safe)
+            _t_evil2, _st_e2, _, _ = _timed_request(_evil)
+            _t_safe_ref = _t_safe2 if _st_s2 not in (-1, 0) else t_safe
+            _ratio2 = _t_evil2 / _t_safe_ref if _t_safe_ref > 0.01 else _t_evil2 / 0.05
+            res.evidence.update({
+                "t_evil_repeat": round(_t_evil2, 3), "t_safe_repeat": round(_t_safe_ref, 3),
+                "ratio_repeat": round(_ratio2, 1),
+            })
+            if _t_evil2 > 1.5 and _ratio2 >= 5:
+                res.verified = True
+                res.ok = True
+                res.detail = (f"REDOS CONFIRMADO (reproducido en 2 rondas independientes): "
+                              f"ratio={ratio:.1f}x/{_ratio2:.1f}x — el input malicioso tardo "
+                              f"{t_evil:.2f}s/{_t_evil2:.2f}s vs baseline benigno en '{endpoint}' "
+                              f"(parametro '{inject_param}'). Backtracking catastrofico verificado.")
+                res.confidence = "confirmed"
+            else:
+                res.ok = True
+                res.detail = (f"REDOS PROBABLE pero NO reproducido: primera ronda ratio={ratio:.1f}x "
+                              f"({t_evil:.2f}s), segunda ronda ratio={_ratio2:.1f}x ({_t_evil2:.2f}s) — "
+                              f"el pico de latencia no se repite de forma estable, podria ser ruido "
+                              f"del entorno/lab en lugar de backtracking catastrofico real.")
+                res.confidence = "probable"
         elif t_evil > 0.5 and ratio >= 2:
             res.ok = True
             res.detail = (f"REDOS PROBABLE: ratio={ratio:.1f}x — {t_evil:.2f}s vs {t_safe:.2f}s. "
