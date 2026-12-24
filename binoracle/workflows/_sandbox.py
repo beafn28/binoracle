@@ -321,12 +321,29 @@ def run_driver(binary: str, driver_src: str, tmpname: str, args=None,
                 return {"ok": False, "note": f"{hint}; y sin runner nativo: {nat_reason}"}
             return {"ok": False, "note": f"docker no disponible y sin runner nativo: {nat_reason}"}
 
-    drv = os.path.join(d, tmpname)
+    # Nombre de fichero UNICO por invocacion, no el 'tmpname' fijo tal cual -- hipotesis real
+    # investigada para el flake documentado de
+    # test_chainanalyzer_format_string_driver_handles_pie (ver ese test): la variante no-PIE
+    # y la PIE de la misma clase de driver escriben, lanzan y borran el MISMO nombre de
+    # fichero en el MISMO directorio ('samples/bin/.binoracle_fmt.py') una justo detras de la
+    # otra; en macOS, el montaje de volumen de Docker Desktop (virtiofs/gRPC-FUSE) puede
+    # servir contenido cacheado por ruta de host bajo escritura-borrado-reescritura muy
+    # seguida en la misma ruta, algo que un script aparte con mas separacion temporal entre
+    # llamadas nunca dispara. Nunca antes probado en la investigacion ya documentada de ese
+    # flake (que descarto pytest-timeout, variables de entorno y el propio import del
+    # modulo). Un sufijo unico por llamada evita la ruta compartida sin cambiar ningun
+    # llamador: cada uno sigue pasando el mismo 'tmpname' legible, unicamente mas largo.
+    import uuid
+    _unique_tmpname = f"{tmpname}.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    drv = os.path.join(d, _unique_tmpname)
     try:
         with open(drv, "w") as f:
             f.write(driver_src)
+            f.flush()
+            os.fsync(f.fileno())
     except OSError as e:
         return {"ok": False, "note": f"no se pudo escribir el driver: {e}"}
+    tmpname = _unique_tmpname
     extra = " ".join(shlex.quote(str(a)) for a in (args or []))
     try:
         if engine == "docker":
