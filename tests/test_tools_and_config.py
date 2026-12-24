@@ -13857,6 +13857,56 @@ def test_fetch_public_poc_binary_files_extracts_raw_bytes_unmangled(monkeypatch,
     assert data == payload  # byte-perfecto, ninguna mutacion
 
 
+def test_fetch_public_poc_binary_files_skips_a_readme_screenshot(monkeypatch, tmp_path):
+    # Bug real encontrado en vivo validando CVE-2023-38545 (curl SOCKS5 heap overflow): el
+    # repo de PoC real (fatmo666/CVE-2023-38545-libcurl-SOCKS5-heap-buffer-overflow) solo
+    # tiene un poc.png porque el README lo incrusta como captura de pantalla del exploit
+    # funcionando (`![POC Image](.../poc.png)`) -- NO es el payload malicioso (que para este
+    # CVE ni siquiera existe como fichero: el ataque es una respuesta SOCKS5 manipulada que
+    # sirve server.py). Sin este filtro esa captura se inyectaba en el contenedor como si
+    # fuera "el PoC binario real", desviando por completo la verificacion.
+    from binoracle.workflows import cve_agent
+    from binoracle.workflows.cvelookup import ExploitRef
+    from binoracle.workflows import websource
+
+    repo_dir = tmp_path / "cloned_repo"
+    repo_dir.mkdir()
+    (repo_dir / "poc.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 50)
+    (repo_dir / "readme.md").write_text(
+        "# Exploit\n\n![POC Image](https://github.com/x/y/blob/main/poc.png)\n")
+    (repo_dir / "poc.c").write_text("int main() { return 0; }")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=str(repo_dir))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    refs = [ExploitRef(url="https://github.com/fatmo666/CVE-2023-38545", source="github")]
+    assert cve_agent.fetch_public_poc_binary_files(refs) == []
+
+
+def test_fetch_public_poc_binary_files_keeps_a_real_payload_not_in_any_readme(monkeypatch, tmp_path):
+    # Contraste con el test anterior: un .dwg/.png que SI es el payload real (nunca
+    # referenciado desde ningun README como captura) debe seguir detectandose con normalidad
+    # -- el filtro no debe volverse tan agresivo que descarte payloads reales.
+    from binoracle.workflows import cve_agent
+    from binoracle.workflows.cvelookup import ExploitRef
+    from binoracle.workflows import websource
+
+    repo_dir = tmp_path / "cloned_repo"
+    repo_dir.mkdir()
+    (repo_dir / "crash.dwg").write_bytes(b"\x00" * 100)
+    (repo_dir / "readme.md").write_text("# Exploit\n\nRun with: ./poc crash.dwg\n")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=str(repo_dir))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    refs = [ExploitRef(url="https://github.com/someone/CVE-2026-1", source="github")]
+    found = cve_agent.fetch_public_poc_binary_files(refs)
+    assert len(found) == 1
+    assert found[0][0] == "crash.dwg"
+
+
 def test_fetch_public_poc_binary_files_skips_oversized_files(monkeypatch, tmp_path):
     from binoracle.workflows import cve_agent
     from binoracle.workflows.cvelookup import ExploitRef

@@ -11530,6 +11530,29 @@ def fetch_public_poc_binary_files(
             continue
         if not fr.ok or not fr.local_path:
             continue
+        # Un README que documenta el exploit casi siempre incrusta una captura de pantalla
+        # (p.ej. "poc.png") via sintaxis de imagen Markdown -- eso NO es el payload malicioso,
+        # es una captura mostrando el exploit funcionando. Sin este filtro, esa captura se
+        # colaba como si fuera "el PoC binario real" (visto en vivo con CVE-2023-38545: el
+        # .png del README se inyecto en el contenedor en vez de usarse el server.py/poc.c
+        # reales del mismo repo). Se recogen los nombres de fichero referenciados dentro de
+        # `![...](...)` en cualquier .md del repo, y se descartan como candidatos.
+        _md_img_re = re.compile(r"!\[[^\]]*\]\(([^)\s]+)\)")
+        _screenshot_names: set = set()
+        for _dirpath0, _dirs0, _files0 in os.walk(fr.local_path):
+            if "/.git" in _dirpath0:
+                continue
+            for _fn0 in _files0:
+                if not _fn0.lower().endswith(".md"):
+                    continue
+                try:
+                    with open(os.path.join(_dirpath0, _fn0), "r",
+                              encoding="utf-8", errors="ignore") as _fh0:
+                        _md_text = _fh0.read()
+                except OSError:
+                    continue
+                for _m in _md_img_re.finditer(_md_text):
+                    _screenshot_names.add(_m.group(1).rsplit("/", 1)[-1].lower())
         for dirpath, _dirs, files in os.walk(fr.local_path):
             if "/.git" in dirpath:
                 continue
@@ -11539,6 +11562,10 @@ def fetch_public_poc_binary_files(
                 if len(found) >= _POC_BINARY_MAX_FILES:
                     break
                 if not fn.lower().endswith(_POC_BINARY_EXT):
+                    continue
+                if fn.lower() in _screenshot_names:
+                    step(f"  ignorando {fn}: referenciado como captura de pantalla en un "
+                         f"README, no parece el payload real")
                     continue
                 fp = os.path.join(dirpath, fn)
                 try:
