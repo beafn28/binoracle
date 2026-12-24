@@ -2400,6 +2400,43 @@ claimed.
   surfaces the side effect (e.g. `cat /tmp/pwnd`) and match ITS output as crash_pattern".
   Not attempted yet -- a genuinely separate, open-ended prompt/verification problem from
   the three fixed above, not a simple bug.
+- Live-tested two more real CVEs, same session, each misclassified the same way as
+  CVE-2024-32002 above for the same structural reason (no `_BIN_SIGNALS` vocabulary at
+  all): CVE-2024-3094 (the XZ Utils/liblzma supply-chain backdoor) and -- fixed by adding
+  `"liblzma"` to `_NATIVE_SIGNALS` -- went from burning its whole budget scaffolding a
+  fictitious Node.js/SQLite SQLi server to routing correctly, though this specific bug
+  class (a backdoor planted at build time, not a crash primitive) has no verification path
+  that fits yet either, same honest gap as CVE-2022-0847 (Dirty Pipe, below). Separately,
+  CVE-2022-0847 surfaced no bug at all -- a genuinely good result: the engine correctly
+  recognized `pkg_name=='linux'` as the kernel itself, not an installable user-space
+  package, and declined rather than fabricate a fake web scenario (verifying it for real
+  needs a QEMU VM, not yet automated) -- and along the way the README-screenshot filter
+  (above) correctly ignored 7 more screenshots across 3 different PoC repos on its own,
+  unmodified, confirming that fix generalizes well beyond the one CVE it was written for.
+- CVE-2023-4863 (libwebp heap-buffer-overflow, the CISA-KEV 0-day used against Chrome/iOS
+  in 2023) surfaced two more real bugs, fixed in sequence, then **verified end to end at
+  100% confidence** -- `dwebp /tmp/poc.webp` crashing with "double free or corruption"
+  (SIGABRT) on the vulnerable commit, clean exit on the patched commit (mandatory negative
+  control). (1) The LLM's poc_cmd hardcoded `/usr/bin/dwebp`, but
+  `_build_from_source_dockerfile`'s `make install` always places a freshly built binary at
+  the default prefix (`/usr/local/bin`, on PATH) -- confirmed by reproducing the exact
+  build: `/usr/bin/dwebp` never existed, `/usr/local/bin/dwebp` did, `exit=127` twice (with
+  and without ASan) despite the real binary being one bare command name away. Fixed with
+  `_bare_command_path_for_build_from_source`: rewrites any `/usr/bin/`, `/bin/`,
+  `/usr/sbin/`, `/sbin/` prefix in COMMAND position (never a later argument that happens to
+  look like a path) to the bare name, letting PATH resolve to wherever the build actually
+  installed it. (2) After that fix, the LLM's next guess was `webp-decode /tmp/poc.webp` --
+  a plausible-sounding but entirely invented binary name (libwebp's real tool is `dwebp`).
+  Fixed the same way the C-API-name hallucination was fixed earlier in this section:
+  `_real_cli_tool_candidates(repo_url)` extracts real executable names a repo's own build
+  declares (automake `bin_PROGRAMS`/`noinst_PROGRAMS`, CMake `add_executable(...)`) and
+  feeds them to the poc_cmd prompt as a hint, grounding the name in reality instead of only
+  detecting the hallucination afterward. Found and fixed one bug writing the extractor
+  itself: the automake regex's `\s*` after `=` matched across newlines (`\s` includes
+  `\n`), so `noinst_PROGRAMS =` (empty value on its own line -- confirmed against
+  libwebp's own real `extras/Makefile.am`, the actual pattern when a list is filled in
+  later via `+=`) swallowed the following whole line as if it were its own value; fixed
+  with `[ \t]*` (never crossing a line).
 
 ### Zero-tolerance false-positive sweeps (ongoing)
 
