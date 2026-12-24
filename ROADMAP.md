@@ -8,6 +8,24 @@ Direction for versions after 0.1.0. Two rules stay fixed and gate every item bel
 
 Effort is a rough guide: S (days), M (a week or two), L (multi-week / research).
 
+## Contents
+
+- [v0.2 - Deeper exploitation primitives](#v02---deeper-exploitation-primitives)
+- [v0.3 - Verified exploits, not just verified reachability](#v03---verified-exploits-not-just-verified-reachability)
+- [v0.4 - Scale, formats, n-day](#v04---scale-formats-n-day)
+- [v0.5 - Product, trust, workflow](#v05---product-trust-workflow)
+- [CVE verification engine (ongoing)](#cve-verification-engine-ongoing) -- a running log, in
+  chronological order; the subsections below mark the most load-bearing recent milestones,
+  not a clean topic split of the whole section
+  - [Full-autonomy milestones](#full-autonomy-milestones) -- the real `binoracle cve <ID>`
+    CLI path, from nothing but a CVE ID, with zero hand-fed research
+  - [Engine-generated PoCs](#engine-generated-pocs) -- grounded in the real patch diff, never
+    accepted without the same mandatory negative control as a real public PoC
+  - [Report correctness and evidence presentation](#report-correctness-and-evidence-presentation)
+  - [Zero-tolerance false-positive sweeps](#zero-tolerance-false-positive-sweeps-ongoing)
+- [Cross-cutting quality (ongoing)](#cross-cutting-quality-ongoing)
+- [Explicitly out of scope](#explicitly-out-of-scope)
+
 ---
 
 ## v0.2 - Deeper exploitation primitives
@@ -1836,6 +1854,13 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   the normal build exits 1 with "Main header has been correctly read" and nothing crashes
   under ASan either; not investigated further, not counted, not a false positive.)
 
+### Full-autonomy milestones
+
+The entries below all share one bar: the real, unmodified `binoracle cve <ID>` CLI command,
+given nothing but a CVE ID -- no hand-researched `poc_cmd`, patch commit, or PoC file supplied
+in advance. Every fix referenced here was found by running that exact command end-to-end and
+reading what it actually did, never by reasoning about the code from the outside.
+
 - **[M] Honest test of full autonomy, asked for directly: "tiene que ser 100 el motor" --
   ran `binoracle cve CVE-2026-23865` with NOTHING but the CVE ID (no manually-researched
   `poc_cmd`/`patch_commit` hand-fed in, unlike every verification above this session), three
@@ -2128,6 +2153,8 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   the NEXT bug could even surface, a real cost of testing generalization against a large
   C++ codebase rather than a logic flaw in itself.
 
+### Report correctness and evidence presentation
+
 - **[S] Real step-by-step evidence screenshots, requested directly after reviewing the first
   two full-autonomy milestones above.** The "visual evidence" screenshot already rendered
   only real data (stdout/stderr/exit_code captured from an actual Docker run, never
@@ -2181,11 +2208,63 @@ Separate track from the binary-exploitation roadmap above: 48/107 CVEs verified 
   file's score -- fixed by scoring the path relative to the cloned repo root, removing the
   same latent risk from a user's own OS temp-directory naming in production.
 
-- **[S-M] Zero-tolerance false-positive sweeps (ongoing).** This project's hard rule for the
-  CVE track is the same one stated at the top of this document: no false positives by
-  construction. Two real false-positive patterns were found and fixed this sprint, both by the
-  same root cause -- a verifier treating "the HTTP request succeeded" or "a loose substring
-  matched" as proof instead of requiring a real confirm_string/confirm_timing/canary signal:
+### Engine-generated PoCs
+
+Requested directly, after confirming that several real CVEs this session (GNU LibreDWG
+CVE-2026-15520, OpenJPEG CVE-2024-56827) have no public PoC reachable through any known
+channel. Until this point every verified result in this corpus used a PoC someone else had
+already published; the explicit ask was for the engine to be *able* to construct one itself
+when none exists, on the condition that whatever it builds is **always tested**, never just
+claimed.
+
+- **[M] `_generate_poc_driver_from_patch_diff`: a last-resort fallback, deliberately narrow.**
+  It only runs when a real patch diff is available (the actual added/removed lines, already
+  extracted earlier in the pipeline from the real git diff) and refuses outright without one
+  -- inventing a driver with no real basis at all would be exactly the "LLM-invented C
+  harness" this pipeline has deliberately avoided everywhere else. Given the diff, the LLM
+  writes a self-contained C driver calling the real API the diff touches, grounded in what
+  the removed/added lines actually show was missing (a bounds check, a null check, a size
+  validation). Crucially, this is not a shortcut around the project's correctness bar: the
+  generated driver goes through the exact same build-from-source strategy as any other
+  `poc_cmd`, so the mandatory negative control still applies unchanged -- if a generated
+  driver "succeeds" for an unrelated reason, the patched commit will very likely crash too
+  under the same input, and the result degrades honestly to unconfirmed, never a false
+  positive. The only real difference from a downloaded public PoC is provenance, tracked
+  explicitly in `result.evidence['poc_provenance'] = 'generated_by_engine'` and surfaced in
+  the markdown report with its own clearly labelled note, so a verified result's evidence can
+  never be mistaken for someone else's published exploit.
+- **[S] Five more real bugs found validating the feature against GNU LibreDWG and OpenJPEG,
+  each the same underlying lesson: a generated artifact needs exactly the same infrastructure
+  guardrails a real one does, never fewer.** (1) The condition gating generation was `not
+  _real_poc_text`, but the PoC-discovery fallback above already always returns *something*
+  non-empty as a last resort -- even pure repo boilerplate -- so generation never triggered
+  in the one case it was built for; fixed by also generating when the existing text has no
+  relevance signal at all. (2) The generated driver, handed to the LLM as prompt context to
+  "write via its own heredoc" (the same mechanism used for a real downloaded PoC's source),
+  hit the exact unreliability already fixed for CVE-2026-50811's real driver -- a small local
+  model doesn't reliably chain a write-then-compile plan, and in one run skipped the heredoc
+  entirely, referencing a file that was never created. Fixed by writing the generated driver
+  VERBATIM via the same mechanism already built for a real driver (`_real_driver_path`/
+  `_real_driver_bytes`) -- there is no reason to trust the LLM to faithfully retype content
+  the engine already holds as a Python string, generated or not. (3) The same
+  executable-name mismatch already fixed for a verbatim real driver recurred for a *normal*
+  heredoc-written one: `poc_cmd` invoked a generic invented name with no connection to the
+  file actually compiled; generalized the existing fix to fall back to the first
+  heredoc-detected source when there's no verbatim driver. (4) The package-name extraction
+  proposed `"src/decode.c"` -- a file path quoted inside the real diff given as context, not
+  an apt/apk package name -- which passed the existing "appears in the given CVE text" check
+  because the CVE's own description also names that file; "appears in the text" and "is a
+  plausible package name" are different questions, and only the first was ever checked.
+  Fixed with a mechanical, language-independent rejection: no real package name contains `/`
+  or ends in a source-file extension.
+
+### Zero-tolerance false-positive sweeps (ongoing)
+
+This project's hard rule for the CVE track is the same one stated at the top of this
+document: no false positives by construction. Two real false-positive patterns were found
+and fixed this sprint, both by the same root cause -- a verifier treating "the HTTP request
+succeeded" or "a loose substring matched" as proof instead of requiring a real
+confirm_string/confirm_timing/canary signal:
   `verify_wordpress_request_chain` (wpverify.py) and the generic multi-step chain executor
   (genericverify.py) both used to return `verified=True` on a bare HTTP 200 with no
   confirm_string configured -- this is what let CVE-2024-54239 verify against nothing more than
