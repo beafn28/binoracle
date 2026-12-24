@@ -1205,3 +1205,67 @@ def test_real_public_api_candidates_rejects_macros_and_type_keywords(monkeypatch
 def test_real_public_api_candidates_empty_without_repo_url():
     from binoracle.workflows.auto_chain import _real_public_api_candidates
     assert _real_public_api_candidates("") == []
+
+
+def test_missing_poc_script_from_real_text_finds_and_extracts_the_real_script():
+    # Bug real encontrado en vivo probando CVE-2024-32002 (Git RCE via submodulos
+    # maliciosos): el LLM referencio correctamente 'bash create_poc.sh' en poc_cmd --
+    # create_poc.sh es el nombre REAL del script en el repo de PoC publico
+    # (amalmurali47/git_rce) que ya se habia leido via fetch_public_poc_source -- pero
+    # ningun setup_cmds generado por el mismo LLM escribia ese fichero en ningun sitio
+    # (solo extrajo los 'git config' sueltos del propio script): exit=127 'No such file or
+    # directory'. Texto real (verbatim) del script, confirmado en vivo.
+    from binoracle.workflows.auto_chain import _missing_poc_script_from_real_text
+
+    real_script = (
+        "#!/bin/bash\n\n"
+        "# Set Git configuration options\n"
+        "git config --global protocol.file.allow always\n"
+        "git config --global core.symlinks true\n\n"
+        "git clone --recursive captain hooked\n")
+    real_poc_text = (
+        "# README.md\nHow to reproduce the bug.\n\n"
+        f"# create_poc.sh\n{real_script}")
+
+    found = _missing_poc_script_from_real_text(
+        "bash create_poc.sh", real_poc_text,
+        ["git config --global protocol.file.allow always"])
+    assert found is not None
+    name, content = found
+    assert name == "create_poc.sh"
+    assert content.decode() == real_script
+
+
+def test_missing_poc_script_from_real_text_none_when_already_written():
+    from binoracle.workflows.auto_chain import _missing_poc_script_from_real_text
+
+    real_poc_text = "# exploit.sh\necho hi\n"
+    assert _missing_poc_script_from_real_text(
+        "bash exploit.sh", real_poc_text,
+        ["cat > exploit.sh <<'EOF'\necho hi\nEOF"]) is None
+
+
+def test_missing_poc_script_from_real_text_none_without_script_invocation():
+    from binoracle.workflows.auto_chain import _missing_poc_script_from_real_text
+
+    real_poc_text = "# exploit.sh\necho hi\n"
+    assert _missing_poc_script_from_real_text(
+        "curl -v http://127.0.0.1:8080/", real_poc_text, []) is None
+
+
+def test_missing_poc_script_from_real_text_none_when_block_not_found():
+    from binoracle.workflows.auto_chain import _missing_poc_script_from_real_text
+
+    real_poc_text = "# unrelated_file.py\nprint('hi')\n"
+    assert _missing_poc_script_from_real_text(
+        "bash exploit.sh", real_poc_text, []) is None
+
+
+def test_missing_poc_script_from_real_text_handles_dot_slash_invocation():
+    from binoracle.workflows.auto_chain import _missing_poc_script_from_real_text
+
+    real_poc_text = "# poc.sh\n#!/bin/sh\necho triggered\n"
+    found = _missing_poc_script_from_real_text("./poc.sh", real_poc_text, [])
+    assert found is not None
+    assert found[0] == "poc.sh"
+    assert b"triggered" in found[1]

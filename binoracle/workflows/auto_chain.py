@@ -2348,6 +2348,61 @@ def _chunked_base64_write_cmds(dest_path: str, data: bytes, chunk_size: int = 65
     return cmds
 
 
+_SCRIPT_RUN_RE = re.compile(
+    r'(?:^|[;&|]\s*)(?:bash|sh|python3?|perl)\s+([^\s;&|]+)'
+    r'|(?:^|[;&|]\s*)\./([^\s;&|]+)')
+
+
+def _missing_poc_script_from_real_text(
+        poc_cmd: str, real_poc_text: str, setup_cmds: List[str]) -> Optional[Tuple[str, bytes]]:
+    """Si `poc_cmd` ejecuta un script por NOMBRE (bash/sh/python/perl/./<nombre>) y ese
+    fichero NUNCA lo escribe ningun `setup_cmds`, busca su contenido REAL dentro de
+    `real_poc_text` (el texto que fetch_public_poc_source leyo del repo de PoC publico,
+    cve_agent.py -- cada fichero antepuesto por una cabecera literal '# <ruta-relativa>\n').
+
+    Devuelve (nombre_de_fichero, contenido_en_bytes) si lo encuentra, o None si poc_cmd no
+    referencia ningun script, si algun setup_cmds ya lo escribe, o si _real_poc_text no
+    contiene un bloque con ese nombre de fichero.
+
+    Bug real confirmado en vivo (CVE-2024-32002, Git RCE via submodulos maliciosos
+    escribiendo un hook en .git/ durante `git clone --recurse-submodules`): el LLM referencio
+    correctamente 'bash create_poc.sh' en poc_cmd -- create_poc.sh es el nombre real del
+    script en el repo de PoC publico (amalmurali47/git_rce) que ya se habia leido -- pero
+    ningun setup_cmds generado por el mismo LLM escribia ese fichero en ningun sitio
+    (extraigo solo los 'git config' sueltos del script, nunca el script completo): exit=127
+    'No such file or directory'. Mismo problema de fondo ya documentado para el driver .c
+    real (_real_driver_path/_bytes) y el payload binario (_real_poc_binary_path) en
+    _auto_binary_stage: un modelo local de 7B no encadena de forma fiable un plan de
+    "escribir fichero + luego ejecutarlo" en varios pasos independientes."""
+    if not real_poc_text:
+        return None
+    m = _SCRIPT_RUN_RE.search(poc_cmd or "")
+    if not m:
+        return None
+    basename = (m.group(1) or m.group(2) or "").rsplit("/", 1)[-1]
+    if not basename:
+        return None
+    already_written = any(
+        re.search(r'(?:>>?\s*|tee\s+)' + re.escape(basename) + r'\b', sc)
+        for sc in setup_cmds)
+    if already_written:
+        return None
+    # El lookahead de cierre de bloque exige que la linea siguiente sea '# <token-sin-
+    # espacios>\n' (la cabecera literal que fetch_public_poc_source antepone a cada fichero,
+    # SIEMPRE un solo token de ruta) -- no basta con '\n\n# ' a secas: el propio contenido de
+    # un script real (create_poc.sh) tiene de sobra comentarios de shell que empiezan por
+    # linea en blanco + '# ' seguidos de PROSA con espacios ("# Set Git configuration
+    # options"), que coincidian con un '\n\n# ' demasiado laxo y cortaban la extraccion en la
+    # primera linea del script real.
+    block_re = re.compile(
+        r'^# ((?:\S*/)?' + re.escape(basename) + r')\n(.*?)(?=\n\n# \S+\n|\Z)',
+        re.MULTILINE | re.DOTALL)
+    block_m = block_re.search(real_poc_text)
+    if not block_m:
+        return None
+    return basename, block_m.group(2).encode("utf-8", errors="replace")
+
+
 def _build_from_source_dockerfile(repo_url: str, commit_hash: str) -> str:
     """Dockerfile GENERICO (sin ninguna bandera de ./configure especifica de un proyecto) que
     clona el repo real y hace checkout al commit EXACTO dado, con un toolchain amplio y una
@@ -3729,6 +3784,23 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             return ""
         _clean_setup_cmds.append(_sc_clean)
     setup_cmds = _clean_setup_cmds
+
+    # Bug real confirmado en vivo (CVE-2024-32002, Git RCE via submodulos maliciosos): el LLM
+    # referencio correctamente 'bash create_poc.sh' en poc_cmd -- create_poc.sh es el nombre
+    # REAL del script en el repo de PoC (amalmurali47/git_rce) que _real_poc_text ya trae
+    # completo, leido por fetch_public_poc_source -- pero ningun setup_cmds de los que genero
+    # el mismo LLM escribia ese fichero en ningun sitio: exit=127 'No such file or directory'.
+    # Mismo problema de fondo ya documentado y arreglado para el driver .c
+    # (_real_driver_path/_bytes, mas abajo) y el payload binario (_real_poc_binary_path): un
+    # modelo local de 7B no encadena de forma fiable un plan de "escribir fichero + luego
+    # ejecutarlo" en varios pasos independientes.
+    _missing_script = _missing_poc_script_from_real_text(poc_cmd, _real_poc_text, setup_cmds)
+    if _missing_script:
+        _script_basename, _script_content = _missing_script
+        step(f"  '{_script_basename}' referenciado en poc_cmd pero ningun setup_cmds lo "
+            f"escribia -- se escribira VERBATIM desde el PoC real leido (nunca via heredoc "
+            f"del LLM)")
+        setup_cmds = _chunked_base64_write_cmds(_script_basename, _script_content) + setup_cmds
 
     # Inyecta el payload binario REAL (ver fetch_public_poc_binary_files mas arriba) tal cual,
     # en bytes, ANTES de cualquier otro setup_cmd -- generados con _chunked_base64_write_cmds
