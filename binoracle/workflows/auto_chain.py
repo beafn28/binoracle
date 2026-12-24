@@ -1426,6 +1426,22 @@ def _run_binary_stage(cve_id: str, binary_path: str,
     return "\n\n".join(parts)
 
 
+_SOURCE_FILE_EXT = (".c", ".cc", ".cpp", ".h", ".hpp", ".py", ".rs", ".go", ".java",
+                    ".rb", ".php", ".js", ".ts")
+
+
+def _pkg_name_looks_like_a_file_path(pkg_name: str) -> bool:
+    """Rechazo mecanico generico, independiente de grounding: ningun nombre de paquete apt/apk
+    real contiene '/' ni termina en una extension de fichero de codigo fuente. Confirmado en
+    vivo (CVE-2026-15520, GNU LibreDWG, driver generado desde el diff real del parche): el LLM
+    propuso pkg_name='src/decode.c' -- literalmente una ruta de fichero del propio diff dado
+    como contexto, no un nombre de paquete. El chequeo de grounding (_pkg_name_grounded_in_text,
+    "aparece en el texto dado") no lo rechazaba: la propia descripcion de la CVE SI menciona
+    ese mismo fichero por su nombre -- "aparece en el texto" y "es un nombre de paquete valido"
+    son chequeos DISTINTOS, nunca el mismo."""
+    return "/" in pkg_name or pkg_name.lower().endswith(_SOURCE_FILE_EXT)
+
+
 def _pkg_name_grounded_in_text(pkg_name: str, text: str) -> bool:
     """Variante de _value_grounded_in_text (cve_agent.py) especifica para nombres de paquete
     apt/apk, NO para payloads/valores citados -- NO la sustituye, es un chequeo adicional mas
@@ -3109,7 +3125,12 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             # SOLO "package" (cae en la rama "sin paquete determinado" de mas abajo), nunca
             # se inventa ni se bloquea poc_cmd/crash_pattern por esto.
             if pkg_name:
-                if not _pkg_name_grounded_in_text(pkg_name, str(cve_info)[:2000]):
+                if _pkg_name_looks_like_a_file_path(pkg_name):
+                    step(f"  paquete '{pkg_name}' propuesto por el LLM parece una ruta de "
+                         f"fichero de codigo fuente, no un nombre de paquete real -- "
+                         f"descartado")
+                    pkg_name = ""
+                elif not _pkg_name_grounded_in_text(pkg_name, str(cve_info)[:2000]):
                     step(f"  paquete '{pkg_name}' propuesto por el LLM NO aparece en el texto "
                          f"del CVE dado -- descartado (posible alucinacion)")
                     pkg_name = ""
@@ -3144,7 +3165,9 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             # cadena sin que nada lo detecte, peor que no tener nada.
             _m_pkg = re.search(r'"package"\s*:\s*"([^"]*)"', locals().get("resp", "") or "")
             pkg_name = _m_pkg.group(1).strip() if _m_pkg else ""
-            if pkg_name and not _pkg_name_grounded_in_text(pkg_name, str(cve_info)[:2000]):
+            if pkg_name and _pkg_name_looks_like_a_file_path(pkg_name):
+                pkg_name = ""
+            elif pkg_name and not _pkg_name_grounded_in_text(pkg_name, str(cve_info)[:2000]):
                 pkg_name = ""
             if pkg_name:
                 # El resto de campos que normalmente vendrian del mismo JSON (poc_cmd,

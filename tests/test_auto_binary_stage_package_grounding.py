@@ -72,6 +72,57 @@ def test_hallucinated_package_name_discarded_skips_lab(monkeypatch):
     assert result.steps and result.steps[-1].status == "skip"
 
 
+def test_pkg_name_looks_like_a_file_path_rejects_source_paths():
+    # Regresion real (CVE-2026-15520, GNU LibreDWG, driver generado desde el diff real del
+    # parche): el LLM propuso pkg_name='src/decode.c' -- literalmente una ruta de fichero
+    # del propio diff dado como contexto, no un nombre de paquete apt/apk. "aparece en el
+    # texto dado" y "es un nombre de paquete valido" son chequeos DISTINTOS -- la propia
+    # descripcion de la CVE SI menciona ese fichero por su nombre, asi que el grounding por
+    # si solo nunca lo habria rechazado.
+    from binoracle.workflows.auto_chain import _pkg_name_looks_like_a_file_path
+    assert _pkg_name_looks_like_a_file_path("src/decode.c")
+    assert _pkg_name_looks_like_a_file_path("decompress_R2004_section.py")
+    assert not _pkg_name_looks_like_a_file_path("libredwg")
+    assert not _pkg_name_looks_like_a_file_path("libpcre2-8-0")
+
+
+def test_file_path_package_name_discarded_skips_lab(monkeypatch):
+    """Catch case real (CVE-2026-15520, GNU LibreDWG): el texto del CVE SI menciona
+    'src/decode.c' literalmente (el chequeo de grounding por si solo lo aceptaria), pero una
+    ruta de fichero nunca es un nombre de paquete apt/apk valido -- debe descartarse igual
+    que un nombre alucinado, saltando el lab de binario en vez de construir un Dockerfile
+    para instalar 'src/decode.c' como si fuera un paquete."""
+    from binoracle.workflows import binaryverify
+
+    called = {"verify": False}
+
+    def fake_verify(*a, **kw):
+        called["verify"] = True
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no deberia llamarse")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    cve_info = ("Heap buffer overflow in GNU LibreDWG decompress_R2004_section, "
+                "src/decode.c, allowing remote attackers to crash the client.")
+    llm = _FakePackageInferLLM({
+        "package": "src/decode.c",
+        "version": "1.0",
+        "os": "ubuntu",
+        "poc_cmd": "dwgread /tmp/poc.dwg",
+        "crash_pattern": "Segmentation fault",
+    })
+    steps_logged = []
+    result = ChainResult(cve_id="CVE-2026-TESTFILEPATH", cve_class="native")
+    out = _auto_binary_stage(
+        "CVE-2026-TESTFILEPATH", cve_info=cve_info, llm_notes={},
+        result=result, step=steps_logged.append, llm=llm,
+    )
+    assert out == ""
+    assert not called["verify"], "no deberia haberse intentado un lab Docker para 'src/decode.c'"
+    assert any("ruta de" in s.lower() for s in steps_logged), (
+        f"deberia haberse registrado el descarte de la ruta de fichero: {steps_logged}")
+
+
 def test_grounded_package_name_accepted_proceeds_to_lab(monkeypatch):
     """Pass-through (cero regresion): el texto del CVE SI menciona 'curl' literalmente y el
     LLM propone 'curl' -- debe aceptarse sin degradacion y seguir hasta el lab Docker
