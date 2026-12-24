@@ -3402,14 +3402,31 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     if _poc_cmd_for_source_build != poc_cmd:
         step(f"  poc_cmd no mencionaba la ruta real del PoC inyectado -- anadiendola como "
             f"argumento: {_poc_cmd_for_source_build}")
-    if _real_driver_path:
-        _real_driver_binary_path = os.path.splitext(_real_driver_path)[0]
+    # Mismo nombre de binario conocido que para el driver VERBATIM (_real_driver_path) --
+    # pero generalizado al driver que el LLM escribio via heredoc NORMAL (sin bytes exactos
+    # que proteger, p.ej. el generado desde el diff real del parche cuando no hay PoC
+    # publico, ver _generate_poc_driver_from_patch_diff). Bug real, confirmado en vivo
+    # (CVE-2026-15520, GNU LibreDWG, driver generado desde el diff): poc_cmd='vulnerable_
+    # program' -- un nombre generico que la LLM invento en una llamada SEPARADA, sin
+    # relacion alguna con el fichero que la OTRA llamada de verdad escribio y compilo via
+    # heredoc -- exit 127 'not found' pese a que el driver SI se compilo correctamente, solo
+    # que con otro nombre. Si no hay driver verbatim, se usa el PRIMER .c/.cc/.cpp detectado
+    # por heredoc en los setup_cmds ya saneados como la ruta de binario conocida.
+    _known_driver_binary_path = (
+        os.path.splitext(_real_driver_path)[0] if _real_driver_path else "")
+    if not _known_driver_binary_path:
+        for _sc in _setup_cmds_for_source_build:
+            _hd_m = _HEREDOC_C_SOURCE_RE.search(_sc)
+            if _hd_m:
+                _known_driver_binary_path = os.path.splitext(_hd_m.group(1))[0]
+                break
+    if _known_driver_binary_path:
         _poc_cmd_before_driver_fix = _poc_cmd_for_source_build
         _poc_cmd_for_source_build = _ensure_poc_cmd_uses_real_driver_binary(
-            _poc_cmd_for_source_build, _real_driver_binary_path)
+            _poc_cmd_for_source_build, _known_driver_binary_path)
         if _poc_cmd_for_source_build != _poc_cmd_before_driver_fix:
             step(f"  poc_cmd invocaba un ejecutable distinto del que de verdad se compila "
-                f"({_real_driver_binary_path}) -- corrigiendo: {_poc_cmd_for_source_build}")
+                f"({_known_driver_binary_path}) -- corrigiendo: {_poc_cmd_for_source_build}")
     _poc_cmd_before_dotslash_fix = _poc_cmd_for_source_build
     _poc_cmd_for_source_build = _strip_relative_dot_slash_from_poc_cmd(_poc_cmd_for_source_build)
     if _poc_cmd_for_source_build != _poc_cmd_before_dotslash_fix:

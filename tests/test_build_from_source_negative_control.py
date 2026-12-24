@@ -815,3 +815,46 @@ def test_auto_binary_stage_still_generates_when_public_poc_text_is_just_boilerpl
     assert result.evidence.get("poc_provenance") == "generated_by_engine", (
         "debia haber generado desde el diff real pese a que fetch_public_poc_source ya "
         "habia devuelto boilerplate no vacio")
+
+
+def test_auto_binary_stage_fixes_poc_cmd_to_match_a_heredoc_written_driver_name(monkeypatch):
+    """Regresion real (CVE-2026-15520, GNU LibreDWG, usando el driver generado desde el
+    diff real del parche cuando no hay PoC publico): el LLM escribio un driver real via
+    heredoc en setup_cmds ('cat > /tmp/poc.c <<EOF...'), pero la llamada SEPARADA que genera
+    poc_cmd invento un nombre generico sin relacion ('vulnerable_program') -- exit 127 'not
+    found' pese a que el driver SI se compilo correctamente, solo que con otro nombre. Debe
+    corregirse al nombre real que de verdad se compila, generalizando el mismo arreglo ya
+    hecho para el driver VERBATIM (_real_driver_path) al caso de un heredoc normal."""
+    from binoracle.workflows import binaryverify
+
+    captured = {}
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured["poc_cmd"] = poc_cmd
+        captured["setup_cmds"] = setup_cmds or []
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            import json as _j
+            if json_mode:
+                return _j.dumps({
+                    "package": "libredwg", "version": "", "os": "ubuntu",
+                    "setup_cmds": ["cat > /tmp/poc.c <<'EOF'\nint main(){return 0;}\nEOF"],
+                    "poc_cmd": "vulnerable_program", "crash_pattern": "",
+                })
+            return "vulnerable_program"
+
+    cve_info = _Info(
+        description="GNU LibreDWG heap overflow in decompress_R2004_section",
+        references=[{"url": "https://github.com/LibreDWG/libredwg/commit/"
+                            "3d0f9fc2eddbd6579c99af3111c37c98f03475d0"}])
+    result = ChainResult(cve_id="CVE-2099-TESTDRIVERNAME", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2099-TESTDRIVERNAME", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=_FakeLLM(),
+    )
+    assert captured.get("poc_cmd") == "/tmp/poc", (
+        f"poc_cmd debia corregirse al nombre real del binario compilado: {captured.get('poc_cmd')!r}")
