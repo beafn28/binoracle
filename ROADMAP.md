@@ -2336,7 +2336,39 @@ claimed.
   `NONE`, non-C, simulation, bad symbol), `_auto_binary_stage`'s wiring logs nothing at
   all and silently falls back to the pre-existing weak-text poc_cmd flow -- making a
   tried-and-declined generation attempt indistinguishable from one that was never
-  attempted at all in the chain log.
+  attempted at all in the chain log. Both logging gaps fixed the same day: the silent
+  no-diff early return now logs too, and the caller logs an explicit "attempted but
+  produced nothing usable" line when generation returns empty for any reason.
+- **[M] `_real_public_api_candidates`: grounding the generated driver in the real public
+  API, not just detecting a hallucinated name after the fact.** Symbol verification
+  (above) only catches a wrong function name *after* a full LLM round-trip was already
+  spent on it. This attacks the cause instead: before asking the model to write the
+  driver, the repo's own header files are scanned for real declared function names, and
+  the model is told to call one of those rather than invent a name from the diff alone.
+  Three real bugs found building and verifying this against LibreDWG and OpenJPEG, same
+  pattern as always -- reproduce, then fix: (1) a single-line `grep` never found
+  LibreDWG's own `dwg_read_file` because its real declaration splits the parameter list
+  across two lines, ordinary C style that a line-based tool can't see across; switched to
+  reading each header's full text and matching with a multiline-mode regex. (2) OpenJPEG
+  bundles LCMS entirely under `thirdparty/` -- those vendor headers were walked before
+  the library's own public header, filling the candidate cap with LCMS internals before
+  reaching `opj_decode`/`opj_image_destroy`; thirdparty/vendor/deps-style directories are
+  now skipped outright. (3) Even past that, `src/bin/` (CLI-tool helpers) was still
+  walked first by plain directory order; the header whose filename matches the repo's own
+  name is now searched first. Also rejects two classes of false-positive match: a macro
+  invocation preceding a real declaration in the same shape, and a bare C type keyword
+  (`void`, `size_t`, ...) the regex can match on a malformed/truncated line.
+- Re-running CVE-2024-56827 (OpenJPEG) live with this grounding in place surfaced a
+  **different, harder, not-yet-fixed gap**: this CVE actually has a known exact
+  vulnerable commit, so the pipeline correctly preferred the *better* strategy (building
+  the real project and driving it with its own real CLI tool, `opj_decompress`, over a
+  from-scratch C driver) -- but the earlier poc_cmd/setup_cmds planning step referenced
+  an input file (`input.jp2`) that no `setup_cmds` entry ever actually wrote, so the real
+  tool correctly refused with "infile cannot be read" and the run degraded honestly to
+  `NO CONFIRMADO`. Crafting a malformed-but-parseable input file for a specific tile-index
+  edge case is a materially harder generation problem than writing a C driver (the engine
+  would need to construct valid container/format framing around the one malicious field),
+  not attempted yet.
 
 ### Zero-tolerance false-positive sweeps (ongoing)
 
