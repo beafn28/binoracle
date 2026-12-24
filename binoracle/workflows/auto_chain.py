@@ -2698,6 +2698,11 @@ _LIBC_COMMON_FUNCS = frozenset({
     "assert", "rand", "srand", "time", "getenv", "sizeof", "if", "for", "while",
     "switch", "return", "sleep", "read", "write", "open", "close",
 })
+_C_TYPE_KEYWORDS = frozenset({
+    "void", "int", "char", "float", "double", "long", "short", "unsigned", "signed",
+    "const", "static", "struct", "union", "enum", "typedef", "extern", "volatile",
+    "inline", "size_t", "bool",
+})
 
 
 def _driver_calls_undefined_library_symbol(
@@ -2843,6 +2848,96 @@ def _symbol_is_only_static(name: str, local_path: str) -> bool:
     return _saw_a_definition
 
 
+def _real_public_api_candidates(repo_url: str, max_candidates: int = 25,
+                                timeout: float = 45.0) -> list:
+    """Clona superficialmente el repo REAL y extrae nombres de funcion declarados en sus
+    ficheros .h -- una convencion de C casi universal es que la API PUBLICA de una biblioteca
+    se declara en sus cabeceras instalables, mientras que el detalle interno que un parche de
+    seguridad toca vive en los .c (a menudo 'static', como 'read_2004_compressed_section' de
+    LibreDWG). Pedirle al LLM que elija entre nombres REALES conocidos de antemano, en vez de
+    solo mostrarle el diff y esperar que adivine el nombre correcto de la API publica, ataca
+    la causa raiz de la alucinacion de nombres (ver `_driver_calls_undefined_library_symbol`,
+    que solo la DETECTA despues del hecho) en vez de solo descartar el resultado despues de
+    gastar una llamada entera a la LLM en un nombre inventado. Best-effort: lista vacia si no
+    se puede clonar o no se encuentra nada, nunca lanza."""
+    if not repo_url:
+        return []
+    try:
+        from .websource import fetch_git_source
+        fr = fetch_git_source(repo_url, timeout=timeout)
+        if not fr.ok or not fr.local_path:
+            return []
+        # Lee cada .h directamente y usa una regex MULTILINEA (DOTALL), en vez de 'grep'
+        # linea-a-linea -- bug real encontrado probando esto contra LibreDWG: su propia
+        # cabecera publica real declara 'dwg_read_file' partida en dos lineas ('EXPORT int
+        # dwg_read_file (const char *restrict filename,\n Dwg_Data *restrict dwg);'), un
+        # estilo de continuacion de parametros larguisimos nada raro en C real -- un grep
+        # por lineas NUNCA ve el ';' de cierre en la misma linea que el nombre, asi que
+        # justo la funcion publica mas obviamente correcta para esta libreria se perdia
+        # por completo de la lista de candidatos.
+        _decl_re = re.compile(
+            r'^[A-Za-z_][A-Za-z0-9_ ]*[ *]([a-zA-Z_][a-zA-Z0-9_]*)\s*\(([^;{}]{0,300})\)\s*;',
+            re.MULTILINE)
+        _names = []
+        _seen = set()
+        _h_files = []
+        for _root, _dirs, _files in os.walk(fr.local_path):
+            # Las cabeceras de test/benchmark propio (test/, tests/, unit-testing/) declaran
+            # sus propios helpers ('numpassed', 'is_make_silent'...) que coinciden con el
+            # mismo patron de declaracion pero NUNCA son la API publica real de la
+            # biblioteca -- se recorren las cabeceras de la API real primero.
+            if re.search(r'(?:^|/)tests?(?:/|$)|unit-testing', _root, re.IGNORECASE):
+                continue
+            # Mismo motivo, bug real confirmado en vivo contra OpenJPEG: su arbol empaqueta
+            # LCMS (gestion de color) entero bajo 'thirdparty/' -- esas cabeceras del
+            # VENDOR se recorrian ANTES que 'src/lib/openjp2/openjpeg.h' (la cabecera
+            # publica real), llenando el limite de candidatos con 'opj_tgt_destroy'/
+            # '_cmsDestroyMutex' antes de llegar siquiera a 'opj_image_destroy'/
+            # 'opj_decode' -- las funciones reales mas obvias de la propia libreria.
+            if re.search(r'(?:^|/)(?:thirdparty|third_party|vendor|3rdparty|external|deps)'
+                        r'(?:/|$)', _root, re.IGNORECASE):
+                continue
+            for _f in _files:
+                if _f.endswith(".h"):
+                    _h_files.append(os.path.join(_root, _f))
+        # Prioriza la cabecera cuyo NOMBRE coincide con el del propio proyecto (p.ej.
+        # 'openjpeg.h' para openjpeg, 'dwg.h' para libredwg) -- bug real, mismo caso
+        # OpenJPEG: 'src/bin/' (herramientas de linea de comandos: 'imagetotga',
+        # 'color_sycc_to_rgb'...) se recorria ANTES que 'src/lib/openjp2/openjpeg.h' (la
+        # cabecera publica real) por puro orden de os.walk, llenando el limite de
+        # candidatos con utilidades de CLI antes de llegar siquiera a 'opj_decode'/
+        # 'opj_image_destroy'. El nombre del repo (ultimo segmento de la URL) es casi
+        # siempre tambien el nombre de su cabecera publica principal, por convencion.
+        _repo_name = (repo_url.rstrip("/").rsplit("/", 1)[-1]
+                     .removesuffix(".git").lower())
+        _h_files.sort(key=lambda p: 0 if os.path.basename(p).lower().removesuffix(".h")
+                      == _repo_name else 1)
+        for _hf in _h_files:
+            try:
+                with open(_hf, "r", errors="replace") as _fh:
+                    _content = _fh.read()
+            except OSError:
+                continue
+            for _m in _decl_re.finditer(_content):
+                _name = _m.group(1)
+                # Descarta palabras clave de C/convenciones que no son nombres de funcion
+                # real: todo-mayusculas es casi siempre una macro (p.ej. 'ATTRIBUTE_FORMAT'),
+                # nunca el nombre de una funcion real en la convencion de C habitual.
+                if _name.isupper():
+                    continue
+                if (_name.lower() in _LIBC_COMMON_FUNCS
+                        or _name.lower() in _C_TYPE_KEYWORDS
+                        or _name in _seen or len(_name) < 3):
+                    continue
+                _seen.add(_name)
+                _names.append(_name)
+                if len(_names) >= max_candidates:
+                    return _names
+        return _names
+    except Exception:
+        return []
+
+
 def _generate_poc_driver_from_patch_diff(
         cve_id: str, cve_info, llm_notes: dict, llm, step: Callable,
         repo_url: str = "") -> Tuple[str, str]:
@@ -2875,6 +2970,17 @@ def _generate_poc_driver_from_patch_diff(
         step("  generacion desde el diff: sin un diff real del parche del que partir -- "
             "no se intenta (nunca se inventa un driver sin ninguna base real)")
         return "", ""
+    # Ataca la causa raiz de la alucinacion de nombres de funcion (hasta ahora solo
+    # DETECTADA despues de generar, en `_driver_calls_undefined_library_symbol`) dandole al
+    # LLM una lista de nombres REALES extraidos de las cabeceras publicas del propio repo --
+    # elegir entre nombres conocidos de antemano es mucho mas fiable para un modelo local
+    # pequeno que inventar el nombre correcto desde cero a partir solo del diff.
+    _real_api_names = _real_public_api_candidates(repo_url)
+    _api_hint = (
+        f"\n\nKnown REAL public function names from this library's own header files "
+        f"(call ONE of these, or a name you are certain is real from the diff's own "
+        f"context -- never invent a name not in this list without being certain): "
+        f"{', '.join(_real_api_names)}" if _real_api_names else "")
     try:
         from ..llm.base import Message
         resp = llm.chat([Message("system",
@@ -2910,7 +3016,7 @@ def _generate_poc_driver_from_patch_diff(
             "Reply with ONLY the complete C source code, no explanation, no markdown fence."),
             Message("user", f"CVE: {cve_id}\n{str(cve_info)[:800]}\n\n"
                    f"--- REAL PATCH DIFF (added/removed lines) ---\n{_raw_diff[:3000]}\n"
-                   f"--- END DIFF ---")],
+                   f"--- END DIFF ---{_api_hint}")],
             # Bug real, confirmado en vivo (CVE-2026-15520, GNU LibreDWG): esta llamada se
             # quedaba colgada varios minutos, consumiendo el wall-clock cap entero sin
             # producir nada util -- el mismo problema ya documentado y arreglado para la

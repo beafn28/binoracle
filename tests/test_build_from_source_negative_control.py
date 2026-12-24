@@ -1112,3 +1112,96 @@ def test_driver_calls_undefined_library_symbol_ignores_the_drivers_own_helper(
         driver, "https://github.com/LibreDWG/libredwg")
     assert bad == ""
     assert reason == ""
+
+
+# ── Feature: ground generation in the real public API, not just detect hallucinations after ──
+
+def test_real_public_api_candidates_finds_a_multiline_declaration(monkeypatch, tmp_path):
+    """Bug real confirmado en vivo contra LibreDWG: su propia cabecera publica declara
+    'dwg_read_file' partida en dos lineas ('EXPORT int dwg_read_file (const char *f,\\n
+    Dwg_Data *dwg);'), un estilo de continuacion de parametros largos nada raro en C real --
+    un grep linea-a-linea nunca ve el ';' de cierre en la misma linea que el nombre, asi que
+    justo la funcion publica mas obvia de la libreria se perdia de la lista de candidatos."""
+    from binoracle.workflows import auto_chain, websource
+
+    (tmp_path / "dwg.h").write_text(
+        "EXPORT int dwg_read_file (const char *restrict filename,\n"
+        "                          Dwg_Data *restrict dwg);\n")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url,
+                                           local_path=str(tmp_path))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    names = auto_chain._real_public_api_candidates("https://github.com/LibreDWG/libredwg")
+    assert "dwg_read_file" in names
+
+
+def test_real_public_api_candidates_skips_thirdparty_vendor_headers(monkeypatch, tmp_path):
+    """Bug real confirmado en vivo contra OpenJPEG: empaqueta LCMS entero bajo 'thirdparty/'
+    -- esas cabeceras del vendor se recorrian ANTES que la cabecera publica real por puro
+    orden de os.walk, llenando el limite de candidatos con simbolos internos de LCMS antes
+    de llegar siquiera a 'opj_decode'/'opj_image_destroy'."""
+    from binoracle.workflows import auto_chain, websource
+
+    (tmp_path / "thirdparty").mkdir()
+    (tmp_path / "thirdparty" / "lcms.h").write_text(
+        "void _cmsDestroyMutex(void *m);\n")
+    (tmp_path / "openjpeg.h").write_text(
+        "OPJ_API void OPJ_CALLCONV opj_image_destroy(opj_image_t *image);\n")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url,
+                                           local_path=str(tmp_path))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    names = auto_chain._real_public_api_candidates(
+        "https://github.com/uclouvain/openjpeg", max_candidates=1)
+    assert names == ["opj_image_destroy"], (
+        "la cabecera vendor no debia colar su simbolo antes que la API publica real")
+
+
+def test_real_public_api_candidates_prioritizes_the_header_matching_the_repo_name(
+        monkeypatch, tmp_path):
+    """Bug real, mismo caso OpenJPEG: 'src/bin/' (herramientas de CLI: 'imagetotga',
+    'color_sycc_to_rgb'...) se recorria ANTES que 'openjpeg.h' por puro orden de os.walk --
+    la cabecera cuyo nombre coincide con el del propio repo debe explorarse primero."""
+    from binoracle.workflows import auto_chain, websource
+
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "imagetools.h").write_text("void imagetotga(int x);\n")
+    (tmp_path / "openjpeg.h").write_text(
+        "OPJ_API OPJ_BOOL OPJ_CALLCONV opj_decode(void *p);\n")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url,
+                                           local_path=str(tmp_path))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    names = auto_chain._real_public_api_candidates(
+        "https://github.com/uclouvain/openjpeg", max_candidates=1)
+    assert names == ["opj_decode"]
+
+
+def test_real_public_api_candidates_rejects_macros_and_type_keywords(monkeypatch, tmp_path):
+    from binoracle.workflows import auto_chain, websource
+
+    (tmp_path / "lib.h").write_text(
+        "#define ATTRIBUTE_FORMAT(a, b) __attribute__((format(printf, a, b)))\n"
+        "ATTRIBUTE_FORMAT(1, 2) void real_func(const char *fmt, ...);\n"
+        "void real_func(const char *fmt, ...);\n")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url,
+                                           local_path=str(tmp_path))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    names = auto_chain._real_public_api_candidates("https://github.com/someone/lib")
+    assert "ATTRIBUTE_FORMAT" not in names
+    assert "void" not in names
+    assert "real_func" in names
+
+
+def test_real_public_api_candidates_empty_without_repo_url():
+    from binoracle.workflows.auto_chain import _real_public_api_candidates
+    assert _real_public_api_candidates("") == []
