@@ -13726,6 +13726,44 @@ def test_fetch_public_poc_source_tries_the_next_ref_when_the_first_is_only_boile
         f"boilerplate generico del primero: {text[:200]!r}")
 
 
+def test_fetch_public_poc_source_keeps_the_best_weak_fallback_not_just_the_first(
+        monkeypatch, tmp_path):
+    """Bug real encontrado por /code-review: cuando NINGUN ref es 'fuerte', el primer
+    resultado DEBIL visto se quedaba fijo como fallback para siempre (guardia 'is None'),
+    aunque un ref posterior (todavia dentro del limite de 3) tuviera contenido mas relevante
+    sin llegar a ser 'fuerte'. Un repo cuyo unico fichero relevante tiene un nombre
+    coincidente pero mas señales de relevancia en el contenido debe ganar al boilerplate
+    puro del primer ref, nunca al reves por el mero orden de llegada."""
+    from binoracle.workflows import cve_agent
+    from binoracle.workflows.cvelookup import ExploitRef
+    from binoracle.workflows import websource
+
+    barely_relevant_repo = tmp_path / "barely"
+    barely_relevant_repo.mkdir()
+    (barely_relevant_repo / "notes.txt").write_text("unrelated notes, nothing useful here")
+
+    more_relevant_repo = tmp_path / "more"
+    more_relevant_repo.mkdir()
+    (more_relevant_repo / "notes.txt").write_text(
+        "crash analysis: the bug repro involves a malformed exploit payload "
+        "that triggers a crash in the parser, see crash.log for the repro steps")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        local_path = str(barely_relevant_repo) if "barely" in url else str(more_relevant_repo)
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=local_path)
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    refs = [
+        ExploitRef(url="https://github.com/someone/barely-relevant", source="github"),
+        ExploitRef(url="https://github.com/someone/more-relevant", source="github"),
+    ]
+    text = cve_agent.fetch_public_poc_source(refs)
+    assert text is not None
+    assert "crash analysis" in text, (
+        f"debia haberse quedado con el fallback debil MAS relevante, no el primero visto: "
+        f"{text[:200]!r}")
+
+
 def test_poc_relevance_regex_rejects_a_coincidental_substring_match():
     # Regresion real del propio arreglo de arriba: 'repro' aparece como substring LITERAL
     # dentro de 'preprocessor' ('p-REPRO-cessor') -- un chequeo sin fronteras de palabra

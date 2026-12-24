@@ -11776,6 +11776,7 @@ def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -
     # uno debil solo se GUARDA como ultimo recurso mientras se sigue probando el resto de
     # refs, por si alguno de ellos SI tiene contenido mejor.
     _weak_fallback = None
+    _weak_fallback_score = -1
     github_tried = 0
     for ref in refs:
         if getattr(ref, "source", "") != "github":
@@ -11788,8 +11789,15 @@ def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -
                 re.IGNORECASE | re.MULTILINE))
             if _is_strong:
                 return result
-            if _weak_fallback is None:
+            # Entre varios resultados DEBILES, quedarse siempre con el primero visto
+            # descartaba uno mejor encontrado despues (dentro del mismo limite de 3 refs) --
+            # se queda ahora con el que tenga MAS señales de relevancia en cualquier parte del
+            # texto (no solo al principio de linea, el criterio mas estricto de "fuerte"),
+            # un proxy razonable de "mejor que boilerplate puro" aunque no llegue a "fuerte".
+            _score = len(_POC_RELEVANCE_RE.findall(result))
+            if _score > _weak_fallback_score:
                 _weak_fallback = result
+                _weak_fallback_score = _score
         if github_tried >= 3:   # max 3 repos GitHub para no tardar demasiado
             break
 
