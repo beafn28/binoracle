@@ -2256,7 +2256,52 @@ claimed.
   because the CVE's own description also names that file; "appears in the text" and "is a
   plausible package name" are different questions, and only the first was ever checked.
   Fixed with a mechanical, language-independent rejection: no real package name contains `/`
-  or ends in a source-file extension.
+  or ends in a source-file extension. (5) The generation LLM call had no `max_tokens` cap --
+  it hung for 6+ minutes with no output in one run, the exact same root cause already fixed
+  for an earlier, unrelated package-inference call elsewhere in the file; found only by
+  reproducing the call directly in a standalone script, since inside the pipeline it just
+  looked like a generic timeout. (6) With the hang fixed, the actual generated driver turned
+  out to be a **simulation**: it redefined its own local `struct Bit_Chain`/`struct Dwg_Data`
+  and a locally-named function mimicking the real one, then printed an invented
+  `"Vulnerability triggered"` message based entirely on fabricated logic, never calling real
+  LibreDWG code at all -- this is exactly the "fake PoC" risk the user explicitly flagged
+  ("corrige de verdad nada hardcodeado"). Fixed two ways at once: a substantially stronger
+  system prompt that requires calling the library's real public entry point, explicitly
+  forbids simulating/redefining internal types or functions, and instructs the model to
+  reply the literal word `NONE` rather than guess when it cannot determine the real API; plus
+  a mechanical, prompt-independent rejection regex (`simulat\w*|mock\w*|fake\w*|pretend\w*`
+  anywhere in the generated source) that does not depend on the model actually following that
+  instruction. (7) The strengthened prompt's next attempt used a real-looking library call
+  but appended a stray, unbalanced closing fence followed by an explanatory paragraph *after*
+  the actual C code, which would break compilation; fixed by detecting and truncating at that
+  trailing fence.
+- **[M] `_driver_calls_undefined_library_symbol`: verifying a generated driver's function
+  names against the real library source, not just trusting the prompt.** Re-running the
+  LibreDWG case after the simulation fix above surfaced a *third*, harder-to-spot failure
+  mode: the next generated driver called `read_2004_compressed_section` -- a name that is
+  genuinely real in LibreDWG's own source (not hallucinated at all), but declared `static`
+  (file-internal, in LibreDWG's own real K&R-style `static int\nname (...)` convention),
+  so an external driver can never link against it. The compile failure ("undefined
+  reference") was indistinguishable from a truly invented name or a generic build problem.
+  "Exists in the source" and "is callable from outside" are different questions, and nothing
+  checked the second one. The fix shallow-clones the real repo (HEAD is enough -- a library's
+  public API changes far less over time than the internal details a security patch touches)
+  and checks every non-libc identifier the driver calls as a function against the real source
+  tree two ways: genuinely absent anywhere (likely hallucinated), or present only as a
+  `static`-qualified definition (real, but never exported). Rejection only fires once at
+  least one *other* candidate in the same driver is confirmed present in the real source --
+  this proves the clone/grep itself actually worked, so a clone or grep infrastructure
+  failure degrades to "don't know" rather than a false rejection. Writing this feature's own
+  regression test surfaced one more real parsing bug: `grep -B1`'s context lines use `-` as
+  the field separator, not `:` like a matching line does; the original parser assumed `:`
+  universally, so a test's own `tmp_path` (which happened to contain the literal word
+  "static" from pytest's own directory naming -- the same class of self-inflicted
+  test-path-pollution risk already seen with "poc"/"bug" substrings elsewhere this session)
+  leaked through as if it were part of the real source line. Fixed with a single regex that
+  accepts either separator. This closes most, but explicitly not all, of the symbol-trust
+  gap: the model can still hallucinate a plausible non-static name that happens to collide
+  with something real but semantically unrelated elsewhere in a large codebase -- a smaller
+  residual risk than an outright-fake or `static` name, and not yet specifically addressed.
 
 ### Zero-tolerance false-positive sweeps (ongoing)
 
