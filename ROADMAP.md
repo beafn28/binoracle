@@ -2369,6 +2369,37 @@ claimed.
   edge case is a materially harder generation problem than writing a C driver (the engine
   would need to construct valid container/format framing around the one malicious field),
   not attempted yet.
+- Live-tested CVE-2024-32002 (Git RCE via a malicious submodule writing a hook into
+  `.git/` that runs during `git clone --recurse-submodules`) end to end and found three
+  more real bugs in sequence, each fixed and verified before moving to the next: (1)
+  this CVE's NVD description has no `_BIN_SIGNALS` vocabulary at all (it's a path/symlink
+  logic bug, not memory corruption) and `"git"` wasn't in `_NATIVE_SIGNALS`, so it scored
+  `"unknown"` and the pipeline routed it to WEB INVESTIGATION -- the engine burned its
+  whole budget scaffolding fictitious Rust/Go HTTP servers with made-up endpoints that
+  have nothing to do with the real bug; fixed by adding `"git"` to `_NATIVE_SIGNALS`,
+  same category as the existing `curl`/`openssl`/`tar` entries. (2) The real PoC repo's
+  README (`amalmurali47/git_rce`) embeds screenshots (`pic1.png`, and another repo's
+  `screenshot1.png`/`screenshot2.png`) via Markdown image syntax, and
+  `fetch_public_poc_binary_files` was grabbing them as "the real binary payload" purely
+  by extension match -- fixed by excluding any filename referenced inside `![...](...)`
+  in the repo's own `.md` files (found originally testing CVE-2023-38545, curl SOCKS5,
+  where the *only* binary-extension file in the real PoC repo was a README screenshot).
+  (3) After both fixes, the pipeline correctly reached the real PoC script
+  (`create_poc.sh`) and the LLM correctly set `poc_cmd='bash create_poc.sh'`, but only
+  extracted the loose `git config` lines from it into `setup_cmds` -- never the script
+  itself (`exit=127`). `_missing_poc_script_from_real_text` now detects a script
+  referenced by name with no `setup_cmds` entry writing it, and writes it VERBATIM from
+  the already-read PoC text instead. Re-running after all three fixes: the script now
+  runs successfully (`exit=0`) inside the real build-from-source negative-control lab --
+  but the run still ends `NO CONFIRMADO`, surfacing a **fourth, different, not-yet-fixed
+  gap**: this bug's "success" signal is a *side effect* (the malicious hook writes a
+  marker to `/tmp/pwnd` when it runs during the clone), not a crash signal or anything
+  printed to stdout by the clone command itself -- the engine's crash-pattern matching is
+  built around stdout/stderr text and OS-level crash signals (SIGSEGV/ASan), so it has no
+  generic way yet to tell the LLM "for this bug class, append a follow-up command that
+  surfaces the side effect (e.g. `cat /tmp/pwnd`) and match ITS output as crash_pattern".
+  Not attempted yet -- a genuinely separate, open-ended prompt/verification problem from
+  the three fixed above, not a simple bug.
 
 ### Zero-tolerance false-positive sweeps (ongoing)
 
