@@ -993,3 +993,76 @@ def test_generate_poc_driver_from_patch_diff_strips_trailing_fence_and_prose():
     assert "```" not in src
     assert "This driver triggers" not in src
     assert src.rstrip().endswith("}")
+
+
+# ── Feature: reject a hallucinated or non-exported function name ────────────────
+
+def test_symbol_is_only_static_detects_a_real_but_internal_function(tmp_path):
+    """Regresion real (CVE-2026-15520, GNU LibreDWG): 'read_2004_compressed_section' SI es
+    un nombre real del proyecto (no esta alucinado), pero es 'static' (interna a su fichero
+    .c) -- el mismo estilo K&R real que LibreDWG usa ('static int\\nnombre (...)'). Un
+    driver externo nunca puede enlazarla -- 'existe en el codigo fuente' y 'es llamable
+    desde fuera' son chequeos distintos."""
+    from binoracle.workflows.auto_chain import _symbol_is_only_static
+
+    (tmp_path / "decode.c").write_text(
+        "static int\nread_2004_compressed_section (int *dat, int *dwg)\n{\n  return 0;\n}\n")
+    assert _symbol_is_only_static("read_2004_compressed_section", str(tmp_path))
+
+
+def test_symbol_is_only_static_is_false_for_an_exported_function(tmp_path):
+    from binoracle.workflows.auto_chain import _symbol_is_only_static
+    (tmp_path / "decode.c").write_text(
+        "int\ndwg_read_file (const char *filename, void *dwg)\n{\n  return 0;\n}\n")
+    assert not _symbol_is_only_static("dwg_read_file", str(tmp_path))
+
+
+def test_symbol_is_only_static_is_false_without_any_definition_found(tmp_path):
+    # Solo llamadas/declaraciones, nunca una definicion propia -- lo normal para una funcion
+    # SI exportada (su definicion real vive en otro .c del proyecto, no en este fichero).
+    # No debe rechazarse por AUSENCIA de evidencia, solo por evidencia POSITIVA de 'static'.
+    from binoracle.workflows.auto_chain import _symbol_is_only_static
+    (tmp_path / "caller.c").write_text(
+        "int main() { return dwg_read_file(\"x\", 0); }\n")
+    assert not _symbol_is_only_static("dwg_read_file", str(tmp_path))
+
+
+def test_driver_calls_undefined_library_symbol_rejects_a_static_internal_function(
+        monkeypatch, tmp_path):
+    """Integracion end-to-end (sin red real): el driver llama a una funcion REAL del
+    proyecto pero 'static' -- debe rechazarse exactamente igual que un nombre totalmente
+    alucinado, y por el mismo motivo de fondo (nunca se puede enlazar desde fuera)."""
+    from binoracle.workflows import auto_chain, websource
+
+    (tmp_path / "decode.c").write_text(
+        "static int\nread_2004_compressed_section (int *dat)\n{\n  return 0;\n}\n"
+        "int\ndwg_read_file (const char *f)\n{\n  return read_2004_compressed_section(0);\n}\n")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url,
+                                           local_path=str(tmp_path))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    driver = ("#include <stdio.h>\n"
+             "int main(){ dwg_read_file(\"x\"); read_2004_compressed_section(0); return 0; }")
+    bad = auto_chain._driver_calls_undefined_library_symbol(
+        driver, "https://github.com/LibreDWG/libredwg")
+    assert bad == "read_2004_compressed_section"
+
+
+def test_driver_calls_undefined_library_symbol_accepts_a_real_exported_call(
+        monkeypatch, tmp_path):
+    from binoracle.workflows import auto_chain, websource
+
+    (tmp_path / "decode.c").write_text(
+        "int\ndwg_read_file (const char *f, void *dwg)\n{\n  return 0;\n}\n")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url,
+                                           local_path=str(tmp_path))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    driver = "#include <stdio.h>\nint main(){ dwg_read_file(\"x\", 0); return 0; }"
+    bad = auto_chain._driver_calls_undefined_library_symbol(
+        driver, "https://github.com/LibreDWG/libredwg")
+    assert bad == ""

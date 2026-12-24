@@ -2676,8 +2676,128 @@ def _try_build_from_source_strategy(
     return wr_vuln
 
 
+_LIBC_COMMON_FUNCS = frozenset({
+    "main", "printf", "fprintf", "sprintf", "snprintf", "vprintf", "vfprintf",
+    "malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp",
+    "strcpy", "strncpy", "strcat", "strncat", "strlen", "strcmp", "strncmp", "strdup",
+    "strtol", "strtoul", "atoi", "atol", "atof", "fopen", "fclose", "fread", "fwrite",
+    "fseek", "ftell", "rewind", "fgets", "fputs", "fflush", "perror", "exit", "abort",
+    "assert", "rand", "srand", "time", "getenv", "sizeof", "if", "for", "while",
+    "switch", "return", "sleep", "read", "write", "open", "close",
+})
+
+
+def _driver_calls_undefined_library_symbol(
+        src: str, repo_url: str, timeout: float = 60.0) -> str:
+    """Clona superficialmente el repo REAL (HEAD, no necesita ser el commit exacto -- la API
+    publica que un driver deberia llamar es mucho mas estable en el tiempo que los detalles
+    internos que el diff parchea) y comprueba que cada identificador que el driver generado
+    llama como funcion ('nombre(' en el C generado, excluyendo libc comun) aparece REALMENTE
+    en algun sitio del codigo fuente del proyecto. Devuelve el PRIMER nombre no encontrado
+    (sospechoso de ser alucinado), o "" si todos los candidatos aparecen de verdad o no hay
+    ningun candidato que comprobar (best-effort: nunca bloquea por un fallo de red/clone en
+    si mismo, solo cuando SI se pudo clonar y el nombre genuinamente no aparece).
+
+    Confirmado en vivo (CVE-2026-15520, GNU LibreDWG): un driver generado llamaba a
+    'read_2004_compressed_section' -- un nombre plausible pero que NO existe en el proyecto
+    real (la funcion real que el diff parchea es 'decompress_R2004_section', ademas interna/
+    static, nunca pensada para llamarse desde fuera) -- la compilacion fallaba con 'undefined
+    reference', un sintoma indistinguible de muchos otros fallos de infraestructura ya vistos
+    esta sesion. Verificar el nombre ANTES de aceptar el driver, en vez de descubrirlo tras
+    gastar varios minutos en un build real, degrada el mismo resultado final honestamente
+    pero mucho mas rapido y con una causa clara en el log."""
+    if not repo_url:
+        return ""
+    _candidates = sorted({
+        m.group(1) for m in re.finditer(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*\(', src)
+        if m.group(1).lower() not in _LIBC_COMMON_FUNCS and len(m.group(1)) > 2})
+    if not _candidates:
+        return ""
+    try:
+        import subprocess
+        from .websource import fetch_git_source
+        fr = fetch_git_source(repo_url, timeout=timeout)
+        if not fr.ok or not fr.local_path:
+            return ""
+        # Dos pasadas, deliberado: la primera solo CLASIFICA cada candidato (encontrado/no
+        # encontrado), nunca decide todavia -- decidir en una sola pasada (rechazar en cuanto
+        # se ve el primer no-encontrado) se equivocaba si ESE primer candidato pasaba a ser
+        # no-encontrado antes de que el grep/clone hubiera demostrado ser fiable viendo
+        # encontrarse OTRO candidato mas adelante en la lista; el orden de los candidatos
+        # nunca deberia importar para esta decision.
+        _not_found = []
+        _found_any = False
+        for _name in _candidates:
+            _grep = subprocess.run(
+                ["grep", "-r", "-l", "-F", "--include=*.c", "--include=*.h",
+                 "--include=*.cc", "--include=*.cpp", "--include=*.hpp", _name, fr.local_path],
+                capture_output=True, text=True, timeout=30)
+            if _grep.returncode == 0 and _grep.stdout.strip():
+                _found_any = True
+                if _symbol_is_only_static(_name, fr.local_path):
+                    # Segundo caso real distinto, mismo sintoma (CVE-2026-15520, GNU
+                    # LibreDWG): 'read_2004_compressed_section' SI es un nombre real del
+                    # proyecto -- el nombre en si no estaba alucinado -- pero es 'static'
+                    # (interna a su fichero .c, nunca exportada), asi que un driver externo
+                    # NUNCA puede enlazarla ('undefined reference' igual que un nombre
+                    # inventado desde cero). "existe en el codigo fuente" y "es llamable
+                    # desde fuera" son chequeos DISTINTOS -- el primero por si solo no basta.
+                    _not_found.append(_name)
+            else:
+                _not_found.append(_name)
+        # Solo se rechaza si al menos UN candidato SI aparece en el proyecto real (confirma
+        # que el grep/clone funciono de verdad) -- si NINGUNO aparece, es mas probable que el
+        # grep/clone tenga un problema (ej. extensiones de fichero distintas de un proyecto
+        # no-C) que que TODOS los nombres sean alucinados a la vez.
+        return _not_found[0] if (_found_any and _not_found) else ""
+    except Exception:
+        return ""
+
+
+def _symbol_is_only_static(name: str, local_path: str) -> bool:
+    """True si TODAS las lineas que parecen la DEFINICION de 'name' (un '{name} (' o
+    '{name}(' al principio de linea, la convencion K&R que el propio LibreDWG real usa --
+    'static int\\nread_2004_compressed_section (...)') tienen 'static' en la linea
+    INMEDIATAMENTE anterior -- es decir, el simbolo existe mecanicamente en el codigo fuente
+    pero nunca se exporta para que un programa externo pueda enlazarlo. Si no se encuentra
+    ninguna linea que parezca una definicion (solo llamadas/declaraciones en headers, lo mas
+    comun para una funcion SI exportada), se asume exportable -- esta funcion solo debe
+    rechazar cuando hay evidencia POSITIVA de que es 'static', nunca por ausencia de
+    evidencia."""
+    import subprocess
+    _grep = subprocess.run(
+        ["grep", "-rn", "-B1", "-E", rf"^{re.escape(name)}\s*\(",
+         "--include=*.c", "--include=*.cc", "--include=*.cpp", local_path],
+        capture_output=True, text=True, timeout=30)
+    if _grep.returncode != 0 or not _grep.stdout.strip():
+        return False
+    # Bug real del propio arreglo, encontrado escribiendo su test de regresion: grep usa ':'
+    # como separador SOLO en la linea que de verdad coincide, pero '-' en las lineas de
+    # CONTEXTO que trae '-B1' -- 'split(\":\", 2)' nunca separaba esas lineas de contexto del
+    # resto de la ruta/numero de linea, asi que 'static' en el PROPIO directorio temporal
+    # (p.ej. el nombre de la funcion de test de pytest, que puede contener 'static' por
+    # casualidad -- el mismo riesgo de contaminacion ya visto con 'poc'/'bug' en rutas
+    # absolutas) se colaba como si fuera parte del CODIGO. Extraer el contenido real de la
+    # linea con una regex que acepta AMBOS separadores (':' o '-') entre ruta, numero de
+    # linea y contenido, nunca asumiendo cual de los dos usa grep para esa linea en concreto.
+    _line_fmt_re = re.compile(r'^.*?[:-]\d+[:-](.*)$')
+    _def_blocks = _grep.stdout.strip().split("--\n")
+    _saw_a_definition = False
+    for _block in _def_blocks:
+        _lines = [ln for ln in _block.split("\n") if ln.strip()]
+        if len(_lines) < 2:
+            continue
+        _saw_a_definition = True
+        _prev_m = _line_fmt_re.match(_lines[-2])
+        _prev_line_content = _prev_m.group(1) if _prev_m else _lines[-2]
+        if "static" not in _prev_line_content:
+            return False
+    return _saw_a_definition
+
+
 def _generate_poc_driver_from_patch_diff(
-        cve_id: str, cve_info, llm_notes: dict, llm, step: Callable) -> Tuple[str, str]:
+        cve_id: str, cve_info, llm_notes: dict, llm, step: Callable,
+        repo_url: str = "") -> Tuple[str, str]:
     """Ultimo recurso, pedido explicitamente, cuando NINGUN PoC publico real es alcanzable
     por ningun canal conocido (NVD, adjunto de issue, blob enlazado en texto, repo generico de
     benchmark/tooling -- todos probados y agotados antes de llegar aqui): generar un driver
@@ -2787,6 +2907,12 @@ def _generate_poc_driver_from_patch_diff(
             step("  el driver generado parece una SIMULACION (logica inventada que nunca "
                 "llama a la API real de la biblioteca) en vez de un driver real -- "
                 "descartado")
+            return "", ""
+        _bad_symbol = _driver_calls_undefined_library_symbol(_src, repo_url)
+        if _bad_symbol:
+            step(f"  el driver generado llama a '{_bad_symbol}', que no aparece en ningun "
+                f"sitio del codigo fuente real del proyecto -- probable nombre de funcion "
+                f"alucinado, descartado antes de gastar un build real en ello")
             return "", ""
         step(f"  driver generado por el motor, anclado al diff REAL del parche de {cve_id} "
             f"(ningun PoC publico alcanzable por ningun canal -- sigue exigiendose el "
@@ -3023,8 +3149,9 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     from .cve_agent import _POC_RELEVANCE_RE as _poc_rel_re
     _poc_text_is_weak = bool(_real_poc_text) and not bool(_poc_rel_re.search(_real_poc_text))
     if not _real_poc_binary_bytes and (not _real_poc_text or _poc_text_is_weak):
+        _gen_repo_url, _ = _repo_and_patch_commit_from_patch_urls(_find_patch_urls(cve_info))
         _gen_src, _gen_desc = _generate_poc_driver_from_patch_diff(
-            cve_id, cve_info, llm_notes, llm, step)
+            cve_id, cve_info, llm_notes, llm, step, repo_url=_gen_repo_url)
         if _gen_src:
             if _poc_text_is_weak:
                 step("  el PoC publico leido no parecia relevante para esta CVE (solo "
