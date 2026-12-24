@@ -4095,14 +4095,18 @@ def test_chainanalyzer_format_string_driver_handles_pie():
     # el margen de tiempo del driver (autofmt.py: sleep 0.3s->0.8s, recv 2s->5s) por si acaso,
     # pero confirmado en vivo que NO es la causa de este flake en particular (sigue fallando
     # igual con el margen ampliado) -- se queda como mejora de robustez honesta, no como fix.
-    # Nueva hipotesis probada, NO confirmada todavia (este host de desarrollo no tiene
-    # Linux/Docker nativo, asi que el escenario real solo se observa en CI, nunca aqui):
-    # este test y su sibling no-PIE de arriba escriben, lanzan y borran el MISMO nombre de
-    # fichero ('.binoracle_fmt.py') en el MISMO directorio uno justo detras del otro --
-    # run_driver() ahora usa un nombre de fichero UNICO por llamada (ver _sandbox.py) por si
-    # el montaje de volumen de Docker en macOS sirve contenido cacheado por ruta de host bajo
-    # escritura-borrado-reescritura muy seguida en la misma ruta. Si este flake vuelve a
-    # aparecer en CI tras este cambio, esta hipotesis tambien queda descartada.
+    # Hipotesis del nombre de fichero compartido (ver commit "fix(sandbox): give each
+    # run_driver() call a unique driver filename") PROBADA Y DESCARTADA: el fallo volvio a
+    # aparecer en CI justo despues de ese cambio (mismo mensaje exacto, motor "native" esta
+    # vez, no "docker" -- asi que tampoco era especifico de la cache de montaje de Docker
+    # en macOS, ese runner de CI es Linux). El nombre de fichero unico se queda de todas
+    # formas (es un endurecimiento razonable por si mismo, nunca hizo nada peor), pero el
+    # flake en si sigue sin explicacion. Sospecha siguiente, tambien sin confirmar: run_native
+    # limita RLIMIT_NPROC a 256 por preexec_fn, un limite POR USUARIO en Linux (no solo de
+    # este subproceso) -- si el test no-PIE de arriba deja procesos huerfanos sin recoger de
+    # su propia cadena de exploit (p.ej. una shell de pwntools nunca cerrada del todo), el
+    # conteo total del usuario podria estar mas alto de lo normal justo cuando este test
+    # arranca el suyo. No probado todavia por falta de un host Linux para reproducirlo.
     # Mismo guard incompleto que en el test de arriba (ropme_pie): shutil.which("docker") solo
     # comprueba el binario, no la imagen 'binoracle-pwn' que el sandbox realmente necesita.
     import os
