@@ -2727,7 +2727,14 @@ def _generate_poc_driver_from_patch_diff(
             "Reply with ONLY the complete C source code, no explanation, no markdown fence."),
             Message("user", f"CVE: {cve_id}\n{str(cve_info)[:800]}\n\n"
                    f"--- REAL PATCH DIFF (added/removed lines) ---\n{_raw_diff[:3000]}\n"
-                   f"--- END DIFF ---")], json_mode=False)
+                   f"--- END DIFF ---")],
+            # Bug real, confirmado en vivo (CVE-2026-15520, GNU LibreDWG): esta llamada se
+            # quedaba colgada varios minutos, consumiendo el wall-clock cap entero sin
+            # producir nada util -- el mismo problema ya documentado y arreglado para la
+            # llamada de inferencia de paquete (ver el comentario cerca de esa llamada): sin
+            # 'max_tokens', un modelo local pequeno que se atasca divagando/repitiendo nunca
+            # para por su cuenta.
+            json_mode=False, max_tokens=1800)
         _src = (resp or "").strip()
         # Mismo bug real ya arreglado para poc_cmd (CVE-2026-15520/2026-50811): el modelo a
         # veces envuelve la respuesta en un fence de markdown pese a la instruccion explicita.
