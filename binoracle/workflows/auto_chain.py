@@ -1676,6 +1676,19 @@ def _move_pkg_installs_from_setup_to_dockerfile(
     remaining: List[str] = []
     moved: List[str] = []
     for cmd in setup_cmds:
+        # Si el LLM encadeno la instalacion con un paso NO relacionado via '&&' (p.ej.
+        # arrancar un listener que de verdad necesita correr en tiempo de ejecucion, no
+        # durante el build), mover la linea ENTERA al Dockerfile cambiaria silenciosamente
+        # CUANDO corre esa parte no relacionada -- separar solo el/los trozo(s) de
+        # instalacion y dejar el resto en setup_cmds, donde de verdad pertenece.
+        if "&&" in cmd:
+            _parts = [p.strip() for p in cmd.split("&&") if p.strip()]
+            _install_parts = [p for p in _parts if _PKG_INSTALL_CMD_RE.search(p)]
+            _other_parts = [p for p in _parts if not _PKG_INSTALL_CMD_RE.search(p)]
+            if _install_parts and _other_parts:
+                moved.extend(_install_parts)
+                remaining.append(" && ".join(_other_parts))
+                continue
         if _PKG_INSTALL_CMD_RE.search(cmd):
             moved.append(cmd)
         else:

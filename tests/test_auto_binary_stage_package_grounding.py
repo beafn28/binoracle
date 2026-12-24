@@ -371,6 +371,23 @@ def test_move_pkg_installs_from_setup_to_dockerfile_noop_when_nothing_to_move():
     assert new_body == dockerfile_body
 
 
+def test_move_pkg_installs_from_setup_to_dockerfile_splits_a_chained_unrelated_step():
+    """Bug real encontrado por /code-review: si el LLM encadena la instalacion con un paso
+    NO relacionado via '&&' (p.ej. arrancar un listener que de verdad necesita correr en
+    tiempo de ejecucion contra el contenedor ya lanzado, no durante 'docker build'), mover la
+    linea ENTERA al Dockerfile cambiaria silenciosamente CUANDO corre esa parte -- solo el
+    trozo de instalacion debe moverse, el resto se queda en setup_cmds."""
+    setup_cmds = ["apt-get install -y netcat && nc -lvp 4444 &"]
+    dockerfile_body = "FROM ubuntu:22.04\n"
+    remaining, new_body, moved = _move_pkg_installs_from_setup_to_dockerfile(
+        setup_cmds, dockerfile_body)
+    assert moved == ["apt-get install -y netcat"]
+    assert remaining == ["nc -lvp 4444 &"], (
+        "el paso NO relacionado con la instalacion debe seguir en setup_cmds, no en el "
+        "Dockerfile, para seguir corriendo en tiempo de ejecucion contra el contenedor")
+    assert "RUN apt-get install -y netcat" in new_body
+
+
 def test_auto_binary_stage_moves_build_essential_install_into_dockerfile(monkeypatch):
     """Integracion end-to-end (sin Docker real): el LLM propone, siguiendo la nueva
     instruccion del system prompt para CVEs que necesitan compilar un harness, setup_cmds =
