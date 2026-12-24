@@ -8707,7 +8707,13 @@ def verify_generic_xss(
                                         params=_params_dict if m == "GET" else None,
                                         timeout=20)
                     _fb = getattr(_fr, "text", "") or ""
-                    if _check_xss_reflected(_fb, _orig_payload):
+                    _fsc = getattr(_fr, "status_code", None)
+                    _fct = str((getattr(_fr, "headers", None) or {}).get("Content-Type", "")).lower()
+                    # Error pages (4xx/5xx) echoing the input and non-HTML bodies (JSON/text/
+                    # octet-stream) never execute script: not an XSS proof.
+                    _fb_ok = (_fsc is None or 200 <= int(_fsc) < 400) and \
+                             (not _fct or "html" in _fct or "xml" in _fct)
+                    if _fb_ok and _check_xss_reflected(_fb, _orig_payload):
                         found = True
                         res.evidence["payload_ganador"] = _orig_payload
                         res.evidence["reflection_fallback"] = True
@@ -9983,9 +9989,14 @@ def _check_xss_reflected(response_body: str, payload: str) -> bool:
         "';alert(",
         "\";alert(",
     ]
+    # A canary pattern only counts when the PAYLOAD itself carries it: a page that already
+    # contains e.g. "javascript:alert(" or "<svg onload=" in static markup says nothing about
+    # reflection of our input (negative control: the pattern must come from the payload).
     body_lower = response_body.lower()
+    payload_lower = payload.lower()
     for pattern in _canary_patterns:
-        if pattern.lower() in body_lower:
+        pl = pattern.lower()
+        if pl in payload_lower and pl in body_lower:
             return True
     return False
 
