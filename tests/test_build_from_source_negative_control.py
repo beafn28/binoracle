@@ -1297,3 +1297,85 @@ def test_bare_command_path_leaves_non_command_position_paths_alone():
     assert f("tool /usr/bin/config.json") == "tool /usr/bin/config.json"
     assert f("") == ""
     assert f(None) == ""
+
+
+def test_real_cli_tool_candidates_finds_automake_bin_programs(monkeypatch, tmp_path):
+    # Bug real encontrado en vivo probando CVE-2023-4863 (libwebp heap-buffer-overflow): sin
+    # esto, el LLM adivino poc_cmd='webp-decode /tmp/poc.webp' -- un nombre plausible pero
+    # INVENTADO; el binario CLI real es 'dwebp', declarado como 'bin_PROGRAMS += dwebp cwebp'
+    # en el examples/Makefile.am real de libwebp.
+    from binoracle.workflows import auto_chain, websource
+
+    (tmp_path / "examples").mkdir()
+    (tmp_path / "examples" / "Makefile.am").write_text(
+        "bin_PROGRAMS =\n"
+        "if BUILD_DEMUX\n"
+        "  bin_PROGRAMS += dwebp cwebp\n"
+        "endif\n")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=str(tmp_path))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    names = auto_chain._real_cli_tool_candidates("https://github.com/webmproject/libwebp")
+    assert "dwebp" in names
+    assert "cwebp" in names
+
+
+def test_real_cli_tool_candidates_ignores_empty_programs_line_bleeding_into_next(
+        monkeypatch, tmp_path):
+    # Bug real encontrado escribiendo el fix de arriba: 'noinst_PROGRAMS =' con valor VACIO
+    # en su propia linea (el patron real cuando la lista se rellena despues con '+=', visto
+    # en el extras/Makefile.am REAL de libwebp) dejaba que un '\s*' demasiado laxo tras el '='
+    # se comiera el salto de linea y capturase la linea SIGUIENTE entera como si fuera su
+    # propio valor -- "noinst_PROGRAMS += webp_quality" colandose literal como "nombre de
+    # programa".
+    from binoracle.workflows import auto_chain, websource
+
+    (tmp_path / "extras").mkdir()
+    (tmp_path / "extras" / "Makefile.am").write_text(
+        "noinst_PROGRAMS =\n"
+        "noinst_PROGRAMS += webp_quality\n")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=str(tmp_path))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    names = auto_chain._real_cli_tool_candidates("https://github.com/someone/lib")
+    assert names == ["webp_quality"]
+
+
+def test_real_cli_tool_candidates_finds_cmake_add_executable(monkeypatch, tmp_path):
+    from binoracle.workflows import auto_chain, websource
+
+    (tmp_path / "CMakeLists.txt").write_text(
+        "add_executable(dwebp examples/dwebp.c)\n"
+        "add_executable(cwebp examples/cwebp.c)\n")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=str(tmp_path))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    names = auto_chain._real_cli_tool_candidates("https://github.com/someone/lib")
+    assert names == ["dwebp", "cwebp"]
+
+
+def test_real_cli_tool_candidates_skips_test_and_vendor_dirs(monkeypatch, tmp_path):
+    from binoracle.workflows import auto_chain, websource
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "CMakeLists.txt").write_text("add_executable(unit_test_runner t.c)\n")
+    (tmp_path / "thirdparty").mkdir()
+    (tmp_path / "thirdparty" / "CMakeLists.txt").write_text("add_executable(vendor_tool v.c)\n")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=str(tmp_path))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    names = auto_chain._real_cli_tool_candidates("https://github.com/someone/lib")
+    assert names == []
+
+
+def test_real_cli_tool_candidates_empty_without_repo_url():
+    from binoracle.workflows.auto_chain import _real_cli_tool_candidates
+    assert _real_cli_tool_candidates("") == []

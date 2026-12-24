@@ -3056,6 +3056,74 @@ def _real_public_api_candidates(repo_url: str, max_candidates: int = 25,
         return []
 
 
+_AUTOMAKE_BIN_PROGRAMS_RE = re.compile(
+    # '[ \t]*' (nunca '\s*') tras el '=': '\s' incluye '\n', asi que un '\s*' ahi dejaba que
+    # 'noinst_PROGRAMS =' (valor vacio en SU linea, el patron real cuando la lista se rellena
+    # despues con '+=') se "comiera" el salto de linea y capturase la linea SIGUIENTE entera
+    # como si fuera su propio valor -- bug real confirmado contra extras/Makefile.am real de
+    # libwebp (linea 16 vacia, linea 17 'noinst_PROGRAMS += webp_quality'), colando el
+    # literal 'noinst_PROGRAMS += webp_quality' como "nombre de programa".
+    r'^[ \t]*(?:bin|noinst)_PROGRAMS[ \t]*[+]?=[ \t]*(.+?)(?<!\\)$', re.MULTILINE)
+_CMAKE_ADD_EXECUTABLE_RE = re.compile(r'add_executable\s*\(\s*([A-Za-z0-9_.\-]+)', re.IGNORECASE)
+
+
+def _real_cli_tool_candidates(repo_url: str, max_candidates: int = 15,
+                              timeout: float = 45.0) -> list:
+    """Clona superficialmente el repo REAL y extrae nombres de binario CLI declarados en sus
+    propios ficheros de build (automake 'bin_PROGRAMS'/'noinst_PROGRAMS' en Makefile.am, o
+    CMake 'add_executable(...)') -- el mismo principio que `_real_public_api_candidates` mas
+    arriba, aplicado a nombres de EJECUTABLE en vez de nombres de funcion C.
+
+    Bug real confirmado en vivo (CVE-2023-4863, libwebp heap-buffer-overflow): sin esto, el
+    LLM adivino poc_cmd='webp-decode /tmp/poc.webp' -- 'webp-decode' es un nombre plausible
+    pero INVENTADO; el binario CLI real de libwebp para decodificar .webp es 'dwebp'
+    (declarado literalmente como 'bin_PROGRAMS += dwebp cwebp' en examples/Makefile.am, y
+    como 'add_executable(dwebp ...)' en CMakeLists.txt). Darle al LLM los nombres reales
+    conocidos de antemano ataca la causa raiz de la alucinacion en vez de solo detectarla
+    despues (como ya hace `_bare_command_path_for_build_from_source` para el caso distinto
+    de una ruta absoluta equivocada). Best-effort: lista vacia si no se puede clonar o no se
+    encuentra nada, nunca lanza."""
+    if not repo_url:
+        return []
+    try:
+        from .websource import fetch_git_source
+        fr = fetch_git_source(repo_url, timeout=timeout)
+        if not fr.ok or not fr.local_path:
+            return []
+        _names: list = []
+        _seen: set = set()
+        for _root, _dirs, _files in os.walk(fr.local_path):
+            if re.search(r'(?:^|/)(?:tests?|unit-testing|thirdparty|third_party|vendor|'
+                        r'3rdparty|external|deps)(?:/|$)', _root, re.IGNORECASE):
+                continue
+            for _f in _files:
+                if _f not in ("Makefile.am", "CMakeLists.txt"):
+                    continue
+                _fp = os.path.join(_root, _f)
+                try:
+                    with open(_fp, "r", errors="replace") as _fh:
+                        _content = _fh.read()
+                except OSError:
+                    continue
+                if _f == "Makefile.am":
+                    for _m in _AUTOMAKE_BIN_PROGRAMS_RE.finditer(_content):
+                        for _tok in _m.group(1).replace("\\", " ").split():
+                            if _tok and _tok not in _seen:
+                                _seen.add(_tok)
+                                _names.append(_tok)
+                else:
+                    for _m in _CMAKE_ADD_EXECUTABLE_RE.finditer(_content):
+                        _tok = _m.group(1)
+                        if _tok and _tok not in _seen:
+                            _seen.add(_tok)
+                            _names.append(_tok)
+                if len(_names) >= max_candidates:
+                    return _names[:max_candidates]
+        return _names
+    except Exception:
+        return []
+
+
 def _generate_poc_driver_from_patch_diff(
         cve_id: str, cve_info, llm_notes: dict, llm, step: Callable,
         repo_url: str = "") -> Tuple[str, str]:
@@ -3461,6 +3529,18 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
 
     if not pkg_name:
         step("  sin nombre de paquete en llm_notes — infiriendo del CVE...")
+        # Mismo mecanismo de grounding ya usado para nombres de funcion C
+        # (_real_public_api_candidates): si hay un repo real conocido, le damos al LLM los
+        # nombres REALES de binario CLI que ese repo declara en su propio build (Makefile.am/
+        # CMakeLists.txt), para que poc_cmd invoque uno de ellos en vez de adivinar un nombre
+        # plausible pero inventado -- ver _real_cli_tool_candidates para el bug real que
+        # motivo esto (CVE-2023-4863, libwebp: 'webp-decode' inventado en vez del 'dwebp' real).
+        _cli_repo_url, _ = _repo_and_patch_commit_from_patch_urls(_find_patch_urls(cve_info))
+        _real_cli_names = _real_cli_tool_candidates(_cli_repo_url) if _cli_repo_url else []
+        _cli_hint = ((" The REAL command-line tool names this project's own build declares "
+                     "are: " + ", ".join(_real_cli_names) + " -- poc_cmd MUST invoke one of "
+                     "these exact names, never a plausible-sounding invented one.")
+                    if _real_cli_names else "")
         try:
             from ..llm.base import Message
             resp = llm.chat([Message("system",
@@ -3547,7 +3627,8 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                    f"reconstruct real binary bytes in a text heredoc anyway), just write poc_cmd "
                    f"to invoke the vulnerable tool/binary with '{_real_poc_binary_path}' as its "
                    f"input argument."
-                   if _real_poc_binary_path else "")),
+                   if _real_poc_binary_path else "")
+                + _cli_hint),
                 Message("user", str(cve_info)[:2000] +
                        (f"\n\n---POC---\n{_real_poc_text[:4000]}\n---END POC---"
                         if _real_poc_text else ""))],
