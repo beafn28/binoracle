@@ -11784,9 +11784,25 @@ def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -
         result = _read_git_ref(ref)
         github_tried += 1
         if result:
-            _is_strong = bool(re.search(
-                r'^# \S*' + _POC_RELEVANCE_RE.pattern + r'\S*', result,
-                re.IGNORECASE | re.MULTILINE))
+            _is_strong = False
+            for _sm in re.finditer(
+                    r'^# \S*' + _POC_RELEVANCE_RE.pattern + r'\S*[^\n]*\n(.{0,2000})',
+                    result, re.IGNORECASE | re.MULTILINE | re.DOTALL):
+                # Confirmado en vivo (CVE-2024-56827, OpenJPEG via SEC-bench): un nombre de
+                # fichero relevante por si solo no basta -- 'secb/evaluator/
+                # view_poc_results.py' coincide con la señal de relevancia (contiene "poc")
+                # pero es un VISOR de resultados de benchmark (importa 'rich'/'datasets'/
+                # 'loguru', nunca presentes en un exploit real; su propio docstring dice
+                # literalmente "PoC Results Viewer"), nunca el exploit en si -- se cuela como
+                # "fuerte" y bloquea el fallback de generacion, para terminar sin nada
+                # ejecutable de todas formas. Si el cuerpo inmediato del fichero importa
+                # alguna de estas bibliotecas especificas de dashboards de evaluacion, el
+                # nombre relevante no cuenta como señal fuerte.
+                _chunk_head = _sm.group(1)
+                if re.search(r'\b(?:from|import)\s+(?:rich|datasets|loguru)\b', _chunk_head):
+                    continue
+                _is_strong = True
+                break
             if _is_strong:
                 return result
             # Entre varios resultados DEBILES, quedarse siempre con el primero visto

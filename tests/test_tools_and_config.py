@@ -13776,6 +13776,40 @@ def test_fetch_public_poc_source_keeps_the_best_weak_fallback_not_just_the_first
         f"{text[:200]!r}")
 
 
+def test_fetch_public_poc_source_a_benchmark_results_viewer_does_not_count_as_strong(
+        monkeypatch, tmp_path):
+    """Bug real confirmado en vivo investigando CVE-2024-56827 (OpenJPEG) via el unico
+    exploit_ref disponible, SEC-bench: 'secb/evaluator/view_poc_results.py' coincide con la
+    señal de relevancia (contiene 'poc' de verdad, deliberado desde el fix del propio regex)
+    pero es un VISOR de resultados de un benchmark de evaluacion -- importa 'rich'/'datasets'/
+    'loguru' (bibliotecas de dashboards/analisis, nunca presentes en un exploit real) y su
+    propio docstring dice literalmente 'PoC Results Viewer'. Nunca contiene el exploit en si.
+    Contar su nombre de fichero como señal 'fuerte' bloqueaba el fallback de generacion desde
+    el diff del parche, dejando a la CVE sin ningun camino usable."""
+    from binoracle.workflows import cve_agent
+    from binoracle.workflows.cvelookup import ExploitRef
+    from binoracle.workflows import websource
+
+    viewer_repo = tmp_path / "viewer_repo"
+    viewer_repo.mkdir()
+    (viewer_repo / "view_poc_results.py").write_text(
+        '"""SEC-bench PoC Results Viewer.\n\nAnalyzes evaluation results.\n"""\n'
+        "from rich.console import Console\nfrom loguru import logger\n"
+        "import argparse\n\ndef main():\n    pass\n")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url,
+                                           local_path=str(viewer_repo))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    refs = [ExploitRef(url="https://github.com/SEC-bench/SEC-bench", source="github")]
+    messages = []
+    text = cve_agent.fetch_public_poc_source(refs, on_step=messages.append)
+    assert text is not None
+    assert any("ningun ref dio contenido claramente relevante" in m for m in messages), (
+        "el visor de resultados del benchmark NO debia contar como señal fuerte")
+
+
 def test_poc_relevance_regex_rejects_a_coincidental_substring_match():
     # Regresion real del propio arreglo de arriba: 'repro' aparece como substring LITERAL
     # dentro de 'preprocessor' ('p-REPRO-cessor') -- un chequeo sin fronteras de palabra
