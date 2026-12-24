@@ -41,6 +41,26 @@ DOCKER_GLOBAL_PRUNE_LAST: float = 0.0
 DOCKER_GLOBAL_PRUNE_COOLDOWN_S = 60.0
 
 
+def _sensitive_key_has_value(body: str, key: str) -> bool:
+    """True if `key` (e.g. '"email"' or 'user_pass') appears in `body` followed by a
+    non-empty value. A key present with null/""/false/[]/{} (schema echo, empty
+    placeholder) is not a data leak and must not drive verified=True."""
+    import re as _re
+    name = key.strip('"')
+    pat = _re.compile(
+        r'["\']?' + _re.escape(name) + r'["\']?\s*[:=]\s*(?P<v>"(?P<s>[^"]*)"|\[\s*\]|\{\s*\}|[^\s,}\]]+)',
+        _re.IGNORECASE)
+    for m in pat.finditer(body or ""):
+        sval = m.group("s")
+        if sval is not None:
+            if sval.strip():
+                return True
+            continue
+        if m.group("v").lower() not in ("null", "false", "none", "undefined", "0", "[]", "{}", "[ ]", "{ }"):
+            return True
+    return False
+
+
 def docker_global_prune_gate() -> bool:
     """True solo si han pasado >= DOCKER_GLOBAL_PRUNE_COOLDOWN_S desde la ultima purga GLOBAL
     de Docker (de cualquiera de los dos sitios que la disparan) -- y, si es True, marca el
@@ -17055,7 +17075,8 @@ def verify_generic_missing_authorization(
                             "user_email", "user_pass", "admin_email",
                         )
                         _sensitive_hit = next(
-                            (s for s in _SENSITIVE if s in _body_low), None)
+                            (s for s in _SENSITIVE
+                             if s in _body_low and _sensitive_key_has_value(body, s)), None)
                         if _sensitive_hit and len(body) > 20:
                             res.verified = True
                             res.ok = True
