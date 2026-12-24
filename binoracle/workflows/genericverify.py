@@ -13207,7 +13207,11 @@ def verify_generic_csrf(
             confirm_string, base_url, endpoint, method=http_method,
             target_url=base_url.rstrip("/") + endpoint,
         )
-        if confirm_string and confirm_string in body and _csrf_baseline_hit is not True:
+        # A 4xx/5xx is the server REJECTING the cross-origin request; its error page can
+        # echo the submitted form (incl. confirm_string) without any state change.
+        _csrf_accepted = isinstance(st, int) and 200 <= st < 400
+        if (confirm_string and confirm_string in body and _csrf_accepted
+                and _csrf_baseline_hit is not True):
             res.verified = True
             res.ok = True
             res.detail = (f"CSRF CONFIRMADO: peticion cross-origin sin token aceptada "
