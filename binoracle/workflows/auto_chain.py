@@ -2708,9 +2708,22 @@ def _driver_calls_undefined_library_symbol(
     pero mucho mas rapido y con una causa clara en el log."""
     if not repo_url:
         return ""
+    # El propio driver puede definirse sus propios helpers (p.ej. 'static void
+    # dump_hex(unsigned char *buf, int n)') -- esos NUNCA van a aparecer en el repo real de
+    # la biblioteca (viven solo en el driver) y no deberian tratarse como una llamada a la
+    # API de la biblioteca en absoluto. Sin excluirlos, un driver por lo demas correcto que
+    # SI llama a la API real pero ademas define un helper local propio se rechazaria como si
+    # ese helper fuera un nombre alucinado.
+    _defined_in_driver = {
+        m.group(1) for m in re.finditer(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*\{', src)
+    } | {
+        m.group(1) for m in re.finditer(r'^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(',
+                                        src, re.MULTILINE)
+    }
     _candidates = sorted({
         m.group(1) for m in re.finditer(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*\(', src)
-        if m.group(1).lower() not in _LIBC_COMMON_FUNCS and len(m.group(1)) > 2})
+        if m.group(1).lower() not in _LIBC_COMMON_FUNCS and len(m.group(1)) > 2
+        and m.group(1) not in _defined_in_driver})
     if not _candidates:
         return ""
     try:
@@ -2725,9 +2738,18 @@ def _driver_calls_undefined_library_symbol(
         # no-encontrado antes de que el grep/clone hubiera demostrado ser fiable viendo
         # encontrarse OTRO candidato mas adelante en la lista; el orden de los candidatos
         # nunca deberia importar para esta decision.
+        import time as _time
+        _deadline = _time.monotonic() + timeout
         _not_found = []
         _found_any = False
         for _name in _candidates:
+            # El 'timeout' del parametro cubre el presupuesto TOTAL de esta funcion, no solo
+            # el clone -- sin este corte, un driver con muchos identificadores candidatos
+            # (decenas de helpers propios mas llamadas reales) podia encadenar muchos greps
+            # de 30s cada uno y superar por mucho el presupuesto que el nombre del parametro
+            # promete al que llama.
+            if _time.monotonic() > _deadline:
+                break
             _grep = subprocess.run(
                 ["grep", "-r", "-l", "-F", "--include=*.c", "--include=*.h",
                  "--include=*.cc", "--include=*.cpp", "--include=*.hpp", _name, fr.local_path],
@@ -2786,6 +2808,16 @@ def _symbol_is_only_static(name: str, local_path: str) -> bool:
     for _block in _def_blocks:
         _lines = [ln for ln in _block.split("\n") if ln.strip()]
         if len(_lines) < 2:
+            continue
+        # Una llamada suelta ('foo(x);') o una declaracion adelantada ('int foo(int x);')
+        # tambien empiezan por '{name} (' en columna 0 pero, a diferencia de una definicion
+        # de verdad, terminan en ';' en esa misma linea -- descartarlas aqui evita que su
+        # linea anterior (que puede contener 'static' por una razon totalmente ajena, o NO
+        # contenerlo aunque la definicion real SI sea static y viva en otro sitio) decida el
+        # veredicto en su lugar.
+        _match_m = _line_fmt_re.match(_lines[-1])
+        _match_line_content = _match_m.group(1) if _match_m else _lines[-1]
+        if _match_line_content.rstrip().endswith(";"):
             continue
         _saw_a_definition = True
         _prev_m = _line_fmt_re.match(_lines[-2])

@@ -211,7 +211,8 @@ def _md_to_html(text: str) -> str:
             flush_para(); close_list()
             _alt, _src = _img_m.group(1), _img_m.group(2)
             _alt_esc = _alt.replace("&", "&amp;").replace('"', "&quot;")
-            out.append(f'<img src="{_src}" alt="{_alt_esc}" loading="lazy" '
+            _src_esc = _src.replace("&", "&amp;").replace('"', "&quot;")
+            out.append(f'<img src="{_src_esc}" alt="{_alt_esc}" loading="lazy" '
                        f'style="max-width:100%;border:1px solid #333;border-radius:4px">')
             i += 1
             continue

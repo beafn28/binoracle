@@ -1066,3 +1066,29 @@ def test_driver_calls_undefined_library_symbol_accepts_a_real_exported_call(
     bad = auto_chain._driver_calls_undefined_library_symbol(
         driver, "https://github.com/LibreDWG/libredwg")
     assert bad == ""
+
+
+def test_driver_calls_undefined_library_symbol_ignores_the_drivers_own_helper(
+        monkeypatch, tmp_path):
+    """Bug real de seguridad/correccion encontrado por /code-review: la regex de candidatos
+    capturaba CUALQUIER 'nombre(' del driver generado, incluidas las funciones que el propio
+    driver se define a si mismo (p.ej. un helper 'dump_hex' local) -- esas nunca van a
+    aparecer en el repo REAL de la biblioteca (solo existen en el driver), asi que un driver
+    por lo demas correcto que SI llama a la API real pero ademas define su propio helper se
+    rechazaria como si ese helper fuera un nombre alucinado."""
+    from binoracle.workflows import auto_chain, websource
+
+    (tmp_path / "decode.c").write_text(
+        "int\ndwg_read_file (const char *f, void *dwg)\n{\n  return 0;\n}\n")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url,
+                                           local_path=str(tmp_path))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    driver = ("#include <stdio.h>\n"
+             "static void dump_hex(unsigned char *buf, int n) { }\n"
+             "int main(){ dwg_read_file(\"x\", 0); dump_hex(0, 0); return 0; }")
+    bad = auto_chain._driver_calls_undefined_library_symbol(
+        driver, "https://github.com/LibreDWG/libredwg")
+    assert bad == ""

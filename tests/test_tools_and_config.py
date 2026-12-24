@@ -2267,6 +2267,19 @@ def test_web_md_to_html_renders_embedded_screenshot_as_real_image():
     assert "ZmFrZS1wbmctYnl0ZXM=</p>" not in html  # no debe quedar como texto plano escapado
 
 
+def test_web_md_to_html_escapes_a_quote_in_an_image_url_to_prevent_html_injection():
+    # Bug real de seguridad encontrado por /code-review: el renderizador de imagenes
+    # Markdown escapaba 'alt' pero escribia 'src' sin escapar en absoluto. report_md se
+    # construye con texto de origen externo (descripcion de la CVE, notas de la LLM, texto
+    # de un PoC publico fetcheado automaticamente) -- una comilla en esa URL rompe el
+    # atributo 'src' e inyecta atributos/HTML arbitrarios en el informe renderizado.
+    from binoracle.web import _md_to_html
+    md = '![x](http://evil.test/a.png"onerror="x)\n'
+    html = _md_to_html(md)
+    assert 'onerror="x"' not in html
+    assert "&quot;" in html
+
+
 def test_export_chain_html_renders_screenshots_as_real_images_not_escaped_text():
     # Regresion real encontrada revisando el UNICO export HTML del modo chain (el modo
     # DEFAULT de `binoracle cve`/`investigate`/`investigate-batch`, --html/-o):
