@@ -1236,6 +1236,24 @@ def test_missing_poc_script_from_real_text_finds_and_extracts_the_real_script():
     assert content.decode() == real_script
 
 
+def test_missing_poc_script_from_real_text_preserves_an_absolute_path():
+    # Bug real confirmado en vivo (CVE-2015-3306, ProFTPD mod_copy): poc_cmd referenciaba
+    # 'python3 /tmp/exploit.py ...' (ruta ABSOLUTA), pero esta funcion devolvia solo el
+    # basename ('exploit.py') -- _chunked_base64_write_cmds lo escribia relativo al cwd
+    # del contenedor, nunca en /tmp, asi que poc_cmd fallaba con "can't open file
+    # '/tmp/exploit.py'" pese a que el script real SI se escribio (en el sitio
+    # equivocado). Debe devolver la ruta TAL CUAL aparece en poc_cmd, no su basename.
+    from binoracle.workflows.auto_chain import _missing_poc_script_from_real_text
+
+    real_poc_text = "# exploit.py\nimport requests\nprint('poc')\n"
+    found = _missing_poc_script_from_real_text(
+        "python3 /tmp/exploit.py --host 127.0.0.1 --port 21", real_poc_text, [])
+    assert found is not None
+    name, content = found
+    assert name == "/tmp/exploit.py"
+    assert content.decode() == "import requests\nprint('poc')\n"
+
+
 def test_missing_poc_script_from_real_text_none_when_already_written():
     from binoracle.workflows.auto_chain import _missing_poc_script_from_real_text
 

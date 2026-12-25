@@ -2523,7 +2523,8 @@ def _missing_poc_script_from_real_text(
     m = _SCRIPT_RUN_RE.search(poc_cmd or "")
     if not m:
         return None
-    basename = (m.group(1) or m.group(2) or "").rsplit("/", 1)[-1]
+    raw_path = m.group(1) or m.group(2) or ""
+    basename = raw_path.rsplit("/", 1)[-1]
     if not basename:
         return None
     already_written = any(
@@ -2544,7 +2545,17 @@ def _missing_poc_script_from_real_text(
     block_m = block_re.search(real_poc_text)
     if not block_m:
         return None
-    return basename, block_m.group(2).encode("utf-8", errors="replace")
+    # Bug real confirmado en vivo (CVE-2015-3306, ProFTPD mod_copy): poc_cmd referenciaba
+    # 'python3 /tmp/exploit.py ...' (ruta ABSOLUTA), pero esta funcion devolvia solo
+    # 'exploit.py' (basename a secas) -- _chunked_base64_write_cmds lo escribia relativo al
+    # cwd del contenedor, nunca en /tmp, asi que poc_cmd fallaba con "can't open file
+    # '/tmp/exploit.py': No such file or directory" pese a que el script real SI se escribio
+    # (solo que en otro sitio). Devolver raw_path (la ruta TAL CUAL aparece en poc_cmd, no
+    # su basename) hace que el fichero aterrice exactamente donde poc_cmd lo busca; basename
+    # sigue usandose solo para localizar el bloque dentro de real_poc_text (indexado por
+    # nombre de fichero del repo de PoC, no por la ruta que poc_cmd eligio) y para el chequeo
+    # de "ya escrito".
+    return raw_path, block_m.group(2).encode("utf-8", errors="replace")
 
 
 _PY_IMPORT_RE = re.compile(
