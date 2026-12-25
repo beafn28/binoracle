@@ -13647,6 +13647,10 @@ def verify_generic_business_logic(
 
         def _is_success(st: int, body: str) -> bool:
             if confirm_string and confirm_string in body:
+                # A 4xx/5xx page is a rejection (possibly echoing the request), not
+                # acceptance of the manipulated values: require a 2xx/3xx status.
+                if not 200 <= st < 400:
+                    return False
                 # Still require it to be exploit-specific: a confirm_string already present
                 # in the hard-reject baseline is boilerplate, not confirmation.
                 return confirm_string not in _hard_reject_body
