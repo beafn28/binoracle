@@ -590,11 +590,25 @@ def fetch_cve(cve_id: str, timeout: float = 20.0, enrich: bool = True) -> CVEInf
     return info
 
 
-def fetch_source_repo_from_advisory(cve_id: str, timeout: float = 12.0) -> Optional[str]:
+def fetch_source_repo_from_advisory(
+        cve_id: str, description: str = "", timeout: float = 12.0) -> Optional[str]:
     """Consulta OSV.dev y devuelve la URL del repositorio de código fuente del proyecto
     afectado, si el advisory la incluye en affected[].ranges[].repo.
     No usa ninguna tabla hardcodeada — saca el repo directamente del advisory.
-    Devuelve None si no se encuentra o hay error de red."""
+    Devuelve None si no se encuentra o hay error de red.
+
+    Bug real confirmado en vivo (CVE-2022-22965, Spring4Shell): el advisory real de OSV
+    lista DOS repos distintos con 'repo' en affected[].ranges[] -- 'graalvm/graalvm-ce-
+    builds' PRIMERO (GraalVM tambien resulta afectado, probablemente como consumidor
+    corriente abajo) y 'spring-projects/spring-framework' (el proyecto real cuyo codigo
+    tiene el bug) DESPUES. Tomar sin mas el primero de la lista (el comportamiento de
+    antes) devolvia GraalVM -- un proyecto COMPLETAMENTE distinto, sin ninguna relacion
+    con el bug real -- y el motor acababa clonando/intentando resolver tags de GraalVM
+    para un CVE de Spring. Con mas de un candidato, se prefiere el que su org/nombre de
+    repo aparezca en la descripcion REAL del CVE ya dada (aqui: "Spring MVC"/"Spring
+    WebFlux"/"Spring Boot" mencionados varias veces, "graalvm" ninguna) -- mismo
+    principio de grounding ya usado para `package` en _pkg_name_grounded_in_text, nunca
+    una tabla hardcodeada de que' repo es "el correcto" para cada CVE."""
     cid = (cve_id or "").upper().strip()
     url = f"https://api.osv.dev/v1/vulns/{cid}"
     try:
@@ -604,11 +618,36 @@ def fetch_source_repo_from_advisory(cve_id: str, timeout: float = 12.0) -> Optio
     except Exception:
         return None
     # OSV: affected[].ranges[].repo → URL del repositorio (ej. https://github.com/strapi/strapi)
+    _candidates: List[str] = []
+    _seen_repos: set = set()
     for affected in data.get("affected", []):
         for rng in affected.get("ranges", []):
             repo = (rng.get("repo") or "").strip()
-            if repo and repo.startswith("https://"):
-                return repo
+            if repo and repo.startswith("https://") and repo not in _seen_repos:
+                _seen_repos.add(repo)
+                _candidates.append(repo)
+    if _candidates:
+        if len(_candidates) == 1 or not description:
+            return _candidates[0]
+        _desc_low = description.lower()
+
+        def _repo_grounding_score(repo_url: str) -> int:
+            # Org/nombre de repo reales casi siempre son kebab-case/snake_case multi-
+            # palabra ("spring-projects", "spring-framework") -- buscar el literal
+            # COMPLETO como substring (confirmado real: "spring-projects" NUNCA aparece
+            # asi en la prosa de una descripcion de CVE, solo "Spring" a secas) no
+            # encuentra nada; se parte en palabras individuales (>=3 letras, para no
+            # contar ruido tipo "io"/"js" sueltos) y se cuenta cuantas aparecen.
+            _parts = repo_url.rstrip("/").split("/")
+            _org = _parts[-2].lower() if len(_parts) >= 2 else ""
+            _name = _parts[-1].lower() if _parts else ""
+            _words = set(re.findall(r'[a-z0-9]+', f"{_org} {_name}"))
+            return sum(1 for _w in _words
+                      if len(_w) >= 3 and re.search(r'\b' + re.escape(_w) + r'\b', _desc_low))
+        _scored = sorted(_candidates, key=_repo_grounding_score, reverse=True)
+        if _repo_grounding_score(_scored[0]) > _repo_grounding_score(_candidates[0]):
+            return _scored[0]
+        return _candidates[0]
     # Fallback: buscar en referencias una URL de GitHub que sea un repo raiz (no issue/commit/PR)
     _GH_REPO_RE = re.compile(
         r'^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/(?:security/advisories|releases|tags|tree|blob).*)?$'

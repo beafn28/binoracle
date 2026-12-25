@@ -17169,7 +17169,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
     if not source or _source_was_placeholder:
         try:
             from .cvelookup import fetch_source_repo_from_advisory
-            _advisory_repo = fetch_source_repo_from_advisory(inv.cve_id)
+            _advisory_repo = fetch_source_repo_from_advisory(
+                inv.cve_id, description=inv.description or "")
         except Exception:
             _advisory_repo = None
         if _advisory_repo:

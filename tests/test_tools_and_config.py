@@ -23245,3 +23245,61 @@ def test_verify_cockpit_cve_confirm_string_still_confirms_real_positive(monkeypa
     )
 
     assert res.verified is True, res.detail
+
+
+def test_fetch_source_repo_from_advisory_prefers_repo_grounded_in_description(monkeypatch):
+    # Bug real confirmado en vivo (CVE-2022-22965, Spring4Shell): el advisory real de OSV
+    # lista DOS repos con affected[].ranges[].repo -- 'graalvm/graalvm-ce-builds' PRIMERO
+    # (GraalVM tambien resulta afectado, probablemente como consumidor corriente abajo) y
+    # 'spring-projects/spring-framework' DESPUES (el proyecto real con el bug). Tomar sin
+    # mas el primero de la lista devolvia GraalVM -- un proyecto sin ninguna relacion con
+    # el bug real -- y el motor acababa intentando resolver tags de GraalVM para un CVE de
+    # Spring, nunca encontrando nada util. JSON real (recortado) de la respuesta de OSV.
+    import json as _json
+    import io as _io
+    from binoracle.workflows import cvelookup
+
+    fake_body = _json.dumps({
+        "affected": [
+            {"ranges": [{"type": "GIT", "repo": "https://github.com/graalvm/graalvm-ce-builds"}]},
+            {"ranges": [{"type": "GIT", "repo": "https://github.com/spring-projects/spring-framework"}]},
+        ],
+    }).encode("utf-8")
+
+    class _FakeResp(_io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    monkeypatch.setattr(cvelookup.urllib.request, "urlopen",
+                         lambda req, timeout=12.0: _FakeResp(fake_body))
+
+    desc = ("A Spring MVC or Spring WebFlux application running on JDK 9+ may be "
+            "vulnerable to remote code execution (RCE) via data binding.")
+    repo = cvelookup.fetch_source_repo_from_advisory("CVE-2022-22965", description=desc)
+    assert repo == "https://github.com/spring-projects/spring-framework"
+
+
+def test_fetch_source_repo_from_advisory_keeps_first_candidate_without_description(monkeypatch):
+    # Sin descripcion que comprobar (o con un unico candidato), el comportamiento debe
+    # seguir siendo el de antes: el primero de la lista, sin cambios de regresion.
+    import json as _json
+    import io as _io
+    from binoracle.workflows import cvelookup
+
+    fake_body = _json.dumps({
+        "affected": [
+            {"ranges": [{"type": "GIT", "repo": "https://github.com/a/first"}]},
+            {"ranges": [{"type": "GIT", "repo": "https://github.com/b/second"}]},
+        ],
+    }).encode("utf-8")
+
+    class _FakeResp(_io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    monkeypatch.setattr(cvelookup.urllib.request, "urlopen",
+                         lambda req, timeout=12.0: _FakeResp(fake_body))
+
+    assert cvelookup.fetch_source_repo_from_advisory("CVE-2026-1") == "https://github.com/a/first"
+    assert cvelookup.fetch_source_repo_from_advisory(
+        "CVE-2026-1", description="mentions second here") == "https://github.com/b/second"
