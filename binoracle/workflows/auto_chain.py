@@ -1518,6 +1518,32 @@ _SOURCE_FILE_EXT = (".c", ".cc", ".cpp", ".h", ".hpp", ".py", ".rs", ".go", ".ja
                     ".rb", ".php", ".js", ".ts")
 
 
+_PKG_VERSION_RANGE_RE = re.compile(r',|\bbefore\b|\bafter\b|\bthrough\b|\band\b', re.IGNORECASE)
+
+
+def _pkg_version_looks_like_a_version_range(pkg_version: str) -> bool:
+    """True cuando lo que el LLM puso en 'version' es claramente el texto COMPLETO de un
+    rango de versiones afectadas copiado tal cual de la descripcion de la CVE (p.ej.
+    'php==8.1.* before 8.1.29, 8.2.* before 8.2.20, 8.3.* before 8.3.8'), nunca una unica
+    version instalable con apt/apk.
+
+    Bug real confirmado en vivo (CVE-2024-4577, PHP-CGI RCE en Windows via argument
+    injection): pkg_version salio literalmente como el rango de 3 clausulas de arriba.
+    Usado tal cual en pkg_spec ('php=8.1.* before 8.1.29...'), los tres intentos exactos/
+    prefijo de _auto_binary_stage fallan siempre (sintaxis de version invalida para apt), y
+    el ultimo recurso sin version ('php*', glob) intenta instalar TODOS los paquetes que
+    empiezan por 'php' -- confirmado en vivo con un 'docker build' real: esto falla
+    ademas con 'E: Unable to correct problems, you have held broken packages' (paquetes
+    PHP alternativos que se excluyen mutuamente por diseno, p.ej. php-yac vs php-apcu,
+    phpX.Y-gmagick vs phpX.Y-imagick), y en la practica del pipeline completo el build
+    entero se queda colgado hasta el timeout de 300s en vez de fallar rapido. Descartar
+    esta 'version' basura dirige pkg_spec directamente al nombre PLANO del paquete
+    ('apt-get install -y php', un metapaquete real que SI instala limpio), sin pasar nunca
+    por los tres intentos de version condenados a fallar ni por el glob peligroso."""
+    return (len(pkg_version) > 40 or
+            bool(_PKG_VERSION_RANGE_RE.search(pkg_version)))
+
+
 def _pkg_name_looks_like_a_file_path(pkg_name: str) -> bool:
     """Rechazo mecanico generico, independiente de grounding: ningun nombre de paquete apt/apk
     real contiene '/' ni termina en una extension de fichero de codigo fuente. Confirmado en
@@ -3928,6 +3954,11 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                          f"del CVE dado -- descartado (posible alucinacion)")
                     pkg_name = ""
             pkg_version = data.get("version") or pkg_version
+            if pkg_version and _pkg_version_looks_like_a_version_range(pkg_version):
+                step(f"  version '{pkg_version[:60]}' propuesta por el LLM es un rango "
+                     f"completo copiado de la CVE, no una version apt/apk instalable -- "
+                     f"descartada (se instalara el paquete sin version fijada)")
+                pkg_version = ""
             poc_cmd = data.get("poc_cmd") or ""
             crash_pattern = data.get("crash_pattern") or ""
             os_hint = data.get("os") or "ubuntu"
@@ -4062,7 +4093,19 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             f"apt-get install -y --no-install-recommends '{pkg_name}*'"
         )
 
-    dockerfile_body = f"FROM {base_img}\n{install_cmd}\n"
+    # ENV DEBIAN_FRONTEND=noninteractive: bug real confirmado en vivo (CVE-2024-4577,
+    # PHP-CGI RCE) con un 'docker build' real reproducido a mano: sin esto, cualquier
+    # paquete apt que arrastre 'tzdata' como dependencia transitiva (php lo hace) deja a
+    # dpkg lanzando el prompt interactivo de debconf para configurar la zona horaria
+    # (tzdata.config), que se queda colgado para siempre sin una TTY a la que responder --
+    # el build entero nunca falla con un error claro, simplemente cuelga hasta que el
+    # caller lo mata por timeout (confirmado: el proceso real seguia vivo en
+    # 'tzdata.config configure' pasados 7 minutos). Esto explica, con alta probabilidad,
+    # los dos "docker build no pudo completarse (TimeoutExpired)" de esta CVE Y de
+    # CVE-2019-11043 (tambien PHP) en esta misma sesion -- ninguno de los dos era
+    # necesariamente un apt-get genuinamente lento.
+    _frontend = "" if "alpine" in base_img else "ENV DEBIAN_FRONTEND=noninteractive\n"
+    dockerfile_body = f"FROM {base_img}\n{_frontend}{install_cmd}\n"
 
     if not poc_cmd:
         step("  generando PoC shell con LLM...")

@@ -1369,3 +1369,38 @@ def test_auto_binary_stage_does_not_touch_dockerfile_without_an_interpreter(monk
     )
     assert captured
     assert all("python" not in df and "perl" not in df for df in captured)
+
+
+def test_auto_binary_stage_dockerfile_sets_noninteractive_frontend(monkeypatch):
+    # Bug real confirmado en vivo (CVE-2024-4577, PHP-CGI RCE), reproducido con un
+    # 'docker build' real: sin 'ENV DEBIAN_FRONTEND=noninteractive', cualquier paquete apt
+    # que arrastre 'tzdata' (php lo hace) deja a dpkg colgado para siempre en el prompt
+    # interactivo de configuracion de zona horaria -- confirmado vivo en el proceso real
+    # ('tzdata.config configure') pasados 7 minutos, nunca un apt-get genuinamente lento.
+    from binoracle.workflows import binaryverify
+
+    captured = []
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        captured.append(dockerfile_body)
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    llm = _FakePackageInferLLM({
+        "package": "php",
+        "version": "8.1.* before 8.1.29, 8.2.* before 8.2.20, 8.3.* before 8.3.8",
+        "os": "ubuntu",
+        "poc_cmd": "curl http://127.0.0.1/",
+        "crash_pattern": "",
+    })
+    result = ChainResult(cve_id="CVE-2024-4577", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2024-4577", cve_info="PHP-CGI RCE", llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    assert captured
+    for df in captured:
+        assert "ENV DEBIAN_FRONTEND=noninteractive" in df
+        # La version-rango basura nunca debe llegar al Dockerfile como '=version'.
+        assert "before" not in df

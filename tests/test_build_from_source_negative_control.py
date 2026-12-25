@@ -1526,3 +1526,21 @@ def test_python_pip_packages_for_script_handles_dotted_from_imports():
 def test_python_pip_packages_for_script_empty_without_content():
     from binoracle.workflows.auto_chain import _python_pip_packages_for_script
     assert _python_pip_packages_for_script("") == []
+
+
+def test_pkg_version_looks_like_a_version_range_detects_a_full_cve_range():
+    # Bug real confirmado en vivo (CVE-2024-4577, PHP-CGI RCE): pkg_version salio
+    # literalmente como el rango completo de 3 clausulas de la NVD, nunca una unica
+    # version instalable con apt/apk.
+    from binoracle.workflows.auto_chain import _pkg_version_looks_like_a_version_range
+    assert _pkg_version_looks_like_a_version_range(
+        "8.1.* before 8.1.29, 8.2.* before 8.2.20, 8.3.* before 8.3.8") is True
+    assert _pkg_version_looks_like_a_version_range("before 1.9.5p2") is True
+
+
+def test_pkg_version_looks_like_a_version_range_false_for_real_versions():
+    from binoracle.workflows.auto_chain import _pkg_version_looks_like_a_version_range
+    assert _pkg_version_looks_like_a_version_range("1.9.5p2") is False
+    assert _pkg_version_looks_like_a_version_range("6.0.16-1ubuntu1") is False
+    assert _pkg_version_looks_like_a_version_range("2.6") is False
+    assert _pkg_version_looks_like_a_version_range("") is False
