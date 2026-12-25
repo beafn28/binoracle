@@ -6783,7 +6783,25 @@ def verify_generic_sqli_blind(
                     _r_fast = _http_request(m, base_url + _ep_fast, timeout=15,
                                              data=parameters, headers=_hdrs_fast or None)
                 _body_fast = getattr(_r_fast, "text", "") or ""
-                if confirm_string.lower() in _body_fast.lower():
+                _status_fast = getattr(_r_fast, "status_code", 0) or 0
+                # Eco del payload: si confirm_string viaja dentro de los propios parametros
+                # inyectados, una app que los refleja (o una pagina de error 4xx/5xx que
+                # re-imprime la entrada) lo devolveria sin que haya SQLi. Quitar el eco
+                # (crudo, HTML-escapado, URL-encoded) de cada valor antes de comparar, y
+                # exigir un estado 2xx/3xx (mismo criterio que csrf/multistep/host-header).
+                import html as _ff_html
+                from urllib.parse import quote as _ff_quote
+                _body_fast_noecho = _body_fast
+                for _ff_v in parameters.values():
+                    _ff_v = str(_ff_v)
+                    if not _ff_v or confirm_string.lower() not in _ff_v.lower():
+                        continue
+                    for _ff_echo in {_ff_v, _ff_html.escape(_ff_v), _ff_html.escape(_ff_v, quote=False),
+                                     _ff_quote(_ff_v), _ff_quote(_ff_v, safe=""),
+                                     _ff_v.replace(" ", "+")}:
+                        _body_fast_noecho = _body_fast_noecho.replace(_ff_echo, "")
+                if (200 <= _status_fast < 400
+                        and confirm_string.lower() in _body_fast_noecho.lower()):
                     # Baseline/boilerplate guard: `_body_fast` was fetched WITH the injected
                     # payload already baked into `parameters`, so matching confirm_string there
                     # alone is no proof the payload produced it -- a generic/boilerplate string
