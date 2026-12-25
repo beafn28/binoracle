@@ -2543,6 +2543,30 @@ confirm_string/confirm_timing/canary signal:
   already exists for binary labs (`_moved_installs` → "un crash en un harness recien
   escrito... NO se marca verificado sin evidencia mas fuerte", `_auto_binary_stage`) but
   currently missing from the generic web-verifier family entirely.
+- **[L] A second, structurally different false positive found immediately after the one
+  above, on the very next CVE tried (CVE-2014-6271, Shellshock).** This time the
+  classification was already correct (`native`, build-from-source strategy ran) -- the bug
+  was entirely inside the crash-pattern matcher. The real exploit needs `env x='() {
+  :;}; echo vulnerable' bash -c "..."` (injecting the payload through an environment
+  variable's name, the actual Shellshock bug), but the LLM generated
+  `poc_cmd='bash -c '"'"'() { :; }; echo vulnerable'"'"' /tmp/poc.gz'` -- running the
+  payload text directly as a `-c` script, which is simply a bash syntax error
+  (confirmed by hand: `exit=2`, "syntax error near unexpected token `)'"), never anywhere
+  near the real bug. bash's own error message quotes the unparseable line verbatim back
+  into stderr ("bash: -c: line 1: `() { :; }; echo vulnerable'"), and
+  `crash_pattern='vulnerable'` -- which the LLM derived straight from that same poc_cmd,
+  a reasonable choice for a correctly-constructed Shellshock PoC -- matched that quoted
+  echo trivially. `VERIFIED` at 88% confidence, for a PoC that never executed past a
+  parse error. Fixed by extending `_is_crash_pattern_too_generic` (binaryverify.py) to
+  also reject any pattern that is a literal substring of the exact `poc_cmd` that was
+  run -- the same principle already applied to single generic words
+  ("error"/"fail"/...), now also covering a pattern that merely echoes back the command
+  itself. Confirmed both fixes end to end: CVE-2024-6387 now degrades honestly to `NO
+  CONFIRMADO` (38%) instead of the prior false `VERIFIED` (88%), and CVE-2014-6271 the
+  same (`NO CONFIRMADO` 40% instead of false `VERIFIED` 100%) -- note this also means the
+  underlying Shellshock `poc_cmd` generation is itself still wrong (missing the `env
+  x=...` injection syntax); not fixed tonight, a narrower follow-up than the two false
+  positives themselves, which were the priority.
 
 ## Cross-cutting quality (ongoing)
 
