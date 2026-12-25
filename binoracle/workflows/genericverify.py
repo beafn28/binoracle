@@ -6937,6 +6937,16 @@ def verify_generic_sqli_blind(
                                           data=_eb_pl if m != "GET" else None,
                                           headers=_eb_hdrs or None)
                 _eb_body = getattr(_eb_r, "text", "") or ""
+                # La app puede REFLEJAR la entrada (pagina de busqueda, formulario re-rellenado):
+                # firmas como "extractvalue"/"updatexml"/"sqlite_version" aparecen en el propio
+                # payload, no en un error del motor SQL. Quitar el eco (crudo, HTML-escapado y
+                # URL-encoded) antes de buscar firmas.
+                import html as _eb_html
+                from urllib.parse import quote as _eb_quote
+                for _eb_echo in {_eb_p, _eb_html.escape(_eb_p), _eb_html.escape(_eb_p, quote=False),
+                                 _eb_quote(_eb_p), _eb_quote(_eb_p, safe=""), _eb_p.replace(" ", "+")}:
+                    if _eb_echo:
+                        _eb_body = _eb_body.replace(_eb_echo, "")
                 # Only fire if the error signal is NEW — not already in the baseline response
                 _eb_new_sigs = [s for s in _eb_sigs
                                 if s in _eb_body and s not in _eb_baseline_body]
