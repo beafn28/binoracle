@@ -2530,12 +2530,18 @@ claimed.
   documents the expected pattern for this (`comando & sleep 1`, added for CVE-2014-0160/
   Heartbleed) -- the LLM simply never emitted it for this CVE, and nothing in
   `_auto_binary_stage` enforces it for a known network-service package the way the
-  interpreter/pip fixes now enforce their own dependencies. Not fixed tonight: unlike the
-  three fixes above (each a narrow, generic, always-safe addition), auto-starting an
-  arbitrary apt service generically needs a package-name-to-binary/start-command mapping
-  that isn't 1:1 (`redis-server` package ships a binary of the same name, but e.g.
-  `openssh-server` ships `sshd`, `mysql-server` ships `mysqld`) -- a real, scoped feature,
-  not attempted here to avoid guessing wrong service names under time pressure.
+  interpreter/pip fixes now enforce their own dependencies.
+  **Update, same night:** this exact gap recurred twice more against different CVEs
+  (CVE-2015-3306/ProFTPD, and a Zephyr RTOS socket case) before it got fixed -- confirming
+  it as a real, recurring class, not a one-off. Fixed via `_maybe_prepend_service_start`:
+  when `poc_cmd` targets `127.0.0.1`/`localhost` and nothing in `setup_cmds` already
+  backgrounds anything, prepends `service <pkg> start || (<pkg> & sleep 1)` (both legs
+  silent no-ops when they don't apply). Confirmed with a real `docker build`+`run` that
+  `service proftpd start` genuinely starts proftpd (`* Starting ftp server proftpd ...
+  done.`, confirmed listening via `ps`). Still doesn't cover the package/binary name
+  mismatch case flagged below (`openssh-server`/`sshd`, `mysql-server`/`mysqld`) -- a
+  reliable generic mapping for that remains out of scope, but this now covers the common
+  case (package name == binary name == init script name) that all three CVEs above hit.
 - **No dedicated Log4Shell/JNDI lab, found live testing CVE-2021-44228.** The engine's own
   pre-validate guardrail is working correctly here, not silently wrong: it explicitly logs
   "El endpoint '/' no esta relacionado con Log4j2 ni con JNDI" and "El metodo GET no es
