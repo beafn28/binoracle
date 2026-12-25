@@ -1572,8 +1572,22 @@ def _maybe_prepend_service_start(poc_cmd: str, setup_cmds: List[str], pkg_name: 
     un crash reconocible -- un falso NEGATIVO de infraestructura, nunca un falso positivo,
     pero bloquea CUALQUIER CVE de servicio de red bajo esta estrategia.
 
-    Dos intentos encadenados con '||', ambos silenciosos si no aplican (nunca rompe nada
+    Segundo bug real, encontrado DESPUES de arreglar el primero, reproduciendo el fallo
+    exacto a mano (CVE-2015-3306, ProFTPD): con 'service proftpd start' SI intentandose,
+    el demonio seguia sin arrancar ('...fail!') -- `/var/log/syslog` mostraba 'warning:
+    unable to determine IP address of '<hostname del contenedor>'' / 'error: no valid
+    servers configured'. Causa real: `verify_binary_crash_in_docker` SIEMPRE lanza el
+    contenedor con `--network none` (deliberado, por seguridad -- "sin red: el PoC no
+    deberia necesitarla"), asi que no hay NINGUNA interfaz de red mas alla de loopback, y
+    Docker nunca añade una entrada en /etc/hosts para el propio hostname del contenedor
+    cuando no hay red -- cualquier demonio (no solo proftpd) cuyo arranque resuelva su
+    propio hostname a una IP para configurar su "servidor por defecto" falla igual.
+    Confirmado el fix con un docker real: anadir `127.0.0.1 <hostname>` a /etc/hosts ANTES
+    de arrancar el servicio hace que proftpd arranque limpio y responda en el puerto 21.
+
+    Tres intentos encadenados con '||', todos silenciosos si no aplican (nunca rompe nada
     para un CLI/parser que no es un servicio):
+      0. anadir una entrada de /etc/hosts para el propio hostname -> 127.0.0.1 (ver arriba).
       1. `service <pkg_name> start` -- funciona cuando apt SI registro un script real en
          /etc/init.d/<pkg_name> (el caso comun cuando el nombre de paquete coincide con el
          nombre del servicio, p.ej. 'proftpd').
@@ -1587,7 +1601,8 @@ def _maybe_prepend_service_start(poc_cmd: str, setup_cmds: List[str], pkg_name: 
         return setup_cmds
     if any("&" in sc for sc in setup_cmds):
         return setup_cmds
-    start_cmd = (f"(service {pkg_name} start 2>/dev/null || "
+    start_cmd = (f'(echo "127.0.0.1 $(hostname)" >> /etc/hosts) 2>/dev/null; '
+                 f"(service {pkg_name} start 2>/dev/null || "
                  f"({pkg_name} & sleep 1)) 2>/dev/null; sleep 1 || true")
     return [start_cmd] + setup_cmds
 

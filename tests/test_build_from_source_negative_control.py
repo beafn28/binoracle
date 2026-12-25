@@ -1570,12 +1570,17 @@ def test_maybe_prepend_service_start_adds_a_generic_start_attempt():
     # paquete vulnerable INSTALADO pero nunca lo arranca como demonio -- no hay systemd
     # en un contenedor efimero de 'docker run ... sleep N'. poc_cmd conecta a
     # 127.0.0.1:<puerto> y falla con 'Connection refused', nunca con un crash
-    # reconocible. Confirmado con un docker real que 'service proftpd start' SI arranca
-    # proftpd limpio.
+    # reconocible. Confirmado con un docker real (bajo --network none, igual que
+    # verify_binary_crash_in_docker en produccion) que esta secuencia completa hace que
+    # proftpd arranque limpio y responda en el puerto 21 -- incluyendo la entrada de
+    # /etc/hosts, sin la cual 'service proftpd start' fallaba con 'unable to determine
+    # IP address of <hostname>' / 'no valid servers configured' (ningun demonio que
+    # resuelva su propio hostname arranca sin red en absoluto, ver el docstring).
     from binoracle.workflows.auto_chain import _maybe_prepend_service_start
     r = _maybe_prepend_service_start(
         "python3 /tmp/exploit.py --host 127.0.0.1 --port 21", [], "proftpd")
     assert len(r) == 1
+    assert "echo \"127.0.0.1 $(hostname)\" >> /etc/hosts" in r[0]
     assert "service proftpd start" in r[0]
     assert "proftpd & sleep 1" in r[0]
 
