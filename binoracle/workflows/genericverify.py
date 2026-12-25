@@ -11367,8 +11367,9 @@ def verify_generic_cors_misconfig(
                 hdrs = {k.lower(): v for k, v in (getattr(r, "headers", {}) or {}).items()}
                 acao = hdrs.get("access-control-allow-origin", "")
                 acac = hdrs.get("access-control-allow-credentials", "").strip().lower()
-                reflected = (_test_origin in acao or acao.strip() == _test_origin.strip()
-                             or (_test_origin == "null" and acao.lower() == "null"))
+                # Igualdad exacta (ACAO es un unico origin): el substring daba falsos
+                # positivos p.ej. Origin "null" dentro de "nullable.example" o una lista.
+                reflected = acao.strip().lower() == _test_origin.strip().lower()
                 credentials_true = acac == "true"
                 confirm_found = bool(confirm_string and confirm_string in resp_body)
                 tried.append({"endpoint": ep, "origin": _test_origin, "acao": acao, "acac": acac,
@@ -11392,7 +11393,7 @@ def verify_generic_cors_misconfig(
                     hdrs_opt = {k.lower(): v for k, v in (getattr(r_opt, "headers", {}) or {}).items()}
                     acao_opt = hdrs_opt.get("access-control-allow-origin", "")
                     acac_opt = hdrs_opt.get("access-control-allow-credentials", "").strip().lower()
-                    if cors_token in acao_opt:
+                    if acao_opt.strip().lower() == cors_token.lower():
                         found = True
                         result_data = {"endpoint": ep, "origin": cors_token, "acao": acao_opt,
                                        "acac": acac_opt, "reflejado": True,
