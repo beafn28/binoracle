@@ -1303,3 +1303,69 @@ def test_hallucinated_proprietary_docker_image_falls_back_to_apt_dockerfile(monk
     assert calls["dockerfile"], "deberia haber reintentado con el Dockerfile normal basado en apt"
     assert result.verified, "el fallback deberia haber marcado el resultado como verificado"
     assert any("no existe de verdad" in s or "reintentando" in s for s in steps)
+
+
+def test_auto_binary_stage_installs_python_when_poc_cmd_needs_it(monkeypatch):
+    # Bug real confirmado en vivo (CVE-2022-24834, Redis/Lua cjson heap overflow): el
+    # paquete vulnerable ('redis-server') y un PoC publico real en Python se identificaron
+    # correctamente los dos, pero el Dockerfile generico solo instala el paquete vulnerable
+    # -- nunca un interprete. 'python exploit.py ...' fallaba con "python: not found"
+    # (exit 127), pese a que todo lo demas se identifico bien. Ver
+    # _interpreter_apt_packages_for_poc_cmd.
+    from binoracle.workflows import binaryverify
+
+    captured = []
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        captured.append(dockerfile_body)
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    cve_info = ("Heap buffer overflow in Redis's Lua cjson module, exploitable via a "
+                "crafted EVAL script, redis-server affected versions before 6.2.7.")
+    llm = _FakePackageInferLLM({
+        "package": "redis-server",
+        "version": "6.0",
+        "os": "ubuntu",
+        "poc_cmd": "python exploit.py 127.0.0.1 6379 127.0.0.1 4444 evil_script.lua",
+        "crash_pattern": "Segmentation fault",
+    })
+    result = ChainResult(cve_id="CVE-2022-24834", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2022-24834", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    assert captured, "verify_binary_crash_via_dockerfile nunca se llamo"
+    assert any("python3" in df and "python-is-python3" in df for df in captured), (
+        f"el Dockerfile nunca instalo el interprete que poc_cmd necesita: {captured}")
+
+
+def test_auto_binary_stage_does_not_touch_dockerfile_without_an_interpreter(monkeypatch):
+    # Cero regresion: un poc_cmd que invoca el binario vulnerable directamente (el caso
+    # normal, sin interprete de scripting) no debe anadir ningun apt-get de mas.
+    from binoracle.workflows import binaryverify
+
+    captured = []
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        captured.append(dockerfile_body)
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    cve_info = "Heap buffer overflow in curl's URL parser, curl affected versions before 8.0."
+    llm = _FakePackageInferLLM({
+        "package": "curl",
+        "version": "7.80",
+        "os": "ubuntu",
+        "poc_cmd": "curl --url http://127.0.0.1/evil",
+        "crash_pattern": "Segmentation fault",
+    })
+    result = ChainResult(cve_id="CVE-2026-TEST2", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2026-TEST2", cve_info=cve_info, llm_notes={},
+        result=result, step=lambda m: None, llm=llm,
+    )
+    assert captured
+    assert all("python" not in df and "perl" not in df for df in captured)

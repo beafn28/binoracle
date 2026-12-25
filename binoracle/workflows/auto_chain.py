@@ -2502,6 +2502,39 @@ def _bare_command_path_for_build_from_source(poc_cmd: str) -> str:
     return _SYSTEM_BIN_PREFIX_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}", poc_cmd or "")
 
 
+_POC_CMD_INTERPRETER_RE = re.compile(r'^\s*(?:timeout\s+\d+\s+)?(python3?|perl|ruby|php)\b')
+
+_INTERPRETER_APT_PACKAGES = {
+    # 'python' (sin numero) nunca existe en ubuntu:22.04/debian:bullseye via apt -- solo
+    # 'python3'. El paquete 'python-is-python3' es el que de verdad instala el symlink
+    # /usr/bin/python -> python3 (confirmado con un build real contra ubuntu:22.04).
+    "python": ["python3", "python-is-python3"],
+    "python3": ["python3"],
+    "perl": ["perl"],
+    "ruby": ["ruby"],
+    "php": ["php-cli"],
+}
+
+
+def _interpreter_apt_packages_for_poc_cmd(poc_cmd: str) -> List[str]:
+    """Paquetes apt que hacen falta para que el INTERPRETE que `poc_cmd` invoca en posicion
+    de comando exista de verdad dentro del contenedor, cuando la imagen base es la generica
+    de `_auto_binary_stage` (ubuntu:22.04/debian:bullseye + solo el paquete vulnerable --
+    nunca trae python/perl/ruby/php por si sola).
+
+    Bug real confirmado en vivo (CVE-2022-24834, Redis/Lua cjson heap overflow): el pipeline
+    identifico correctamente paquete='redis-server' y un PoC publico real en Python
+    ('python exploit.py 127.0.0.1 6379 ... evil_script.lua'), pero el Dockerfile generado
+    solo instala redis-server -- nunca un interprete. poc_cmd fallo con 'python: not found'
+    (exit 127), exactamente la misma clase de bug que 'node: not found' en
+    _build_from_source_dockerfile_node (ver ahi), pero en el OTRO camino de lab binario (el
+    de apt-install del paquete vulnerable, no build-desde-fuente)."""
+    m = _POC_CMD_INTERPRETER_RE.match(poc_cmd or "")
+    if not m:
+        return []
+    return list(_INTERPRETER_APT_PACKAGES.get(m.group(1), []))
+
+
 def _build_from_source_dockerfile(repo_url: str, commit_hash: str) -> str:
     """Dockerfile GENERICO (sin ninguna bandera de ./configure especifica de un proyecto) que
     clona el repo real y hace checkout al commit EXACTO dado, con un toolchain amplio y una
@@ -4048,6 +4081,28 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             return ""
         _clean_setup_cmds.append(_sc_clean)
     setup_cmds = _clean_setup_cmds
+
+    # Bug real confirmado en vivo (CVE-2022-24834, Redis/Lua cjson heap overflow): poc_cmd ya
+    # finalizado y saneado arriba era un PoC publico real en Python ('python exploit.py ...'),
+    # pero dockerfile_body (construido mas arriba, antes de conocer poc_cmd) solo instala el
+    # paquete vulnerable ('redis-server') -- nunca un interprete. Exit 127 'python: not
+    # found', pese a que el paquete vulnerable y el PoC real se habian identificado
+    # correctamente los dos. Ver _interpreter_apt_packages_for_poc_cmd -- misma clase de bug
+    # que 'node: not found' en _build_from_source_dockerfile_node, pero en este otro camino
+    # (apt-install del paquete vulnerable, nunca build-desde-fuente). Apk (alpine) usa los
+    # mismos nombres de paquete para perl/ruby/php (php81 en alpine moderno, pero 'php' via
+    # el repo community tambien resuelve en la mayoria de versiones) salvo python-is-python3,
+    # que no existe en alpine -- se omite ahi, python3 a secas basta para 'python3 script.py'.
+    _interp_pkgs = _interpreter_apt_packages_for_poc_cmd(poc_cmd)
+    if _interp_pkgs:
+        step(f"  '{poc_cmd[:40]}' necesita un interprete que el Dockerfile generico no "
+            f"instalaba -- anadiendo {', '.join(_interp_pkgs)}")
+        if "alpine" in base_img:
+            _interp_pkgs = [p for p in _interp_pkgs if p != "python-is-python3"]
+            dockerfile_body += f"RUN apk add --no-cache {' '.join(_interp_pkgs)} || true\n"
+        else:
+            dockerfile_body += (f"RUN apt-get update -qq && apt-get install -y "
+                                f"--no-install-recommends {' '.join(_interp_pkgs)} || true\n")
 
     # Bug real confirmado en vivo (CVE-2024-32002, Git RCE via submodulos maliciosos): el LLM
     # referencio correctamente 'bash create_poc.sh' en poc_cmd -- create_poc.sh es el nombre

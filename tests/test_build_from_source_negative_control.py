@@ -1471,3 +1471,30 @@ def test_source_build_strategy_uses_node_dockerfile_for_a_nodejs_project(monkeyp
     assert captured, "verify_binary_crash_via_dockerfile nunca se llamo"
     for df in captured:
         assert df.startswith("FROM node:20"), df[:60]
+
+
+def test_interpreter_apt_packages_for_poc_cmd_detects_python():
+    from binoracle.workflows.auto_chain import _interpreter_apt_packages_for_poc_cmd
+    pkgs = _interpreter_apt_packages_for_poc_cmd(
+        "python exploit.py 127.0.0.1 6379 127.0.0.1 4444 evil_script.lua")
+    assert "python3" in pkgs and "python-is-python3" in pkgs
+
+
+def test_interpreter_apt_packages_for_poc_cmd_detects_python3_perl_ruby_php():
+    from binoracle.workflows.auto_chain import _interpreter_apt_packages_for_poc_cmd
+    assert _interpreter_apt_packages_for_poc_cmd("python3 exploit.py") == ["python3"]
+    assert _interpreter_apt_packages_for_poc_cmd("perl exploit.pl") == ["perl"]
+    assert _interpreter_apt_packages_for_poc_cmd("ruby exploit.rb") == ["ruby"]
+    assert _interpreter_apt_packages_for_poc_cmd("php exploit.php") == ["php-cli"]
+
+
+def test_interpreter_apt_packages_for_poc_cmd_empty_for_a_direct_binary():
+    from binoracle.workflows.auto_chain import _interpreter_apt_packages_for_poc_cmd
+    assert _interpreter_apt_packages_for_poc_cmd("./vulnerable_binary --flag input.dat") == []
+    assert _interpreter_apt_packages_for_poc_cmd("curl --url http://127.0.0.1/") == []
+
+
+def test_interpreter_apt_packages_for_poc_cmd_handles_a_leading_timeout():
+    from binoracle.workflows.auto_chain import _interpreter_apt_packages_for_poc_cmd
+    assert _interpreter_apt_packages_for_poc_cmd("timeout 5 python exploit.py") == (
+        ["python3", "python-is-python3"])
