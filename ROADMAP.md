@@ -2458,6 +2458,20 @@ claimed.
   detecting the PoC's language (from file extensions already seen when
   `fetch_public_poc_source`/`fetch_public_poc_binary_files` read the repo) and adding the
   matching toolchain install to the Dockerfile generically.
+- CVE-2021-44832 (log4j 2.17.0 pre-auth RCE via the JDBC Appender) hit a related but
+  distinct Docker-image hallucination, in the *other* lab-scaffolding path (the generic
+  web-lab Dockerfile Qwen generates from scratch, not `_auto_binary_stage`'s
+  `known_docker_image`): the regenerated Dockerfile named `openjdk:7-jdk` as its base
+  image, which has never existed on Docker Hub (official OpenJDK images start at 8) --
+  the engine correctly retried the transient-pull-failure path once, then spent two more
+  full Qwen diagnose-and-regenerate cycles (~200s) without ever landing on a working Java
+  base image, burning most of the budget before degrading honestly to `NO CONFIRMADO`.
+  Not fixed yet: unlike the `known_docker_image` case (one specific field, one call site,
+  already fixed above), this hallucination can appear in any Qwen-regenerated Dockerfile
+  for any language/runtime, a broader surface that would need either a small allowlist of
+  verified-real base image tags per common runtime (Java, Node, Python, Go, Rust) to hint
+  the regeneration prompt with, or a cheap `docker manifest inspect`-style existence check
+  before committing a full rebuild cycle to an image that may not exist.
 
 ### Zero-tolerance false-positive sweeps (ongoing)
 
