@@ -7640,6 +7640,17 @@ def verify_generic_sqli_blind(
                                                   params=_inj_d if m == "GET" else None,
                                                   data=_inj_d if m != "GET" else None)
                         _inj_body = getattr(_resp_inj, "text", "") or ""
+                        # Eco del payload: si confirm_string forma parte del propio payload
+                        # inyectado (p.ej. "OR", "1=1"), una app que lo refleja lo devolveria
+                        # sin SQLi. Quitar el eco (crudo, HTML-escapado, URL-encoded) antes.
+                        import html as _bi_html
+                        from urllib.parse import quote as _bi_quote
+                        if confirm_string in _cs_pl:
+                            for _bi_echo in {_cs_pl, _bi_html.escape(_cs_pl),
+                                             _bi_html.escape(_cs_pl, quote=False),
+                                             _bi_quote(_cs_pl), _bi_quote(_cs_pl, safe=""),
+                                             _cs_pl.replace(" ", "+")}:
+                                _inj_body = _inj_body.replace(_bi_echo, "")
                         if (getattr(_resp_inj, "status_code", 0) in range(200, 300)
                                 and confirm_string in _inj_body):
                             found = True
