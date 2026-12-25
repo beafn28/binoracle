@@ -7884,6 +7884,33 @@ def test_cli_investigate_json_flag_dumps_full_investigation(monkeypatch, tmp_pat
     assert dumped["verified_evidence"]["error_based_intentos"][0]["respuesta_cuerpo_recorte"] == "y" * 500
 
 
+def test_report_generator_verification_embeds_real_screenshot_from_verified_evidence():
+    # Bug real GRAVE confirmado en vivo (CVE-2021-41773, Apache path traversal, VERIFICADO
+    # con evidencia dura real -- el secreto plantado SI aparecio en la respuesta HTTP real,
+    # y Playwright SI capturo la imagen, confirmado por el log "captura HTTP guardada en el
+    # informe"): _s_verification leia de 'inv.screenshots', un atributo que NUNCA se asigna
+    # en ningun sitio del codigo -- siempre vacio, para CUALQUIER CVE web, pese a que
+    # _add_exploit_evidence/_apply_wpverify_result SI guardan la imagen real en
+    # 'inv.verified_evidence["screenshots"]'. El informe final guardado no tenia NINGUNA
+    # imagen embebida (0 ocurrencias de 'data:image') pese al mensaje de exito en el log.
+    from binoracle.workflows.report_generator import _s_verification
+    from binoracle.workflows.cve_agent import Investigation
+
+    inv = Investigation(cve_id="CVE-2021-41773", vuln_class="path-traversal", cms="")
+    inv.verified = True
+    inv.dynamic_verify = {"attempted": True}
+    inv.verified_evidence = {
+        "screenshots": [{
+            "png_b64": "ZmFrZXBuZw==",
+            "caption_es": "PATH TRAVERSAL confirmado: secreto plantado visible en la respuesta.",
+        }],
+    }
+
+    out = _s_verification(inv, "es")
+    assert "data:image/png;base64,ZmFrZXBuZw==" in out
+    assert "secreto plantado visible" in out
+
+
 def test_report_generator_poc_target_host_is_netloc_not_full_url_path():
     # Bug real encontrado investigando CVE-2026-116289 (Gitea): source_url llegaba como un link
     # completo a un GitHub Security Advisory (con RUTA, no solo el host) -- el PoC generado usaba

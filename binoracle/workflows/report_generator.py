@@ -462,10 +462,30 @@ def _s_verification(inv: Any, lang: str) -> str:
         lines.append(f"```\n{truncated}\n```")
 
     # Screenshots
-    screenshots = getattr(inv, "screenshots", []) or []
+    # Bug real GRAVE confirmado en vivo (CVE-2021-41773, Apache path traversal, VERIFICADO
+    # con evidencia dura real -- el secreto plantado SI aparecio en la respuesta HTTP real,
+    # y Playwright SI capturo la imagen): leia de `inv.screenshots`, un atributo que NUNCA
+    # se asigna en NINGUN sitio del codigo (confirmado: cero asignaciones a '.screenshots ='
+    # en cve_agent.py/auto_chain.py) -- siempre vacio, para CUALQUIER CVE web, pese a que
+    # _add_exploit_evidence/_apply_wpverify_result SI guardan la imagen real en
+    # `inv.verified_evidence['screenshots']` (la misma clave que el camino binario usa via
+    # `result.evidence['screenshots']`, ver auto_chain.py). Ademas, ni siquiera incrustaba
+    # la imagen en si -- solo un recuento de texto ("N captura(s) disponible(s) en el
+    # informe HTML"), remitiendo a un informe HTML separado que esta via de texto nunca
+    # genera. Ahora lee la clave real y la incrusta igual que ya hace el camino binario
+    # (auto_chain.py, 'data:image/png;base64,...').
+    screenshots = (getattr(inv, "verified_evidence", {}) or {}).get("screenshots") or []
     if screenshots:
-        lines.append("\n**" + ("Capturas de pantalla:" if es else "Screenshots:") + f"** {len(screenshots)} " +
-                     ("captura(s) disponible(s) en el informe HTML." if es else "screenshot(s) available in the HTML report."))
+        lines.append("\n**" + ("Capturas de pantalla (evidencia visual real):" if es else
+                               "Screenshots (real visual evidence):") + "**")
+        for _sh in screenshots:
+            _png = _sh.get("png_b64")
+            if not _png:
+                continue
+            _cap = _sh.get("caption_es" if es else "caption_en") or ""
+            if _cap:
+                lines.append(f"\n_{_cap}_")
+            lines.append(f"![evidencia](data:image/png;base64,{_png})")
 
     # Verification steps
     steps = dv.get("steps", [])
