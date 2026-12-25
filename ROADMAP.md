@@ -2512,6 +2512,30 @@ claimed.
   major versions are near-total rewrites (7 doesn't even use Composer the way 8+ does),
   not just a version string to swap in the same Dockerfile. A real, scoped feature for a
   future session, not a one-line fix.
+- **A real, confirmed gap in `_auto_binary_stage`'s apt-install lab, found live testing
+  CVE-2022-24834 (Redis/Lua cjson heap overflow).** Three REAL infra bugs in this same CVE's
+  chain were found and fixed tonight (see the Node.js/npm entries above for the sibling
+  build-from-source path's analogous bugs): (1) the generic Dockerfile installed only the
+  vulnerable package (`redis-server`), never a scripting interpreter the real public PoC
+  needs -- fixed by `_interpreter_apt_packages_for_poc_cmd`; (2) once Python was installed,
+  the PoC's own `import pwn` (pwntools, third-party) still failed -- fixed by
+  `_python_pip_packages_for_script`, with an explicit import-name-to-pip-package-name map
+  (a naive `pip install pwn` would silently install the WRONG, unrelated PyPI package
+  literally named `pwn`). Both fixes confirmed with real `docker build`s. After both, the
+  PoC ran and actually started talking to its target (`[*] Starting server on
+  127.0.0.1:4444`, `[*] Sending evil lua script to 127.0.0.1:6379`) -- but never crashed:
+  `setup_cmds` never starts `redis-server` itself as a background service before `poc_cmd`
+  connects to it (no `redis-server & sleep 1`-shaped command anywhere in the three
+  `setup_cmds` this run produced). `verify_binary_crash_in_docker`'s own docstring already
+  documents the expected pattern for this (`comando & sleep 1`, added for CVE-2014-0160/
+  Heartbleed) -- the LLM simply never emitted it for this CVE, and nothing in
+  `_auto_binary_stage` enforces it for a known network-service package the way the
+  interpreter/pip fixes now enforce their own dependencies. Not fixed tonight: unlike the
+  three fixes above (each a narrow, generic, always-safe addition), auto-starting an
+  arbitrary apt service generically needs a package-name-to-binary/start-command mapping
+  that isn't 1:1 (`redis-server` package ships a binary of the same name, but e.g.
+  `openssh-server` ships `sshd`, `mysql-server` ships `mysqld`) -- a real, scoped feature,
+  not attempted here to avoid guessing wrong service names under time pressure.
 
 ### Zero-tolerance false-positive sweeps (ongoing)
 
