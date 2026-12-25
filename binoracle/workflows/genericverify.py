@@ -494,6 +494,48 @@ _NODE_PKG_MAP: dict[str, str] = {
 }
 
 
+_DOCKERFILE_COPY_RE = re.compile(r'^\s*COPY\s+(\S+)\s+\S+', re.IGNORECASE | re.MULTILINE)
+
+
+def _fix_copy_filename_mismatch(
+        dockerfile_body: str, extra_files: Optional[dict], step) -> str:
+    """Si el Dockerfile hace 'COPY <nombre>' de un fichero que NO existe en `extra_files` (el
+    dict que de verdad se escribe en el contexto de build), pero `extra_files` SI tiene
+    exactamente un fichero real cuyo nombre no coincide con ninguna otra instruccion COPY ya
+    correcta, reescribe toda referencia literal al nombre equivocado (COPY, CMD, lo que sea)
+    por el nombre real -- en vez de dejar que 'docker build' falle con 'not found' y
+    desperdicie un ciclo entero de diagnostico/regeneracion por Qwen.
+
+    Bug real confirmado en vivo TRES veces la misma noche, cada vez con un nombre distinto
+    (CVE-2016-10033/PHPMailer: Dockerfile pedia 'server.php', el fichero real escrito era
+    'index.php'; CVE-2021-3129/Laravel Ignition: 'server_code.php' vs 'index.php';
+    CVE-2019-16759/vBulletin: 'app.js' vs el fichero real): Qwen genera el texto del
+    Dockerfile y el contenido de `extra_files` como DOS llamadas/campos independientes, y no
+    siempre usa el mismo nombre de fichero en ambos sitios. `extra_files` (lo que de verdad
+    se escribe en disco, ver el bucle justo despues de esta funcion) es la fuente de verdad
+    real -- nunca el texto del Dockerfile, que es solo prosa generada.
+
+    Deliberadamente estrecho: solo actua cuando hay EXACTAMENTE un COPY sin resolver y
+    EXACTAMENTE un fichero de extra_files sin ya referenciado por otro COPY -- con mas de un
+    candidato en cualquiera de los dos lados no hay forma fiable de saber cual va con cual,
+    y forzar un emparejamiento arriesgaria cambiar sin darse cuenta un COPY que si era
+    correcto."""
+    if not extra_files or "COPY" not in dockerfile_body.upper():
+        return dockerfile_body
+    _copied = [m.group(1).lstrip("./") for m in _DOCKERFILE_COPY_RE.finditer(dockerfile_body)]
+    _real_names = set(extra_files.keys())
+    _unmatched_copies = [c for c in _copied if c not in _real_names]
+    _unreferenced_files = [f for f in _real_names if f not in _copied]
+    if len(_unmatched_copies) == 1 and len(_unreferenced_files) == 1:
+        _wrong_name, _real_name = _unmatched_copies[0], _unreferenced_files[0]
+        step(f"  el Dockerfile hace COPY de '{_wrong_name}', que no existe en los ficheros "
+            f"reales escritos -- el unico fichero real sin usar es '{_real_name}', "
+            f"reescribiendo toda referencia a '{_wrong_name}' por el nombre real")
+        dockerfile_body = re.sub(
+            re.escape(_wrong_name), _real_name.replace("\\", "\\\\"), dockerfile_body)
+    return dockerfile_body
+
+
 def _inject_missing_npm_packages(
     dockerfile_body: str,
     extra_files: Optional[dict],
@@ -3227,6 +3269,10 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
         # Auto-inject missing npm packages for Node.js apps (and auto-generate package.json
         # when Dockerfile uses COPY package.json but none is provided in extra_files)
         dockerfile_body = _inject_missing_npm_packages(dockerfile_body, extra_files)
+        # Corrige un 'COPY <nombre equivocado>' cuando extra_files tiene el fichero real con
+        # otro nombre (ver el docstring de la funcion para los tres casos reales de esta
+        # misma noche) -- antes de escribir nada a disco.
+        dockerfile_body = _fix_copy_filename_mismatch(dockerfile_body, extra_files, step)
         # Analyst-provided Dockerfile takes priority over anything in source_dir
         import tempfile
         # Garantizar EXPOSE: sin él `-P` no publica ningún puerto y discover_http agota reintentos.
@@ -3592,6 +3638,7 @@ def _bootstrap_raw_tcp_lab(source_dir: str, step, res: WpVerifyResult, budget_s:
         import tempfile
         dockerfile_body = _inject_missing_pip_packages(dockerfile_body, extra_files)
         dockerfile_body = _inject_missing_npm_packages(dockerfile_body, extra_files)
+        dockerfile_body = _fix_copy_filename_mismatch(dockerfile_body, extra_files, step)
         if "EXPOSE" not in dockerfile_body.upper():
             dockerfile_body = dockerfile_body.rstrip() + "\nEXPOSE " + \
                 " ".join(str(p) for p in _COMMON_PORTS[:4]) + "\n"

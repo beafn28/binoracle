@@ -182,3 +182,59 @@ def test_build_error_means_image_missing_requires_same_line_co_occurrence():
         "load metadata for some/image\nsomething unrelated not found later\n") is False
     assert _build_error_means_image_missing(
         "load metadata for some/image: manifest not found\n") is True
+
+
+def test_fix_copy_filename_mismatch_rewrites_a_wrong_copy_source():
+    # Bug real confirmado en vivo TRES veces la misma noche, cada vez con un nombre
+    # distinto (CVE-2016-10033/PHPMailer: Dockerfile pedia 'server.php', el fichero real
+    # escrito era 'index.php'; CVE-2021-3129/Laravel Ignition: 'server_code.php' vs
+    # 'index.php'; CVE-2019-16759/vBulletin: 'app.js'): Qwen genera el texto del
+    # Dockerfile y el contenido de extra_files como dos campos independientes, y no
+    # siempre usa el mismo nombre en ambos -- 'docker build' fallaba con
+    # 'failed to calculate checksum...: "/server.php": not found', desperdiciando un
+    # ciclo entero de diagnostico/regeneracion por Qwen para un simple desajuste de
+    # nombre. Texto real (recortado), reproducido a mano contra un build real.
+    from binoracle.workflows.genericverify import _fix_copy_filename_mismatch
+
+    dockerfile = (
+        "FROM php:7.4-cli\n\n"
+        "RUN apt-get update && apt-get install -y sqlite3\n\n"
+        "COPY server.php /var/www/html/server.php\n\n"
+        'CMD ["php", "/var/www/html/server.php"]\n'
+        "EXPOSE 5000 8080 3000 80\n")
+    extra_files = {"index.php": "<?php echo 'real content'; ?>"}
+    steps = []
+    fixed = _fix_copy_filename_mismatch(dockerfile, extra_files, steps.append)
+    assert "COPY index.php /var/www/html/index.php" in fixed
+    assert 'CMD ["php", "/var/www/html/index.php"]' in fixed
+    assert "server.php" not in fixed
+    assert any("server.php" in s and "index.php" in s for s in steps)
+
+
+def test_fix_copy_filename_mismatch_leaves_a_correct_dockerfile_alone():
+    # Pass-through: cuando el COPY ya coincide con el fichero real, no debe tocarse nada.
+    from binoracle.workflows.genericverify import _fix_copy_filename_mismatch
+
+    dockerfile = 'FROM node:18\nCOPY app.js .\nCMD ["node", "app.js"]\n'
+    extra_files = {"app.js": "console.log(1)"}
+    assert _fix_copy_filename_mismatch(dockerfile, extra_files, lambda m: None) == dockerfile
+
+
+def test_fix_copy_filename_mismatch_skips_genuinely_ambiguous_cases():
+    # Con mas de un COPY sin resolver y mas de un fichero real sin usar, no hay forma
+    # fiable de saber cual va con cual -- no debe arriesgarse un emparejamiento
+    # incorrecto que silenciosamente sirva el fichero equivocado.
+    from binoracle.workflows.genericverify import _fix_copy_filename_mismatch
+
+    dockerfile = "FROM node:18\nCOPY a.js .\nCOPY b.js .\n"
+    extra_files = {"x.js": "1", "y.js": "2"}
+    assert _fix_copy_filename_mismatch(dockerfile, extra_files, lambda m: None) == dockerfile
+
+
+def test_fix_copy_filename_mismatch_noop_without_extra_files_or_copy():
+    from binoracle.workflows.genericverify import _fix_copy_filename_mismatch
+
+    df = 'FROM node:18\nCOPY app.js .\nCMD ["node", "app.js"]\n'
+    assert _fix_copy_filename_mismatch(df, None, lambda m: None) == df
+    assert _fix_copy_filename_mismatch("FROM node:18\n", {"a": "1"}, lambda m: None) == \
+        "FROM node:18\n"
