@@ -2687,7 +2687,19 @@ def _build_from_source_dockerfile_node(repo_url: str, commit_hash: str) -> str:
 
     Motivado por CVE-2023-29017 (vm2): confirmado en vivo que el proyecto real es 100%
     JavaScript (sin binding.gyp), asi que esto no es una suposicion especifica de vm2 -- es
-    el equivalente generico, para Node.js, del mismo Dockerfile C/C++ de arriba."""
+    el equivalente generico, para Node.js, del mismo Dockerfile C/C++ de arriba.
+
+    El ultimo RUN (symlink self-referencial en node_modules) arregla un segundo bug real,
+    encontrado tras corregir el de arriba (mismo CVE-2023-29017, en vivo): el build SI
+    instalaba Node y corria 'npm install', pero el PoC real fallaba con "Error: Cannot find
+    module" -- `node vm2_..._exploit_1.js` hace `require('vm2')` (resolucion de modulo POR
+    NOMBRE DE PAQUETE, como la usaria cualquier consumidor real de la libreria), pero aqui
+    estamos clonando el CODIGO FUENTE de vm2 mismo en /src, no instalandolo como dependencia
+    -- node_modules/ nunca tiene una entrada 'vm2' que apunte a si misma. Confirmado en vivo
+    que un symlink self-referencial (node_modules/<nombre-real-del-paquete> -> /src, nombre
+    leido de package.json, nunca hardcodeado a 'vm2') hace que 'require(<nombre>)' resuelva
+    correctamente al codigo fuente clonado -- generico para CUALQUIER libreria npm bajo esta
+    estrategia, no solo vm2."""
     return (
         f"FROM node:20-bullseye\n"
         f"ENV DEBIAN_FRONTEND=noninteractive\n"
@@ -2697,6 +2709,9 @@ def _build_from_source_dockerfile_node(repo_url: str, commit_hash: str) -> str:
         f"RUN git submodule update --init --recursive --depth 1 || true\n"
         f"RUN (npm ci || npm install) || true\n"
         f"RUN (test -f tsconfig.json && npx tsc) || true\n"
+        f"RUN node -e \"const n=require('./package.json').name; const fs=require('fs'); "
+        f"fs.mkdirSync('node_modules',{{recursive:true}}); "
+        f"try{{fs.symlinkSync('/src','node_modules/'+n,'dir')}}catch(e){{}}\" || true\n"
     )
 
 

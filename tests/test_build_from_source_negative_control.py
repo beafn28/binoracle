@@ -1429,6 +1429,22 @@ def test_build_from_source_dockerfile_node_uses_npm_not_autotools():
     assert "abc123" in df
 
 
+def test_build_from_source_dockerfile_node_self_links_the_package_for_require_by_name():
+    # Segundo bug real (CVE-2023-29017, vm2), encontrado DESPUES de arreglar el primero
+    # (node ausente): con Node instalado y 'npm install' corriendo, el PoC real seguia
+    # fallando con "Error: Cannot find module" -- `require('vm2')` es resolucion de modulo
+    # POR NOMBRE DE PAQUETE (como lo usaria cualquier consumidor real de la libreria), pero
+    # estamos clonando el codigo FUENTE de vm2 en /src, no instalandolo como dependencia --
+    # node_modules/ nunca tiene una entrada 'vm2' que apunte a si misma. Confirmado en vivo
+    # (docker build + docker run reales) que un symlink self-referencial
+    # node_modules/<nombre-real> -> /src, leido de package.json, arregla esto genericamente.
+    from binoracle.workflows.auto_chain import _build_from_source_dockerfile_node
+    df = _build_from_source_dockerfile_node("https://github.com/patriksimek/vm2", "abc123")
+    assert "require('./package.json').name" in df, (
+        "debe leer el nombre real del paquete de package.json, nunca hardcodear 'vm2'")
+    assert "symlinkSync" in df and "node_modules" in df
+
+
 def test_source_build_strategy_uses_node_dockerfile_for_a_nodejs_project(monkeypatch):
     # Integracion: cuando el repo real es un proyecto Node.js, _try_build_from_source_
     # strategy debe construir el Dockerfile 'FROM node:...', nunca el generico de
