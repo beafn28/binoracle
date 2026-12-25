@@ -2472,6 +2472,28 @@ claimed.
   verified-real base image tags per common runtime (Java, Node, Python, Go, Rust) to hint
   the regeneration prompt with, or a cheap `docker manifest inspect`-style existence check
   before committing a full rebuild cycle to an image that may not exist.
+- **The real root cause behind this whole class, found later the same night with two more
+  independent occurrences and a direct reproduction of the actual `docker build` output**
+  (CVE-2017-5638/Apache Struts with base image `tomcat:9.0`, and CVE-2016-10033/PHPMailer
+  with `php:7.4-cli` -- both images confirmed real and pullable by hand with `docker
+  pull`): it was never really about the LLM inventing nonexistent image names at all.
+  `_bootstrap_generic_lab`'s own `_is_image_missing` check had a clause looking for
+  `"load metadata for"` ANYWHERE in the full build log AND `"not found"` ANYWHERE else,
+  with no relation between the two occurrences. buildkit always prints a
+  `#N [internal] load metadata for <image>` line for any `FROM` instruction, whether or
+  not the image exists -- and `"not found"` can come from a totally unrelated failure
+  later in the *same* build. Reproduced exactly: a `COPY` step referencing a file the LLM
+  never actually wrote (`Dockerfile` said `server.php`, the generated file on disk was
+  `index.php`) failed with `failed to calculate checksum...: "/server.php": not found` --
+  a plain filename mismatch, nothing to do with the base image at all. The engine told
+  Qwen the base image "doesn't exist" and burned a full regeneration cycle chasing a
+  phantom. Fixed by extracting the check into `_build_error_means_image_missing` and
+  requiring `"not found"` to appear on the *same line* as `"load metadata for"` (the real
+  shape of a genuine metadata-resolution failure) -- the other three conditions already
+  fully cover a real missing image on their own, confirmed by reproducing a `docker
+  build` against an image that genuinely doesn't exist, where all three appear together.
+  This likely explains a meaningful share of every "Docker image hallucination" noted
+  above and elsewhere tonight -- not every one was necessarily the LLM's fault.
 
 ### Zero-tolerance false-positive sweeps (ongoing)
 
