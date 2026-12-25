@@ -123,9 +123,26 @@ _CRASH_PATTERN_TOO_GENERIC: frozenset[str] = frozenset({
 })
 
 
-def _is_crash_pattern_too_generic(pattern: str) -> bool:
+def _is_crash_pattern_too_generic(pattern: str, poc_cmd: str = "") -> bool:
+    # Bug real GRAVE confirmado en vivo (CVE-2014-6271, Shellshock): poc_cmd='bash -c '"'"'()
+    # { :; }; echo vulnerable'"'"'' (sintaxis incorrecta -- falta el 'env x=...' que inyecta
+    # el payload como variable de entorno, asi que esto nunca ejercita el bug real, solo
+    # falla con un error de sintaxis de bash CORRIENTE). bash, al fallar, cita el TEXTO
+    # LITERAL de la linea que no pudo parsear en su propio mensaje de error ("bash: -c: line
+    # 1: `() { :; }; echo vulnerable'") -- y ese texto citado contiene la palabra
+    # "vulnerable" porque formaba parte del script que nunca llego a EJECUTARSE, no porque
+    # el bug se disparase. crash_pattern='vulnerable' vino literalmente de ese mismo poc_cmd
+    # (el LLM eligio el marcador clasico de Shellshock, razonable EN SI MISMO), asi que
+    # CUALQUIER eco textual del comando fallido -- el comportamiento normal de bash/sh ante
+    # un error de sintaxis, "command not found", etc., sin relacion alguna con la CVE --
+    # confirmaba el patron trivialmente. Mismo principio ya aplicado a palabras sueltas
+    # demasiado genericas ("error"/"fail"/...): un patron que sea literalmente una
+    # subcadena del propio poc_cmd no puede distinguir "el bug se disparo" de "el shell esta
+    # repitiendo lo que le pedimos que ejecutara", asi que se descarta igual.
     p = (pattern or "").strip().lower()
-    return (not p) or p in _CRASH_PATTERN_TOO_GENERIC or len(p) < 6
+    if not p or p in _CRASH_PATTERN_TOO_GENERIC or len(p) < 6:
+        return True
+    return bool(poc_cmd) and p in poc_cmd.lower()
 
 
 def is_image_not_found(res: "WpVerifyResult") -> bool:
@@ -187,7 +204,7 @@ def verify_binary_crash_in_docker(
         return res
 
     _caller_pats = list(crash_patterns or [])
-    _rejected_generic = [p for p in _caller_pats if _is_crash_pattern_too_generic(p)]
+    _rejected_generic = [p for p in _caller_pats if _is_crash_pattern_too_generic(p, poc_cmd)]
     if _rejected_generic:
         step(f"crash_pattern descartado por demasiado generico (coincidiria con cualquier "
              f"fallo de infraestructura ajeno a la vulnerabilidad): {_rejected_generic!r}")

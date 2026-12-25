@@ -5997,6 +5997,39 @@ def test_binaryverify_rejects_overly_generic_crash_patterns():
         assert not _is_crash_pattern_too_generic(good), f"{good!r} NO deberia rechazarse"
 
 
+def test_binaryverify_rejects_a_crash_pattern_that_is_an_echo_of_its_own_poc_cmd():
+    # Falso positivo REAL, el mas grave encontrado en toda la sesion (CVE-2014-6271,
+    # Shellshock): poc_cmd="bash -c '() { :; }; echo vulnerable'" tiene sintaxis incorrecta
+    # (falta el 'env x=...' real que inyecta el payload como variable de entorno -- esto
+    # NUNCA ejercita el bug real, solo falla con un error de sintaxis de bash corriente,
+    # confirmado a mano: `bash -c '() { :; }; echo vulnerable'` da exit=2, "syntax error
+    # near unexpected token `)'"). bash, al fallar, CITA EL TEXTO LITERAL de la linea que
+    # no pudo parsear en su propio mensaje de error ("bash: -c: line 1: `() { :; }; echo
+    # vulnerable'") -- y ese texto citado contiene la palabra "vulnerable" porque formaba
+    # parte del script que nunca se EJECUTO, no porque el bug se disparase. El motor marco
+    # VERIFICADO al 88% de confianza sobre esta base -- exactamente el tipo de falso
+    # positivo que la regla de "cero falsos positivos por construccion" del proyecto
+    # prohibe. crash_pattern='vulnerable' vino literalmente del mismo poc_cmd (el LLM eligio
+    # el marcador clasico de Shellshock, razonable en si mismo) -- cualquier eco textual del
+    # comando fallido (el comportamiento normal de bash/sh ante un error de sintaxis,
+    # "command not found", etc.) lo confirmaria trivialmente, sin relacion con la CVE real.
+    from binoracle.workflows.binaryverify import _is_crash_pattern_too_generic
+
+    poc_cmd = "bash -c '() { :; }; echo vulnerable' /tmp/poc.gz"
+    assert _is_crash_pattern_too_generic("vulnerable", poc_cmd), (
+        "un patron que es subcadena literal del propio poc_cmd debe rechazarse -- "
+        "cualquier eco del comando fallido lo confirmaria sin probar nada")
+
+    # Negativo: un patron REAL de corrupcion de memoria, ausente del propio poc_cmd, nunca
+    # debe rechazarse solo por pasarle poc_cmd -- cero regresion para el caso normal.
+    assert not _is_crash_pattern_too_generic("Segmentation fault", poc_cmd)
+    assert not _is_crash_pattern_too_generic(
+        "ASLR_BYPASS_CONFIRMED", "/tmp/driver /tmp/poc.bin")
+    # Sin poc_cmd (valor por defecto, llamadas existentes que no lo pasan): mismo
+    # comportamiento de antes, nunca lanza.
+    assert not _is_crash_pattern_too_generic("ASLR_BYPASS_CONFIRMED")
+
+
 def test_auto_chain_patchdiff_block_uses_diffresult_changed_not_hunks():
     # Regresion especifica (bug real, hallado via mypy attr-defined): el bloque "patchdiff v2"
     # de run_full_chain (auto_chain.py) leia dr.security_score y dr.hunks directamente --
