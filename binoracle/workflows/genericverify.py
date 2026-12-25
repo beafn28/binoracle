@@ -13975,6 +13975,7 @@ def verify_generic_multistep(
                 return res
 
             body_text = resp.text or ""
+            _ms_status = resp.status_code
             step(f"  → HTTP {resp.status_code}, {len(body_text)}B")
 
             # Extract variables for next steps
@@ -14025,6 +14026,12 @@ def verify_generic_multistep(
         # confirm_string already present on the bare final endpoint (no chain input) is
         # boilerplate, not exploit-specific evidence.
         _ms_bl_hit = False
+        # A confirm_string inside a 4xx/5xx rejection page (echoed input) is not success.
+        if confirm_string and confirm_string in final_body and not (
+                200 <= int(locals().get("_ms_status", 200) or 200) < 400):
+            res.detail = (f"multi-step chain no verificado: la respuesta final fue HTTP "
+                          f"{_ms_status} (error), confirm_string no es evidencia")
+            return res
         if confirm_string and confirm_string in final_body:
             _ms_bl_hit = bool(_confirm_string_in_baseline(
                 confirm_string, base_url, endpoint, method=method,
