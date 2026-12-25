@@ -2536,6 +2536,22 @@ claimed.
   that isn't 1:1 (`redis-server` package ships a binary of the same name, but e.g.
   `openssh-server` ships `sshd`, `mysql-server` ships `mysqld`) -- a real, scoped feature,
   not attempted here to avoid guessing wrong service names under time pressure.
+- **No dedicated Log4Shell/JNDI lab, found live testing CVE-2021-44228.** The engine's own
+  pre-validate guardrail is working correctly here, not silently wrong: it explicitly logs
+  "El endpoint '/' no esta relacionado con Log4j2 ni con JNDI" and "El metodo GET no es
+  apropiado para una inyeccion JNDI" -- it KNOWS the attempt doesn't fit, but proceeds anyway
+  because the only lab available for this hypothesis class is the generic one labeled
+  "EXPRESSION LANGUAGE INJECTION (Spring SpEL/JSP EL/Thymeleaf/Velocity/FreeMarker)". That
+  lab family is the wrong shape for this bug class entirely: Log4Shell isn't an expression-
+  language injection (no SpEL/JSP-EL/Thymeleaf/Velocity/FreeMarker templating engine is
+  involved at all) -- it needs its own lab that logs an attacker-controlled string through a
+  real log4j-core at the vulnerable version, with a real listener to receive the resulting
+  callback and a planted canary to confirm it, structurally different from every templating-
+  engine EL lab this generic verifier already handles correctly. Reproduced twice (once after
+  a transient Docker-pull hiccup on the first attempt, confirmed not the cause by a clean
+  rerun) -- both times genuinely `NO CONFIRMADO`, never a false positive, but for the same
+  reason as the Drupal/Redis gaps above: the right lab for this specific, famous vulnerability
+  class doesn't exist yet. A real, scoped feature for a future session.
 
 ### Zero-tolerance false-positive sweeps (ongoing)
 
