@@ -284,7 +284,7 @@ def _docker_image_ok(timeout: int = 15) -> bool:
 
 
 def run_driver(binary: str, driver_src: str, tmpname: str, args=None,
-               timeout_docker: int = 200, timeout_native: int = 180) -> dict:
+               timeout_docker: int = 260, timeout_native: int = 240) -> dict:
     """Write `driver_src` next to `binary` and execute it, preferring the binoracle-pwn Docker
     image and falling back to the native sandbox. Returns a dict with ok/verified/detail/output
     plus `engine` ('docker' or 'native') so callers/reports record HOW it was verified.
@@ -295,11 +295,15 @@ def run_driver(binary: str, driver_src: str, tmpname: str, args=None,
     so the worst-case total for a full bufsz/rbpgap/align sweep can run well past a tight outer
     budget -- not because the exploit logic is wrong, but because the outer subprocess.run
     timeout cuts the sweep short and the driver (correctly, honestly) reports NOT_VERIFIED on
-    what would have succeeded with a few more seconds. Bumped 90 -> 180 after a real CI flake
+    what would have succeeded with a few more seconds. Bumped 90 -> 180 after a first CI flake
     on exactly that sweep (autocanary, test_autocanary_verifies_leakable_sample) under a loaded
-    shared runner. This does not relax the verification itself -- the driver still only prints
-    VERIFIED after a real execution that produced a real shell -- it only gives every driver
-    enough wall-clock room to finish the sweep it already runs.
+    shared runner, then 180 -> 240 (docker 200 -> 260, same proportion) after the SAME flake
+    recurred: several CI runs were triggered back to back and landed on the shared runner pool
+    at once (3 concurrent `ci` runs observed), lengthening every per-I/O wait across the whole
+    bufsz/rbpgap/align sweep again. This does not relax the verification itself -- the driver
+    still only prints VERIFIED after a real execution that produced a real shell -- it only
+    gives every driver (all ~28 exploit modules share this one chokepoint, so none needed its
+    own hardcoded bump) enough wall-clock room to finish the sweep it already runs.
 
     The driver must print a line starting 'VERIFIED' on success and 'NOT_VERIFIED'/'ERROR'
     otherwise (the shared convention across all exploit drivers)."""
