@@ -1557,6 +1557,41 @@ def _pkg_version_looks_like_a_version_range(pkg_version: str) -> bool:
             bool(_PKG_VERSION_RANGE_RE.search(pkg_version)))
 
 
+def _maybe_prepend_service_start(poc_cmd: str, setup_cmds: List[str], pkg_name: str) -> List[str]:
+    """Si `poc_cmd` claramente se conecta a un servicio de red local (127.0.0.1/localhost)
+    y ningun `setup_cmds` ya arranca nada en segundo plano, antepone un intento GENERICO,
+    best-effort, de arrancar el propio servicio del paquete instalado antes de que poc_cmd
+    intente conectarse.
+
+    Bug real, confirmado en vivo TRES VECES esta sesion con CVEs distintas (Redis/Lua
+    cjson, ProFTPD mod_copy, y la variante de Zephyr RTOS con un socket BLE): el apt-
+    install deja el paquete vulnerable INSTALADO, pero nunca lo arranca como demonio --
+    `apt-get install` solo copia los ficheros, no lanza ningun proceso (no hay systemd/
+    init en un contenedor efimero de 'docker run ... sleep N'). poc_cmd conecta a
+    127.0.0.1:<puerto> y falla con 'Connection refused'/un traceback de socket, nunca con
+    un crash reconocible -- un falso NEGATIVO de infraestructura, nunca un falso positivo,
+    pero bloquea CUALQUIER CVE de servicio de red bajo esta estrategia.
+
+    Dos intentos encadenados con '||', ambos silenciosos si no aplican (nunca rompe nada
+    para un CLI/parser que no es un servicio):
+      1. `service <pkg_name> start` -- funciona cuando apt SI registro un script real en
+         /etc/init.d/<pkg_name> (el caso comun cuando el nombre de paquete coincide con el
+         nombre del servicio, p.ej. 'proftpd').
+      2. `<pkg_name> & sleep 1` -- arranca el binario del paquete directamente en segundo
+         plano cuando su nombre de paquete ES tambien el nombre de su propio binario
+         (redis-server, proftpd) -- no cubre el caso donde difieren (openssh-server/sshd,
+         mysql-server/mysqld: mapear eso de forma generica y fiable queda fuera de alcance
+         aqui, ver ROADMAP.md), pero cubre una fraccion real y significativa de CVEs de
+         demonios simples."""
+    if not poc_cmd or ("127.0.0.1" not in poc_cmd and "localhost" not in poc_cmd):
+        return setup_cmds
+    if any("&" in sc for sc in setup_cmds):
+        return setup_cmds
+    start_cmd = (f"(service {pkg_name} start 2>/dev/null || "
+                 f"({pkg_name} & sleep 1)) 2>/dev/null; sleep 1 || true")
+    return [start_cmd] + setup_cmds
+
+
 def _pkg_name_looks_like_a_file_path(pkg_name: str) -> bool:
     """Rechazo mecanico generico, independiente de grounding: ningun nombre de paquete apt/apk
     real contiene '/' ni termina en una extension de fichero de codigo fuente. Confirmado en
@@ -4457,6 +4492,14 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     if len(setup_cmds) > _setup_cmds_before_compile_fix:
         step("  el LLM escribio un driver .c/.cpp pero nunca lo compilo en su plan -- "
             "anadiendo un paso de compilacion generico de respaldo antes de ejecutar el PoC")
+
+    _setup_cmds_before_service_start = len(setup_cmds)
+    setup_cmds = _maybe_prepend_service_start(poc_cmd, setup_cmds, pkg_name)
+    if len(setup_cmds) > _setup_cmds_before_service_start:
+        step(f"  '{poc_cmd[:40]}' se conecta a un servicio de red local pero 'apt-get "
+            f"install' solo instala {pkg_name!r}, nunca lo arranca (no hay systemd en un "
+            f"contenedor efimero) -- anadiendo un intento generico de arrancarlo antes "
+            f"del PoC")
 
     try:
         # Tercera estrategia de lab -- ver docstring de _auto_binary_stage y el comentario

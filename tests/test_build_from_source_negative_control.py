@@ -1562,3 +1562,32 @@ def test_pkg_version_looks_like_a_version_range_false_for_real_versions():
     assert _pkg_version_looks_like_a_version_range("6.0.16-1ubuntu1") is False
     assert _pkg_version_looks_like_a_version_range("2.6") is False
     assert _pkg_version_looks_like_a_version_range("") is False
+
+
+def test_maybe_prepend_service_start_adds_a_generic_start_attempt():
+    # Bug real confirmado en vivo TRES VECES esta sesion (CVE-2022-24834/Redis,
+    # CVE-2015-3306/ProFTPD, y el caso de Zephyr RTOS): 'apt-get install' deja el
+    # paquete vulnerable INSTALADO pero nunca lo arranca como demonio -- no hay systemd
+    # en un contenedor efimero de 'docker run ... sleep N'. poc_cmd conecta a
+    # 127.0.0.1:<puerto> y falla con 'Connection refused', nunca con un crash
+    # reconocible. Confirmado con un docker real que 'service proftpd start' SI arranca
+    # proftpd limpio.
+    from binoracle.workflows.auto_chain import _maybe_prepend_service_start
+    r = _maybe_prepend_service_start(
+        "python3 /tmp/exploit.py --host 127.0.0.1 --port 21", [], "proftpd")
+    assert len(r) == 1
+    assert "service proftpd start" in r[0]
+    assert "proftpd & sleep 1" in r[0]
+
+
+def test_maybe_prepend_service_start_skips_when_already_backgrounded():
+    from binoracle.workflows.auto_chain import _maybe_prepend_service_start
+    r = _maybe_prepend_service_start(
+        "curl http://127.0.0.1:8080/", ["redis-server &"], "redis-server")
+    assert r == ["redis-server &"]
+
+
+def test_maybe_prepend_service_start_skips_without_a_localhost_target():
+    from binoracle.workflows.auto_chain import _maybe_prepend_service_start
+    r = _maybe_prepend_service_start("./vulnerable_binary --flag input.dat", [], "libwebp")
+    assert r == []

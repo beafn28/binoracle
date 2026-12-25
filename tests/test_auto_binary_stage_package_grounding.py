@@ -1404,3 +1404,34 @@ def test_auto_binary_stage_dockerfile_sets_noninteractive_frontend(monkeypatch):
         assert "ENV DEBIAN_FRONTEND=noninteractive" in df
         # La version-rango basura nunca debe llegar al Dockerfile como '=version'.
         assert "before" not in df
+
+
+def test_auto_binary_stage_attempts_to_start_the_service_before_the_poc(monkeypatch):
+    # Bug real confirmado en vivo TRES VECES esta sesion (Redis, ProFTPD, Zephyr RTOS):
+    # 'apt-get install' instala el paquete vulnerable pero nunca lo arranca como demonio
+    # -- poc_cmd conecta a 127.0.0.1:<puerto> y falla con 'Connection refused', nunca
+    # con un crash reconocible.
+    from binoracle.workflows import binaryverify
+
+    captured = []
+
+    def fake_verify(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        captured.append(setup_cmds or [])
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    llm = _FakePackageInferLLM({
+        "package": "proftpd",
+        "version": "1.3.5",
+        "os": "ubuntu",
+        "poc_cmd": "python3 /tmp/exploit.py --host 127.0.0.1 --port 21",
+        "crash_pattern": "",
+    })
+    result = ChainResult(cve_id="CVE-2015-3306", cve_class="native")
+    _auto_binary_stage(
+        "CVE-2015-3306", cve_info="ProFTPD mod_copy arbitrary file read/write",
+        llm_notes={}, result=result, step=lambda m: None, llm=llm,
+    )
+    assert captured
+    assert any("service proftpd start" in sc for sc in captured[0])
