@@ -5706,6 +5706,41 @@ def test_auto_chain_classify_recognizes_openssh_as_native_not_web_race_condition
     assert _classify(_Info(), {}) == "native"
 
 
+def test_auto_chain_classify_sudo_heap_overflow_not_cli_despite_more_generic_hits():
+    # Bug real GRAVE, confirmado en vivo (CVE-2021-3156, "Baron Samedit" -- heap-based
+    # buffer overflow real en sudo, CVSS 7.8, CISA KEV, explotado activamente). Texto
+    # verbatim de la NVD: binary puntuaba 1 ("buffer overflow"), native puntuaba 1
+    # ("sudo"), pero cli puntuaba 2 ("command line", "argument") -- cli ganaba por
+    # CANTIDAD BRUTA de coincidencias genericas pese a que la descripcion tiene
+    # vocabulario inequivoco de corrupcion de memoria nativa en ambos otros lados. El
+    # pipeline enruta 'cli' a WEB INVESTIGATION (igual que 'web'/'unknown'), nunca a
+    # _auto_binary_stage -- el motor completo habria intentado inventar un endpoint
+    # HTTP para una CVE que es, literalmente, un desbordamiento de heap local en sudo.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        description = (
+            'Sudo before 1.9.5p2 contains an off-by-one error that can result in a '
+            'heap-based buffer overflow, which allows privilege escalation to root '
+            'via "sudoedit -s" and a command-line argument that ends with a single '
+            'backslash character.')
+    assert _classify(_Info(), {}) == "binary"
+
+
+def test_auto_chain_classify_still_recognizes_a_real_cli_case():
+    # Cero regresion: el caso que _CLI_SIGNALS SI existe para distinguir -- una app web
+    # pasando argv controlado por el atacante a un binario -- sin ninguna palabra de
+    # _BIN_SIGNALS/_NATIVE_SIGNALS presente, debe seguir clasificando 'cli' como antes.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        description = (
+            "A web application passes user-supplied input as a command-line argument "
+            "to an external npm package without sanitization, allowing command "
+            "injection via flag.")
+    assert _classify(_Info(), {}) == "cli"
+
+
 def test_auto_chain_classify_breaks_binary_web_ties_toward_binary():
     # Bug real, encontrado corriendo `investigate CVE-2022-37434` (zlib, heap-based buffer
     # over-read/overflow REAL en inflate.c via inflateGetHeader) de punta a punta: se

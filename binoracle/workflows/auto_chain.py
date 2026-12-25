@@ -965,6 +965,21 @@ def _classify(cve_info, llm_notes: dict) -> str:
         "web":    sum(1 for s in _WEB_SIGNALS    if _signal_match(s, text)),
     }
     best = max(scores, key=scores.get)
+    # Bug real GRAVE, confirmado en vivo (CVE-2021-3156, "Baron Samedit" -- heap-based buffer
+    # overflow real en sudo, CVSS 7.8, CISA KEV): texto de la NVD puntuaba binary=1 ("buffer
+    # overflow"), native=1 ("sudo"), cli=2 ("command line", "argument") -- 'cli' ganaba por
+    # CANTIDAD BRUTA pese a que ambos lados tienen vocabulario INEQUIVOCO de corrupcion de
+    # memoria nativa. La propia descripcion de _CLI_SIGNALS mas arriba ya documenta su
+    # proposito real: distinguir una app web pasando argv controlado a un binario, NUNCA
+    # una CVE nativa que simplemente describe su propio vector de disparo LOCAL con las
+    # mismas palabras genericas ("...via un argumento de linea de comandos que..." es como
+    # CASI cualquier CVE de sudo/bash/tar/etc. describe el trigger). Misma clase de bug ya
+    # arreglada una vez quitando "tool"/"utility" de esta misma lista (ver el comentario de
+    # _CLI_SIGNALS) -- aqui el resto de palabras genericas ("command line", "argument") hacen
+    # exactamente lo mismo. Mientras binary/native scoreen CUALQUIER acierto real, nunca
+    # deben perder frente a los aciertos genericos de cli.
+    if best == "cli" and (scores["binary"] > 0 or scores["native"] > 0):
+        best = "binary" if scores["binary"] >= scores["native"] else "native"
     return best if scores[best] > 0 else "unknown"
 
 
