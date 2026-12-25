@@ -1498,3 +1498,31 @@ def test_interpreter_apt_packages_for_poc_cmd_handles_a_leading_timeout():
     from binoracle.workflows.auto_chain import _interpreter_apt_packages_for_poc_cmd
     assert _interpreter_apt_packages_for_poc_cmd("timeout 5 python exploit.py") == (
         ["python3", "python-is-python3"])
+
+
+def test_python_pip_packages_for_script_maps_pwn_to_pwntools():
+    # Bug real confirmado en vivo (CVE-2022-24834, Redis/Lua cjson): tras arreglar
+    # 'python: not found', el PoC real escrito verbatim seguia fallando -- 'import pwn'
+    # (pwntools) es una libreria de terceros, no la estandar. 'pip install pwn' instalaria
+    # el paquete EQUIVOCADO (existe un paquete real en PyPI llamado literalmente 'pwn'),
+    # de ahi la traduccion explicita.
+    from binoracle.workflows.auto_chain import _python_pip_packages_for_script
+    script = "# redis_cve-2022-24834.py\nimport pwn\nimport threading\nimport sys\n"
+    assert _python_pip_packages_for_script(script) == ["pwntools"]
+
+
+def test_python_pip_packages_for_script_ignores_stdlib_only():
+    from binoracle.workflows.auto_chain import _python_pip_packages_for_script
+    assert _python_pip_packages_for_script("import os\nimport json\nimport sys\n") == []
+
+
+def test_python_pip_packages_for_script_handles_dotted_from_imports():
+    from binoracle.workflows.auto_chain import _python_pip_packages_for_script
+    pkgs = _python_pip_packages_for_script(
+        "import yaml\nfrom Crypto.Cipher import AES\nimport os\n")
+    assert set(pkgs) == {"PyYAML", "pycryptodome"}
+
+
+def test_python_pip_packages_for_script_empty_without_content():
+    from binoracle.workflows.auto_chain import _python_pip_packages_for_script
+    assert _python_pip_packages_for_script("") == []

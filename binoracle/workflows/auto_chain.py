@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import tempfile
 import time
 import traceback
@@ -2476,6 +2477,54 @@ def _missing_poc_script_from_real_text(
     return basename, block_m.group(2).encode("utf-8", errors="replace")
 
 
+_PY_IMPORT_RE = re.compile(
+    r'^(?:import\s+(\w+)(?:\.\w+)*|from\s+(\w+)(?:\.\w+)*\s+import)', re.MULTILINE)
+
+# Nombre de import -> nombre real del paquete pip, SOLO para los casos donde difieren
+# (el caso comun en PoCs de seguridad reales) -- el resto se instala tal cual se importa.
+_PY_IMPORT_TO_PIP_PACKAGE = {
+    "pwn": "pwntools",
+    "Crypto": "pycryptodome",
+    "yaml": "PyYAML",
+    "cv2": "opencv-python",
+    "PIL": "Pillow",
+    "dateutil": "python-dateutil",
+    "OpenSSL": "pyOpenSSL",
+    "jwt": "PyJWT",
+    "dotenv": "python-dotenv",
+    "docx": "python-docx",
+    "usb": "pyusb",
+    "serial": "pyserial",
+    "websocket": "websocket-client",
+    "nmap": "python-nmap",
+}
+
+
+def _python_pip_packages_for_script(script_content: str) -> List[str]:
+    """Extrae los nombres de modulo de las lineas 'import X'/'from X import ...' de nivel
+    superior de un script Python real (p.ej. escrito VERBATIM por
+    _missing_poc_script_from_real_text), filtra los de la libreria estandar, y traduce a
+    nombre real de paquete pip donde difiere (ver _PY_IMPORT_TO_PIP_PACKAGE).
+
+    Bug real confirmado en vivo (CVE-2022-24834, Redis/Lua cjson): tras arreglar
+    'python: not found' (_interpreter_apt_packages_for_poc_cmd), el PoC publico REAL
+    escrito verbatim seguia fallando -- esta vez con ModuleNotFoundError, porque hace
+    'import pwn' (pwntools, una libreria de terceros para explotacion binaria, nunca parte
+    de la libreria estandar) y el Dockerfile solo instala el interprete python3, nunca sus
+    dependencias. 'pip install pwn' (el nombre de import tal cual) instalaria el paquete
+    pip EQUIVOCADO -- existe un paquete real en PyPI llamado literalmente 'pwn', sin
+    relacion alguna con pwntools -- de ahi la tabla de traduccion explicita en vez de asumir
+    siempre que nombre de import == nombre de paquete pip."""
+    if not script_content:
+        return []
+    names = set()
+    for m in _PY_IMPORT_RE.finditer(script_content):
+        names.add(m.group(1) or m.group(2))
+    stdlib = getattr(sys, "stdlib_module_names", frozenset())
+    third_party = sorted(n for n in names if n and n not in stdlib and n != "__future__")
+    return [_PY_IMPORT_TO_PIP_PACKAGE.get(n, n) for n in third_party]
+
+
 _SYSTEM_BIN_PREFIX_RE = re.compile(r'(^|[;&|]\s*)(?:/usr/s?bin/|/s?bin/)(\S+)')
 
 
@@ -4120,6 +4169,23 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             f"escribia -- se escribira VERBATIM desde el PoC real leido (nunca via heredoc "
             f"del LLM)")
         setup_cmds = _chunked_base64_write_cmds(_script_basename, _script_content) + setup_cmds
+        if _script_basename.endswith(".py"):
+            _pip_pkgs = _python_pip_packages_for_script(
+                _script_content.decode("utf-8", errors="replace"))
+            if _pip_pkgs:
+                step(f"  '{_script_basename}' importa {', '.join(_pip_pkgs)} (libreria de "
+                    f"terceros, no de la libreria estandar) -- instalando con pip en el "
+                    f"Dockerfile (setup_cmds corre con --network none)")
+                # python3-pip explicito: python3 a secas (instalado por
+                # _interpreter_apt_packages_for_poc_cmd) no trae pip -- sin esto 'pip3
+                # install' fallaria con 'pip3: not found', el mismo tipo de bug de fondo
+                # otra vez (un paso da por hecho que el anterior dejo algo que en realidad
+                # no dejo).
+                dockerfile_body += (
+                    f"RUN apt-get update -qq && apt-get install -y --no-install-recommends "
+                    f"python3-pip || true\n"
+                    f"RUN (pip3 install --quiet {' '.join(_pip_pkgs)} || "
+                    f"pip install --quiet {' '.join(_pip_pkgs)}) || true\n")
 
     # Inyecta el payload binario REAL (ver fetch_public_poc_binary_files mas arriba) tal cual,
     # en bytes, ANTES de cualquier otro setup_cmd -- generados con _chunked_base64_write_cmds
