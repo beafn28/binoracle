@@ -2437,6 +2437,27 @@ claimed.
   libwebp's own real `extras/Makefile.am`, the actual pattern when a list is filled in
   later via `+=`) swallowed the following whole line as if it were its own value; fixed
   with `[ \t]*` (never crossing a line).
+- CVE-2021-3449 (OpenSSL NULL pointer dereference, TLS renegotiation DoS) surfaced two more
+  real bugs on two different runs (the package-inference LLM call is non-deterministic, so
+  the same CVE hit two distinct failure modes across retries). First run: the LLM claimed
+  `docker_image='openssl:1.1.1j'`, labeling OpenSSL "proprietary, no apt/apk package" --
+  exactly backwards, OpenSSL is about as apt-installable as software gets. Fixed by wiring
+  `binaryverify.is_image_not_found` (already existed, already used by a different lab flow
+  in cve_agent.py, just never connected here) into `_auto_binary_stage`'s
+  `known_docker_image` branch: on a genuine "image not found", it now retries once via the
+  ordinary apt-based Dockerfile instead of giving up. Second run, confirmed this fix works
+  (no docker_image hallucination this time) but surfaced a **different, not-yet-fixed
+  gap**: the LLM generated `poc_cmd='go run . -host 127.0.0.1:4433'`, correctly reflecting
+  that the real public PoC (`riptl/cve-2021-3449`) is a Go program acting as a malicious TLS
+  client -- but the generic apt-based lab Dockerfile only installs the vulnerable C library
+  (`openssl`) plus `build-essential`, never a language toolchain matching the PoC's own
+  language, so `go run` failed with `exit=127 'go: not found'`. This is a different class of
+  gap from the CLI-tool-name grounding above (that's for a project's OWN build output; this
+  is for running the PoC driver's source code, which can be in any language -- Go here, but
+  just as plausibly Python/Rust/C for a different CVE). Not attempted yet: would need
+  detecting the PoC's language (from file extensions already seen when
+  `fetch_public_poc_source`/`fetch_public_poc_binary_files` read the repo) and adding the
+  matching toolchain install to the Dockerfile generically.
 
 ### Zero-tolerance false-positive sweeps (ongoing)
 
