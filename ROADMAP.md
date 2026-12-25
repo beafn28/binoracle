@@ -2513,6 +2513,36 @@ confirm_string/confirm_timing/canary signal:
   actively-maintained non-WordPress CMSs on GitHub (Drupal, Ghost, Strapi, Directus and similar)
   to find and fix the engine's blind spots on unfamiliar auth/routing/plugin-install shapes,
   rather than continuing to deepen WordPress-specific coverage alone.
+- **[L] The most severe false positive found in this whole project, live (CVE-2024-6387,
+  "regreSSHion" -- a signal-handling race condition in sshd during `LoginGraceTime`, CWE-
+  362/364).** Its NVD description has no `_BIN_SIGNALS` vocabulary (no "heap"/"buffer"/
+  "overflow" -- it's a C-level signal-safety bug, not memory corruption) and neither
+  "openssh" nor "sshd" were in `_NATIVE_SIGNALS`, so `_classify` scored it `"unknown"` and
+  the pipeline routed it to WEB INVESTIGATION -- the same structural gap already found and
+  fixed three times this session for `git`/`liblzma` (see above). Every one of those three
+  prior misroutes just wasted budget scaffolding an irrelevant web app and ended `NO
+  CONFIRMADO`. This one did not: `verify_generic_race_condition`'s double-burst mechanism
+  ran against a lab Qwen had invented entirely from scratch (no real source was ever
+  fetched for this run -- the report literally says "No hay evidencia de código fuente
+  disponible") -- `POST /api/redeem` with a hardcoded `confirm_string`, `CWE-78` mentioned
+  with no connection to the real bug -- found its OWN fabricated double-redemption race
+  (which is real, just irrelevant), and the engine reported `VERIFIED` at 88% confidence
+  for a CVE whose real mechanism is a signal race inside sshd's C code. Fixed the narrow
+  cause the same proven way: added `"openssh"`/`"sshd"` to `_NATIVE_SIGNALS`. **The broader
+  risk is NOT fixed and is explicitly flagged here as the top-priority follow-up**: nothing
+  stops a FUTURE CVE that also scores `"unknown"` (any native/C bug whose NVD prose happens
+  to lack every keyword in these lists -- an inherently incomplete, open-ended set) and
+  whose `vuln_class` happens to map to a generic web verifier that can self-confirm without
+  any real source grounding (race-condition/TOCTOU here, but business-logic/IDOR-style
+  verifiers built the same way are equally exposed) from reaching `VERIFIED=True` the exact
+  same way again. The root fix that would close this class of risk generically, not
+  attempted tonight given the risk of a late-night regression across many already-passing
+  CVE scenarios: before any generic web verifier is allowed to report `verified=True`,
+  require that SOME real source/grounding was actually fetched for this CVE (not a lab
+  invented wholesale by Qwen from the CVE's prose alone) -- mirroring the guard that
+  already exists for binary labs (`_moved_installs` → "un crash en un harness recien
+  escrito... NO se marca verificado sin evidencia mas fuerte", `_auto_binary_stage`) but
+  currently missing from the generic web-verifier family entirely.
 
 ## Cross-cutting quality (ongoing)
 
