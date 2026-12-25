@@ -717,6 +717,8 @@ _WEB_SIGNALS = [
     "odoo", "erpnext", "dolibarr", "invoiceninja", "snipe-it", "glpi",
     "netbox", "nautobot", "device42", "racktables",
     "libwebp",
+    "vcenter server plugin",
+    "pulse connect secure",
 ]
 _BIN_SIGNALS = [
     "buffer overflow", "heap overflow", "stack overflow", "heap corruption",
@@ -1578,6 +1580,27 @@ def _sanitize_poc_cmd_placeholders(poc_cmd: str, dockerfile_body: str) -> Tuple[
 
 _PKG_INSTALL_CMD_RE = re.compile(
     r'\b(?:apt-get|apt)\s+install\b|\bapk\s+add\b|\b(?:yum|dnf)\s+install\b', re.I)
+# Bug real confirmado en vivo (CVE-2017-7494, SambaCry): el LLM anadio
+# 'git clone https://github.com/omri9741/impacket.git' a setup_cmds para traer una
+# dependencia Python que su propio exploit.py necesita -- redundante o no (a diferencia del
+# caso build-desde-fuente de _discard_redundant_project_build_steps mas abajo, aqui NO hay
+# ningun Dockerfile que ya clone nada: esta es la ruta generica de apt-install), setup_cmds
+# corre SIN RED (el mismo motivo exacto que ya cubre esta funcion para apt-get/apk install),
+# asi que el clone esta condenado a fallar igual (confirmado: exit=128, abortando TODA la
+# fase de setup). 'pip/pip3/npm install' sufren el mismo problema por el mismo motivo --
+# cualquier operacion de red en setup_cmds, sea cual sea el gestor, pertenece al Dockerfile
+# (que SI tiene red durante 'docker build'), nunca a setup_cmds. Deliberadamente NO fusionado
+# en _PKG_INSTALL_CMD_RE de arriba: ese regex tambien decide que' se "descarta" (nunca se
+# mueve) en la preparacion de la estrategia de build-desde-fuente mas abajo, donde un
+# 'git clone' SI es puramente redundante (el Dockerfile generado ya clona el proyecto) y
+# _discard_redundant_project_build_steps necesita verlo tal cual para limpiar tambien un
+# 'cd <dir>' huerfano que apuntaria a ese mismo clone -- fusionarlo aqui hacia que
+# _move_pkg_installs_from_setup_to_dockerfile se adelantara y "moviera" el clone a un
+# Dockerfile vacio (descartado sin uso) ANTES de que esa limpieza mas completa pudiera
+# correr, perdiendo el mensaje especifico y la limpieza del 'cd' huerfano (confirmado por
+# dos tests existentes que empezaron a fallar con el cambio fusionado).
+_NETWORK_FETCH_CMD_RE = re.compile(
+    r'\bgit\s+clone\b|\bpip3?\s+install\b|\bnpm\s+install\b', re.I)
 # Confirmado en vivo (CVE-2025-14957, WebAssembly Binaryen): el LLM a veces anade su PROPIO
 # 'git clone' a setup_cmds (p.ej. pensando que necesita el codigo fuente el mismo) pese a que
 # la estrategia de build-desde-fuente YA clona y construye el proyecto real en el Dockerfile
@@ -1704,10 +1727,18 @@ def _git_clone_target_dir(cmd: str) -> str:
 
 
 def _move_pkg_installs_from_setup_to_dockerfile(
-        setup_cmds: List[str], dockerfile_body: str) -> Tuple[List[str], str, List[str]]:
+        setup_cmds: List[str], dockerfile_body: str,
+        also_move_network_fetches: bool = False) -> Tuple[List[str], str, List[str]]:
     """Mueve cualquier comando de instalacion de paquetes (apt-get/apt/apk/yum/dnf) que el LLM
     haya puesto en setup_cmds al propio Dockerfile (como una linea RUN mas, al final), en vez
     de dejarlo ahi para que falle en runtime.
+
+    also_move_network_fetches: ademas mueve 'git clone'/'pip install'/'npm install' (ver
+    _NETWORK_FETCH_CMD_RE) -- SOLO para la ruta generica de apt-install, donde no hay ningun
+    Dockerfile que ya clone nada. Por defecto False: la llamada que prepara setup_cmds para
+    _try_build_from_source_strategy debe seguir viendo el 'git clone' intacto, para que
+    _discard_redundant_project_build_steps (mas especifico: tambien limpia un 'cd <dir>'
+    huerfano hacia el mismo directorio) sea quien decida que hacer con el, no esta funcion.
 
     Confirmado en vivo investigando CVE-2022-37434 (zlib): el nuevo paso de la instruccion del
     LLM para CVEs que necesitan compilar un harness (ver el system prompt de arriba) le pedia
@@ -1725,6 +1756,10 @@ def _move_pkg_installs_from_setup_to_dockerfile(
     Dockerfile, antes de que el contenedor se lance. Generico por diseno (detecta el patron de
     comando, no un paquete concreto como 'build-essential') para cubrir cualquier CVE futuro
     de esta misma forma, no solo zlib."""
+    def _is_install_cmd(c: str) -> bool:
+        return bool(_PKG_INSTALL_CMD_RE.search(c)
+                    or (also_move_network_fetches and _NETWORK_FETCH_CMD_RE.search(c)))
+
     remaining: List[str] = []
     moved: List[str] = []
     for cmd in setup_cmds:
@@ -1735,13 +1770,13 @@ def _move_pkg_installs_from_setup_to_dockerfile(
         # instalacion y dejar el resto en setup_cmds, donde de verdad pertenece.
         if "&&" in cmd:
             _parts = [p.strip() for p in cmd.split("&&") if p.strip()]
-            _install_parts = [p for p in _parts if _PKG_INSTALL_CMD_RE.search(p)]
-            _other_parts = [p for p in _parts if not _PKG_INSTALL_CMD_RE.search(p)]
+            _install_parts = [p for p in _parts if _is_install_cmd(p)]
+            _other_parts = [p for p in _parts if not _is_install_cmd(p)]
             if _install_parts and _other_parts:
                 moved.extend(_install_parts)
                 remaining.append(" && ".join(_other_parts))
                 continue
-        if _PKG_INSTALL_CMD_RE.search(cmd):
+        if _is_install_cmd(cmd):
             moved.append(cmd)
         else:
             remaining.append(cmd)
@@ -4111,7 +4146,7 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     _moved_installs: List[str] = []
     if not known_docker_image:
         setup_cmds, dockerfile_body, _moved_installs = _move_pkg_installs_from_setup_to_dockerfile(
-            setup_cmds, dockerfile_body)
+            setup_cmds, dockerfile_body, also_move_network_fetches=True)
         if _moved_installs:
             step(f"  moviendo {len(_moved_installs)} instalacion(es) de paquete de setup_cmds "
                  f"al Dockerfile (setup_cmds corre sin red, --network none): "
@@ -4164,7 +4199,8 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                     f"para '{pkg_name}'...")
                 from .binaryverify import verify_binary_crash_via_dockerfile
                 _fb_setup_cmds, _fb_dockerfile_body, _fb_moved = (
-                    _move_pkg_installs_from_setup_to_dockerfile(setup_cmds, dockerfile_body))
+                    _move_pkg_installs_from_setup_to_dockerfile(
+                        setup_cmds, dockerfile_body, also_move_network_fetches=True))
                 wr = verify_binary_crash_via_dockerfile(
                     dockerfile_body=_fb_dockerfile_body,
                     poc_cmd=poc_cmd,

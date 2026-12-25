@@ -388,6 +388,41 @@ def test_move_pkg_installs_from_setup_to_dockerfile_splits_a_chained_unrelated_s
     assert "RUN apt-get install -y netcat" in new_body
 
 
+def test_move_pkg_installs_from_setup_to_dockerfile_also_moves_git_clone_and_pip_install():
+    """Bug real confirmado en vivo (CVE-2017-7494, SambaCry): el LLM anadio
+    'git clone https://github.com/omri9741/impacket.git' a setup_cmds para traer una
+    dependencia Python que su propio exploit.py necesita. setup_cmds corre sin red (el mismo
+    motivo exacto ya cubierto para apt-get/apk install) -- el clone esta condenado a fallar
+    igual (confirmado: exit=128, abortando toda la fase de setup). 'pip/pip3/npm install'
+    sufren el mismo problema por el mismo motivo."""
+    setup_cmds = [
+        "rm -f exploit.py",
+        "echo BASE64DATA | base64 -d >> exploit.py",
+        "git clone https://github.com/omri9741/impacket.git",
+        "pip3 install requests",
+    ]
+    dockerfile_body = "FROM ubuntu:22.04\nRUN apt-get install -y --no-install-recommends samba\n"
+    remaining, new_body, moved = _move_pkg_installs_from_setup_to_dockerfile(
+        setup_cmds, dockerfile_body, also_move_network_fetches=True)
+    assert moved == [
+        "git clone https://github.com/omri9741/impacket.git", "pip3 install requests"]
+    assert remaining == setup_cmds[:2]
+    assert "RUN git clone https://github.com/omri9741/impacket.git" in new_body
+    assert "RUN pip3 install requests" in new_body
+
+
+def test_move_pkg_installs_from_setup_to_dockerfile_leaves_git_clone_by_default():
+    # Por defecto (also_move_network_fetches=False, usado por la preparacion de
+    # _try_build_from_source_strategy) el 'git clone' debe quedarse intacto en setup_cmds --
+    # esa estrategia necesita verlo tal cual para que _discard_redundant_project_build_steps
+    # (mas especifico: tambien limpia un 'cd <dir>' huerfano) decida que hacer con el, no
+    # esta funcion. Cero regresion para la llamada existente que no pasa el flag.
+    setup_cmds = ["git clone https://github.com/WebAssembly/binaryen.git"]
+    remaining, new_body, moved = _move_pkg_installs_from_setup_to_dockerfile(setup_cmds, "")
+    assert moved == []
+    assert remaining == setup_cmds
+
+
 def test_auto_binary_stage_moves_build_essential_install_into_dockerfile(monkeypatch):
     """Integracion end-to-end (sin Docker real): el LLM propone, siguiendo la nueva
     instruccion del system prompt para CVEs que necesitan compilar un harness, setup_cmds =
