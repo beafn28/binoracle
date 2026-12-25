@@ -832,7 +832,20 @@ _NATIVE_SIGNALS = ["sudo", "openssl", "curl", "bash", "zip", "gzip", "tar", "git
                    # database" (dos palabras, no "oracle" a secas) para no arrastrar productos
                    # Oracle que SI son web/Java reales (WebLogic, E-Business Suite, PeopleSoft)
                    # hacia la ruta binaria por error.
-                   "oracle database"]
+                   "oracle database",
+                   # Bug real confirmado en vivo (CVE-2015-3306, ProFTPD mod_copy -- lectura/
+                   # escritura de ficheros arbitrarios via 'site cpfr'/'site cpto'): la
+                   # descripcion real de la NVD ("The mod_copy module in ProFTPD 1.3.5 allows
+                   # remote attackers to read and write to arbitrary files...") no tiene
+                   # ninguna palabra de _BIN_SIGNALS (no es corrupcion de memoria, es un bug
+                   # logico de autorizacion de comandos FTP) ni "proftpd"/"ftp" estaban en
+                   # ninguna de las cuatro listas -- puntuaba 'unknown' en las cuatro, y el
+                   # pipeline enrutaba eso a WEB INVESTIGATION (igual que 'web'/'cli') para un
+                   # demonio FTP real en C, sin superficie HTTP alguna. 'ftp' a secas (generico,
+                   # cubre tambien vsftpd/pure-ftpd/wu-ftpd, protegido por limite de palabra al
+                   # tener <=4 caracteres) ademas de 'proftpd' (nombre especifico de este
+                   # demonio).
+                   "proftpd", "ftp"]
 
 # Library-level CVEs: affect a package/library that needs a wrapper app to exploit via HTTP
 _LIBRARY_PACKAGES = [

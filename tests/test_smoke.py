@@ -5706,6 +5706,22 @@ def test_auto_chain_classify_recognizes_openssh_as_native_not_web_race_condition
     assert _classify(_Info(), {}) == "native"
 
 
+def test_auto_chain_classify_recognizes_proftpd_as_native_not_unknown():
+    # Bug real confirmado en vivo (CVE-2015-3306, ProFTPD mod_copy -- lectura/escritura de
+    # ficheros arbitrarios via 'site cpfr'/'site cpto'). Texto verbatim de la NVD: no tiene
+    # ninguna palabra de _BIN_SIGNALS (bug logico de autorizacion, no corrupcion de
+    # memoria) ni "proftpd"/"ftp" estaban en ninguna de las cuatro listas -- puntuaba
+    # 'unknown' en las cuatro, y el pipeline enrutaba eso a WEB INVESTIGATION para un
+    # demonio FTP real en C, sin superficie HTTP alguna.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        description = (
+            "The mod_copy module in ProFTPD 1.3.5 allows remote attackers to read and "
+            "write to arbitrary files via the site cpfr and site cpto commands.")
+    assert _classify(_Info(), {}) == "native"
+
+
 def test_auto_chain_classify_sudo_heap_overflow_not_cli_despite_more_generic_hits():
     # Bug real GRAVE, confirmado en vivo (CVE-2021-3156, "Baron Samedit" -- heap-based
     # buffer overflow real en sudo, CVSS 7.8, CISA KEV, explotado activamente). Texto
