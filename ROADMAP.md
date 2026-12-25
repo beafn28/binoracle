@@ -2494,6 +2494,24 @@ claimed.
   build` against an image that genuinely doesn't exist, where all three appear together.
   This likely explains a meaningful share of every "Docker image hallucination" noted
   above and elsewhere tonight -- not every one was necessarily the LLM's fault.
+- **A real, confirmed gap in the Drupal-core lab, found live testing CVE-2018-7600
+  ("Drupalgeddon2").** The lab (`drupalverify.py::_bootstrap_drupal_lab`) IS genuinely
+  grounded, not fabricated -- it installs a real Drupal site via `drush site:install`
+  inside a real Docker container, the same honest mechanism already working for
+  contrib-module CVEs. The problem: `_DRUPAL_DRUSH_IMAGE = "binoracle-drupal-drush:10"` is
+  built from the official `drupal:10-apache` image, HARDCODED to major version 10, with no
+  parameter anywhere to pin a different one. CVE-2018-7600 only affects Drupal core 7.x/
+  8.x (patched before 9 or 10 ever existed) -- the lab installed a current, fully-patched
+  Drupal 10 site and correctly found nothing, an honest `NO CONFIRMADO` but for the wrong
+  reason (testing a version the CVE was never about, not a failed exploit attempt). This
+  silently affects EVERY Drupal-core CVE whose affected range doesn't include 10 -- a
+  large fraction of historical Drupal-core CVEs, Drupalgeddon2 being the most famous.
+  Not fixed tonight: unlike the contrib-module path (which already parameterizes the
+  module/version to install), properly supporting Drupal 7/8/9 would mean building and
+  maintaining separate Drush/Composer/PHP toolchain images per major version -- Drupal's
+  major versions are near-total rewrites (7 doesn't even use Composer the way 8+ does),
+  not just a version string to swap in the same Dockerfile. A real, scoped feature for a
+  future session, not a one-line fix.
 
 ### Zero-tolerance false-positive sweeps (ongoing)
 
