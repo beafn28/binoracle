@@ -4550,6 +4550,9 @@ def verify_generic_path_traversal(
                     # boilerplate, not proof the traversal payload reached the filesystem.
                     if (not present and confirm_string
                             and confirm_string.lower() in _resp_body.lower()
+                            # 4xx/5xx error pages echo the request (path/params); a
+                            # confirm_string inside one is not file content.
+                            and 200 <= (getattr(resp, "status_code", 0) or 0) < 400
                             and _cand_confirm_baseline_hit is not True):
                         present = True
                 tried.append({"payload": payload_value, "status": resp.status_code,
