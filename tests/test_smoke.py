@@ -5741,6 +5741,26 @@ def test_auto_chain_classify_still_recognizes_a_real_cli_case():
     assert _classify(_Info(), {}) == "cli"
 
 
+def test_signal_match_requires_word_boundary_for_long_single_word_signals():
+    # Bug real, confirmado en vivo (CVE-2022-42889, Apache Commons Text "Text4Shell"): el
+    # signal web 'express' (7 caracteres, por encima del viejo umbral de <=4 que exigia
+    # limite de palabra) coincidia por SUBCADENA dentro de la palabra inglesa normal
+    # "expressions" ("execute EXPRESSions using the JVM script execution engine"), sin
+    # ninguna relacion con el framework Express.js, puntuando web=1 para una CVE de
+    # interpolacion de variables en una libreria Java. El umbral fijo (<=4) solo protegia
+    # señales cortas tipo 'rop'/'pe' -- cualquier señal de una sola palabra alfanumerica,
+    # sea cual sea su longitud, tiene el mismo riesgo.
+    from binoracle.workflows.auto_chain import _signal_match
+    assert _signal_match("express", "execute expressions using the jvm") is False
+    assert _signal_match("express", "a node.js express application") is True
+    assert _signal_match("django", "the djangoapp module handles this") is False
+    assert _signal_match("django", "a django web application") is True
+    # Cero regresion: señales con puntuacion que \b no maneja de forma fiable siguen su
+    # rama de siempre (substring/hyphen-tolerant), nunca la de limite de palabra.
+    assert _signal_match("mach-o", "a mach-o binary") is True
+    assert _signal_match("sudo", "sudo before 1.9.5p2") is True
+
+
 def test_auto_chain_classify_breaks_binary_web_ties_toward_binary():
     # Bug real, encontrado corriendo `investigate CVE-2022-37434` (zlib, heap-based buffer
     # over-read/overflow REAL en inflate.c via inflateGetHeader) de punta a punta: se

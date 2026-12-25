@@ -917,7 +917,23 @@ def _signal_match(signal: str, text: str) -> bool:
     aparecen con GUION en la descripcion real tan a menudo como con espacio -- un signal
     literal de una sola forma ("use after free", "double free") se perdia media de las CVEs
     reales de esa clase sin ningun motivo salvo la puntuacion del texto original."""
-    if len(signal) <= 4:
+    if len(signal) <= 4 or re.fullmatch(r'\w+', signal):
+        # Bug real confirmado en vivo (CVE-2022-42889, Apache Commons Text "Text4Shell"):
+        # el signal web 'express' (7 caracteres -- por encima del viejo umbral de <=4 que
+        # exigia limite de palabra) coincidia por SUBCADENA dentro de la palabra inglesa
+        # normal "expressions" ("...execute EXPRESSions using the JVM script execution
+        # engine..."), sin ninguna relacion real con el framework Express.js -- puntuaba
+        # web=1 para una CVE de interpolacion de variables en una libreria Java, que no
+        # tiene nada que ver con Node/Express. El umbral de longitud fijo (<=4) solo
+        # protegia señales cortas tipo 'rop'/'pe' (ver docstring); cualquier señal de UNA
+        # SOLA PALABRA alfanumerica (sin guion/punto/parentesis, que _SYSTEM_BIN_PREFIX_RE
+        # y companeros ya saben que rompen \b de todas formas) tiene exactamente el mismo
+        # riesgo de aterrizar a medias dentro de una palabra inglesa normal o un termino
+        # no relacionado mas largo, sea cual sea su longitud -- ningun nombre de producto/
+        # framework real en esta lista necesita jamas matchear como subcadena de otra
+        # palabra. Las señales con guion/punto/parentesis ('mach-o', 'node.js', 'assert(')
+        # siguen la rama de abajo sin cambios -- \b no funciona de forma fiable con esa
+        # puntuacion.
         return bool(re.search(r'\b' + re.escape(signal) + r'\b', text))
     if signal in text:
         return True
