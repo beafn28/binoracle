@@ -13206,7 +13206,24 @@ def verify_generic_ldap_injection(
                 st_t, body_t = _send(_true_payload)
                 st_f, body_f = _send(_false_payload)
                 _len_diff = abs(len(body_t) - len(body_f))
-                if _len_diff >= 100 or (st_t != st_f):
+                # Require >100B diff OR status mismatch — smaller diffs are Docker jitter.
+                _ldap_differs = _len_diff >= 100 or (st_t != st_f)
+                if _ldap_differs:
+                    # Negative control / repeatability: a single TRUE/FALSE pair can differ
+                    # purely from noise (dynamic body, timestamps, rate-limit 429, flaky 5xx).
+                    # Re-send both and require the same differential to reproduce with each
+                    # side stable; otherwise it is inconclusive, not VERIFIED. Mirrors the
+                    # NoSQL $where boolean-blind hardening above.
+                    st_t2, body_t2 = _send(_true_payload)
+                    st_f2, body_f2 = _send(_false_payload)
+                    _stable = (st_t2 == st_t and st_f2 == st_f
+                               and abs(len(body_t2) - len(body_t)) < 100
+                               and abs(len(body_f2) - len(body_f)) < 100)
+                    _redif = abs(len(body_t2) - len(body_f2)) >= 100 or (st_t2 != st_f2)
+                    if not (_stable and _redif):
+                        step("LDAP boolean-blind: diferencial no reproducible (ruido) — inconclusivo")
+                        _ldap_differs = False
+                if _ldap_differs:
                     res.verified = True
                     res.ok = True
                     res.evidence["ldap_technique"] = "boolean-blind-wildcard"
