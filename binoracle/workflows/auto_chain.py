@@ -764,7 +764,29 @@ _CLI_SIGNALS = ["cli", "command line", "npm package", "pip package", "gem ",
 # "argument", "command injection via flag"...) siguen cubriendo el caso real que esta clase
 # existe para distinguir -- una app web pasando entrada de usuario como argv a un binario.
 _NATIVE_SIGNALS = ["sudo", "openssl", "curl", "bash", "zip", "gzip", "tar", "git",
-                   "liblzma",
+                   "liblzma", "openssh", "sshd",
+                   # Bug real GRAVE confirmado en vivo (CVE-2024-6387, "regreSSHion" --
+                   # carrera de senales en sshd durante el timeout de LoginGraceTime,
+                   # CWE-362/364): la descripcion de la NVD ("a race condition which can
+                   # lead sshd to handle some signals in an unsafe manner") no tiene
+                   # ninguna palabra de _BIN_SIGNALS (no dice heap/buffer/overflow) ni
+                   # "openssh"/"sshd" estaban en _NATIVE_SIGNALS antes de este fix --
+                   # puntuaba 'unknown' y el pipeline lo enrutaba a WEB INVESTIGATION.
+                   # A diferencia de los casos anteriores (que solo desperdiciaban
+                   # presupuesto), aqui el verificador generico de race-condition
+                   # (verify_generic_race_condition) SI marco VERIFIED=True al 88% de
+                   # confianza -- contra un lab web completamente INVENTADO por Qwen
+                   # desde cero ('POST /api/redeem', 'confirm_string=binoracle-race-
+                   # condition-secret-...', CWE-78 mencionado sin venir a cuento), sin
+                   # NINGUNA relacion real con una carrera de señales en C dentro de
+                   # sshd. El mecanismo de doble-rafaga SI funciona correctamente para
+                   # el vuln_class que fue DISEÑADO a probar (una carrera TOCTOU real
+                   # de una app web, p.ej. canjear un cupon dos veces) -- el problema de
+                   # raiz es exactamente este: enrutar una CVE de C/señales a un
+                   # verificador de carreras HTTP nunca puede ser correcto, pasara lo
+                   # que pasare dentro del verificador. Este es el ejemplo mas grave de
+                   # esta clase de bug encontrado en toda la sesion: viola directamente
+                   # la regla de "cero falsos positivos por construccion" del proyecto.
                    # Confirmado en vivo (CVE-2024-3094, el backdoor de XZ Utils/liblzma
                    # en la cadena de suministro): la descripcion de la NVD ("the liblzma
                    # build process extracts a prebuilt object file from a disguised test

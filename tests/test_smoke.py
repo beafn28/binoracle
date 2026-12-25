@@ -5683,6 +5683,29 @@ def test_auto_chain_classify_recognizes_liblzma_as_a_native_library():
     assert _classify(_Info(), {}) == "native"
 
 
+def test_auto_chain_classify_recognizes_openssh_as_native_not_web_race_condition():
+    # Bug real MAS GRAVE encontrado en toda la sesion (CVE-2024-6387, "regreSSHion" --
+    # carrera de señales en sshd durante LoginGraceTime, CWE-362/364). La descripcion
+    # real de la NVD no tiene palabras de _BIN_SIGNALS (no dice heap/buffer/overflow) ni
+    # "openssh"/"sshd" estaban en _NATIVE_SIGNALS antes de este fix -- puntuaba "unknown"
+    # y el pipeline lo enrutaba a WEB INVESTIGATION. A diferencia de otras CVEs mal
+    # clasificadas esta sesion (que solo desperdiciaban presupuesto en NO CONFIRMADO),
+    # aqui el verificador generico de race-condition SI marco VERIFIED=True al 88% de
+    # confianza contra un lab web INVENTADO por Qwen desde cero ('POST /api/redeem',
+    # un 'confirm_string' hardcodeado), sin ninguna relacion real con una carrera de
+    # señales en C dentro de sshd -- un falso positivo real, viola directamente la regla
+    # de "cero falsos positivos por construccion" del proyecto. Texto verbatim de NVD.
+    from binoracle.workflows.auto_chain import _classify
+
+    class _Info:
+        description = (
+            "A security regression (CVE-2006-5051) was discovered in OpenSSH's server "
+            "(sshd). There is a race condition which can lead sshd to handle some "
+            "signals in an unsafe manner. An unauthenticated, remote attacker may be "
+            "able to trigger it by failing to authenticate within a set time period.")
+    assert _classify(_Info(), {}) == "native"
+
+
 def test_auto_chain_classify_breaks_binary_web_ties_toward_binary():
     # Bug real, encontrado corriendo `investigate CVE-2022-37434` (zlib, heap-based buffer
     # over-read/overflow REAL en inflate.c via inflateGetHeader) de punta a punta: se
