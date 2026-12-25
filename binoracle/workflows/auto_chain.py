@@ -4111,7 +4111,7 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
         # CVE -- se usa en su lugar la imagen Docker REAL conocida directamente, sin generar
         # ningun Dockerfile.
         if known_docker_image:
-            from .binaryverify import verify_binary_crash_in_docker
+            from .binaryverify import is_image_not_found, verify_binary_crash_in_docker
             step(f"  levantando lab efímero Docker para {pkg_name} desde la imagen conocida "
                  f"{known_docker_image!r} (software propietario, sin paquete apt/apk)...")
             wr = verify_binary_crash_in_docker(
@@ -4123,6 +4123,34 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                 timeout_seconds=30,
                 budget_s=180.0,
             )
+            # Bug real confirmado en vivo (CVE-2021-3449, OpenSSL): el LLM afirmo
+            # 'docker_image'='openssl:1.1.1j' pese a que el prompt pide ESTO solo para
+            # software propietario SIN paquete apt/apk -- OpenSSL es exactamente lo
+            # contrario, instalable con un simple 'apt-get install openssl' en cualquier
+            # distro. La imagen inventada nunca existio en Docker Hub ("Unable to find
+            # image 'openssl:1.1.1j' locally... pull access denied"), y sin este
+            # fallback el lab entero se rendia ahi mismo, aunque el Dockerfile normal
+            # basado en apt (ya construido mas arriba como 'dockerfile_body', nunca
+            # usado en esta rama) habria funcionado perfectamente. is_image_not_found
+            # distingue esto (una imagen que genuinamente no existe) de un hipo
+            # transitorio de red/daemon -- solo en ese caso concreto vale la pena
+            # reintentar con la via apt normal en vez de rendirse.
+            if is_image_not_found(wr):
+                step(f"  la imagen conocida {known_docker_image!r} no existe de verdad en el "
+                    f"registro (afirmacion de 'software propietario' del LLM probablemente "
+                    f"equivocada) -- reintentando con el Dockerfile normal basado en apt/apk "
+                    f"para '{pkg_name}'...")
+                from .binaryverify import verify_binary_crash_via_dockerfile
+                _fb_setup_cmds, _fb_dockerfile_body, _fb_moved = (
+                    _move_pkg_installs_from_setup_to_dockerfile(setup_cmds, dockerfile_body))
+                wr = verify_binary_crash_via_dockerfile(
+                    dockerfile_body=_fb_dockerfile_body,
+                    poc_cmd=poc_cmd,
+                    crash_patterns=[crash_pattern] if crash_pattern else [],
+                    setup_cmds=_fb_setup_cmds,
+                    on_step=step,
+                    timeout_seconds=30,
+                )
         else:
             from .binaryverify import verify_binary_crash_via_dockerfile
             step(f"  levantando lab efímero Docker para {pkg_name}...")

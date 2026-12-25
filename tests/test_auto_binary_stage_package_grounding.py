@@ -1217,3 +1217,54 @@ def test_auto_binary_stage_strips_inline_backticks_from_generated_poc_cmd(monkey
     assert "`" not in captured["poc_cmd"], (
         f"las comillas invertidas no se limpiaron del poc_cmd generado: {captured['poc_cmd']!r}")
     assert captured["poc_cmd"].startswith("./libredwg"), captured["poc_cmd"]
+
+
+def test_hallucinated_proprietary_docker_image_falls_back_to_apt_dockerfile(monkeypatch):
+    # Bug real encontrado en vivo probando CVE-2021-3449 (OpenSSL): el LLM afirmo
+    # docker_image='openssl:1.1.1j' pese a que el prompt pide esto SOLO para software
+    # propietario sin paquete apt/apk -- OpenSSL es justo lo contrario (instalable con un
+    # simple 'apt-get install openssl'). La imagen inventada nunca existio en Docker Hub
+    # ("Unable to find image... pull access denied"), y sin este fallback el lab entero se
+    # rendia ahi mismo pese a que la via apt normal (el Dockerfile ya construido, solo sin
+    # usar en esta rama) habria funcionado.
+    from binoracle.workflows import binaryverify
+
+    calls = {"known_image": None, "dockerfile": None}
+
+    def fake_verify_in_docker(docker_image, poc_cmd, **kw):
+        calls["known_image"] = docker_image
+        return WpVerifyResult(
+            ok=False, available=True, verified=False,
+            detail=f"no se pudo arrancar el contenedor ({docker_image})",
+            evidence={"launch_stderr": "Unable to find image 'openssl:1.1.1j' locally\n"
+                                        "pull access denied for openssl"})
+
+    def fake_verify_via_dockerfile(dockerfile_body, poc_cmd, setup_cmds=None, **kw):
+        calls["dockerfile"] = dockerfile_body
+        return WpVerifyResult(ok=True, available=True, verified=True,
+                              detail="crash confirmado via apt")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_in_docker", fake_verify_in_docker)
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile",
+                        fake_verify_via_dockerfile)
+
+    class _FakeLLM:
+        def chat(self, messages, json_mode=True, **kw):
+            import json as _j
+            return _j.dumps({
+                "package": "openssl", "version": "1.1.1j", "os": "ubuntu",
+                "docker_image": "openssl:1.1.1j",
+                "poc_cmd": "/tmp/openssl-exploit", "crash_pattern": "Segmentation fault",
+            })
+
+    cve_info = "NULL pointer dereference in OpenSSL's renegotiation handling (openssl)"
+    result = ChainResult(cve_id="CVE-2021-3449", cve_class="native")
+    steps = []
+    _auto_binary_stage(
+        "CVE-2021-3449", cve_info=cve_info, llm_notes={},
+        result=result, step=steps.append, llm=_FakeLLM(),
+    )
+    assert calls["known_image"] == "openssl:1.1.1j", "deberia haber intentado la imagen conocida primero"
+    assert calls["dockerfile"], "deberia haber reintentado con el Dockerfile normal basado en apt"
+    assert result.verified, "el fallback deberia haber marcado el resultado como verificado"
+    assert any("no existe de verdad" in s or "reintentando" in s for s in steps)
