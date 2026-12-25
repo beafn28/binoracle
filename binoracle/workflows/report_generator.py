@@ -322,6 +322,29 @@ def _s_proof_of_concept(inv: Any, lang: str) -> str:
     verified = getattr(inv, "verified", False)
     verified_ev = (getattr(inv, "verified_evidence", {}) or {})
 
+    # Confirmado en vivo (CVE-2026-127507, oracle24shell.py): sin esto, el bloque de abajo
+    # fabrica incondicionalmente una peticion HTTP (metodo/endpoint/Host) a partir de
+    # llm_notes, aunque el PoC real sea un exploit de protocolo binario sobre socket TCP crudo
+    # (ver _poc_is_raw_socket_protocol en cve_agent.py) -- el resultado era un PoC HTTP
+    # inventado contra el host equivocado (el repo del PoC en GitHub) y una remediacion
+    # generica de PHP/eval() sin relacion con la vulnerabilidad real. Mejor decir la verdad:
+    # este PoC no es HTTP, el pipeline actual no sabe reproducirlo, punto.
+    if notes.get("raw_socket_protocol_unsupported"):
+        return (
+            f"{hdr}\n\n"
+            + ("> ⚠️ **No reproducible por este pipeline.** El PoC público habla un protocolo "
+               "binario propio sobre un socket TCP crudo (no HTTP) -- binoracle hoy solo sabe "
+               "reproducir automáticamente PoCs HTTP. No se fabricó ninguna petición HTTP de "
+               "relleno porque sería falsa; consultar el PoC original citado en Referencias "
+               "para la cadena de ataque real."
+               if es else
+               "> ⚠️ **Not reproducible by this pipeline.** The public PoC speaks its own "
+               "binary protocol over a raw TCP socket (not HTTP) -- binoracle currently only "
+               "knows how to automatically reproduce HTTP PoCs. No placeholder HTTP request "
+               "was fabricated, since it would be false; see the original PoC cited in "
+               "References for the real attack chain.")
+        )
+
     # Prefer confirmed evidence from Docker lab over LLM hypothesis when verified
     if verified and verified_ev:
         method = verified_ev.get("metodo") or verified_ev.get("method") or notes.get("http_method", "GET")
@@ -439,10 +462,30 @@ def _s_verification(inv: Any, lang: str) -> str:
         lines.append(f"```\n{truncated}\n```")
 
     # Screenshots
-    screenshots = getattr(inv, "screenshots", []) or []
+    # Bug real GRAVE confirmado en vivo (CVE-2021-41773, Apache path traversal, VERIFICADO
+    # con evidencia dura real -- el secreto plantado SI aparecio en la respuesta HTTP real,
+    # y Playwright SI capturo la imagen): leia de `inv.screenshots`, un atributo que NUNCA
+    # se asigna en NINGUN sitio del codigo (confirmado: cero asignaciones a '.screenshots ='
+    # en cve_agent.py/auto_chain.py) -- siempre vacio, para CUALQUIER CVE web, pese a que
+    # _add_exploit_evidence/_apply_wpverify_result SI guardan la imagen real en
+    # `inv.verified_evidence['screenshots']` (la misma clave que el camino binario usa via
+    # `result.evidence['screenshots']`, ver auto_chain.py). Ademas, ni siquiera incrustaba
+    # la imagen en si -- solo un recuento de texto ("N captura(s) disponible(s) en el
+    # informe HTML"), remitiendo a un informe HTML separado que esta via de texto nunca
+    # genera. Ahora lee la clave real y la incrusta igual que ya hace el camino binario
+    # (auto_chain.py, 'data:image/png;base64,...').
+    screenshots = (getattr(inv, "verified_evidence", {}) or {}).get("screenshots") or []
     if screenshots:
-        lines.append("\n**" + ("Capturas de pantalla:" if es else "Screenshots:") + f"** {len(screenshots)} " +
-                     ("captura(s) disponible(s) en el informe HTML." if es else "screenshot(s) available in the HTML report."))
+        lines.append("\n**" + ("Capturas de pantalla (evidencia visual real):" if es else
+                               "Screenshots (real visual evidence):") + "**")
+        for _sh in screenshots:
+            _png = _sh.get("png_b64")
+            if not _png:
+                continue
+            _cap = _sh.get("caption_es" if es else "caption_en") or ""
+            if _cap:
+                lines.append(f"\n_{_cap}_")
+            lines.append(f"![evidencia](data:image/png;base64,{_png})")
 
     # Verification steps
     steps = dv.get("steps", [])

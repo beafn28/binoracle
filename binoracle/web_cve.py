@@ -12,6 +12,7 @@ import json
 import os
 import queue
 import sys
+import types
 import tempfile
 import threading
 import time
@@ -2073,9 +2074,11 @@ class _Handler(BaseHTTPRequestHandler):
 
         # If no live inv, build a minimal proxy from result dict
         if inv is None and result:
-            class _Inv:
-                pass
-            inv = _Inv()
+            # types.SimpleNamespace en vez de una clase local vacia: evita ~32 avisos mypy attr-defined
+            # (asignacion dinamica de atributos arbitrarios, que es exactamente lo que se necesita aqui
+            # para un proxy de resultado liviano) sin cambiar comportamiento -- ambos soportan por igual
+            # 'obj.attr = valor' arbitrario.
+            inv = types.SimpleNamespace()
             inv.cvss_score        = result.get("cvss_score")
             inv.cvss_severity     = result.get("cvss_severity", "")
             inv.cvss_vector       = result.get("cvss_vector", "")
@@ -2174,9 +2177,11 @@ class _Handler(BaseHTTPRequestHandler):
         cve_id = (result or {}).get("cve_id", job_id)
 
         if inv is None and result:
-            class _Inv:
-                pass
-            inv = _Inv()
+            # types.SimpleNamespace en vez de una clase local vacia: evita ~32 avisos mypy attr-defined
+            # (asignacion dinamica de atributos arbitrarios, que es exactamente lo que se necesita aqui
+            # para un proxy de resultado liviano) sin cambiar comportamiento -- ambos soportan por igual
+            # 'obj.attr = valor' arbitrario.
+            inv = types.SimpleNamespace()
             inv.cvss_score        = result.get("cvss_score")
             inv.cvss_severity     = result.get("cvss_severity", "")
             inv.cvss_vector       = result.get("cvss_vector", "")

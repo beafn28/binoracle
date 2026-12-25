@@ -23,7 +23,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, List, Optional, Tuple
 
 _B64_PNG_PREFIX = "data:image/png;base64,"
 
@@ -268,6 +268,14 @@ class Investigation:
     reproduce_sh: str = ""  # script reproduce.sh generado tras verified=True, listo para correr
     confidence: str = "none"  # confirmed | probable | inconclusive | not_reproducible | none
     static_analysis: dict = field(default_factory=dict)  # deterministic pre-LLM static analysis results
+    # Las tres siguientes se escribian/leian via setattr/getattr dinamico sin estar nunca
+    # declaradas (dataclass no-slotted: funciona en runtime, pero mypy no podia saber que
+    # existen -- ~15 avisos attr-defined). Declararlas aqui no cambia comportamiento, solo
+    # documenta lo que el codigo ya hacia.
+    diff_analysis: dict = field(default_factory=dict)      # señales extraidas del diff real del
+                                                             # parche (rest_routes, sinks, etc.)
+    _cve_info_refs: list = field(default_factory=list)      # referencias NVD (incl. patch_intel)
+    _correlation: dict = field(default_factory=dict)        # CVEs relacionadas (cve_correlate)
     # Clasificacion ESTRUCTURADA (enum fijo, ver _BLOCKER_TAXONOMY_VALUES) de la causa de un
     # verified=False, derivada de senales que el motor YA calcula en otros puntos del pipeline
     # (confidence/dynamic_verify de WpVerifyResult, rediagnosis de adversarial_agent, maxiter_summary
@@ -11386,9 +11394,192 @@ def _hueco_code_analysis(inv: "Investigation", fr: Any, llm: Any, step: Any, es:
 
 
 _POC_TEXT_EXT = (".py", ".php", ".js", ".sh", ".md", ".txt", ".rb", ".pl", ".json", ".yml", ".yaml")
+# Señal de nombre de fichero/ruta para priorizar un candidato PoC real sobre boilerplate
+# generico de un repo (ver fetch_public_poc_source). '(?<![a-zA-Z])...(?![a-zA-Z])' en vez de
+# '\b': confirmado en vivo que '\b' fallaba en ambas direcciones con nombres snake_case
+# reales -- NUNCA detectaba 'poc' dentro de 'view_poc_results.py' (el guion bajo cuenta como
+# \w, asi que no hay frontera \b entre '_' y 'p'), y SI detectaba 'repro' por accidente dentro
+# de 'run_preprocessor.sh' (el regex original, sin frontera alguna, 'repro' aparece como
+# substring literal de 'p-REPRO-cessor'). Esta version solo exige que no haya una letra
+# INMEDIATAMENTE antes/despues -- numeros, '_', '.', '/' si cuentan como separador valido.
+_POC_RELEVANCE_RE = re.compile(
+    r'(?<![a-zA-Z])(?:poc|exploit|crash|repro[a-z]*|bug)(?![a-zA-Z])', re.IGNORECASE)
 _POC_MAX_FILES = 12
 _POC_MAX_BYTES_PER_FILE = 20_000
 _POC_MAX_TOTAL_BYTES = 60_000
+
+# Extensiones de fichero de payload REAL (binario, no texto) para CVEs de parser de
+# formato/memoria -- justo la clase de bug que `_POC_TEXT_EXT` de arriba NUNCA puede capturar
+# (decodificar estos bytes como UTF-8 con errors="replace", como hace fetch_public_poc_source,
+# corrompe el payload: un .dwg/.heic real deja de reproducir el crash en cuanto se le aplica
+# ese roundtrip). Confirmado en vivo validando CVE-2026-9501/9502 (LibreDWG, .dwg real de
+# ~188KB) y CVE-2026-84383 (libheif, .heic real generado por el gen_poc.py del propio GitHub
+# Security Advisory): en los tres casos, el motor automatico no tenia forma de traer estos
+# bytes -- hubo que descargarlos/generarlos a mano fuera del pipeline. Esta lista cubre los
+# formatos de fichero mas comunes en CVEs reales de memoria (imagen, documento, archivo,
+# fuente, CAD/diseno, multimedia); deliberadamente NO incluye .xml/.svg (son texto, ya los
+# cubriria _POC_TEXT_EXT si hiciera falta anadirlos ahi, sin riesgo de corrupcion binaria).
+_POC_BINARY_EXT = (
+    ".dwg", ".dxf", ".heic", ".heif", ".avif", ".png", ".jpg", ".jpeg", ".gif", ".bmp",
+    ".tiff", ".tif", ".webp", ".ico", ".psd", ".pdf", ".doc", ".docx", ".xls", ".xlsx",
+    ".ppt", ".pptx", ".rtf", ".zip", ".rar", ".7z", ".tar", ".gz", ".ttf", ".otf", ".woff",
+    ".woff2", ".mp3", ".mp4", ".avi", ".mkv", ".wav", ".flac", ".ogg", ".webm", ".class",
+    ".wasm", ".bin", ".dat",
+)
+_POC_BINARY_MAX_FILES = 3
+_POC_BINARY_MAX_BYTES_PER_FILE = 3_000_000
+
+
+def fetch_public_poc_binary_files(
+        exploit_refs, on_step=None, timeout: float = 60.0) -> List[Tuple[str, bytes]]:
+    """Clona el/los repo(s) de PoC publico de `exploit_refs` (mismas refs que usa
+    fetch_public_poc_source) y devuelve los ficheros de PAYLOAD BINARIO REAL que encuentre --
+    p.ej. el .dwg/.heic/.png manipulado que de verdad dispara el crash -- como lista de
+    (nombre_fichero, bytes_crudos), SIN pasar por ninguna decodificacion de texto.
+
+    Complementaria a fetch_public_poc_source, nunca la sustituye: esa funcion sigue siendo la
+    via para el CODIGO del exploit (script Python/shell que explica COMO usar el payload);
+    esta es la via para el payload EN SI, que _auto_binary_stage puede inyectar directamente
+    en el contenedor via _chunked_base64_write_cmds (auto_chain.py) en vez de pedirle al LLM
+    que reconstruya bytes binarios dentro de un heredoc de texto -- algo que nunca puede hacer
+    de forma fiable (un heredoc es para texto, no para bytes arbitrarios de imagen/CAD/etc.).
+
+    Tambien resuelve URLs que YA apuntan a un fichero suelto (no a un repo entero) -- blob/raw
+    de GitHub, un adjunto de issue/PR (github.com/user-attachments/files|assets/...), o un
+    asset de release (github.com/<owner>/<repo>/releases/download/<tag>/<file>) -- via GET
+    HTTP directo en binario, sin pasar por `git clone` (que fallaria para esas URLs igual que
+    ya documenta fetch_public_poc_source) ni por ninguna decodificacion de texto. Mismo patron
+    real usado a mano esta sesion para traer el .dwg real de CVE-2026-9502 directamente desde
+    su URL raw de GitHub.
+
+    Best-effort: nunca lanza, devuelve [] si no hay git, si el clone falla, o si no hay ningun
+    fichero con una extension de _POC_BINARY_EXT en el repo."""
+    step = on_step or (lambda _m: None)
+    refs = list(exploit_refs or [])
+    if not refs:
+        return []
+    from .websource import fetch_git_source
+    _GH_BLOB_RE = re.compile(
+        r"github\.com/([^/]+)/([^/]+)/(?:blob|raw)/([^/]+)/(.+)", re.IGNORECASE)
+    _GH_ATTACHMENT_RE = re.compile(
+        r"github\.com/user-attachments/(?:files|assets)/", re.IGNORECASE)
+    # github.com/<owner>/<repo>/releases/download/<tag>/<file> es YA una URL de descarga
+    # directa de un asset (no una pagina HTML, a diferencia de /releases/ sin /download/, que
+    # fetch_public_poc_source trata como subpagina de texto) -- mismo trato que blob/raw: GET
+    # HTTP directo, sin git clone. Gap real: antes de esto, un PoC binario publicado como asset
+    # de release (en vez de commiteado en el repo o adjunto a un issue) no se encontraba nunca.
+    _GH_RELEASE_ASSET_RE = re.compile(
+        r"github\.com/[^/]+/[^/]+/releases/download/[^/]+/.+", re.IGNORECASE)
+    found: List[Tuple[str, bytes]] = []
+    for ref in refs:
+        if len(found) >= _POC_BINARY_MAX_FILES:
+            break
+        url = getattr(ref, "url", "") or ""
+        if not url:
+            continue
+
+        # Caso 1: la URL ya apunta a UN fichero suelto (blob/raw/adjunto/release-asset), no a
+        # un repo -- GET HTTP directo, sin git clone.
+        blob_m = _GH_BLOB_RE.search(url)
+        is_attachment = bool(_GH_ATTACHMENT_RE.search(url))
+        is_release_asset = bool(_GH_RELEASE_ASSET_RE.search(url))
+        if blob_m or is_attachment or is_release_asset:
+            fetch_url = url
+            fallback_name = url.rsplit("/", 1)[-1] or "poc.bin"
+            if blob_m:
+                fetch_url = (f"https://raw.githubusercontent.com/"
+                             f"{blob_m.group(1)}/{blob_m.group(2)}/{blob_m.group(3)}/"
+                             f"{blob_m.group(4)}")
+                fallback_name = blob_m.group(4).rsplit("/", 1)[-1]
+            if not fallback_name.lower().endswith(_POC_BINARY_EXT) and not is_attachment:
+                # blob/release-asset a un fichero de texto -- ya lo cubre
+                # fetch_public_poc_source. Un release-asset SI lleva nombre fiable en la URL
+                # (a diferencia de un adjunto), asi que tambien se filtra por extension aqui.
+                continue
+            try:
+                import urllib.request as _ur
+                req = _ur.Request(fetch_url, headers={"User-Agent": "binoracle/1.0"})
+                with _ur.urlopen(req, timeout=timeout) as r:
+                    data = r.read(_POC_BINARY_MAX_BYTES_PER_FILE + 1)
+            except Exception as e:
+                step(f"  fallo al descargar PoC binario directo {fetch_url}: {e}")
+                continue
+            if not data or len(data) > _POC_BINARY_MAX_BYTES_PER_FILE:
+                continue
+            # Un adjunto no lleva extension fiable en la URL en si -- aceptar su contenido tal
+            # cual (el nombre es solo para la ruta donde se escribira luego), pero solo si no
+            # es obviamente texto (un adjunto de attachment SI puede ser un .py/.md real, que
+            # fetch_public_poc_source ya cubre mejor como texto).
+            if is_attachment:
+                try:
+                    data.decode("utf-8")
+                    continue  # decodifica limpio como UTF-8 -- probablemente texto, no binario
+                except UnicodeDecodeError:
+                    pass
+            found.append((fallback_name, data))
+            step(f"  PoC binario real encontrado (descarga directa): {fallback_name} "
+                 f"({len(data)} bytes) en {url}")
+            continue
+
+        # Caso 2: repo clonable entero -- recorrer su arbol buscando ficheros binarios.
+        if "github.com" not in url:
+            continue
+        try:
+            fr = fetch_git_source(url, timeout=timeout)
+        except Exception:
+            continue
+        if not fr.ok or not fr.local_path:
+            continue
+        # Un README que documenta el exploit casi siempre incrusta una captura de pantalla
+        # (p.ej. "poc.png") via sintaxis de imagen Markdown -- eso NO es el payload malicioso,
+        # es una captura mostrando el exploit funcionando. Sin este filtro, esa captura se
+        # colaba como si fuera "el PoC binario real" (visto en vivo con CVE-2023-38545: el
+        # .png del README se inyecto en el contenedor en vez de usarse el server.py/poc.c
+        # reales del mismo repo). Se recogen los nombres de fichero referenciados dentro de
+        # `![...](...)` en cualquier .md del repo, y se descartan como candidatos.
+        _md_img_re = re.compile(r"!\[[^\]]*\]\(([^)\s]+)\)")
+        _screenshot_names: set = set()
+        for _dirpath0, _dirs0, _files0 in os.walk(fr.local_path):
+            if "/.git" in _dirpath0:
+                continue
+            for _fn0 in _files0:
+                if not _fn0.lower().endswith(".md"):
+                    continue
+                try:
+                    with open(os.path.join(_dirpath0, _fn0), "r",
+                              encoding="utf-8", errors="ignore") as _fh0:
+                        _md_text = _fh0.read()
+                except OSError:
+                    continue
+                for _m in _md_img_re.finditer(_md_text):
+                    _screenshot_names.add(_m.group(1).rsplit("/", 1)[-1].lower())
+        for dirpath, _dirs, files in os.walk(fr.local_path):
+            if "/.git" in dirpath:
+                continue
+            if len(found) >= _POC_BINARY_MAX_FILES:
+                break
+            for fn in sorted(files):
+                if len(found) >= _POC_BINARY_MAX_FILES:
+                    break
+                if not fn.lower().endswith(_POC_BINARY_EXT):
+                    continue
+                if fn.lower() in _screenshot_names:
+                    step(f"  ignorando {fn}: referenciado como captura de pantalla en un "
+                         f"README, no parece el payload real")
+                    continue
+                fp = os.path.join(dirpath, fn)
+                try:
+                    if os.path.getsize(fp) > _POC_BINARY_MAX_BYTES_PER_FILE:
+                        continue
+                    with open(fp, "rb") as fh:
+                        data = fh.read()
+                except OSError:
+                    continue
+                if not data:
+                    continue
+                found.append((fn, data))
+                step(f"  PoC binario real encontrado: {fn} ({len(data)} bytes) en {url}")
+    return found
 
 
 def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -> Optional[str]:
@@ -11455,29 +11646,55 @@ def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -
         if not fr.ok or not fr.local_path:
             step(f"  fallo git clone {url}: {getattr(fr, 'error', 'error desconocido')}")
             return None
-        chunks, total, count = [], 0, 0
+        # Bug real, confirmado en vivo (CVE-2024-56827, OpenJPEG): un exploit_ref puede ser un
+        # repo GENERICO de BENCHMARK/herramientas (p.ej. SEC-bench, un framework de evaluacion
+        # que cubre CIENTOS de CVEs distintas de proyectos distintos, sin ningun PoC real de
+        # OpenJPEG embebido en el propio repo -- solo scripts de su propia infraestructura:
+        # 'requirements.txt', 'README.md', 'run_preprocessor.sh', '__init__.py'...). Recorrer
+        # el repo con os.walk + sorted(files) y tomar los primeros _POC_MAX_FILES encontrados,
+        # sin ninguna señal de relevancia, cogia ese boilerplate generico del framework como si
+        # fuera el PoC real -- el LLM derivaba poc_cmd de texto que no tenia nada que ver con
+        # la CVE en cuestion (solo acerto por casualidad de conocimiento general sobre
+        # OpenJPEG, pero el fichero de entrada que referencio nunca se escribio en ningun
+        # sitio). Ahora se listan TODOS los candidatos primero (barato, solo nombres) y se
+        # ordenan para priorizar cualquier ruta con 'poc'/'exploit'/'crash'/'repro'/'bug' --
+        # la misma señal de nombre de fichero ya usada en otros sitios de este proyecto para
+        # elegir el payload/driver correcto entre varios candidatos -- antes de leer contenido
+        # y aplicar los limites de tamano.
+        _candidate_paths = []
         for dirpath, _dirs, files in os.walk(fr.local_path):
             if "/.git" in dirpath:
                 continue
+            for fn in files:
+                if fn.lower().endswith(_POC_TEXT_EXT):
+                    _candidate_paths.append(os.path.join(dirpath, fn))
+        # Puntua la relevancia sobre la ruta RELATIVA al propio repo clonado (fr.local_path),
+        # nunca la ruta absoluta del sistema -- confirmado en vivo escribiendo el test de
+        # regresion de este mismo arreglo: el directorio temporal de pytest incrusta el
+        # NOMBRE de la funcion de test en la ruta absoluta, asi que CUALQUIER fichero dentro
+        # de un test cuyo nombre contuviera 'poc'/'bug'/etc. se marcaba como "relevante" por
+        # igual, sin relacion alguna con su nombre real -- el mismo riesgo existe en
+        # produccion si el directorio temporal del sistema (o del usuario) contiene esas
+        # palabras por casualidad (p.ej. '/tmp/some_bug_report_dir/...'), ruido del sistema
+        # de ficheros que nunca deberia influir en que fichero del REPO es el mas relevante.
+        _candidate_paths.sort(key=lambda p: (
+            0 if _POC_RELEVANCE_RE.search(os.path.relpath(p, fr.local_path)) else 1,
+            p))
+        chunks, total, count = [], 0, 0
+        for fp in _candidate_paths:
             if count >= _POC_MAX_FILES or total >= _POC_MAX_TOTAL_BYTES:
                 break
-            for fn in sorted(files):
-                if count >= _POC_MAX_FILES or total >= _POC_MAX_TOTAL_BYTES:
-                    break
-                if not fn.lower().endswith(_POC_TEXT_EXT):
-                    continue
-                fp = os.path.join(dirpath, fn)
-                try:
-                    with open(fp, "r", encoding="utf-8", errors="replace") as fh:
-                        text = fh.read(_POC_MAX_BYTES_PER_FILE)
-                except OSError:
-                    continue
-                if not text.strip():
-                    continue
-                rel = os.path.relpath(fp, fr.local_path)
-                chunks.append(f"# {rel}\n{text}")
-                total += len(text)
-                count += 1
+            try:
+                with open(fp, "r", encoding="utf-8", errors="replace") as fh:
+                    text = fh.read(_POC_MAX_BYTES_PER_FILE)
+            except OSError:
+                continue
+            if not text.strip():
+                continue
+            rel = os.path.relpath(fp, fr.local_path)
+            chunks.append(f"# {rel}\n{text}")
+            total += len(text)
+            count += 1
         if chunks:
             step(f"PoC publico leido: {count} fichero(s) de {ref.url}")
             return "\n\n".join(chunks)
@@ -11573,6 +11790,20 @@ def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -
 
     # -- iterar todas las fuentes en orden de fiabilidad -------------------
     # 1) GitHub primero (clone completo, contenido mas rico)
+    # Confirmado en vivo (CVE-2024-56827, OpenJPEG): los DOS exploit_refs de esta CVE eran
+    # repos GENERICOS de tooling/tracking (SEC-bench, un framework de benchmark que cubre
+    # cientos de CVEs sin PoC real embebido; un tracker de seguridad de Debian con una cache
+    # sqlite) -- ninguno de los dos tenia nada especifico de OpenJPEG. El primero devolvia
+    # boilerplate generico (requirements.txt, README.md...) que SI pasaba el chequeo "truthy"
+    # de 'if result: return result', asi que el SEGUNDO ref nunca se intentaba siquiera,
+    # aunque hubiera tenido contenido real. Ahora se distingue un resultado FUERTE (alguna
+    # linea '# <ruta>' coincide con 'poc'/'exploit'/'crash'/'repro'/'bug', la misma senal ya
+    # usada para priorizar candidatos arriba) de uno DEBIL (boilerplate generico sin ninguna
+    # señal de relevancia) -- un resultado fuerte se devuelve de inmediato como antes, pero
+    # uno debil solo se GUARDA como ultimo recurso mientras se sigue probando el resto de
+    # refs, por si alguno de ellos SI tiene contenido mejor.
+    _weak_fallback = None
+    _weak_fallback_score = -1
     github_tried = 0
     for ref in refs:
         if getattr(ref, "source", "") != "github":
@@ -11580,7 +11811,36 @@ def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -
         result = _read_git_ref(ref)
         github_tried += 1
         if result:
-            return result
+            _is_strong = False
+            for _sm in re.finditer(
+                    r'^# \S*' + _POC_RELEVANCE_RE.pattern + r'\S*[^\n]*\n(.{0,2000})',
+                    result, re.IGNORECASE | re.MULTILINE | re.DOTALL):
+                # Confirmado en vivo (CVE-2024-56827, OpenJPEG via SEC-bench): un nombre de
+                # fichero relevante por si solo no basta -- 'secb/evaluator/
+                # view_poc_results.py' coincide con la señal de relevancia (contiene "poc")
+                # pero es un VISOR de resultados de benchmark (importa 'rich'/'datasets'/
+                # 'loguru', nunca presentes en un exploit real; su propio docstring dice
+                # literalmente "PoC Results Viewer"), nunca el exploit en si -- se cuela como
+                # "fuerte" y bloquea el fallback de generacion, para terminar sin nada
+                # ejecutable de todas formas. Si el cuerpo inmediato del fichero importa
+                # alguna de estas bibliotecas especificas de dashboards de evaluacion, el
+                # nombre relevante no cuenta como señal fuerte.
+                _chunk_head = _sm.group(1)
+                if re.search(r'\b(?:from|import)\s+(?:rich|datasets|loguru)\b', _chunk_head):
+                    continue
+                _is_strong = True
+                break
+            if _is_strong:
+                return result
+            # Entre varios resultados DEBILES, quedarse siempre con el primero visto
+            # descartaba uno mejor encontrado despues (dentro del mismo limite de 3 refs) --
+            # se queda ahora con el que tenga MAS señales de relevancia en cualquier parte del
+            # texto (no solo al principio de linea, el criterio mas estricto de "fuerte"),
+            # un proxy razonable de "mejor que boilerplate puro" aunque no llegue a "fuerte".
+            _score = len(_POC_RELEVANCE_RE.findall(result))
+            if _score > _weak_fallback_score:
+                _weak_fallback = result
+                _weak_fallback_score = _score
         if github_tried >= 3:   # max 3 repos GitHub para no tardar demasiado
             break
 
@@ -11604,6 +11864,10 @@ def fetch_public_poc_source(exploit_refs, on_step=None, timeout: float = 60.0) -
             if result:
                 return result
 
+    if _weak_fallback is not None:
+        step("  ningun ref dio contenido claramente relevante -- usando el boilerplate "
+            "generico encontrado como ultimo recurso, mejor que nada")
+        return _weak_fallback
     step("ninguna fuente publica de PoC devolvio contenido util -- el LLM razonara desde el CVE")
     return None
 
@@ -11990,6 +12254,45 @@ def _drop_placeholder_poc_hints(poc_hints: dict) -> tuple:
             cleaned = {k: v for k, v in poc_hints.items() if k != "parameters"}
             return cleaned, None
     return poc_hints, None
+
+
+_HTTP_CLIENT_MARKERS_RE = re.compile(
+    r"\brequests\.(get|post|put|patch|delete|session)\s*\(|"
+    r"\burllib\.request\.(urlopen|Request)\s*\(|"
+    r"\bhttp\.client\.HTTPS?Connection\s*\(|\baiohttp\.ClientSession\s*\(",
+)
+_RAW_SOCKET_BINARY_RE = re.compile(r"\bstruct\.(pack|unpack)\s*\(")
+_RAW_SOCKET_SOCK_RE = re.compile(r"\bsocket\.socket\s*\(")
+
+
+def _poc_is_raw_socket_protocol(poc_text: str) -> bool:
+    """Detecta un PoC en Python que habla un protocolo binario propio sobre un socket TCP
+    crudo (Oracle Net/TNS, un RPC binario a medida, SMB hecho a mano, etc.) en vez de HTTP.
+
+    Confirmado en vivo (CVE-2026-127507, 'oracle24shell.py', pre-auth RCE real en Oracle XML DB
+    via Oracle Net/TNS en TCP/1521): _extract_hints_from_real_poc asume SIEMPRE que el PoC es
+    HTTP (su prompt pide 'endpoint'/'http_method'/'parameters' como si fuera una peticion web).
+    Contra este PoC extrajo endpoint='/' y parameters=['Authorization'] -- leyo literalmente la
+    cadena `Authorization: aws ":credential` que el script usa como VALOR de un campo binario
+    dentro del framing TNS, y la confundio con una cabecera HTTP real. Esos hints fabricados
+    bajaron en cascada hasta el pipeline web/HTTP (que probo un POST / contra el host equivocado,
+    el repo del PoC en GitHub) y hasta el informe final (una remediacion generica de PHP/eval()
+    sin relacion alguna con Oracle). Nunca se llego ni a intentar levantar un lab de Oracle
+    Database -- la ruta web/HTTP no es la correcta para este PoC, y hoy no existe otra.
+
+    Senal deliberadamente generica (no especifica de Oracle/TNS, para generalizar a SMB/RPC/
+    otros protocolos binarios futuros): el PoC construye su propio socket TCP (`socket.socket(`)
+    Y empaqueta/desempaqueta framing binario (`struct.pack`/`struct.unpack`) Y NO usa ningun
+    cliente HTTP real para el flujo principal del exploit. Devuelve False (deja seguir por la
+    ruta normal) ante cualquier duda -- no bloquea PoCs HTTP legitimos que, de paso, usen struct
+    para otra cosa."""
+    if not poc_text:
+        return False
+    return bool(
+        _RAW_SOCKET_SOCK_RE.search(poc_text)
+        and _RAW_SOCKET_BINARY_RE.search(poc_text)
+        and not _HTTP_CLIENT_MARKERS_RE.search(poc_text)
+    )
 
 
 def _extract_hints_from_real_poc(llm, poc_text: str) -> Optional[dict]:
@@ -16866,7 +17169,8 @@ def _run_web_investigation(inv: "Investigation", lang: str, step, llm=None,
     if not source or _source_was_placeholder:
         try:
             from .cvelookup import fetch_source_repo_from_advisory
-            _advisory_repo = fetch_source_repo_from_advisory(inv.cve_id)
+            _advisory_repo = fetch_source_repo_from_advisory(
+                inv.cve_id, description=inv.description or "")
         except Exception:
             _advisory_repo = None
         if _advisory_repo:
@@ -26839,7 +27143,19 @@ def investigate_cve(cve_id: str, binary: str = "", config=None, llm=None, fast_l
             _github_ref_early = next((r for r in info.exploit_refs if r.source == "github"), None)
             if _github_ref_early:
                 inv.poc_source_used = _github_ref_early.url
-            poc_hints = _extract_hints_from_real_poc(llm, poc_text)
+            if _poc_is_raw_socket_protocol(poc_text):
+                step("el PoC publico habla un protocolo binario propio sobre un socket TCP "
+                     "crudo (no HTTP) -- el pipeline web/HTTP no puede verificarlo hoy; se "
+                     "reporta como hueco conocido en vez de fabricar un endpoint HTTP "
+                     "inexistente leyendo cabeceras citadas dentro del payload binario" if es else
+                     "the public PoC speaks its own binary protocol over a raw TCP socket "
+                     "(not HTTP) -- the web/HTTP pipeline can't verify this today; reporting "
+                     "as a known gap instead of fabricating a nonexistent HTTP endpoint by "
+                     "misreading headers quoted inside the binary payload")
+                inv.llm_notes["raw_socket_protocol_unsupported"] = True
+                poc_hints = None
+            else:
+                poc_hints = _extract_hints_from_real_poc(llm, poc_text)
             if poc_hints:
                 poc_hints, dropped_version = _drop_unreliable_poc_version(
                     poc_hints, inv.llm_notes.get("affected_version") or "")

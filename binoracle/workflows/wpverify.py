@@ -52,7 +52,10 @@ import time
 import urllib.parse
 import zipfile
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import requests
 
 from binoracle.workflows.engine import SourceCodeIntelligence as _SCI
 
@@ -388,7 +391,16 @@ def _stamp_result(res: "WpVerifyResult") -> None:
 
 
 def _run(cmd: List[str], timeout: float = 60.0, input_text: str = None) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=input_text)
+    # errors="replace" (no el default "strict"): confirmado en vivo validando CVE-2026-9502
+    # (LibreDWG) que un binario REALMENTE corrompiendose en memoria (el objetivo exacto de este
+    # proyecto) puede volcar bytes no-UTF8 por stdout/stderr -- contenido de heap/stack sin
+    # formato, no texto. Con el "strict" por defecto, decodificar esa salida lanza
+    # UnicodeDecodeError y TUMBA el propio verificador con una excepcion sin capturar, justo en
+    # el momento en que el crash real que se queria confirmar ya ocurrio -- el peor momento
+    # posible para perder el resultado. "replace" sustituye los bytes invalidos por U+FFFD y
+    # deja seguir: no cambia nada para la salida UTF-8 normal (el caso comun en 98 call sites).
+    return subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                           timeout=timeout, input=input_text)
 
 
 def _docker_daemon_ok(timeout: float = 8.0) -> bool:
@@ -3187,8 +3199,11 @@ class _LabSession:
     admin_pass: str
     sub_user: str
     sub_pass: str
-    sub_sess: object           # requests.Session, YA autenticada como el subscriber
-    admin_sess: object         # requests.Session, autenticada como el admin CON SU PASSWORD ORIGINAL
+    # Eran 'object' pese a que el propio comentario ya decia "requests.Session" -- causa raiz
+    # de ~47 avisos mypy attr-defined (.request/.get/.post/.cookies) en este fichero, todos
+    # verificados correctos en runtime; fix solo de tipado, sin cambio de comportamiento.
+    sub_sess: "requests.Session"      # YA autenticada como el subscriber
+    admin_sess: "requests.Session"    # autenticada como el admin CON SU PASSWORD ORIGINAL
     shots: list
     capture: Callable
     http_captures: list = field(default_factory=list)
@@ -14056,14 +14071,22 @@ def verify_wordpress_file_upload(
                 _ws_sum_a2 = int(_ws_content.split(b"echo ")[1].split(b"+")[0])
                 _ws_sum_b2 = int(_ws_content.split(b"+")[1].split(b";")[0])
                 _ws_expected2 = _ws_sum_a2 + _ws_sum_b2
+                # Confirmado en vivo (mypy attr-defined): _Lab no tiene metodo 'exec' -- NUNCA
+                # lo tuvo, solo 'sh' (que antepone "docker" crudo) -- estas dos llamadas siempre
+                # lanzaban AttributeError, tragado por el 'except Exception as _uf_exc' de mas
+                # abajo (que solo lo loggea como "[url-fetch] attempt failed"). La tecnica de
+                # weaponization "URL-fetch upload" (plantar una webshell PHP via SSRF-upload y
+                # servirla con un HTTP server efimero) llevaba muerta en silencio. Patron
+                # correcto, igual que el resto de este fichero (ver lab.sh("exec", lab.wp, ...)
+                # en >8 sitios de esta misma clase): "docker exec <contenedor> <comando>".
                 # Plant the PHP shell in /tmp on the lab container
-                lab.exec("bash", "-c",
+                lab.sh("exec", lab.wp, "bash", "-c",
                     f"mkdir -p /tmp/binoracle_serve && "
                     f"printf '<?php echo {_ws_sum_a2}+{_ws_sum_b2}; ?>' "
                     f"> /tmp/binoracle_serve/shell_{_ws_token2}.php",
                     timeout=10)
                 # Start a simple HTTP server that serves /tmp/binoracle_serve
-                lab.exec("bash", "-c",
+                lab.sh("exec", lab.wp, "bash", "-c",
                     "nohup python3 -m http.server 9999 --directory /tmp/binoracle_serve "
                     "> /tmp/httpd_serve.log 2>&1 &",
                     timeout=8)

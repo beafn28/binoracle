@@ -9,7 +9,10 @@ import json
 import os
 import threading
 from collections import Counter
-from typing import Dict, List, Tuple
+from typing import Dict, List, Tuple, TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from .auto_chain import ChainResult
 
 _STATE_DIR = os.environ.get("BINORACLE_CACHE_DIR") or os.path.join(
     os.path.expanduser("~"), ".cache", "binoracle"
@@ -476,7 +479,7 @@ def record_verified_lab(
     )
 
 
-def learn_from_chain_result(result: object) -> None:
+def learn_from_chain_result(result: "Optional[ChainResult]") -> None:
     """Auto-learn from a completed ChainResult — called at end of run_full_chain().
 
     Extracts all the evidence fields needed to record lessons without the caller

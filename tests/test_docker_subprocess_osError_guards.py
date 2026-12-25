@@ -82,6 +82,42 @@ def test_run_driver_docker_oserror_sets_output_instead_of_raising(monkeypatch, t
     assert "docker error" in result["output"]
 
 
+def test_run_driver_uses_a_unique_filename_per_call_not_a_fixed_shared_one(
+        monkeypatch, tmp_path):
+    """Candidato a arreglo (no confirmado localmente -- este host no tiene Linux/Docker
+    nativo, asi que el escenario real solo se puede observar en CI) para el flake
+    documentado de test_chainanalyzer_format_string_driver_handles_pie: dos llamadas
+    consecutivas con el MISMO tmpname en el MISMO directorio (el patron real -- la variante
+    no-PIE y la PIE de la misma clase de driver) deben escribir en rutas DISTINTAS, nunca
+    reusar el mismo nombre de fichero fisico back-to-back, para descartar una posible cache
+    de montaje de volumen de Docker por ruta de host bajo reescritura muy seguida."""
+    binary = tmp_path / "target.bin"
+    binary.write_bytes(b"\x7fELF")
+    monkeypatch.setattr(_sandbox, "_docker_image_ok", lambda *a, **k: True)
+    seen_paths = []
+
+    def fake_run(cmd, **kwargs):
+        # El comando bash dentro del contenedor referencia el fichero por su nombre dentro
+        # de -v d:/w -- extraerlo de ahi para confirmar que es distinto cada vez.
+        bash_script = cmd[-1]
+        seen_paths.append(bash_script)
+        class _R:
+            stdout = "NOT_VERIFIED\n"
+            stderr = ""
+        return _R()
+    monkeypatch.setattr(_sandbox.subprocess, "run", fake_run)
+
+    _sandbox.run_driver(str(binary), "print('driver')", ".binoracle_fmt.py")
+    _sandbox.run_driver(str(binary), "print('driver')", ".binoracle_fmt.py")
+    assert len(seen_paths) == 2
+    assert seen_paths[0] != seen_paths[1], (
+        "dos llamadas seguidas con el mismo tmpname no deben reusar la misma ruta fisica "
+        f"de fichero: {seen_paths}")
+    # El fichero debe haberse borrado tras cada llamada (finally: os.unlink), no quedarse
+    # acumulando ficheros .binoracle_fmt.py.* en el directorio de ejemplos reales.
+    assert not list(tmp_path.glob(".binoracle_fmt.py*"))
+
+
 # ── authbypass.py ─────────────────────────────────────────────────────────────
 
 def test_try_credential_bypass_image_inspect_oserror_returns_note(monkeypatch):

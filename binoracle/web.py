@@ -158,6 +158,12 @@ def _md_inline(s: str) -> str:
 
 _TABLE_SEP_RE = __import__("re").compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$")
 _OL_RE = __import__("re").compile(r"^(\d+)\.\s+(.*)$")
+# `![alt](data:image/png;base64,...)` -- la misma sintaxis que cve_agent.render_investigation y
+# auto_chain._run_report_stage ya usan para incrustar las capturas de evidencia (web y binario)
+# como imagen. Bug real: sin este patron, _md_to_html trataba esa linea como texto plano de un
+# parrafo normal -- _md_inline la escapaba entera (&/</>) y la mostraba como un bloque de texto
+# base64 ilegible de decenas de KB en vez de pintar la imagen real.
+_IMG_RE = __import__("re").compile(r"^!\[([^\]]*)\]\(([^)\s]+)\)$")
 
 
 def _md_table_row(line: str) -> list:
@@ -199,6 +205,16 @@ def _md_to_html(text: str) -> str:
             i += 1
             esc = "\n".join(code).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             out.append(f"<pre><code>{esc}</code></pre>")
+            continue
+        _img_m = _IMG_RE.match(line.strip())
+        if _img_m:
+            flush_para(); close_list()
+            _alt, _src = _img_m.group(1), _img_m.group(2)
+            _alt_esc = _alt.replace("&", "&amp;").replace('"', "&quot;")
+            _src_esc = _src.replace("&", "&amp;").replace('"', "&quot;")
+            out.append(f'<img src="{_src_esc}" alt="{_alt_esc}" loading="lazy" '
+                       f'style="max-width:100%;border:1px solid #333;border-radius:4px">')
+            i += 1
             continue
         # tabla: fila '| a | b |' seguida de la fila separadora '|---|---|'
         if (line.strip().startswith("|") and i + 1 < len(lines)

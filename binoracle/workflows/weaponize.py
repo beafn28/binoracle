@@ -11,7 +11,10 @@ SECURITY: Only runs against ephemeral Docker labs created by binoracle.
 """
 
 import re
-from typing import Optional, Callable
+from typing import Optional, Callable, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import requests
 
 __all__ = ["run_weaponization", "weaponization_is_hard_proof", "WEAPONIZATION_WEAK_CONFIDENCE"]
 
@@ -119,8 +122,16 @@ def _infer_vuln_class(res) -> str:
 
 def _send(boot, method: str, endpoint: str, params: Optional[dict] = None,
           data: Optional[dict] = None, headers: Optional[dict] = None,
-          session=None) -> Optional[object]:
-    """Send a request via the boot session, return response or None."""
+          session=None) -> "Optional[requests.Response]":
+    """Send a request via the boot session, return response or None.
+
+    Type annotation note: was 'Optional[object]' despite always returning a real
+    requests.Response at runtime (or None) -- that loose annotation is the single root cause
+    of ~50 mypy attr-defined noise entries across this file's ~15 call sites, each accessing
+    .status_code/.text on what mypy saw as a bare 'object'. All verified correct at runtime
+    (every call site already null-checks before use); this is a type-only fix, no behavior
+    change -- kept lazy via TYPE_CHECKING so this stays import-safe even if requests were ever
+    made optional."""
     try:
         sess = session or (boot.sub_sess if hasattr(boot, "sub_sess") and boot.sub_sess else None)
         if sess is None:

@@ -1753,7 +1753,13 @@ _GITHUB_CMS_REPOS: dict = {
     "traefik":       "traefik/traefik",
     "harbor":        "goharbor/harbor",
     "grafana":       "grafana/grafana",
-    "gitlab":        "gitlab-org/gitlab",
+    # "gitlab" se excluye aqui a proposito, igual que "drupal" mas abajo: su codigo real NO
+    # tiene un tarball de release en GitHub (confirmado en vivo, CVE-2021-22205:
+    # https://github.com/gitlab-org/gitlab responde 404 -- GitLab aloja su propio repo
+    # principal en gitlab.com, no un espejo en GitHub). Este dict esta documentado arriba
+    # como "tecnologias con release tarball OFICIAL EN GITHUB" -- "gitlab" nunca encajo ahi,
+    # solo fallaba siempre de la misma forma. Ver el despacho especifico `if cms_hint ==
+    # "gitlab":` mas abajo, que clona directamente desde gitlab.com en su lugar.
     "discourse":     "discourse/discourse",
     # Modern Node.js frameworks (UnJS / meta-frameworks)
     "h3":            "unjs/h3",
@@ -2021,6 +2027,18 @@ def fetch_source(target: str, version: str = "", on_step: Optional[Callable[[str
     # tag de este bloque (ver docstring del `return fetch_git_source(...)` de abajo) para que
     # SI resuelva de verdad en vez de caer en un dispatch roto, ese `return` temprano rompia el
     # contrato ya existente de que cms_hint="drupal" siempre llama a fetch_drupal_module.
+    #
+    # cms_hint == "gitlab": despacho dedicado, mismo motivo que "drupal" arriba -- GitLab
+    # aloja su propio repo principal en gitlab.com (confirmado en vivo, CVE-2021-22205),
+    # nunca en GitHub, asi que el bloque generico de abajo (que SIEMPRE antepone
+    # 'https://github.com/') nunca podria funcionar para el sea cual sea el valor en
+    # _GITHUB_CMS_REPOS (de ahi que "gitlab" se haya quitado de ese dict). fetch_git_source
+    # es generico (un simple 'git clone', no API especifica de GitHub), asi que una URL de
+    # gitlab.com funciona exactamente igual que una de github.com.
+    if (cms_hint == "gitlab"
+            and not target.startswith(("http://", "https://", "git://"))):
+        return fetch_git_source("https://gitlab.com/gitlab-org/gitlab", ref=version,
+                                on_step=on_step, timeout=timeout)
     if (cms_hint in _GITHUB_CMS_REPOS and cms_hint != "drupal"
             and not target.startswith(("http://", "https://", "git://"))):
         step = on_step or (lambda _m: None)

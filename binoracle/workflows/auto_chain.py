@@ -27,11 +27,15 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import tempfile
 import time
 import traceback
 from dataclasses import dataclass, field
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, List, Optional, Tuple, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .wpverify import WpVerifyResult
 
 # ── Data model ────────────────────────────────────────────────────────────────
 
@@ -678,7 +682,14 @@ _WEB_SIGNALS = [
     # ── .NET ─────────────────────────────────────────────────────────────────
     "asp.net", "aspnet", ".net core", "blazor", "razor pages",
     # ── Collaboration / communication ────────────────────────────────────────
-    "mattermost", "rocket.chat", "matrix", "element", "zulip", "discourse",
+    "mattermost", "rocket.chat", "matrix", "element web", "element desktop",
+    "element android", "zulip", "discourse",
+    # "element" a secas (sin "web"/"desktop"/"android") fue quitado: regresion real encontrada
+    # en vivo (CVE-2026-9501, LibreDWG) -- la palabra generica "element" aparece en el
+    # boilerplate de NVD de CUALQUIER CVE ("the impacted/affected element is..."), sin relacion
+    # con el cliente de Matrix llamado Element. Confirmado con busqueda real: los avisos reales
+    # de Element siempre dicen "Element Web"/"Element Desktop"/"Element Android" (CVE-2024-47779,
+    # CVE-2024-51749/51750, CVE-2025-32026/59161, CVE-2026-55850), nunca "Element" a secas.
     "wiki.js", "bookstack", "outline", "confluence", "xwiki", "dokuwiki",
     "mediawiki", "tiddlywiki",
     # ── File / cloud storage ─────────────────────────────────────────────────
@@ -706,6 +717,11 @@ _WEB_SIGNALS = [
     # ── eCommerce / SaaS extras ──────────────────────────────────────────────
     "odoo", "erpnext", "dolibarr", "invoiceninja", "snipe-it", "glpi",
     "netbox", "nautobot", "device42", "racktables",
+    "libwebp",
+    "vcenter server plugin",
+    "pulse connect secure",
+    "phpmailer",
+    "vbulletin",
 ]
 _BIN_SIGNALS = [
     "buffer overflow", "heap overflow", "stack overflow", "heap corruption",
@@ -713,11 +729,123 @@ _BIN_SIGNALS = [
     "format string", "uaf", "use after free", "integer overflow",
     "memory corruption", "out-of-bounds", "oob", "null deref",
     "type confusion", "arbitrary code execution", "code execution",
+    # Confirmado contra el fraseo real de NVD (busqueda en vivo, varias CVEs 2024 de cada
+    # clase -- CVE-2024-2002/CVE-2024-3446 "double free"/"double-free"; CVE-2024-0075/
+    # CVE-2024-24194 "NULL-pointer dereference"/"null pointer dereference"): "double free"
+    # (CWE-415) no tenia NINGUNA senal propia -- ni siquiera generica -- asi que una CVE de
+    # double-free SIN otra palabra de _BIN_SIGNALS presente (p.ej. sin mencionar "heap" o
+    # "corruption" en el mismo parrafo) nunca puntuaba como binary/native. "null deref" (ya
+    # en la lista) es substring de "null dereference" pero NO de "null pointer dereference" /
+    # "NULL-pointer dereference" -- el fraseo mas comun en NVD real (el CWE-476 oficial
+    # siempre dice "Null Pointer Dereference", tres palabras) -- asi que casi ninguna CVE de
+    # CWE-476 real matcheaba con la senal existente.
+    "double free", "null pointer dereference",
+    # Confirmado en vivo (CVE-2026-9501, LibreDWG, CWE-617): el fraseo estandar de CWE-617 es
+    # literalmente "reachable assertion" -- sin ninguna otra senal de esta lista presente (no
+    # dice "buffer"/"heap"/"overflow"), esta CVE puntuaba 0 en 'binary' y caia a 'unknown',
+    # que el pipeline enruta a WEB INVESTIGATION igual que 'cli'/'web' (ver run_full_chain) en
+    # vez de a _auto_binary_stage -- confirmado en vivo: el motor completo gasto ~600s
+    # inventando un endpoint HTTP ficticio para un parser de ficheros local. "assert(" y
+    # "assertion failure" cubren las variantes de fraseo en C/C++ real (vs. el termino CWE
+    # formal "reachable assertion" que la NVD usa en su resumen).
+    "reachable assertion", "assertion failure", "assert(",
 ]
 _CLI_SIGNALS = ["cli", "command line", "npm package", "pip package", "gem ",
-                "tool", "utility", "argument", "command injection via flag"]
-_NATIVE_SIGNALS = ["sudo", "openssl", "curl", "bash", "zip", "gzip", "tar",
-                   "kernel", "linux", "windows", "macos", "firmware"]
+                "argument", "command injection via flag"]
+# "tool"/"utility" fueron quitados de aqui: regresion real encontrada en vivo (CVE-2026-9501,
+# LibreDWG, CWE-617 reachable assertion por una lectura fuera de limites en
+# decompress_R2004_section -- memoria, no CLI). La NVD describe CASI cualquier binario nativo
+# como "the component X Utility" o "X tool" en su propio boilerplate generico (asi describe el
+# propio dwgread: "the component Dwgread Utility") sin que eso implique NADA sobre si el vector
+# de ataque real es un argv controlado por una app web (lo que esta clase 'cli' SI necesita
+# distinguir -- ver cliverify.py) o un fichero local corrompiendo memoria. Con ambas palabras
+# presentes, cualquier CVE de memoria sin vocabulario especifico de _BIN_SIGNALS en su
+# descripcion (CWE-617 reachable assertion no usa palabras como "buffer"/"heap"/"overflow")
+# ganaba por defecto la clase 'cli', que el pipeline enruta a WEB INVESTIGATION (ver
+# run_full_chain: cve_class in ("web","unknown","cli") -> _web_investigation_stage), NUNCA a
+# _auto_binary_stage -- confirmado en vivo: el motor completo gasto ~600s inventando un
+# endpoint HTTP ficticio ('POST /api/v2/decode') para un parser de ficheros local, en vez de
+# construir el binario real como ya sabe hacer. Las palabras que quedan ("command line",
+# "argument", "command injection via flag"...) siguen cubriendo el caso real que esta clase
+# existe para distinguir -- una app web pasando entrada de usuario como argv a un binario.
+_NATIVE_SIGNALS = ["sudo", "openssl", "curl", "bash", "zip", "gzip", "tar", "git",
+                   "liblzma", "openssh", "sshd",
+                   # Bug real GRAVE confirmado en vivo (CVE-2024-6387, "regreSSHion" --
+                   # carrera de senales en sshd durante el timeout de LoginGraceTime,
+                   # CWE-362/364): la descripcion de la NVD ("a race condition which can
+                   # lead sshd to handle some signals in an unsafe manner") no tiene
+                   # ninguna palabra de _BIN_SIGNALS (no dice heap/buffer/overflow) ni
+                   # "openssh"/"sshd" estaban en _NATIVE_SIGNALS antes de este fix --
+                   # puntuaba 'unknown' y el pipeline lo enrutaba a WEB INVESTIGATION.
+                   # A diferencia de los casos anteriores (que solo desperdiciaban
+                   # presupuesto), aqui el verificador generico de race-condition
+                   # (verify_generic_race_condition) SI marco VERIFIED=True al 88% de
+                   # confianza -- contra un lab web completamente INVENTADO por Qwen
+                   # desde cero ('POST /api/redeem', 'confirm_string=binoracle-race-
+                   # condition-secret-...', CWE-78 mencionado sin venir a cuento), sin
+                   # NINGUNA relacion real con una carrera de señales en C dentro de
+                   # sshd. El mecanismo de doble-rafaga SI funciona correctamente para
+                   # el vuln_class que fue DISEÑADO a probar (una carrera TOCTOU real
+                   # de una app web, p.ej. canjear un cupon dos veces) -- el problema de
+                   # raiz es exactamente este: enrutar una CVE de C/señales a un
+                   # verificador de carreras HTTP nunca puede ser correcto, pasara lo
+                   # que pasare dentro del verificador. Este es el ejemplo mas grave de
+                   # esta clase de bug encontrado en toda la sesion: viola directamente
+                   # la regla de "cero falsos positivos por construccion" del proyecto.
+                   # Confirmado en vivo (CVE-2024-3094, el backdoor de XZ Utils/liblzma
+                   # en la cadena de suministro): la descripcion de la NVD ("the liblzma
+                   # build process extracts a prebuilt object file from a disguised test
+                   # file...") no tiene ninguna palabra de _BIN_SIGNALS (no es un crash de
+                   # memoria, es un backdoor insertado en tiempo de build) ni de
+                   # _NATIVE_SIGNALS antes de este fix -- puntuaba 'unknown' y el pipeline
+                   # lo enrutaba a WEB INVESTIGATION: el motor gasto los ~900s completos
+                   # del presupuesto inventando y reconstruyendo un servidor Node.js/
+                   # Express/SQLite ficticio con un endpoint 'sorting' vulnerable a SQLi,
+                   # que no tiene absolutamente nada que ver con un backdoor de build de
+                   # una libreria C. "liblzma" es un nombre de libreria especifico, misma
+                   # categoria de riesgo-cero que "openssl"/"curl" ya en esta lista.
+                   "kernel", "linux", "windows", "macos", "firmware",
+                   # Confirmado en vivo (CVE-2024-32002, Git RCE via submodule
+                   # hooks/symlinks durante `git clone --recurse-submodules`): la
+                   # descripcion de la NVD para este tipo de bug ("repositories with
+                   # submodules can be crafted...", "writing a hook", "symbolic link
+                   # support") no tiene ninguna palabra de _BIN_SIGNALS (no habla de
+                   # heap/buffer/overflow -- es un bug logico de path/symlink, no de
+                   # corrupcion de memoria), asi que puntuaba 'unknown' en las cuatro
+                   # listas y el pipeline lo enrutaba a WEB INVESTIGATION -- el motor
+                   # gasto 650s completos inventando y reconstruyendo servidores HTTP
+                   # Rust/Go ficticios con endpoints como 'GET /api/items?sorting=' que
+                   # no tienen nada que ver con el bug real (un `git clone` local),
+                   # mientras el PoC publico real que SI habia clonado (markuta/
+                   # CVE-2024-32002, amalmurali47/git_rce -- ambos simples repos git con
+                   # submodulos maliciosos) quedaba sin usar. "git" es exactamente la
+                   # misma categoria que "curl"/"openssl"/"tar" ya en esta lista: una
+                   # herramienta CLI nativa, nunca el backend de una app web.
+                   # Confirmado en vivo (CVE-2026-127507, Oracle XML DB pre-auth RCE): la NVD
+                   # (y en general los avisos tipo Oracle CPU) jamas menciona vocabulario de
+                   # memoria (buffer overflow, integer underflow...) en su texto -- esos
+                   # avisos son deliberadamente genericos, el detalle real de CWE solo vive en
+                   # el PoC/advisory del investigador, nunca en la descripcion de NVD. Sin
+                   # ninguna senal de _BIN_SIGNALS que matchear, esta CVE NUNCA se clasificaba
+                   # como native/binary pasara lo que pasara por --vuln-class (que solo
+                   # alimenta inv.vuln_class, NO esta clasificacion de alto nivel). "oracle
+                   # database" (dos palabras, no "oracle" a secas) para no arrastrar productos
+                   # Oracle que SI son web/Java reales (WebLogic, E-Business Suite, PeopleSoft)
+                   # hacia la ruta binaria por error.
+                   "oracle database",
+                   # Bug real confirmado en vivo (CVE-2015-3306, ProFTPD mod_copy -- lectura/
+                   # escritura de ficheros arbitrarios via 'site cpfr'/'site cpto'): la
+                   # descripcion real de la NVD ("The mod_copy module in ProFTPD 1.3.5 allows
+                   # remote attackers to read and write to arbitrary files...") no tiene
+                   # ninguna palabra de _BIN_SIGNALS (no es corrupcion de memoria, es un bug
+                   # logico de autorizacion de comandos FTP) ni "proftpd"/"ftp" estaban en
+                   # ninguna de las cuatro listas -- puntuaba 'unknown' en las cuatro, y el
+                   # pipeline enrutaba eso a WEB INVESTIGATION (igual que 'web'/'cli') para un
+                   # demonio FTP real en C, sin superficie HTTP alguna. 'ftp' a secas (generico,
+                   # cubre tambien vsftpd/pure-ftpd/wu-ftpd, protegido por limite de palabra al
+                   # tener <=4 caracteres) ademas de 'proftpd' (nombre especifico de este
+                   # demonio).
+                   "proftpd", "ftp"]
 
 # Library-level CVEs: affect a package/library that needs a wrapper app to exploit via HTTP
 _LIBRARY_PACKAGES = [
@@ -792,21 +920,95 @@ def _is_library_cve(cve_info, llm_notes: dict) -> bool:
 
 def _signal_match(signal: str, text: str) -> bool:
     """Match signal against text. Use word-boundary check for short signals (<=4 chars)
-    to avoid false positives like 'rop' in 'improper' or 'pe' in 'permission'."""
-    if len(signal) <= 4:
+    to avoid false positives like 'rop' in 'improper' or 'pe' in 'permission'.
+
+    Multi-word signals also tolerate a hyphen<->space mismatch against the real text (same
+    normalization convention as _pkg_name_grounded_in_text's unhyphenated check below, applied
+    here on the TEXT side instead of a package name). Confirmado en vivo buscando el fraseo
+    real de NVD para CVEs de memoria conocidas: "use-after-free"/"heap-use-after-free" (p.ej.
+    CVE-2024-22956, CVE-2024-22920, swftools) y "double-free" (p.ej. CVE-2024-2002, libdwarf)
+    aparecen con GUION en la descripcion real tan a menudo como con espacio -- un signal
+    literal de una sola forma ("use after free", "double free") se perdia media de las CVEs
+    reales de esa clase sin ningun motivo salvo la puntuacion del texto original."""
+    if len(signal) <= 4 or re.fullmatch(r'\w+', signal):
+        # Bug real confirmado en vivo (CVE-2022-42889, Apache Commons Text "Text4Shell"):
+        # el signal web 'express' (7 caracteres -- por encima del viejo umbral de <=4 que
+        # exigia limite de palabra) coincidia por SUBCADENA dentro de la palabra inglesa
+        # normal "expressions" ("...execute EXPRESSions using the JVM script execution
+        # engine..."), sin ninguna relacion real con el framework Express.js -- puntuaba
+        # web=1 para una CVE de interpolacion de variables en una libreria Java, que no
+        # tiene nada que ver con Node/Express. El umbral de longitud fijo (<=4) solo
+        # protegia señales cortas tipo 'rop'/'pe' (ver docstring); cualquier señal de UNA
+        # SOLA PALABRA alfanumerica (sin guion/punto/parentesis, que _SYSTEM_BIN_PREFIX_RE
+        # y companeros ya saben que rompen \b de todas formas) tiene exactamente el mismo
+        # riesgo de aterrizar a medias dentro de una palabra inglesa normal o un termino
+        # no relacionado mas largo, sea cual sea su longitud -- ningun nombre de producto/
+        # framework real en esta lista necesita jamas matchear como subcadena de otra
+        # palabra. Las señales con guion/punto/parentesis ('mach-o', 'node.js', 'assert(')
+        # siguen la rama de abajo sin cambios -- \b no funciona de forma fiable con esa
+        # puntuacion.
         return bool(re.search(r'\b' + re.escape(signal) + r'\b', text))
-    return signal in text
+    if signal in text:
+        return True
+    if " " in signal:
+        return signal.replace(" ", "-") in text
+    return False
 
 
 def _classify(cve_info, llm_notes: dict) -> str:
-    text = ((getattr(cve_info, "description", "") or "") + " " + str(llm_notes)).lower()
+    # Confirmado en vivo (CVE-2026-127507, Oracle XML DB -- un RCE por protocolo binario crudo
+    # TNS, no SQLi), en TRES intentos de fix sucesivos sobre la misma CVE antes de dar con la
+    # causa real: esta funcion usaba texto derivado de llm_notes (primero el dict entero via
+    # str(), luego solo sus valores) como parte del texto a puntuar contra _WEB_SIGNALS/
+    # _BIN_SIGNALS/etc. El problema de fondo, mas alla de cualquier clave/valor concreto: el
+    # prompt de la hipotesis inicial del LLM (_RESEARCH_SYS, cve_agent.py) le pide
+    # explicitamente http_method/endpoint/parameters/trigger COHERENTES con el vuln_class que
+    # el mismo LLM ya adivino -- aqui adivino mal ('sqli'), asi que TODOS esos campos salieron
+    # rellenos con prosa de sabor web ("peticion HTTP", nombres de parametro, etc.), no solo
+    # el campo vuln_class en si. Filtrar claves concretas (vuln_class/technique, o la clave
+    # 'endpoint') no ataja esto: el dict ENTERO esta sesgado hacia la hipotesis ya adivinada.
+    # Alimentar ESE dict de vuelta a la funcion que se supone decide independientemente si la
+    # CVE es web o nativa es circular por construccion -- una adivinanza inicial equivocada se
+    # auto-confirma en vez de corregirse. Fix real: clasificar SOLO desde cve_info.description
+    # (el texto de la NVD, independiente de cualquier interpretacion previa del LLM) -- nunca
+    # desde llm_notes. El parametro se mantiene por compatibilidad de firma con los call
+    # sites existentes, pero ya no se usa para puntuar.
+    text = ((getattr(cve_info, "description", "") or "")).lower()
+    # Confirmado en vivo (CVE-2022-37434, zlib: heap-based buffer over-read/overflow real en
+    # inflate.c): empataba 1-1 entre "web" (solo por "nodejs" -- un simple NOTA de la NVD sobre
+    # que' CONSUMIDORES empaquetan este codigo, no que el bug viva en Node.js) y "binary" (por
+    # "buffer overflow", literal y especifico). `max(scores, key=scores.get)` en un empate
+    # devuelve SIEMPRE la primera clave con ese valor segun el orden de insercion del dict --
+    # con "web" definida primero, cualquier empate con binary/cli/native se resolvia a favor de
+    # "web" sin importar que' tan especifica fuera la senal de cada lado. Fix: en un empate,
+    # preferir binary/native/cli sobre web -- estas tres listas son casi todas terminos de
+    # clase de vulnerabilidad o de producto especificos (heap overflow, double free, sudo,
+    # openssl...), mientras que _WEB_SIGNALS mezcla terminos de vulnerabilidad REALES (sqli,
+    # xss, idor...) con una lista larga de nombres de framework/tecnologia (nodejs, django,
+    # rails...) que aparecen a menudo en una NVD solo como contexto/nota lateral, no como el
+    # propio objetivo vulnerable. El orden de insercion decide el desempate: "web" al final.
     scores = {
-        "web":    sum(1 for s in _WEB_SIGNALS    if _signal_match(s, text)),
         "binary": sum(1 for s in _BIN_SIGNALS    if _signal_match(s, text)),
-        "cli":    sum(1 for s in _CLI_SIGNALS    if _signal_match(s, text)),
         "native": sum(1 for s in _NATIVE_SIGNALS if _signal_match(s, text)),
+        "cli":    sum(1 for s in _CLI_SIGNALS    if _signal_match(s, text)),
+        "web":    sum(1 for s in _WEB_SIGNALS    if _signal_match(s, text)),
     }
     best = max(scores, key=scores.get)
+    # Bug real GRAVE, confirmado en vivo (CVE-2021-3156, "Baron Samedit" -- heap-based buffer
+    # overflow real en sudo, CVSS 7.8, CISA KEV): texto de la NVD puntuaba binary=1 ("buffer
+    # overflow"), native=1 ("sudo"), cli=2 ("command line", "argument") -- 'cli' ganaba por
+    # CANTIDAD BRUTA pese a que ambos lados tienen vocabulario INEQUIVOCO de corrupcion de
+    # memoria nativa. La propia descripcion de _CLI_SIGNALS mas arriba ya documenta su
+    # proposito real: distinguir una app web pasando argv controlado a un binario, NUNCA
+    # una CVE nativa que simplemente describe su propio vector de disparo LOCAL con las
+    # mismas palabras genericas ("...via un argumento de linea de comandos que..." es como
+    # CASI cualquier CVE de sudo/bash/tar/etc. describe el trigger). Misma clase de bug ya
+    # arreglada una vez quitando "tool"/"utility" de esta misma lista (ver el comentario de
+    # _CLI_SIGNALS) -- aqui el resto de palabras genericas ("command line", "argument") hacen
+    # exactamente lo mismo. Mientras binary/native scoreen CUALQUIER acierto real, nunca
+    # deben perder frente a los aciertos genericos de cli.
+    if best == "cli" and (scores["binary"] > 0 or scores["native"] > 0):
+        best = "binary" if scores["binary"] >= scores["native"] else "native"
     return best if scores[best] > 0 else "unknown"
 
 
@@ -830,9 +1032,33 @@ def _auto_learn_web_signal(cve_info, llm_notes: dict, llm, step) -> bool:
     if llm is None or not getattr(llm, "available", lambda: False)():
         return False
     desc = ((getattr(cve_info, "description", "") or "") + " " + str(llm_notes)).lower()
+    # Confirmado en vivo (CVE-2026-127507, Oracle XML DB): quitar "server" de
+    # _QUICK_WEB_HINTS (ver mas abajo) no bastaba por si solo -- la misma descripcion tambien
+    # contiene "https", que sigue matcheando "http" como subcadena (cualquier CVE que mencione
+    # TLS/HTTPS como protocolo de transporte lo contiene, sea o no una app web real), asi que
+    # el heuristico rapido igual pasaba a preguntarle al LLM, que SI extrajo un "signal" valido
+    # y reclasifico de todos modos. Guarda mas robusta: si la CVE ya matcheo un signal
+    # MULTI-PALABRA de _NATIVE_SIGNALS (p.ej. "oracle database" -- especifico, no una palabra
+    # ambigua suelta como "server"/"linux"), esta funcion NUNCA existio para segundas-adivinar
+    # esa clasificacion; su proposito real es solo rescatar casos donde NINGUNA senal fuerte
+    # matcheo y la clasificacion native/binary fue un default debil.
+    _strong_native_hit = any(" " in s and s in desc for s in _NATIVE_SIGNALS)
+    if _strong_native_hit:
+        return False
     # Quick heuristic: if any generic web indicator is present in the raw description
     # but _WEB_SIGNALS didn't score it, the specific product name is likely missing.
-    _QUICK_WEB_HINTS = ["http", "web", "api", "rest", "endpoint", "request", "server",
+    #
+    # Confirmado en vivo (CVE-2026-127507, Oracle XML DB pre-auth RCE): la descripcion dice
+    # literalmente "Oracle Database Server" -- "server" bastaba para disparar este heuristico
+    # y la CVE, YA correctamente clasificada "native" (via el signal especifico "oracle
+    # database" en _NATIVE_SIGNALS), se reclasificaba a "web" acto seguido, deshaciendo esa
+    # clasificacion. "server" es demasiado generico para esta señal: practicamente cualquier
+    # daemon/servicio NATIVO se describe a si mismo como "a server" (FTP server, DNS server,
+    # SSH server, Oracle Net listener...) sin que eso implique una app web real -- a diferencia
+    # de "endpoint"/"rest"/"dashboard"/"login" (contexto de aplicacion web real), que se
+    # mantienen. Quitado para que esta funcion no siga desarmando clasificaciones nativas ya
+    # correctas basadas en una palabra que no distingue nada.
+    _QUICK_WEB_HINTS = ["http", "web", "api", "rest", "endpoint", "request",
                         "authentication", "authorization", "login", "admin", "dashboard"]
     if not any(h in desc for h in _QUICK_WEB_HINTS):
         return False  # genuinely not a web CVE
@@ -1032,6 +1258,20 @@ def _find_patch_urls(cve_info) -> List[str]:
             urls.append(m_pr.group(1).replace("/pull/", "/commit/").rsplit("/commits/", 1)[0]
                         + "/commit/" + m_pr.group(1).rsplit("/", 1)[-1] + ".diff")
             continue
+        # GitLab commit (cualquier instancia -- gitlab.com, gitlab.freedesktop.org,
+        # gitlab.gnome.org, etc. -- todas usan la misma convencion de URL '/-/commit/<hash>').
+        # Bug real encontrado en vivo: CVE-2026-23865 (FreeType) solo tiene el commit del
+        # parche enlazado en NVD como 'https://gitlab.com/freetype/freetype/-/commit/<hash>',
+        # NUNCA como github.com -- aunque el MISMO commit tambien existe en el espejo de
+        # GitHub del proyecto, esta funcion nunca llegaba siquiera a intentarlo, asi que la
+        # cadena entera degradaba a 'HUECO (sin exploit publico)' pese a que un parche real y
+        # resoluble SI existia. GitLab soporta el mismo sufijo '.diff'/'.patch' en URLs de
+        # commit que GitHub, asi que el patron de conversion es identico.
+        m_gl = re.search(
+            r"(https://gitlab\.[^/]+/[^/]+/[^/]+)/-/commit/([0-9a-f]{7,40})", url)
+        if m_gl:
+            urls.append(f"{m_gl.group(1)}/-/commit/{m_gl.group(2)}.diff")
+            continue
         if url.endswith(".diff") or url.endswith(".patch"):
             urls.append(url)
             continue
@@ -1171,19 +1411,30 @@ def _run_patch_stage(cve_id: str, cve_info, result: ChainResult,
             dr = run_patchdiff(old_path, old_path)
             dr.cve_id = cve_id
             summary = render_patchdiff(dr)
+            # Confirmado en vivo (mypy attr-defined): DiffResult no tiene 'security_score' ni
+            # 'hunks' -- NUNCA los tuvo (ver patchdiff.py: es 'changed: List[ChangedFunc]', y
+            # 'security_score' es una propiedad POR FUNCION de ChangedFunc, no un agregado del
+            # DiffResult). dr.security_score crasheaba siempre con AttributeError, atrapado por
+            # el 'except Exception' de mas abajo -- la rama "patchdiff v2" entera (con su score
+            # real y la correlacion B10 de GitHub issues con el nombre de la funcion vulnerable)
+            # nunca completaba una sola vez; todo caia siempre al resumen crudo basado en regex
+            # del fallback. render_patchdiff(dr) (una linea arriba) SI usa la API real
+            # (dr.changed, f.security_score, f.name) y por eso nunca fallaba -- de ahi que el
+            # bug pasara desapercibido (el resumen SI se generaba, solo el resto del bloque no).
+            _best_sec_score = max((f.security_score for f in dr.changed), default=0.0)
             step(f"  patchdiff: tipo={dr.patch_type.value}, "
-                 f"score_seguridad={dr.security_score:.1f}")
+                 f"score_seguridad={_best_sec_score:.1f}")
             result.add_step("patch_diff", "ok",
                             f"type={dr.patch_type.value} +{added}/-{removed}",
                             elapsed=t())
             # B10: search for related GitHub issues/PRs (non-fatal, opt-in via env)
             if os.environ.get("BINORACLE_GITHUB_ISSUES", "1").strip() not in ("0", "false", "no"):
                 _vuln_fn = ""
-                if dr and dr.hunks:
-                    # Pick function name from highest-confidence hunk
-                    _best = max(dr.hunks, key=lambda h: getattr(h, "security_score", 0), default=None)
+                if dr and dr.changed:
+                    # Pick function name from highest-confidence changed function
+                    _best = max(dr.changed, key=lambda h: getattr(h, "security_score", 0), default=None)
                     if _best:
-                        _vuln_fn = getattr(_best, "function_name", "") or ""
+                        _vuln_fn = getattr(_best, "name", "") or ""
                 _issues = _find_related_github_issues(
                     repo_url=patch_url, vuln_function=_vuln_fn, cve_id=cve_id)
                 if _issues:
@@ -1276,6 +1527,2093 @@ def _run_binary_stage(cve_id: str, binary_path: str,
     return "\n\n".join(parts)
 
 
+_SOURCE_FILE_EXT = (".c", ".cc", ".cpp", ".h", ".hpp", ".py", ".rs", ".go", ".java",
+                    ".rb", ".php", ".js", ".ts")
+
+
+_PKG_VERSION_RANGE_RE = re.compile(r',|\bbefore\b|\bafter\b|\bthrough\b|\band\b', re.IGNORECASE)
+
+
+def _pkg_version_looks_like_a_version_range(pkg_version: str) -> bool:
+    """True cuando lo que el LLM puso en 'version' es claramente el texto COMPLETO de un
+    rango de versiones afectadas copiado tal cual de la descripcion de la CVE (p.ej.
+    'php==8.1.* before 8.1.29, 8.2.* before 8.2.20, 8.3.* before 8.3.8'), nunca una unica
+    version instalable con apt/apk.
+
+    Bug real confirmado en vivo (CVE-2024-4577, PHP-CGI RCE en Windows via argument
+    injection): pkg_version salio literalmente como el rango de 3 clausulas de arriba.
+    Usado tal cual en pkg_spec ('php=8.1.* before 8.1.29...'), los tres intentos exactos/
+    prefijo de _auto_binary_stage fallan siempre (sintaxis de version invalida para apt), y
+    el ultimo recurso sin version ('php*', glob) intenta instalar TODOS los paquetes que
+    empiezan por 'php' -- confirmado en vivo con un 'docker build' real: esto falla
+    ademas con 'E: Unable to correct problems, you have held broken packages' (paquetes
+    PHP alternativos que se excluyen mutuamente por diseno, p.ej. php-yac vs php-apcu,
+    phpX.Y-gmagick vs phpX.Y-imagick), y en la practica del pipeline completo el build
+    entero se queda colgado hasta el timeout de 300s en vez de fallar rapido. Descartar
+    esta 'version' basura dirige pkg_spec directamente al nombre PLANO del paquete
+    ('apt-get install -y php', un metapaquete real que SI instala limpio), sin pasar nunca
+    por los tres intentos de version condenados a fallar ni por el glob peligroso."""
+    return (len(pkg_version) > 40 or
+            bool(_PKG_VERSION_RANGE_RE.search(pkg_version)))
+
+
+def _maybe_prepend_service_start(poc_cmd: str, setup_cmds: List[str], pkg_name: str) -> List[str]:
+    """Si `poc_cmd` claramente se conecta a un servicio de red local (127.0.0.1/localhost)
+    y ningun `setup_cmds` ya arranca nada en segundo plano, antepone un intento GENERICO,
+    best-effort, de arrancar el propio servicio del paquete instalado antes de que poc_cmd
+    intente conectarse.
+
+    Bug real, confirmado en vivo TRES VECES esta sesion con CVEs distintas (Redis/Lua
+    cjson, ProFTPD mod_copy, y la variante de Zephyr RTOS con un socket BLE): el apt-
+    install deja el paquete vulnerable INSTALADO, pero nunca lo arranca como demonio --
+    `apt-get install` solo copia los ficheros, no lanza ningun proceso (no hay systemd/
+    init en un contenedor efimero de 'docker run ... sleep N'). poc_cmd conecta a
+    127.0.0.1:<puerto> y falla con 'Connection refused'/un traceback de socket, nunca con
+    un crash reconocible -- un falso NEGATIVO de infraestructura, nunca un falso positivo,
+    pero bloquea CUALQUIER CVE de servicio de red bajo esta estrategia.
+
+    Segundo bug real, encontrado DESPUES de arreglar el primero, reproduciendo el fallo
+    exacto a mano (CVE-2015-3306, ProFTPD): con 'service proftpd start' SI intentandose,
+    el demonio seguia sin arrancar ('...fail!') -- `/var/log/syslog` mostraba 'warning:
+    unable to determine IP address of '<hostname del contenedor>'' / 'error: no valid
+    servers configured'. Causa real: `verify_binary_crash_in_docker` SIEMPRE lanza el
+    contenedor con `--network none` (deliberado, por seguridad -- "sin red: el PoC no
+    deberia necesitarla"), asi que no hay NINGUNA interfaz de red mas alla de loopback, y
+    Docker nunca añade una entrada en /etc/hosts para el propio hostname del contenedor
+    cuando no hay red -- cualquier demonio (no solo proftpd) cuyo arranque resuelva su
+    propio hostname a una IP para configurar su "servidor por defecto" falla igual.
+    Confirmado el fix con un docker real: anadir `127.0.0.1 <hostname>` a /etc/hosts ANTES
+    de arrancar el servicio hace que proftpd arranque limpio y responda en el puerto 21.
+
+    Tres intentos encadenados con '||', todos silenciosos si no aplican (nunca rompe nada
+    para un CLI/parser que no es un servicio):
+      0. anadir una entrada de /etc/hosts para el propio hostname -> 127.0.0.1 (ver arriba).
+      1. `service <pkg_name> start` -- funciona cuando apt SI registro un script real en
+         /etc/init.d/<pkg_name> (el caso comun cuando el nombre de paquete coincide con el
+         nombre del servicio, p.ej. 'proftpd').
+      2. `<pkg_name> & sleep 1` -- arranca el binario del paquete directamente en segundo
+         plano cuando su nombre de paquete ES tambien el nombre de su propio binario
+         (redis-server, proftpd) -- no cubre el caso donde difieren (openssh-server/sshd,
+         mysql-server/mysqld: mapear eso de forma generica y fiable queda fuera de alcance
+         aqui, ver ROADMAP.md), pero cubre una fraccion real y significativa de CVEs de
+         demonios simples."""
+    if not poc_cmd or ("127.0.0.1" not in poc_cmd and "localhost" not in poc_cmd):
+        return setup_cmds
+    if any("&" in sc for sc in setup_cmds):
+        return setup_cmds
+    start_cmd = (f'(echo "127.0.0.1 $(hostname)" >> /etc/hosts) 2>/dev/null; '
+                 f"(service {pkg_name} start 2>/dev/null || "
+                 f"({pkg_name} & sleep 1)) 2>/dev/null; sleep 1 || true")
+    return [start_cmd] + setup_cmds
+
+
+def _pkg_name_looks_like_a_file_path(pkg_name: str) -> bool:
+    """Rechazo mecanico generico, independiente de grounding: ningun nombre de paquete apt/apk
+    real contiene '/' ni termina en una extension de fichero de codigo fuente. Confirmado en
+    vivo (CVE-2026-15520, GNU LibreDWG, driver generado desde el diff real del parche): el LLM
+    propuso pkg_name='src/decode.c' -- literalmente una ruta de fichero del propio diff dado
+    como contexto, no un nombre de paquete. El chequeo de grounding (_pkg_name_grounded_in_text,
+    "aparece en el texto dado") no lo rechazaba: la propia descripcion de la CVE SI menciona
+    ese mismo fichero por su nombre -- "aparece en el texto" y "es un nombre de paquete valido"
+    son chequeos DISTINTOS, nunca el mismo."""
+    return "/" in pkg_name or pkg_name.lower().endswith(_SOURCE_FILE_EXT)
+
+
+def _pkg_name_grounded_in_text(pkg_name: str, text: str) -> bool:
+    """Variante de _value_grounded_in_text (cve_agent.py) especifica para nombres de paquete
+    apt/apk, NO para payloads/valores citados -- NO la sustituye, es un chequeo adicional mas
+    permisivo solo para esta superficie concreta.
+
+    Confirmado en vivo (CVE-2018-20346, SQLite 'Magellan'): la NVD describe el producto como
+    'SQLite' (sin el '3'), pero el nombre REAL del paquete Debian/Ubuntu es 'sqlite3' -- el LLM
+    acerto el nombre de paquete correcto, pero _value_grounded_in_text lo descarto como
+    'alucinacion' porque 'sqlite3' no es una subcadena literal de 'sqlite'. Esto bloquea
+    sistematicamente CUALQUIER CVE de libreria C cuyo nombre de paquete normalice el nombre del
+    producto de la forma habitual en distros Linux (sufijo de version: sqlite3, zlib1g,
+    libpng16-16; prefijo 'lib': libxml2, libcurl4) -- exactamente la mayoria de CVEs de memoria
+    reales en librerias del sistema, el tipo de CVE que este auto-lab existe para cubrir.
+
+    A diferencia de un payload/valor citado (donde CUALQUIER desviacion es senal real de
+    alucinacion -- ver el docstring de _value_grounded_in_text), un nombre de producto en prosa
+    y su paquete de distro son el MISMO objeto real bajo una convencion de nomenclatura
+    conocida, no dos valores distintos -- por eso un chequeo mas permisivo aqui no reabre el
+    riesgo de alucinacion que _value_grounded_in_text existe para cerrar. Solo tolera, en ese
+    orden: coincidencia exacta (delega en _value_grounded_in_text), quitar un sufijo numerico
+    final (sqlite3->sqlite), quitar un prefijo 'lib' (libxml2->xml2->xml tras tambien quitar
+    el sufijo), o cambiar guiones por espacios (oracle-database->oracle database -- confirmado
+    en vivo, CVE-2026-127507: la NVD dice 'Oracle Database' con espacio, pero el nombre de
+    paquete/slug que cualquier LLM propondria es 'oracle-database' con guion, la convencion
+    universal de nombres de paquete/URL/slug frente a un nombre de producto en prosa). Un
+    nombre sin relacion real (p.ej. 'lodash' propuesto para un CVE de SQLite) sigue sin pasar
+    ninguna de las variantes."""
+    from .cve_agent import _value_grounded_in_text
+    if _value_grounded_in_text(pkg_name, text):
+        return True
+    stripped = re.sub(r"\d+[a-z]?$", "", pkg_name or "", flags=re.I)
+    if stripped and stripped != pkg_name and _value_grounded_in_text(stripped, text):
+        return True
+    no_lib = re.sub(r"^lib", "", stripped or pkg_name or "", flags=re.I)
+    if no_lib and no_lib != stripped and _value_grounded_in_text(no_lib, text):
+        return True
+    unhyphenated = (pkg_name or "").replace("-", " ").replace("_", " ")
+    if unhyphenated and unhyphenated != pkg_name and _value_grounded_in_text(unhyphenated, text):
+        return True
+    return False
+
+
+_POC_CMD_HOST_PLACEHOLDER_RE = re.compile(
+    r"<\s*(?:target[_-]?host|host|ip|target[_-]?ip|server|hostname)\s*>", re.I)
+_POC_CMD_PORT_PLACEHOLDER_RE = re.compile(r"<\s*(?:target[_-]?port|port)\s*>", re.I)
+_POC_CMD_GENERIC_PLACEHOLDER_RE = re.compile(r"<[A-Za-z_][A-Za-z0-9_-]*>")
+
+
+def _sanitize_poc_cmd_placeholders(poc_cmd: str, dockerfile_body: str) -> Tuple[str, str]:
+    """Red de seguridad determinista para el bug real de CVE-2014-0160 (Heartbleed, confirmado
+    en vivo): el LLM, pese al prompt ya corregido, puede seguir escribiendo notacion de
+    placeholder tipo '<target_host>:<target_port>' DENTRO de poc_cmd en vez de un valor real --
+    el shell la interpreta como sintaxis real ('<target_host>' como redireccion de entrada), no
+    como algo a sustituir, y el PoC nunca llega a ejecutarse de verdad. poc_cmd corre siempre via
+    'docker exec' DENTRO del mismo contenedor que el paquete vulnerable (ver
+    verify_binary_crash_via_dockerfile) -- eso hace que el host sea SIEMPRE 127.0.0.1, un hecho
+    arquitectonico de este pipeline, no una suposicion, asi que los placeholders de host se
+    sustituyen sin mas. El puerto NO es deducible con la misma certeza (depende del servicio
+    real) -- se intenta leer de un 'EXPOSE <puerto>' real en el propio Dockerfile generado; si no
+    aparece ninguno, se devuelve el motivo para que el caller decline ejecutar un PoC roto en vez
+    de fingir un resultado. Devuelve (poc_cmd_limpio, motivo_de_bloqueo_o_""); el PoC solo debe
+    ejecutarse cuando el motivo esta vacio."""
+    if not poc_cmd:
+        return poc_cmd, ""
+    cleaned = _POC_CMD_HOST_PLACEHOLDER_RE.sub("127.0.0.1", poc_cmd)
+    if _POC_CMD_PORT_PLACEHOLDER_RE.search(cleaned):
+        _expose_m = re.search(r"^\s*EXPOSE\s+(\d+)", dockerfile_body or "", re.M | re.I)
+        if _expose_m:
+            cleaned = _POC_CMD_PORT_PLACEHOLDER_RE.sub(_expose_m.group(1), cleaned)
+        else:
+            return cleaned, (
+                "poc_cmd trae un placeholder de puerto (<target_port>/<port>) sin un 'EXPOSE "
+                "<puerto>' real en el Dockerfile del que deducirlo -- no se ejecuta un comando "
+                "con un puerto adivinado")
+    if _POC_CMD_GENERIC_PLACEHOLDER_RE.search(cleaned):
+        _leftover = _POC_CMD_GENERIC_PLACEHOLDER_RE.search(cleaned).group(0)
+        return cleaned, (
+            f"poc_cmd trae un placeholder sin resolver ({_leftover!r}) que no es de "
+            f"host/puerto conocido -- no se ejecuta a ciegas")
+    return cleaned, ""
+
+
+_PKG_INSTALL_CMD_RE = re.compile(
+    r'\b(?:apt-get|apt)\s+install\b|\bapk\s+add\b|\b(?:yum|dnf)\s+install\b', re.I)
+# Bug real confirmado en vivo (CVE-2017-7494, SambaCry): el LLM anadio
+# 'git clone https://github.com/omri9741/impacket.git' a setup_cmds para traer una
+# dependencia Python que su propio exploit.py necesita -- redundante o no (a diferencia del
+# caso build-desde-fuente de _discard_redundant_project_build_steps mas abajo, aqui NO hay
+# ningun Dockerfile que ya clone nada: esta es la ruta generica de apt-install), setup_cmds
+# corre SIN RED (el mismo motivo exacto que ya cubre esta funcion para apt-get/apk install),
+# asi que el clone esta condenado a fallar igual (confirmado: exit=128, abortando TODA la
+# fase de setup). 'pip/pip3/npm install' sufren el mismo problema por el mismo motivo --
+# cualquier operacion de red en setup_cmds, sea cual sea el gestor, pertenece al Dockerfile
+# (que SI tiene red durante 'docker build'), nunca a setup_cmds. Deliberadamente NO fusionado
+# en _PKG_INSTALL_CMD_RE de arriba: ese regex tambien decide que' se "descarta" (nunca se
+# mueve) en la preparacion de la estrategia de build-desde-fuente mas abajo, donde un
+# 'git clone' SI es puramente redundante (el Dockerfile generado ya clona el proyecto) y
+# _discard_redundant_project_build_steps necesita verlo tal cual para limpiar tambien un
+# 'cd <dir>' huerfano que apuntaria a ese mismo clone -- fusionarlo aqui hacia que
+# _move_pkg_installs_from_setup_to_dockerfile se adelantara y "moviera" el clone a un
+# Dockerfile vacio (descartado sin uso) ANTES de que esa limpieza mas completa pudiera
+# correr, perdiendo el mensaje especifico y la limpieza del 'cd' huerfano (confirmado por
+# dos tests existentes que empezaron a fallar con el cambio fusionado).
+_NETWORK_FETCH_CMD_RE = re.compile(
+    r'\bgit\s+clone\b|\bpip3?\s+install\b|\bnpm\s+install\b', re.I)
+# Confirmado en vivo (CVE-2025-14957, WebAssembly Binaryen): el LLM a veces anade su PROPIO
+# 'git clone' a setup_cmds (p.ej. pensando que necesita el codigo fuente el mismo) pese a que
+# la estrategia de build-desde-fuente YA clona y construye el proyecto real en el Dockerfile
+# que ella misma genera -- ese clone redundante en setup_cmds corre via 'docker exec' SIN RED
+# (el contenedor ya esta lanzado con --network none, el mismo motivo que _PKG_INSTALL_CMD_RE
+# de arriba) y/o contra un directorio que puede ya existir, asi que casi siempre falla (exit
+# 128, el codigo generico de git para "fatal"), abortando TODA la fase de setup por un paso
+# que nunca aportaba nada util de todos modos.
+_GIT_CLONE_CMD_RE = re.compile(r'\bgit\s+clone\b', re.I)
+# Bug real distinto, encontrado en la MISMA CVE (CVE-2025-14957, WebAssembly Binaryen), un
+# paso mas adelante del git clone redundante: el LLM TAMBIEN anadio su propio 'git checkout
+# <hash>' a setup_cmds -- pero el Dockerfile generado por _build_from_source_dockerfile* YA
+# hace 'git checkout {vulnerable_commit}' (el commit VULNERABLE, que puede ser '<parche>~1'
+# si no hay un commit vulnerable explicito en la CVE, ver _extract_vulnerable_commit_hash).
+# El LLM no sabe nada de ese '~1' -- su propio 'git checkout' normalmente usa el hash
+# LITERAL que la CVE menciona, que suele ser el del PARCHE, no el del padre vulnerable.
+# Confirmado en vivo: el LLM genero 'git checkout 6fb2b917a79578ab...' (el commit del parche
+# exacto) via docker exec DESPUES de que el Dockerfile ya dejara el arbol en el commit
+# vulnerable ('~1') -- de haber tenido exito, habria cambiado SILENCIOSAMENTE el codigo a
+# compilar al YA ARREGLADO, sin ningun error visible, el peor tipo de fallo posible para este
+# proyecto (un falso negativo -- o peor, un falso positivo si por casualidad el PoC tambien
+# fallara igual en ambos commits). Se descarta siempre para esta estrategia, igual que el
+# clone -- el commit correcto ya lo decide el propio Dockerfile generado, nunca el LLM.
+_GIT_CHECKOUT_CMD_RE = re.compile(r'\bgit\s+checkout\b', re.I)
+# Tercer bug de la misma familia, en la MISMA CVE (CVE-2025-14957, WebAssembly Binaryen): el
+# LLM tambien anadio 'mkdir build' a setup_cmds -- pero _build_from_source_dockerfile* ya
+# ejecuta 'cmake -B build .' dentro del propio Dockerfile para cualquier proyecto con
+# CMakeLists.txt (Binaryen lo es), lo que YA crea (y configura) ese directorio. Un 'mkdir
+# build' (sin '-p') posterior falla (exit 1, 'File exists') porque el directorio YA esta ahi
+# -- el mismo patron exacto que el 'git clone'/'git checkout' redundantes: el LLM no sabe lo
+# que el Dockerfile generado ya hace por su cuenta, y vuelve a hacerlo mal, aqui con un
+# comando que ni siquiera es tolerante a que el directorio ya exista. Deliberadamente
+# estrecho (solo 'mkdir build', nunca cualquier mkdir) para no descartar un mkdir legitimo
+# que el LLM necesite para otra cosa, p.ej. crear una carpeta para escribir un fichero de
+# entrada.
+_MKDIR_BUILD_CMD_RE = re.compile(r'^\s*mkdir\s+(?:-p\s+)?build\s*$', re.I)
+# Cuarto bug de la misma familia, misma CVE (CVE-2025-14957, WebAssembly Binaryen), un paso
+# mas adelante todavia: tras descartar clone/checkout/mkdir build, el LLM seguia anadiendo
+# 'cd build' + 'cmake .. -DCMAKE_BUILD_TYPE=Release ...' (sus PROPIOS flags, distintos de los
+# que ya uso el Dockerfile) -- cmake rechaza reconfigurar un build dir YA configurado con
+# flags distintos sin borrar antes la cache (exit 1). El patron de fondo es siempre el mismo:
+# _build_from_source_dockerfile* YA clona, YA hace checkout del commit correcto, YA configura
+# y YA construye el proyecto COMPLETO por su cuenta -- cualquier paso de build a nivel de
+# PROYECTO que el LLM anada en setup_cmds (no a nivel de SU PROPIO harness/driver, que si
+# puede necesitar compilarse) es por definicion redundante, y en el peor caso (checkout)
+# activamente peligroso. '_cd build' solo cuando es LITERALMENTE 'cd build' a secas (nunca un
+# cd que forme parte de un comando mas largo y util).
+_CD_BUILD_CMD_RE = re.compile(r'^\s*cd\s+build\s*$', re.I)
+_PROJECT_CMAKE_OR_CONFIGURE_CMD_RE = re.compile(
+    r'^\s*(?:cmake\b|\.\/configure\b|\.\/autogen\.sh\b|autoreconf\b)', re.I)
+# 'make' a secas (o solo con -jN) construye TODO el proyecto por defecto -- redundante, el
+# Dockerfile ya lo hizo. Deliberadamente NO cubre 'make <target>' con un target explicito
+# (podria ser un target legitimo y especifico que el LLM de verdad necesita, p.ej. 'make
+# check' para un test concreto -- no asumir que SIEMPRE es redundante solo por empezar con
+# 'make').
+# '-j\S*' (no solo '-j\d*'): confirmado en vivo (CVE-2025-14957, WebAssembly Binaryen) que el
+# LLM a veces usa 'make -j$(nproc)' (sustitucion de comando para el numero real de nucleos,
+# no un literal), que '\d*' no cubria -- seguia pasando el filtro como si tuviera un target.
+# '(?:\w+=\S+\s+)*' delante de 'make': confirmado en vivo (CVE-2025-14957, WebAssembly
+# Binaryen) que el LLM a veces antepone una variable de entorno inline (p.ej.
+# 'AFL_USE_ASAN=1 make -j$(nproc)', copiada literalmente de los "Build Commands" que la
+# propia issue documenta para reproducir el crash bajo AFL/fuzzing) -- sigue siendo un 'make'
+# a secas sin ningun target, el mismo patron redundante, solo con una asignacion de entorno
+# delante que el ancla '^\s*make' original no contemplaba.
+_BARE_MAKE_CMD_RE = re.compile(r'^\s*(?:\w+=\S+\s+)*make(?:\s+-j\S*)?\s*$', re.I)
+
+
+def _discard_redundant_project_build_steps(
+        setup_cmds: List[str], step: Callable) -> List[str]:
+    """Descarta de 'setup_cmds' cualquier paso de build a nivel de PROYECTO que el LLM haya
+    anadido de mas para la estrategia de build-desde-fuente: 'git clone'/'git checkout' (y el
+    'cd <dir>' huerfano que deja un clone descartado), 'mkdir build'/'cd build', y una
+    invocacion de 'cmake'/'./configure'/'autoreconf'/'./autogen.sh'/'make' a secas sin
+    ningun target. Todos comparten la misma causa real: _build_from_source_dockerfile* YA
+    clona, hace checkout del commit EXACTO que decide esta estrategia, configura y construye
+    el proyecto completo por su cuenta (con red, dentro del propio 'docker build') -- el LLM,
+    sin saber que esta estrategia es distinta de la generica (donde SI tiene que montar el
+    build el mismo), repite ese trabajo via 'docker exec' (sin red, contra un arbol ya
+    construido), que en el mejor caso falla ruidosamente y en el peor (un 'git checkout' al
+    commit equivocado) falla en SILENCIO, cambiando que codigo se compila sin ningun error
+    visible. Nunca toca un paso que si sea especifico del PoC/driver del propio LLM (escribir
+    un fichero via heredoc, compilar UN harness ad-hoc, etc.) -- solo los patrones de
+    construccion del PROYECTO ENTERO, que siempre son redundantes aqui."""
+    _discarded_clones = [c for c in setup_cmds if _GIT_CLONE_CMD_RE.search(c)]
+    _clone_dirs = {_git_clone_target_dir(c) for c in _discarded_clones}
+    _clone_dirs.discard("")
+
+    def _is_redundant(c: str) -> bool:
+        if _GIT_CLONE_CMD_RE.search(c) or _GIT_CHECKOUT_CMD_RE.search(c):
+            return True
+        if _MKDIR_BUILD_CMD_RE.search(c) or _CD_BUILD_CMD_RE.search(c):
+            return True
+        if _PROJECT_CMAKE_OR_CONFIGURE_CMD_RE.search(c) or _BARE_MAKE_CMD_RE.search(c):
+            return True
+        _parts = c.strip().split()
+        if (len(_parts) == 2 and _parts[0] == "cd" and _parts[1] in _clone_dirs):
+            return True
+        return False
+
+    _discarded = [c for c in setup_cmds if _is_redundant(c)]
+    if not _discarded:
+        return setup_cmds
+    step(f"  descartando paso(s) de build de PROYECTO redundante(s) del LLM para el "
+        f"build-desde-fuente (el Dockerfile generado ya clona, hace checkout del commit "
+        f"exacto, configura y construye el proyecto completo por su cuenta): "
+        f"{', '.join(c[:60] for c in _discarded)}")
+    return [c for c in setup_cmds if not _is_redundant(c)]
+_GIT_CLONE_ARGS_RE = re.compile(
+    r'\bgit\s+clone\b\s+(?:-\S+\s+)*(?P<url>\S+)(?:\s+(?P<dir>\S+))?', re.I)
+
+
+def _git_clone_target_dir(cmd: str) -> str:
+    """Nombre del directorio al que 'git clone <url> [dir]' deja el repo: el argumento
+    explicito de destino si se dio, o si no el nombre base del repo (quitando '.git') --
+    exactamente la misma convencion que usa git. Devuelve '' si cmd no es un git clone."""
+    m = _GIT_CLONE_ARGS_RE.search(cmd)
+    if not m:
+        return ""
+    if m.group("dir"):
+        return m.group("dir")
+    url = m.group("url")
+    base = url.rstrip("/").rsplit("/", 1)[-1]
+    return base[:-4] if base.endswith(".git") else base
+
+
+def _move_pkg_installs_from_setup_to_dockerfile(
+        setup_cmds: List[str], dockerfile_body: str,
+        also_move_network_fetches: bool = False) -> Tuple[List[str], str, List[str]]:
+    """Mueve cualquier comando de instalacion de paquetes (apt-get/apt/apk/yum/dnf) que el LLM
+    haya puesto en setup_cmds al propio Dockerfile (como una linea RUN mas, al final), en vez
+    de dejarlo ahi para que falle en runtime.
+
+    also_move_network_fetches: ademas mueve 'git clone'/'pip install'/'npm install' (ver
+    _NETWORK_FETCH_CMD_RE) -- SOLO para la ruta generica de apt-install, donde no hay ningun
+    Dockerfile que ya clone nada. Por defecto False: la llamada que prepara setup_cmds para
+    _try_build_from_source_strategy debe seguir viendo el 'git clone' intacto, para que
+    _discard_redundant_project_build_steps (mas especifico: tambien limpia un 'cd <dir>'
+    huerfano hacia el mismo directorio) sea quien decida que hacer con el, no esta funcion.
+
+    Confirmado en vivo investigando CVE-2022-37434 (zlib): el nuevo paso de la instruccion del
+    LLM para CVEs que necesitan compilar un harness (ver el system prompt de arriba) le pedia
+    "setup_cmds MUST install a build toolchain" -- y el LLM obedecio correctamente, emitiendo
+    'apt-get install -y build-essential' en setup_cmds. Pero setup_cmds corre via 'docker exec'
+    DENTRO del contenedor YA LANZADO por verify_binary_crash_in_docker, que lo arranca con
+    '--network none' (deliberado: "el PoC no deberia necesitar red", ver binaryverify.py) --
+    asi que CUALQUIER instalacion de paquete en setup_cmds esta condenada a fallar sin
+    excepcion, independientemente del paquete concreto, porque apt-get/apk no tienen forma de
+    alcanzar ningun repositorio. Confirmado exacto reproduciendo el mismo fallo a mano: el
+    'docker build' (que SI tiene red) instala build-essential sin problema; el 'docker exec'
+    posterior contra el contenedor ya corriendo (sin red) es donde falla. El Dockerfile, en
+    cambio, SI tiene red durante el build -- asi que el fix correcto es mover cualquier
+    instalacion de paquete fuera de setup_cmds y hacia una linea RUN mas del propio
+    Dockerfile, antes de que el contenedor se lance. Generico por diseno (detecta el patron de
+    comando, no un paquete concreto como 'build-essential') para cubrir cualquier CVE futuro
+    de esta misma forma, no solo zlib."""
+    def _is_install_cmd(c: str) -> bool:
+        return bool(_PKG_INSTALL_CMD_RE.search(c)
+                    or (also_move_network_fetches and _NETWORK_FETCH_CMD_RE.search(c)))
+
+    remaining: List[str] = []
+    moved: List[str] = []
+    for cmd in setup_cmds:
+        # Si el LLM encadeno la instalacion con un paso NO relacionado via '&&' (p.ej.
+        # arrancar un listener que de verdad necesita correr en tiempo de ejecucion, no
+        # durante el build), mover la linea ENTERA al Dockerfile cambiaria silenciosamente
+        # CUANDO corre esa parte no relacionada -- separar solo el/los trozo(s) de
+        # instalacion y dejar el resto en setup_cmds, donde de verdad pertenece.
+        if "&&" in cmd:
+            _parts = [p.strip() for p in cmd.split("&&") if p.strip()]
+            _install_parts = [p for p in _parts if _is_install_cmd(p)]
+            _other_parts = [p for p in _parts if not _is_install_cmd(p)]
+            if _install_parts and _other_parts:
+                moved.extend(_install_parts)
+                remaining.append(" && ".join(_other_parts))
+                continue
+        if _is_install_cmd(cmd):
+            moved.append(cmd)
+        else:
+            remaining.append(cmd)
+    if moved:
+        extra_run = "\n".join(f"RUN {c}" for c in moved)
+        dockerfile_body = dockerfile_body.rstrip("\n") + "\n" + extra_run + "\n"
+    return remaining, dockerfile_body, moved
+
+
+_HEREDOC_C_SOURCE_RE = re.compile(
+    r"cat\s*>\s*(/\S+\.(?:c|cc|cpp))\s*<<", re.IGNORECASE)
+
+
+def _ensure_compile_step_for_written_c_source(
+        setup_cmds: List[str], poc_cmd: str, pkg_name: str,
+        extra_written_sources: Optional[List[str]] = None) -> List[str]:
+    """Si el LLM escribio un fichero .c/.cc/.cpp via heredoc en setup_cmds (p.ej. "cat >
+    /tmp/poc.c <<'EOF' ... EOF") pero NUNCA incluyo un comando de compilacion que lo
+    referencie (ni en el propio setup_cmds ni en poc_cmd), anade uno generico de respaldo --
+    antes de esto, el PoC corria igualmente (poc_cmd invoca el binario esperado, p.ej.
+    '/tmp/poc') y fallaba con 'not found' (exit 127), degradando honestamente a 'no
+    confirmado' pese a que el driver escrito ERA correcto.
+
+    Confirmado en vivo corriendo el pipeline 100% autonomo de principio a fin varias veces
+    seguidas, contra DOS CVEs distintas de FreeType (CVE-2026-23865 y CVE-2026-50811): dos
+    formas reales y distintas de fallar sin un compilador que funcione.
+    (a) CVE-2026-23865: el LLM SI escribio el .c correcto (includes reales de FreeType,
+        llamadas reales a la API) pero se olvido el paso de 'gcc -o /tmp/poc /tmp/poc.c ...'
+        en su plan por completo -- un modelo local pequeno no siempre encadena de forma
+        fiable un plan de varios pasos (escribir + compilar + ejecutar) en una sola
+        respuesta.
+    (b) CVE-2026-50811: el LLM SI escribio el .c Y SI incluyo un 'gcc -o /tmp/poc /tmp/poc.c
+        -lz' -- pero enlazando con zlib ('-lz'), nada que ver con FreeType, asi que la
+        compilacion fallaba (exit 1) y `verify_binary_crash_via_dockerfile` aborta TODA la
+        fase de setup en el primer comando que devuelve distinto de 0 -- ningun comando
+        posterior llega a correr, ni siquiera uno de respaldo que ya estuviera anadido
+        DESPUES del de LLM.
+    Por (b), el guardarrail original (saltarse todo si YA existe alguna referencia de
+    compilacion, sin comprobar si esa compilacion de verdad funciona) no basta. Este
+    guardarrail ahora SIEMPRE anade su propio intento en cascada, pero protegido con
+    `test -f {base} ||` para no recompilar si el binario YA existe (p.ej. porque el comando
+    del LLM si funciono) -- y si el LLM SI puso un intento de compilacion propio, ese intento
+    se vuelve no-fatal (se le antepone un `test -f {base} ||` identico, nunca se le quita ni
+    se reescribe su contenido) para que un fallo suyo no aborte la fase de setup entera antes
+    de que el intento de respaldo llegue a correr.
+
+    extra_written_sources: rutas .c/.cc/.cpp que SE SABE que ya estan escritas en el
+    contenedor pero NO via un heredoc detectable por _HEREDOC_C_SOURCE_RE -- el caso real
+    (CVE-2026-50811, 12va pasada): el driver real se escribe VERBATIM via
+    _chunked_base64_write_cmds (para evitar que el LLM lo "retranscriba" con errores, ver el
+    comentario en _auto_binary_stage donde se fija _real_driver_path), asi que esta funcion
+    nunca lo veria por si sola sin esto -- y sin verlo, nunca anadiria su propio intento de
+    compilacion de respaldo si el LLM tampoco lo hace."""
+    written_sources = [m.group(1) for cmd in setup_cmds
+                       for m in [_HEREDOC_C_SOURCE_RE.search(cmd)] if m]
+    written_sources += [s for s in (extra_written_sources or []) if s not in written_sources]
+    if not written_sources:
+        return setup_cmds
+    result: List[str] = []
+    for cmd in setup_cmds:
+        m_compile = re.search(
+            r'\b(?:gcc|cc|clang|g\+\+|c\+\+)\b[^\n]*(' +
+            '|'.join(re.escape(s) for s in written_sources) + r')', cmd)
+        if m_compile and not cmd.lstrip().startswith("test -f"):
+            src_compiled = m_compile.group(1)
+            base_compiled = os.path.splitext(src_compiled)[0]
+            # Mismo comando del LLM tal cual, solo protegido para que un fallo suyo (p.ej. la
+            # libreria equivocada, ver CVE-2026-50811 arriba) no aborte toda la fase de setup
+            # -- se deja intentar igual, por si acaso SI funciona. El '|| true' final es
+            # OBLIGATORIO, no cosmetico: sin el, 'test -f X || (Y)' devuelve el exit code de
+            # Y si Y tambien falla (test -f X es falso -> se evalua (Y) -> (Y) falla -> TODA
+            # la expresion falla) -- exactamente el mismo abort que se queria evitar, solo
+            # que un paso mas tarde. Confirmado en vivo: sin esto, el intento de respaldo de
+            # mas abajo NUNCA llegaba a correr, identico al bug original.
+            cmd = f"test -f {base_compiled} || ({cmd}) || true"
+        result.append(cmd)
+    extra: List[str] = []
+    for src in written_sources:
+        base = os.path.splitext(src)[0]
+        compiler = "c++" if src.endswith((".cc", ".cpp")) else "cc"
+        pkg = pkg_name or ""
+        # Tres intentos en cascada, mismo patron usado a mano repetidas veces esta sesion
+        # validando CVEs de FreeType/OpenJPEG/libjpeg: (1) pkg-config con el nombre de
+        # paquete tal cual -- funciona cuando el .pc instalado se llama igual (libdwg,
+        # libopenjp2...); (2) pkg-config con un '2' anadido -- convencion real y comun de
+        # varias bibliotecas (FreeType instala su .pc como 'freetype2', no 'freetype';
+        # confirmado a mano validando CVE-2026-50811/23865) cuyo nombre de paquete apt/
+        # distro no coincide con el nombre de su modulo pkg-config; (3) enlace -l desnudo +
+        # include por defecto como ultimo recurso generico, sin asumir nada especifico de
+        # ningun proyecto. `test -f {base} ||` al principio: no vuelve a compilar si el
+        # intento del LLM (si lo hubo) ya dejo el binario listo.
+        extra.append(
+            f"test -f {base} || "
+            f"{compiler} -O0 -g $CFLAGS {src} -o {base} "
+            f"$(pkg-config --cflags --libs {pkg} 2>/dev/null) $LDFLAGS "
+            f"2>{base}_cc1.log || "
+            f"{compiler} -O0 -g $CFLAGS {src} -o {base} "
+            f"$(pkg-config --cflags --libs {pkg}2 2>/dev/null) $LDFLAGS "
+            f"2>{base}_cc2.log || "
+            f"({compiler} -O0 -g $CFLAGS {src} -o {base} -l{pkg} $LDFLAGS "
+            f"2>{base}_cc3.log || cat {base}_cc1.log {base}_cc2.log {base}_cc3.log 2>/dev/null "
+            f"|| true)")
+    return result + extra
+
+
+def _ensure_poc_cmd_passes_real_poc_path(poc_cmd: str, real_poc_path: str) -> str:
+    """Si se conoce la ruta REAL del PoC inyectado (`real_poc_path`, p.ej. '/tmp/poc.ttf' via
+    fetch_poc_members_via_issue_attachment/fetch_public_poc_binary_files) pero poc_cmd NUNCA
+    la menciona, se la antepone como argumento final -- sin esto, un driver compilado que
+    acepta la ruta del PoC por argv[1] (como todos los reproductores reales vistos esta
+    sesion) cae a su propio valor por defecto cuando se invoca sin argumentos, que casi nunca
+    existe dentro del contenedor (suele ser una ruta relativa al repositorio original del
+    investigador, p.ej. 'tests/poc_itemvar_store/poc_itemvar.ttf'), asi que el driver sale
+    limpio sin haber llegado siquiera a abrir el fichero real.
+
+    Confirmado en vivo corriendo el pipeline 100% autonomo de principio a fin nueve veces
+    seguidas (CVE-2026-23865, FreeType): tras arreglar la compilacion del driver real
+    (runner.c), el LLM genero poc_cmd='/tmp/poc' -- SIN el argumento -- y el driver imprimio
+    literalmente "No font path argument given, using default: tests/poc_itemvar_store/
+    poc_item..." y salio con exit=0, sin crash, sin haber tocado el fichero real inyectado en
+    '/tmp/poc.ttf'. Best-effort, deliberadamente conservador: solo actua si real_poc_path NO
+    aparece ya en poc_cmd (nunca duplica un argumento que el LLM si incluyo) y si poc_cmd no
+    esta vacio (nada que arreglar sin un poc_cmd base).
+
+    Segundo bug real del mismo sintoma, distinto mecanismo (CVE-2026-50811, FreeType,
+    sexta-septima pasada): el driver real (ft_leak_standalone.c) documenta su propio uso en
+    un comentario de cabecera ('usage: %s <poc_font.ttf> [runs]\\n  poc_font :
+    crash_reproducer_rep01.font'), y el LLM, generando poc_cmd a partir de ese comentario,
+    copio LITERALMENTE el nombre de ejemplo ('poc_font.font') como si fuera un argumento
+    real -- poc_cmd='/tmp/ft_leak_standalone poc_font.font 20'. Como YA habia un argumento
+    con pinta de ruta de PoC (aunque fuera el equivocado), el chequeo anterior (solo APENDICE
+    si real_poc_path esta ausente del todo) nunca lo tocaba: el driver intentaba
+    fopen('poc_font.font') -- un fichero que nunca existe en el contenedor -- y salia con
+    exit=1 ANTES de llegar siquiera a abrir el fichero real, en vez del argumento extra
+    inutil que se le anadia al final. Ahora, si existe algun argumento (separado por
+    espacios) que termine con la MISMA extension que real_poc_path pero no sea el propio
+    real_poc_path, se REEMPLAZA ese argumento en su sitio en vez de limitarse a anadir uno
+    nuevo al final -- cubre el patron real de "el LLM copio el nombre de ejemplo del propio
+    comentario de uso del driver", generico para cualquier extension, no especifico de
+    '.font'/'.ttf'."""
+    if not real_poc_path or not poc_cmd:
+        return poc_cmd
+    if real_poc_path in poc_cmd:
+        return poc_cmd
+    tokens = poc_cmd.split(" ")
+    real_basename = os.path.basename(real_poc_path)
+    # Bug real distinto, mismo sintoma (CVE-2025-14957, WebAssembly Binaryen): el fichero real
+    # no tenia extension en absoluto (el investigador lo publico como 'repro', un nombre
+    # arbitrario, no 'poc.wasm') -- poc_cmd YA referenciaba 'repro' EXACTAMENTE (derivado
+    # correctamente del texto real de la issue), pero real_poc_path es '/tmp/repro', asi que
+    # ni el chequeo de 'ya presente' (la ruta completa no aparece literal) ni el de abajo
+    # (que exige una extension compartida, inexistente aqui) lo detectaban -- se quedaba
+    # apendiendo '/tmp/repro' como argumento extra inutil, dejando 'repro' (sin ruta, nunca
+    # escrito en ningun sitio) como el argumento que el binario de verdad lee. Se comprueba
+    # primero una coincidencia EXACTA de nombre base (sin extension en juego).
+    for i, tok in enumerate(tokens):
+        if tok == real_basename and tok != real_poc_path:
+            tokens[i] = real_poc_path
+            return " ".join(tokens)
+    ext = os.path.splitext(real_poc_path)[1]
+    if ext:
+        for i, tok in enumerate(tokens):
+            if tok.lower().endswith(ext.lower()) and tok != real_poc_path:
+                tokens[i] = real_poc_path
+                return " ".join(tokens)
+    return f"{poc_cmd} {real_poc_path}"
+
+
+def _ensure_poc_cmd_uses_real_driver_binary(poc_cmd: str, real_driver_binary_path: str) -> str:
+    """Si el driver real se escribio VERBATIM en una ruta FIJA (ver _real_driver_path en
+    _auto_binary_stage) y por tanto se compila SIEMPRE al mismo binario conocido (p.ej.
+    '/tmp/driver'), reemplaza el PRIMER token de poc_cmd (el ejecutable) por esa ruta --
+    nunca deja que el nombre que el LLM eligio sobreviva si no coincide.
+
+    Bug real, confirmado en vivo (CVE-2026-50811, FreeType, pasada tras la escritura verbatim
+    del driver): el LLM genera poc_cmd a partir del comentario de USO del propio driver real
+    ('usage: %s <poc_font.ttf> [runs]', donde '%s' es el nombre de ejemplo del propio fichero,
+    'ft_leak_standalone') -- pero el binario que de verdad se compila esta en la ruta FIJA que
+    este pipeline decidio ('/tmp/driver', nunca '/tmp/ft_leak_standalone'), asi que poc_cmd
+    invocaba un ejecutable que nunca existe ('/tmp/ft_leak_standalone: not found', exit 127)
+    pese a que el binario real SI se compilo correctamente, solo que con otro nombre."""
+    if not real_driver_binary_path or not poc_cmd:
+        return poc_cmd
+    tokens = poc_cmd.split(" ")
+    if not tokens or tokens[0] == real_driver_binary_path:
+        return poc_cmd
+    tokens[0] = real_driver_binary_path
+    return " ".join(tokens)
+
+
+def _strip_relative_dot_slash_from_poc_cmd(poc_cmd: str) -> str:
+    """Quita un './' inicial del primer token (el ejecutable) de poc_cmd, para la estrategia
+    de build-desde-fuente especificamente -- '_build_from_source_dockerfile*' SIEMPRE corre
+    'make install' (o 'cmake --install build') con red durante el propio 'docker build', que
+    deja el binario real en una ruta de PATH estandar (p.ej. /usr/local/bin), NUNCA en el
+    directorio de trabajo actual del 'docker exec' posterior.
+
+    Bug real, confirmado en vivo (CVE-2025-14957, WebAssembly Binaryen): el build termino sin
+    errores (make SI compilo wasm-opt), pero poc_cmd='./wasm-opt repro -o /dev/null' fallo con
+    './wasm-opt: not found' (exit 127) -- el './' fuerza al shell a buscar SOLO en el
+    directorio actual, que nunca es donde 'make install' deja el binario. Quitando el './' el
+    shell hace la busqueda normal por $PATH, que SI encuentra el binario real instalado."""
+    if not poc_cmd:
+        return poc_cmd
+    tokens = poc_cmd.split(" ")
+    if tokens and tokens[0].startswith("./") and len(tokens[0]) > 2:
+        tokens[0] = tokens[0][2:]
+        return " ".join(tokens)
+    return poc_cmd
+
+
+_GIT_DESCRIBE_COMMIT_RE = re.compile(r'-g([0-9a-f]{7,40})\b', re.I)
+_BARE_COMMIT_MENTION_RE = re.compile(r'\bcommit\s+([0-9a-f]{7,40})\b', re.I)
+# Confirmado en vivo (CVE-2026-50811, FreeType): la descripcion dice literalmente "versions
+# before commit 5a280ecde6f3..." -- ese hash es el commit del PARCHE (el mismo que ya da
+# _find_patch_urls/NVD), NO el vulnerable; el texto dice justo lo contrario ("antes de" ese
+# commit, no "en" ese commit). _BARE_COMMIT_MENTION_RE, sin distinguir esto, devolvia el
+# commit del parche como si fuera el vulnerable -- _try_build_from_source_strategy terminaba
+# construyendo y probando el PoC contra el codigo YA ARREGLADO, asi que el heap-spray nunca
+# podia filtrar nada (0/20 leaks reales, no un fallo de infraestructura). Esta señal de
+# calificador ("before"/"prior to"/"older than"/"anterior a"/"antes de" inmediatamente antes
+# de "commit X") hace que el match se descarte del todo -- deja que el fallback ya existente
+# en _try_build_from_source_strategy ('f"{patch_commit}~1"') calcule el padre correctamente,
+# en vez de intentar adivinar la aritmetica de commits aqui.
+_VULN_COMMIT_BEFORE_QUALIFIER_RE = re.compile(
+    r'\b(?:before|prior\s+to|older\s+than|anterior\s+a|antes\s+de)\s+commit\s+'
+    r'([0-9a-f]{7,40})\b', re.I)
+_PATCH_COMMIT_URL_RE = re.compile(
+    r'(https://github\.com/[^/]+/[^/]+)/commit/([0-9a-f]{7,40})\.diff')
+# Misma forma que la de arriba, para cualquier instancia de GitLab -- ver el comentario en
+# _find_patch_urls (CVE-2026-23865/FreeType) sobre por que esto hacia falta: NVD a veces solo
+# da el commit del parche como URL de GitLab, nunca de GitHub, aunque el repo tambien exista
+# alli como espejo.
+_PATCH_COMMIT_URL_GITLAB_RE = re.compile(
+    r'(https://gitlab\.[^/]+/[^/]+/[^/]+)/-/commit/([0-9a-f]{7,40})\.diff')
+
+
+def _extract_vulnerable_commit_hash(cve_info) -> str:
+    """Busca un hash de commit git EXACTO en la propia descripcion de la CVE, en el formato
+    'git describe' (p.ej. 'GNU LibreDWG 0.13.4-154-g0b573035' -> '0b573035') o una mencion
+    directa ('... commit abc1234 ...'). Devuelve '' si no hay ninguno.
+
+    Confirmado en vivo (CVE-2026-15520, LibreDWG): bastantes avisos de CVE en librerias C
+    nombran la version afectada EXACTAMENTE asi -- 'git describe' es la convencion estandar
+    para versionar builds de desarrollo entre releases con tag, y el numero de commits (aqui
+    '154') mas el hash corto son literales, no aproximados. Cuando esta presente, es la senal
+    MAS fiable posible de "en que commit exacto vive el bug" -- mucho mas precisa que
+    cualquier 'version afectada hasta X.Y.Z' generica que un paquete apt/apk nunca podria
+    reproducir con exactitud (la version empaquetada por la distro casi nunca coincide con un
+    commit especifico entre releases)."""
+    text = (getattr(cve_info, "description", "") or "")
+    m = _GIT_DESCRIBE_COMMIT_RE.search(text)
+    if m:
+        return m.group(1)
+    m2 = _BARE_COMMIT_MENTION_RE.search(text)
+    if m2:
+        m3 = _VULN_COMMIT_BEFORE_QUALIFIER_RE.search(text)
+        if not m3 or m3.group(1).lower() != m2.group(1).lower():
+            return m2.group(1)
+    return ""
+
+
+def _repo_and_patch_commit_from_patch_urls(patch_urls: List[str]) -> Tuple[str, str]:
+    """De la lista que ya devuelve _find_patch_urls (URLs '.diff' de GitHub o GitLab), extrae
+    (repo_url, patch_commit_hash) del primero que matchee el patron
+    'https://github.com/<owner>/<repo>/commit/<hash>.diff' o el equivalente de GitLab
+    ('.../-/commit/<hash>.diff', cualquier instancia). Devuelve ('', '') si ninguno matchea
+    (p.ej. un parche de Drupal/GHSA sin forma de commit reconocible). repo_url resultante es
+    clonable tal cual con '.git' anadido (git clone funciona igual contra GitHub y GitLab)."""
+    for url in patch_urls:
+        m = _PATCH_COMMIT_URL_RE.match(url)
+        if m:
+            return m.group(1), m.group(2)
+        m_gl = _PATCH_COMMIT_URL_GITLAB_RE.match(url)
+        if m_gl:
+            return m_gl.group(1), m_gl.group(2)
+    return "", ""
+
+
+_FIXES_ISSUE_RE = re.compile(
+    r'\b(?:fixes?|closes?|resolves?)\s+(?:issue\s*)?#(\d+)\b', re.IGNORECASE)
+
+
+def _find_issue_number_from_commit_message(repo_url: str, commit_hash: str,
+                                            timeout: int = 15) -> str:
+    """Dado un repo_url + commit_hash ya resueltos (via _repo_and_patch_commit_from_patch_urls),
+    trae el MENSAJE del commit (no el diff) y busca un patron 'Fixes #N'/'Closes issue #N'/
+    'Resolves #N' para encontrar el numero de issue que ese commit cierra. Devuelve '' si no
+    hay match o si la peticion falla (best-effort, nunca lanza).
+
+    Motivacion real (CVE-2026-23865, FreeType): NVD no enlazaba NINGUN PoC para esta CVE, solo
+    el commit del parche (como URL de GitLab, ver _PATCH_COMMIT_URL_GITLAB_RE arriba) -- el
+    PoC real (un .tar.gz con fuente/driver reales) solo es alcanzable SIGUIENDO el propio
+    mensaje del commit ('Fixes issue #1382') hasta esa issue, que SI tiene el adjunto. El
+    pipeline 100% autonomo (`binoracle cve <ID>`, sin ninguna pista manual) nunca encontraba
+    este PoC real precisamente porque nunca daba este salto -- confirmado en vivo corriendo el
+    pipeline real de principio a fin, no solo leyendo el codigo."""
+    try:
+        if "github.com" in repo_url:
+            m = re.search(r"github\.com/([^/]+)/([^/]+)", repo_url)
+            if not m:
+                return ""
+            api_url = f"https://api.github.com/repos/{m.group(1)}/{m.group(2)}/commits/{commit_hash}"
+            raw = _download(api_url, timeout=timeout)
+            if not raw:
+                return ""
+            import json as _j
+            msg = (_j.loads(raw).get("commit", {}) or {}).get("message", "")
+        elif re.search(r"gitlab\.[^/]+/", repo_url):
+            m = re.search(r"(gitlab\.[^/]+)/(.+)", repo_url)
+            if not m:
+                return ""
+            host, path = m.group(1), m.group(2).strip("/")
+            import urllib.parse as _up
+            api_url = (f"https://{host}/api/v4/projects/{_up.quote(path, safe='')}"
+                      f"/repository/commits/{commit_hash}")
+            raw = _download(api_url, timeout=timeout)
+            if not raw:
+                return ""
+            import json as _j
+            msg = _j.loads(raw).get("message", "") or _j.loads(raw).get("title", "")
+        else:
+            return ""
+        m_fix = _FIXES_ISSUE_RE.search(msg or "")
+        return m_fix.group(1) if m_fix else ""
+    except Exception:
+        return ""
+
+
+def _fetch_issue_attachment_urls(repo_url: str, issue_number: str,
+                                  timeout: int = 15) -> List[str]:
+    """Dado un repo_url + numero de issue (de _find_issue_number_from_commit_message),
+    construye la URL de esa issue (GitHub o cualquier instancia de GitLab) y extrae URLs de
+    adjuntos reales de su HTML renderizado -- el mismo patron ya usado a mano esta sesion para
+    traer PoC.zip/freetype.tar.gz desde issues de gitlab.freedesktop.org/gitlab.com.
+
+    GitHub: adjuntos aparecen como 'github.com/user-attachments/(files|assets)/...' en el
+    markdown ya renderizado. GitLab: dos formas distintas vistas de verdad en la misma
+    sesion -- (a) ya resuelta, 'href="/-/project/<id>/uploads/<hash>/<nombre>"' en el HTML
+    renderizado de la descripcion; (b) markdown CRUDO sin resolver,
+    '[nombre](/uploads/<hash>/<nombre>)' (confirmado en vivo, issue #1382 de
+    gitlab.freedesktop.org/freetype/freetype -- la ruta del markdown fuente NUNCA lleva el
+    prefijo '/-/project/<id>', y pedirla tal cual devuelve 302 a login: sin ese prefijo NO es
+    descargable sin sesion). Para (b) hace falta resolver el <id> numerico del proyecto desde
+    la MISMA pagina (aparece en 'avatar/<id>/' o '"entity_id":<id>'). Ninguna de las dos
+    formas es nunca una URL absoluta -- siempre hay que anteponer 'https://<host>'. Best-
+    effort: devuelve [] si la issue no existe, no tiene adjuntos, o la peticion falla."""
+    if not issue_number:
+        return []
+    try:
+        if "github.com" in repo_url:
+            issue_url = f"{repo_url.rstrip('/')}/issues/{issue_number}"
+            html = _download(issue_url, timeout=timeout)
+            if not html:
+                return []
+            return list(dict.fromkeys(re.findall(
+                r'https://github\.com/user-attachments/(?:files|assets)/\S+?(?=["\'\s)])',
+                html)))
+        m = re.search(r"(gitlab\.[^/]+)/(.+)", repo_url)
+        if not m:
+            return []
+        host, path = m.group(1), m.group(2).strip("/")
+        issue_url = f"https://{host}/{path}/-/issues/{issue_number}"
+        html = _download(issue_url, timeout=timeout)
+        if not html:
+            return []
+        rels = list(dict.fromkeys(
+            re.findall(r'(/-/project/\d+/uploads/[0-9a-f]+/[^"\'\s)]+)', html)))
+        urls = [f"https://{host}{r}" for r in rels]
+        # Forma (b): markdown crudo sin el prefijo '/-/project/<id>' -- solo las que no
+        # vinieran ya cubiertas por la forma (a) de arriba (mismo hash de upload).
+        bare = re.findall(r'\((/uploads/[0-9a-f]+/[^"\'\s)]+)\)', html)
+        bare = [b for b in dict.fromkeys(bare) if not any(b in u for u in urls)]
+        if bare:
+            m_id = (re.search(r'avatar/(\d+)/', html) or re.search(r'"entity_id":(\d+)', html))
+            if m_id:
+                urls.extend(f"https://{host}/-/project/{m_id.group(1)}{b}" for b in bare)
+        return urls
+    except Exception:
+        return []
+
+
+_POC_ARCHIVE_MEMBER_EXT = (
+    ".dwg", ".dxf", ".heic", ".heif", ".avif", ".png", ".jpg", ".jpeg", ".gif", ".bmp",
+    ".tiff", ".tif", ".webp", ".ico", ".pdf", ".ttf", ".otf", ".woff", ".woff2", ".wasm",
+    ".bin", ".dat", ".font", ".j2k", ".jp2", ".c", ".cc", ".cpp", ".h", ".hpp", ".py",
+)
+
+
+def _extract_poc_members_from_archive(data: bytes, max_files: int = 6,
+                                      max_bytes_per_file: int = 8_000_000
+                                      ) -> List[Tuple[str, bytes]]:
+    """Dados los bytes crudos de un fichero descargado que RESULTA ser un archivo zip o
+    tar/tar.gz (no un payload PoC suelto), extrae un conjunto acotado de miembros que
+    parecen ser el PoC real (payload binario) o su driver/generador (.c/.cpp/.py) --
+    nunca TODO el archivo (el .tar.gz real de CVE-2026-107080/CVE-2026-23865 traia el
+    repositorio entero de 62MB de FreeType junto al PoC de unos pocos KB).
+
+    max_bytes_per_file por defecto en 8MB, no 3MB: confirmado a mano contra el .tar.gz REAL de
+    CVE-2026-23865 -- su PoC real (`poc_itemvar.ttf`) pesa 4.4MB, por encima de un primer tope
+    de 3MB que lo descartaba en silencio (ni siquiera llegaba a aparecer como candidato, pese
+    a matchear 'poc' en el nombre correctamente) sin que nada lo senalara como demasiado
+    grande -- simplemente desaparecia. La inyeccion via _chunked_base64_write_cmds ya maneja
+    ficheros de este tamano sin problema (confirmado en la verificacion manual real de esa
+    misma CVE esta sesion).
+
+    Heuristica: cualquier miembro bajo max_bytes_per_file cuya extension este en
+    _POC_ARCHIVE_MEMBER_EXT es candidato. Un binario prebuilt (p.ej.
+    'ft_get_design_dump.prebuilt-linux-x86_64', visto de verdad en el PoC.zip de
+    CVE-2026-50811) no tiene extension reconocida y se descarta solo -- nunca se usa un
+    binario precompilado, siempre se compila el driver real desde su fuente, igual que el
+    resto de este motor exige construir el proyecto real en vez de confiar en un artefacto
+    ya compilado por un tercero.
+
+    Los candidatos se ORDENAN antes de aplicar max_files -- los que tienen 'poc' en su propio
+    NOMBRE DE FICHERO o en el nombre de su carpeta PADRE INMEDIATA (nunca en un ancestro mas
+    arriba) van primero. Confirmado necesario a mano, dos veces, con el .tar.gz REAL de
+    CVE-2026-23865 (no uno sintetico): primero, sin ninguna priorizacion, max_files se llenaba
+    con los primeros .c del arbol del proyecto (src/...) en vez de con el PoC real en
+    tests/poc_itemvar_store/. Despues de anadir la priorizacion por 'poc' en la ruta COMPLETA,
+    max_files se llenaba en cambio con ficheros .ttf de prueba de un tema totalmente distinto
+    (fuentes de muestra "roboto-flex-fonts" bajo una subcarpeta "out/proof/..." ANIDADA varios
+    niveles dentro de tests/poc_itemvar_store/ -- esa ruta completa SI contiene 'poc' como
+    substring heredado del ancestro, pero esos ficheros no son el PoC en absoluto). Restringir
+    la coincidencia a 'nombre propio o carpeta padre inmediata' (no cualquier ancestro) separa
+    correctamente poc_itemvar.ttf/runner.c (carpeta padre 'poc_itemvar_store') de ese ruido
+    anidado (carpeta padre 'proof', sin 'poc').
+
+    Devuelve [] si `data` no es un zip/tar(.gz) reconocible o no contiene ningun miembro
+    que pase el filtro. Best-effort, nunca lanza."""
+    import io
+
+    def _is_poc_path(name: str) -> bool:
+        parts = name.replace("\\", "/").split("/")
+        basename = parts[-1].lower()
+        parent = parts[-2].lower() if len(parts) >= 2 else ""
+        return "poc" in basename or "poc" in parent
+
+    def _candidates_zip(zf):
+        for info in zf.infolist():
+            name = info.filename
+            if info.is_dir() or not name.lower().endswith(_POC_ARCHIVE_MEMBER_EXT):
+                continue
+            if info.file_size > max_bytes_per_file or info.file_size == 0:
+                continue
+            yield name, info
+
+    def _candidates_tar(tf):
+        for member in tf.getmembers():
+            if not member.isfile() or not member.name.lower().endswith(
+                    _POC_ARCHIVE_MEMBER_EXT):
+                continue
+            if member.size > max_bytes_per_file or member.size == 0:
+                continue
+            yield member.name, member
+
+    def _rank(name_candidate_pair):
+        return 0 if _is_poc_path(name_candidate_pair[0]) else 1
+
+    found: List[Tuple[str, bytes]] = []
+    try:
+        if data[:2] == b"PK":
+            import zipfile
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                ranked = sorted(_candidates_zip(zf), key=_rank)
+                for name, info in ranked[:max_files]:
+                    try:
+                        found.append((os.path.basename(name), zf.read(info)))
+                    except Exception:
+                        continue
+        else:
+            import tarfile
+            with tarfile.open(fileobj=io.BytesIO(data)) as tf:
+                ranked = sorted(_candidates_tar(tf), key=_rank)
+                for name, member in ranked[:max_files]:
+                    fh = tf.extractfile(member)
+                    if not fh:
+                        continue
+                    found.append((os.path.basename(name), fh.read()))
+    except Exception:
+        return []
+    return found
+
+
+def _download_bytes(url: str, timeout: int = 20,
+                    max_bytes: int = 70_000_000) -> Optional[bytes]:
+    """Como _download, pero para contenido BINARIO (nunca decodifica como texto -- _download
+    hace .decode(errors='replace'), que corrompe cualquier payload real -- un zip/tar.gz, una
+    fuente .dwg/.ttf, etc. -- en cuanto se le aplica ese roundtrip, el mismo problema de fondo
+    que ya motiva _POC_BINARY_EXT en cve_agent.py). max_bytes por defecto cubre el caso real
+    (freetype.tar.gz de CVE-2026-23865 son ~63MB) sin dejar de acotar algo; best-effort, nunca
+    lanza."""
+    try:
+        import urllib.request
+        req = urllib.request.Request(url, headers={"User-Agent": "binoracle-chain/0.4"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read(max_bytes)
+    except Exception:
+        return None
+
+
+_MIRROR_OF_RE = re.compile(
+    r'(?:Official\s+)?Mirror\s+of:?\s*(?:<a[^>]*href="|\[[^\]]*\]\()?'
+    r'(https://(?:github\.com|gitlab\.[^/"\')\s]+)/[^\s"\'\)<]+)', re.IGNORECASE)
+
+_GITHUB_BLOB_LINK_RE = re.compile(
+    r'\[([^\]]*)\]\((https://github\.com/[^/\s]+/[^/\s]+/blob/[^)\s]+)\)', re.IGNORECASE)
+
+
+def _fetch_poc_blob_link_from_text(text: str, timeout: int = 20,
+                                   max_bytes: int = 20_000_000) -> Optional[Tuple[str, bytes]]:
+    """Busca en 'text' (normalmente el body de una issue de GitHub ya dado como _real_poc_text
+    via fetch_public_poc_source) un enlace markdown a un fichero RAW en un repo de GitHub
+    ('[nombre](https://github.com/<owner>/<repo>/blob/<branch>/<path>)') y lo descarga como
+    bytes crudos. Devuelve (nombre, bytes) o None si no hay ninguno o la descarga falla.
+
+    Tercer patron real de hosting de PoC encontrado esta sesion, distinto de los otros dos ya
+    cubiertos (fetch_public_poc_binary_files para adjuntos listados como referencia NVD,
+    fetch_poc_members_via_issue_attachment para adjuntos subidos DIRECTAMENTE a una issue):
+    aqui el cuerpo de la propia issue, en texto libre, enlaza a un fichero alojado en un repo
+    DISTINTO y sin relacion aparente con el proyecto (confirmado en vivo, CVE-2025-14957,
+    WebAssembly Binaryen: 'Download Link: [repro](https://github.com/oneafter/1204/blob/main/
+    af1)') -- un patron comun cuando el investigador sube el PoC a un repo propio de scratch
+    en vez de adjuntarlo a la issue directamente. '/blob/' es la vista RENDERIZADA de GitHub
+    (HTML, nunca los bytes reales) -- se reescribe a 'raw.githubusercontent.com' (o
+    '?raw=true' como alternativa) para traer el contenido real."""
+    m = _GITHUB_BLOB_LINK_RE.search(text or "")
+    if not m:
+        return None
+    link_name, blob_url = m.group(1).strip() or "repro", m.group(2)
+    raw_url = re.sub(r'^https://github\.com/([^/]+)/([^/]+)/blob/',
+                     r'https://raw.githubusercontent.com/\1/\2/', blob_url)
+    data = _download_bytes(raw_url, timeout=timeout, max_bytes=max_bytes)
+    if not data:
+        return None
+    return link_name, data
+
+
+def _resolve_canonical_repo_url(repo_url: str, timeout: int = 15) -> str:
+    """Si `repo_url` es un espejo de solo lectura (muy comun en gitlab.com para proyectos
+    cuyo desarrollo real vive en otra instancia de GitLab), devuelve la URL del repo CANONICO
+    leyendo el propio README/pagina del proyecto -- el patron real, confirmado a mano
+    (gitlab.com/freetype/freetype): 'Official Mirror of: <a href="https://gitlab.
+    freedesktop.org/freetype/freetype">...'. Devuelve '' si no se encuentra ese patron (repo
+    normal, no es un espejo, o la peticion falla) -- best-effort, nunca lanza.
+
+    Motivacion real (CVE-2026-23865): NVD enlaza el commit del parche SOLO en el espejo
+    gitlab.com/freetype/freetype, pero el rastreador de issues de ESE espejo devuelve 404 --
+    la issue real (con el adjunto del PoC) solo existe en gitlab.freedesktop.org/freetype/
+    freetype, el proyecto canonico. Sin este paso, fetch_poc_members_via_issue_attachment
+    fallaba en silencio contra el espejo sin intentar nunca el host correcto."""
+    html = _download(repo_url, timeout=timeout)
+    if not html:
+        return ""
+    m = _MIRROR_OF_RE.search(html)
+    return m.group(1).rstrip("/") if m else ""
+
+
+def fetch_poc_members_via_issue_attachment(repo_url: str, patch_commit: str,
+                                           timeout: int = 20
+                                           ) -> List[Tuple[str, bytes]]:
+    """Cadena completa, para cuando NVD no enlaza NINGUN PoC (ver _find_issue_number_from_
+    commit_message): commit del parche -> su propio mensaje -> numero de issue que cierra ->
+    adjuntos de esa issue -> si un adjunto es un zip/tar(.gz), extrae los miembros que
+    parecen PoC/driver real; si no, lo devuelve tal cual como un unico candidato.
+
+    Confirmado en vivo (CVE-2026-23865, FreeType): esta es exactamente la cadena manual que
+    encontro el PoC real de esta CVE esta sesion (freetype.tar.gz, adjunto a la issue #1382 de
+    gitlab.freedesktop.org/freetype/freetype que el propio commit del parche cierra) -- el
+    pipeline 100% autonomo (`binoracle cve CVE-2026-23865`, sin pistas manuales) nunca daba
+    este salto y concluia 'PoC=0, gap=True' pese a que un PoC real y completo SI era
+    alcanzable. NVD solo da el commit del parche en su espejo de gitlab.com (sin rastreador de
+    issues publico, ver _resolve_canonical_repo_url) -- si el host original no da ni numero de
+    issue ni adjuntos, reintenta UNA vez contra el proyecto canonico resuelto desde ese mismo
+    espejo, antes de rendirse.
+
+    Devuelve [] si no hay numero de issue, no hay adjuntos, o ningun adjunto produce
+    candidatos utiles -- best-effort, nunca lanza, nunca sustituye las vias ya existentes
+    (fetch_public_poc_source/fetch_public_poc_binary_files en cve_agent.py), es un
+    complemento para cuando esas no encuentran nada porque la CVE misma no enlaza un PoC."""
+    def _try(url: str) -> List[Tuple[str, bytes]]:
+        issue_num = _find_issue_number_from_commit_message(url, patch_commit, timeout=timeout)
+        if not issue_num:
+            return []
+        attach_urls = _fetch_issue_attachment_urls(url, issue_num, timeout=timeout)
+        found: List[Tuple[str, bytes]] = []
+        for a_url in attach_urls[:3]:
+            data = _download_bytes(a_url, timeout=max(timeout, 60))
+            if not data:
+                continue
+            archive_members = _extract_poc_members_from_archive(data)
+            if archive_members:
+                found.extend(archive_members)
+            else:
+                name = a_url.rsplit("/", 1)[-1] or "poc.bin"
+                if len(data) <= 8_000_000:
+                    found.append((name, data))
+            if len(found) >= 6:
+                break
+        return found[:6]
+
+    found = _try(repo_url)
+    if found:
+        return found
+    canonical = _resolve_canonical_repo_url(repo_url, timeout=timeout)
+    if canonical and canonical != repo_url:
+        found = _try(canonical)
+    return found
+
+
+def _chunked_base64_write_cmds(dest_path: str, data: bytes, chunk_size: int = 65536) -> List[str]:
+    """Genera una lista de comandos de shell (para usar como `setup_cmds` de
+    verify_binary_crash_in_docker/via_dockerfile) que escriben `data` -- bytes arbitrarios, p.ej.
+    un fichero PoC binario real como un .dwg/.png/.zip -- en `dest_path` dentro del contenedor.
+
+    Bug real encontrado en vivo (validando CVE-2026-9502, LibreDWG, con el PoC .dwg real de
+    ~188KB de un repo de terceros): un unico setup_cmd de la forma
+    'echo <todo-el-base64-de-una-vez> | base64 -d > fichero' falla con
+    'exec /usr/bin/sh: argument list too long' -- docker exec pasa el comando de setup como UN
+    SOLO argumento de proceso, y el limite de longitud de argv del kernel (no de Docker) salta
+    mucho antes de llegar a los ~250KB de base64 que produce un fichero binario de 188KB. Esto no
+    es un caso raro: cualquier CVE de parser de formato de fichero (imagen, documento, archivo)
+    con un PoC publicado como fichero binario (no como script) pegaria el mismo fallo en cuanto
+    el PoC supere unos pocos KB.
+
+    Troceado en fragmentos de como mucho `chunk_size` caracteres base64 (por defecto 65536, muy
+    por debajo de cualquier limite de argv real), cada uno decodificado y anadido por separado.
+    `chunk_size` debe ser multiplo de 4 (tamano de bloque base64): asi cada fragmento, salvo el
+    ultimo, decodifica de forma independiente y correcta sin depender de donde cae el padding
+    '=' real (que solo puede aparecer al final de la cadena base64 completa, es decir, dentro del
+    ultimo fragmento) -- confirmado con round-trip real (encode -> trocear -> decodificar cada
+    trozo por separado -> concatenar bytes -> comparar con el original)."""
+    import base64 as _b64
+    assert chunk_size % 4 == 0, "chunk_size debe ser multiplo de 4 (bloque base64)"
+    encoded = _b64.b64encode(data).decode()
+    cmds = [f"rm -f {dest_path}"]
+    for i in range(0, len(encoded), chunk_size):
+        chunk = encoded[i:i + chunk_size]
+        cmds.append(f"echo {chunk} | base64 -d >> {dest_path}")
+    return cmds
+
+
+_SCRIPT_RUN_RE = re.compile(
+    r'(?:^|[;&|]\s*)(?:bash|sh|python3?|perl)\s+([^\s;&|]+)'
+    r'|(?:^|[;&|]\s*)\./([^\s;&|]+)')
+
+
+def _missing_poc_script_from_real_text(
+        poc_cmd: str, real_poc_text: str, setup_cmds: List[str]) -> Optional[Tuple[str, bytes]]:
+    """Si `poc_cmd` ejecuta un script por NOMBRE (bash/sh/python/perl/./<nombre>) y ese
+    fichero NUNCA lo escribe ningun `setup_cmds`, busca su contenido REAL dentro de
+    `real_poc_text` (el texto que fetch_public_poc_source leyo del repo de PoC publico,
+    cve_agent.py -- cada fichero antepuesto por una cabecera literal '# <ruta-relativa>\n').
+
+    Devuelve (nombre_de_fichero, contenido_en_bytes) si lo encuentra, o None si poc_cmd no
+    referencia ningun script, si algun setup_cmds ya lo escribe, o si _real_poc_text no
+    contiene un bloque con ese nombre de fichero.
+
+    Bug real confirmado en vivo (CVE-2024-32002, Git RCE via submodulos maliciosos
+    escribiendo un hook en .git/ durante `git clone --recurse-submodules`): el LLM referencio
+    correctamente 'bash create_poc.sh' en poc_cmd -- create_poc.sh es el nombre real del
+    script en el repo de PoC publico (amalmurali47/git_rce) que ya se habia leido -- pero
+    ningun setup_cmds generado por el mismo LLM escribia ese fichero en ningun sitio
+    (extraigo solo los 'git config' sueltos del script, nunca el script completo): exit=127
+    'No such file or directory'. Mismo problema de fondo ya documentado para el driver .c
+    real (_real_driver_path/_bytes) y el payload binario (_real_poc_binary_path) en
+    _auto_binary_stage: un modelo local de 7B no encadena de forma fiable un plan de
+    "escribir fichero + luego ejecutarlo" en varios pasos independientes."""
+    if not real_poc_text:
+        return None
+    m = _SCRIPT_RUN_RE.search(poc_cmd or "")
+    if not m:
+        return None
+    raw_path = m.group(1) or m.group(2) or ""
+    basename = raw_path.rsplit("/", 1)[-1]
+    if not basename:
+        return None
+    already_written = any(
+        re.search(r'(?:>>?\s*|tee\s+)' + re.escape(basename) + r'\b', sc)
+        for sc in setup_cmds)
+    if already_written:
+        return None
+    # El lookahead de cierre de bloque exige que la linea siguiente sea '# <token-sin-
+    # espacios>\n' (la cabecera literal que fetch_public_poc_source antepone a cada fichero,
+    # SIEMPRE un solo token de ruta) -- no basta con '\n\n# ' a secas: el propio contenido de
+    # un script real (create_poc.sh) tiene de sobra comentarios de shell que empiezan por
+    # linea en blanco + '# ' seguidos de PROSA con espacios ("# Set Git configuration
+    # options"), que coincidian con un '\n\n# ' demasiado laxo y cortaban la extraccion en la
+    # primera linea del script real.
+    block_re = re.compile(
+        r'^# ((?:\S*/)?' + re.escape(basename) + r')\n(.*?)(?=\n\n# \S+\n|\Z)',
+        re.MULTILINE | re.DOTALL)
+    block_m = block_re.search(real_poc_text)
+    if not block_m:
+        return None
+    # Bug real confirmado en vivo (CVE-2015-3306, ProFTPD mod_copy): poc_cmd referenciaba
+    # 'python3 /tmp/exploit.py ...' (ruta ABSOLUTA), pero esta funcion devolvia solo
+    # 'exploit.py' (basename a secas) -- _chunked_base64_write_cmds lo escribia relativo al
+    # cwd del contenedor, nunca en /tmp, asi que poc_cmd fallaba con "can't open file
+    # '/tmp/exploit.py': No such file or directory" pese a que el script real SI se escribio
+    # (solo que en otro sitio). Devolver raw_path (la ruta TAL CUAL aparece en poc_cmd, no
+    # su basename) hace que el fichero aterrice exactamente donde poc_cmd lo busca; basename
+    # sigue usandose solo para localizar el bloque dentro de real_poc_text (indexado por
+    # nombre de fichero del repo de PoC, no por la ruta que poc_cmd eligio) y para el chequeo
+    # de "ya escrito".
+    return raw_path, block_m.group(2).encode("utf-8", errors="replace")
+
+
+_PY_IMPORT_RE = re.compile(
+    r'^(?:import\s+(\w+)(?:\.\w+)*|from\s+(\w+)(?:\.\w+)*\s+import)', re.MULTILINE)
+
+# Nombre de import -> nombre real del paquete pip, SOLO para los casos donde difieren
+# (el caso comun en PoCs de seguridad reales) -- el resto se instala tal cual se importa.
+_PY_IMPORT_TO_PIP_PACKAGE = {
+    "pwn": "pwntools",
+    "Crypto": "pycryptodome",
+    "yaml": "PyYAML",
+    "cv2": "opencv-python",
+    "PIL": "Pillow",
+    "dateutil": "python-dateutil",
+    "OpenSSL": "pyOpenSSL",
+    "jwt": "PyJWT",
+    "dotenv": "python-dotenv",
+    "docx": "python-docx",
+    "usb": "pyusb",
+    "serial": "pyserial",
+    "websocket": "websocket-client",
+    "nmap": "python-nmap",
+}
+
+
+def _python_pip_packages_for_script(script_content: str) -> List[str]:
+    """Extrae los nombres de modulo de las lineas 'import X'/'from X import ...' de nivel
+    superior de un script Python real (p.ej. escrito VERBATIM por
+    _missing_poc_script_from_real_text), filtra los de la libreria estandar, y traduce a
+    nombre real de paquete pip donde difiere (ver _PY_IMPORT_TO_PIP_PACKAGE).
+
+    Bug real confirmado en vivo (CVE-2022-24834, Redis/Lua cjson): tras arreglar
+    'python: not found' (_interpreter_apt_packages_for_poc_cmd), el PoC publico REAL
+    escrito verbatim seguia fallando -- esta vez con ModuleNotFoundError, porque hace
+    'import pwn' (pwntools, una libreria de terceros para explotacion binaria, nunca parte
+    de la libreria estandar) y el Dockerfile solo instala el interprete python3, nunca sus
+    dependencias. 'pip install pwn' (el nombre de import tal cual) instalaria el paquete
+    pip EQUIVOCADO -- existe un paquete real en PyPI llamado literalmente 'pwn', sin
+    relacion alguna con pwntools -- de ahi la tabla de traduccion explicita en vez de asumir
+    siempre que nombre de import == nombre de paquete pip."""
+    if not script_content:
+        return []
+    names = set()
+    for m in _PY_IMPORT_RE.finditer(script_content):
+        names.add(m.group(1) or m.group(2))
+    stdlib = getattr(sys, "stdlib_module_names", frozenset())
+    third_party = sorted(n for n in names if n and n not in stdlib and n != "__future__")
+    return [_PY_IMPORT_TO_PIP_PACKAGE.get(n, n) for n in third_party]
+
+
+_SYSTEM_BIN_PREFIX_RE = re.compile(r'(^|[;&|]\s*)(?:/usr/s?bin/|/s?bin/)(\S+)')
+
+
+def _bare_command_path_for_build_from_source(poc_cmd: str) -> str:
+    """Reescribe toda invocacion en POSICION DE COMANDO (al principio de `poc_cmd`, o justo
+    tras ';'/'&'/'|') que use una ruta absoluta de sistema ('/usr/bin/X', '/bin/X',
+    '/usr/sbin/X', '/sbin/X') a solo el nombre del binario ('X'), para usar con
+    `_build_from_source_dockerfile` -- NUNCA tocar un argumento posterior que resulte tener
+    la misma forma de ruta (p.ej. un fichero de entrada), por eso el regex exige el ancla de
+    posicion de comando.
+
+    Bug real confirmado en vivo (CVE-2023-4863, libwebp heap-buffer-overflow): el LLM genero
+    poc_cmd='cat /tmp/poc.webp | /usr/bin/dwebp -o /dev/null' -- pero
+    `_build_from_source_dockerfile` compila el proyecto real con autotools/cmake y
+    `make install`/`cmake --install`, que SIEMPRE deja el binario en el prefix por defecto
+    (/usr/local/bin, que SI esta en el PATH de Ubuntu), nunca en /usr/bin (reservado para
+    paquetes de la distro, que libwebp nunca es aqui). Confirmado reproduciendo el build
+    exacto a mano: dwebp termino instalado en /usr/local/bin/dwebp (ejecutable, en el PATH),
+    pero /usr/bin/dwebp nunca existio -- exit=127 'not found', dos veces (sin y con ASan),
+    pese a que el binario real SI estaba disponible con solo usar su nombre a secas.
+    Reescribir a la ruta ABSOLUTA correcta seria fragil (depende del prefix exacto, que
+    cambia con --prefix/DESTDIR); usar el nombre a secas es generico porque el PATH ya
+    resuelve a donde sea que 'make install' lo haya dejado, para cualquier proyecto."""
+    return _SYSTEM_BIN_PREFIX_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}", poc_cmd or "")
+
+
+_POC_CMD_INTERPRETER_RE = re.compile(r'^\s*(?:timeout\s+\d+\s+)?(python3?|perl|ruby|php)\b')
+
+_INTERPRETER_APT_PACKAGES = {
+    # 'python' (sin numero) nunca existe en ubuntu:22.04/debian:bullseye via apt -- solo
+    # 'python3'. El paquete 'python-is-python3' es el que de verdad instala el symlink
+    # /usr/bin/python -> python3 (confirmado con un build real contra ubuntu:22.04).
+    "python": ["python3", "python-is-python3"],
+    "python3": ["python3"],
+    "perl": ["perl"],
+    "ruby": ["ruby"],
+    "php": ["php-cli"],
+}
+
+
+def _interpreter_apt_packages_for_poc_cmd(poc_cmd: str) -> List[str]:
+    """Paquetes apt que hacen falta para que el INTERPRETE que `poc_cmd` invoca en posicion
+    de comando exista de verdad dentro del contenedor, cuando la imagen base es la generica
+    de `_auto_binary_stage` (ubuntu:22.04/debian:bullseye + solo el paquete vulnerable --
+    nunca trae python/perl/ruby/php por si sola).
+
+    Bug real confirmado en vivo (CVE-2022-24834, Redis/Lua cjson heap overflow): el pipeline
+    identifico correctamente paquete='redis-server' y un PoC publico real en Python
+    ('python exploit.py 127.0.0.1 6379 ... evil_script.lua'), pero el Dockerfile generado
+    solo instala redis-server -- nunca un interprete. poc_cmd fallo con 'python: not found'
+    (exit 127), exactamente la misma clase de bug que 'node: not found' en
+    _build_from_source_dockerfile_node (ver ahi), pero en el OTRO camino de lab binario (el
+    de apt-install del paquete vulnerable, no build-desde-fuente)."""
+    m = _POC_CMD_INTERPRETER_RE.match(poc_cmd or "")
+    if not m:
+        return []
+    return list(_INTERPRETER_APT_PACKAGES.get(m.group(1), []))
+
+
+def _build_from_source_dockerfile(repo_url: str, commit_hash: str) -> str:
+    """Dockerfile GENERICO (sin ninguna bandera de ./configure especifica de un proyecto) que
+    clona el repo real y hace checkout al commit EXACTO dado, con un toolchain amplio y una
+    cadena de intentos de build de mejor esfuerzo (autotools, luego cmake, luego make a secas)
+    -- en vez de pedirle al LLM que invente un harness C desde cero (la causa raiz real del
+    falso positivo encontrado en vivo con CVE-2022-37434/zlib: un SIGSEGV en codigo C
+    improvisado por un modelo de 7B no distingue la CVE real de un bug del propio harness).
+    Aqui, en cambio, se compila el codigo REAL del proyecto, sin modificar -- el mismo nivel de
+    confianza que un paquete de distro real, pero en el commit EXACTO que la CVE nombra, en vez
+    de la version que la distro decida empaquetar (que en CVE-2022-37434 resulto ser un backport
+    YA PARCHEADO, otro falso positivo real distinto evitado por completo al no depender de apt).
+
+    Confirmado en vivo (CVE-2026-15520, LibreDWG, verificado a mano con este mismo patron antes
+    de automatizarlo aqui): `--disable-dxf` parecia inofensivo pero rompia el link con
+    'undefined reference to find_numfield' porque otro fichero (in_json.c) llama a un helper
+    que solo existe con DXF activado -- confirma por que este Dockerfile NO debe pasar ninguna
+    bandera de ./configure especifica de un proyecto concreto: la configuracion por defecto
+    (sin banderas) es la unica que generaliza a un proyecto cualquiera.
+
+    Bug real encontrado en vivo (validando CVE-2026-84383, libheif, con el PoC .heic real del
+    GitHub Security Advisory GHSA-g89c-p67h-r497): sin las librerias de codec/parsing de
+    desarrollo instaladas, cmake detecta su ausencia y construye el binario SIN el plugin
+    correspondiente -- no es un fallo de build, el build termina bien, pero el PoC real falla
+    con 'No decoding plugin installed for this compression format' en vez de crashear, porque
+    la ruta vulnerable (dentro del decoder HEVC) nunca se alcanza. Esto degradaria el pipeline
+    a un falso negativo silencioso ("no confirmado") en cualquier CVE de un formato de
+    fichero/codec cuyo soporte sea opcional en tiempo de build (HEIF/AVIF, JPEG, PNG, XML, TLS,
+    etc. son todos asi en bibliotecas C/C++ reales). Confirmado a mano: anadiendo
+    libde265-dev/libx265-dev/libjpeg-dev/libpng-dev, el mismo PoC SI crashea (free(): corrupted
+    unsorted chunks, SIGABRT) en el commit vulnerable y NO crashea (rechazo limpio) en el commit
+    parcheado. Estas son dependencias opcionales ampliamente comunes en bibliotecas de parsing
+    de formato -- anadirlas no es una bandera especifica de ningun proyecto, sigue siendo
+    generico: cmake/configure simplemente las detecta via pkg-config si el proyecto las usa, y
+    las ignora si no.
+
+    Segundo bug del mismo tipo, encontrado en vivo validando CVE-2026-9504 (LibreDWG,
+    bit_convert_TU, dwggrep): sin libpcre2-dev, `dwggrep` compila bien (ningun fallo de build
+    que notar) pero SIN motor de patrones -- todo el bloque `#ifdef HAVE_PCRE2_H` que compila
+    el patron con pcre2_compile_8/16 y crea match_data queda fuera por completo, asi que
+    CUALQUIER invocacion de dwggrep con un patron (`dwggrep PATTERN FILE`, la unica forma de
+    usarlo) termina con exit=1 sin salida, antes de llegar siquiera a abrir el DWG -- exactamente
+    el mismo patron de fallo que los codecs de libheif: el build no falla, el PoC real nunca
+    alcanza la ruta vulnerable. PCRE2 es una dependencia opcional generica (muchas herramientas
+    de parsing/busqueda de texto la enlazan via pkg-config si esta disponible), no una bandera
+    especifica de LibreDWG.
+
+    Tercer bug del mismo tipo, encontrado intentando validar CVE-2025-14957 (WebAssembly
+    Binaryen, IRBuilder::makeLocalGet, null deref): el build con cmake nunca fallaba, pero el
+    binario resultante (`wasm-opt`) nunca se producia -- `poc_cmd` fallaba con "wasm-opt: not
+    found" (exit 127), el mismo sintoma de infraestructura que el bug de `make install` de
+    arriba, pero con una causa distinta. Dos anadidos genericos, ninguno especifico de
+    Binaryen: (1) `git submodule update --init --recursive` tras el checkout -- CMakeLists.txt
+    de Binaryen tiene `option(BUILD_TESTS "..." ON)` por defecto, que anade
+    `third_party/googletest` via `add_subdirectory`; sin el submodulo inicializado esa carpeta
+    esta vacia y la configuracion de cmake aborta entera (nada se construye, ni siquiera
+    wasm-opt, que no depende de los tests en absoluto) -- confirmado leyendo el CMakeLists.txt
+    real del proyecto. `git submodule update` en un repo sin submodulos (el caso comun) no hace
+    nada y nunca falla, asi que es seguro para cualquier proyecto. (2) `-DBUILD_TESTS=OFF
+    -DBUILD_FUZZTEST=OFF -DENABLE_WERROR=OFF` anadidos a la invocacion de cmake -- evita
+    depender de submodulos solo-para-tests en el primer lugar (mas rapido tambien, un beneficio
+    real dado lo lento que es un build en frio bajo emulacion linux/amd64) y evita que
+    advertencias del compilador (que varian segun version/toolchain, nunca garantizadas
+    identicas al CI del proyecto original) rompan el build entero via -Werror. Una variable
+    `-D` que el proyecto no define (`BUILD_TESTS` en un proyecto sin esa opcion) es ignorada
+    silenciosamente por cmake, nunca un error -- confirmado, estos flags son inocuos para
+    cualquier otro proyecto que no los use (LibreDWG, libheif, etc. simplemente los ignoran)."""
+    return (
+        f"FROM ubuntu:22.04\n"
+        f"ENV DEBIAN_FRONTEND=noninteractive\n"
+        f"RUN apt-get update -qq && apt-get install -y --no-install-recommends "
+        f"git build-essential autoconf automake libtool pkg-config cmake "
+        f"texinfo perl ca-certificates python3 gperf "
+        f"libde265-dev libx265-dev libjpeg-dev libpng-dev zlib1g-dev "
+        f"libxml2-dev libssl-dev libpcre2-dev\n"
+        f"WORKDIR /src\n"
+        f"RUN git clone {repo_url}.git . || git clone {repo_url} .\n"
+        f"RUN git checkout {commit_hash}\n"
+        f"RUN git submodule update --init --recursive --depth 1 || true\n"
+        f"RUN (test -x ./autogen.sh && ./autogen.sh) || "
+        f"(test -f configure.ac && autoreconf -fi) || true\n"
+        f"RUN (test -x ./configure && ./configure) || "
+        f"(test -f CMakeLists.txt && cmake -DBUILD_TESTS=OFF -DBUILD_FUZZTEST=OFF "
+        f"-DENABLE_WERROR=OFF -B build .) || true\n"
+        f"RUN make -j4 || (test -d build && cmake --build build -j4) || true\n"
+        # Bug real encontrado en vivo validando CVE-2026-9501 (LibreDWG, decompress_R2004_section,
+        # reachable assertion): sin esto, el binario compilado se queda dentro del arbol de build
+        # (p.ej. /src/programs/dwgread), NUNCA en el PATH -- un poc_cmd razonable como
+        # "dwgread /tmp/poc.dwg" (la forma que el LLM genera normalmente, el nombre del programa
+        # tal cual, sin adivinar la ruta interna de build de cada proyecto) falla con
+        # "dwgread: not found" (exit 127) ANTES de llegar siquiera a ejecutar el binario -- un
+        # falso negativo silencioso de infraestructura, no una propiedad real del proyecto.
+        # Confirmado a mano: el mismo binario, invocado por su ruta real de build
+        # (/src/programs/dwgread), SI dispara la assertion exacta que nombra la CVE
+        # ("decompress_R2004_section: Assertion '(long)pos >= (long)comp_offset' failed").
+        # `make install` (prefix por defecto /usr/local, ya en el PATH de ubuntu:22.04) + ldconfig
+        # resuelve esto genericamente para CUALQUIER proyecto autotools/cmake que soporte el
+        # target estandar 'install' -- no es una ruta ni un nombre de binario especifico de
+        # LibreDWG. `|| true`: un proyecto sin target 'install' (o que falle por permisos) no
+        # debe romper el build, simplemente se queda igual que antes de este fix.
+        f"RUN (make install || (test -d build && cmake --install build) || true) && ldconfig || true\n"
+    )
+
+
+def _build_from_source_dockerfile_asan(repo_url: str, commit_hash: str) -> str:
+    """Variante del Dockerfile generico de arriba, con AddressSanitizer activado via
+    CFLAGS/CXXFLAGS/LDFLAGS (autoconf y cmake leen ambas variables de entorno como valor
+    inicial de sus propias flags de compilacion, sin tocar ningun ./configure ni CMakeLists.txt
+    especifico del proyecto -- sigue siendo generico).
+
+    Motivacion real (CVE-2026-9504, LibreDWG, bit_convert_TU, heap-buffer-overflow READ de 1-2
+    bytes): confirmado en vivo que el build SIN ASan de `_build_from_source_dockerfile` no
+    crashea con este PoC real -- exit=0, pero la salida contiene texto visiblemente corrupto
+    (mojibake) exactamente donde el read fuera de limites aterriza. Un OOB read de pocos bytes
+    casi nunca pisa una pagina no mapeada sin instrumentacion, asi que el pipeline normal
+    degrada esto a 'no confirmado' pese a que el bug es real y se esta ejercitando. Esta es la
+    clase ENTERA de CVEs que un fuzzer con ASan encuentra (el origen de casi todos los PoCs de
+    este proyecto): sin esta variante, el motor nunca podra confirmarlos.
+
+    Usada como SEGUNDO intento, no como reemplazo: `_try_build_from_source_strategy` solo la
+    prueba cuando el build normal SI compilo y corrio pero no encontro ningun crash -- nunca
+    cuando el build normal ya fallo por otra razon (ASan no arregla un Dockerfile invalido)."""
+    return (
+        f"FROM ubuntu:22.04\n"
+        f"ENV DEBIAN_FRONTEND=noninteractive\n"
+        f"RUN apt-get update -qq && apt-get install -y --no-install-recommends "
+        f"git build-essential autoconf automake libtool pkg-config cmake "
+        f"texinfo perl ca-certificates python3 gperf "
+        f"libde265-dev libx265-dev libjpeg-dev libpng-dev zlib1g-dev "
+        f"libxml2-dev libssl-dev libpcre2-dev\n"
+        f"ENV CFLAGS=\"-fsanitize=address -g -O0 -fno-omit-frame-pointer\"\n"
+        f"ENV CXXFLAGS=\"-fsanitize=address -g -O0 -fno-omit-frame-pointer\"\n"
+        f"ENV LDFLAGS=\"-fsanitize=address\"\n"
+        f"ENV ASAN_OPTIONS=\"abort_on_error=1:detect_leaks=0\"\n"
+        f"WORKDIR /src\n"
+        f"RUN git clone {repo_url}.git . || git clone {repo_url} .\n"
+        f"RUN git checkout {commit_hash}\n"
+        f"RUN git submodule update --init --recursive --depth 1 || true\n"
+        f"RUN (test -x ./autogen.sh && ./autogen.sh) || "
+        f"(test -f configure.ac && autoreconf -fi) || true\n"
+        f"RUN (test -x ./configure && ./configure) || "
+        f"(test -f CMakeLists.txt && cmake -DCMAKE_C_FLAGS=\"$CFLAGS\" "
+        f"-DCMAKE_CXX_FLAGS=\"$CXXFLAGS\" -DCMAKE_EXE_LINKER_FLAGS=\"$LDFLAGS\" "
+        f"-DBUILD_TESTS=OFF -DBUILD_FUZZTEST=OFF -DENABLE_WERROR=OFF "
+        f"-B build .) || true\n"
+        f"RUN make -j4 || (test -d build && cmake --build build -j4) || true\n"
+        f"RUN (make install || (test -d build && cmake --install build) || true) && ldconfig || true\n"
+    )
+
+
+def _repo_is_nodejs_project(repo_url: str, timeout: float = 45.0) -> bool:
+    """True cuando el repo REAL tiene un 'package.json' en su raiz -- senal fiable de que es
+    un paquete Node.js/npm, nunca un proyecto C/C++ (que es lo que
+    _build_from_source_dockerfile/_asan asumen incondicionalmente).
+
+    Bug real confirmado en vivo (CVE-2023-29017, vm2 -- sandbox escape de Node.js, codigo
+    100% JavaScript, sin binding.gyp ni dependencias nativas): _try_build_from_source_
+    strategy encontro un commit vulnerable + parche reales y eligio correctamente esta
+    estrategia sobre el apt-install/harness-inventado -- pero el Dockerfile generico que
+    genera asume SIEMPRE un toolchain C/C++ (autoreconf/cmake/make contra 'FROM
+    ubuntu:22.04'), que nunca instala Node.js. poc_cmd='node /tmp/exploit.js' fallo con
+    'node: not found' (exit 127), dos veces (sin y con ASan, que tampoco aplica a JS puro),
+    pese a que el proyecto real y el commit exacto SI se identificaron correctamente.
+    Best-effort: False si no se puede clonar o si hay cualquier error, nunca lanza."""
+    if not repo_url:
+        return False
+    try:
+        from .websource import fetch_git_source
+        fr = fetch_git_source(repo_url, timeout=timeout)
+        if not fr.ok or not fr.local_path:
+            return False
+        return os.path.isfile(os.path.join(fr.local_path, "package.json"))
+    except Exception:
+        return False
+
+
+def _build_from_source_dockerfile_node(repo_url: str, commit_hash: str) -> str:
+    """Analogo de _build_from_source_dockerfile, pero para un proyecto Node.js/npm real (ver
+    _repo_is_nodejs_project) -- 'FROM node:20' en vez de 'FROM ubuntu:22.04', 'npm install'/
+    'npm ci' en vez de autoreconf/cmake/make. Incluye build-essential/python3 de todas formas
+    (image node:20-bullseye ya los trae via node-gyp, pero mantenerlos explicitos es barato y
+    generico): muchos paquetes npm con dependencias nativas via node-gyp los necesitan en
+    tiempo de 'npm install', aunque el proyecto concreto bajo prueba no los use.
+
+    Motivado por CVE-2023-29017 (vm2): confirmado en vivo que el proyecto real es 100%
+    JavaScript (sin binding.gyp), asi que esto no es una suposicion especifica de vm2 -- es
+    el equivalente generico, para Node.js, del mismo Dockerfile C/C++ de arriba.
+
+    El ultimo RUN (symlink self-referencial en node_modules) arregla un segundo bug real,
+    encontrado tras corregir el de arriba (mismo CVE-2023-29017, en vivo): el build SI
+    instalaba Node y corria 'npm install', pero el PoC real fallaba con "Error: Cannot find
+    module" -- `node vm2_..._exploit_1.js` hace `require('vm2')` (resolucion de modulo POR
+    NOMBRE DE PAQUETE, como la usaria cualquier consumidor real de la libreria), pero aqui
+    estamos clonando el CODIGO FUENTE de vm2 mismo en /src, no instalandolo como dependencia
+    -- node_modules/ nunca tiene una entrada 'vm2' que apunte a si misma. Confirmado en vivo
+    que un symlink self-referencial (node_modules/<nombre-real-del-paquete> -> /src, nombre
+    leido de package.json, nunca hardcodeado a 'vm2') hace que 'require(<nombre>)' resuelva
+    correctamente al codigo fuente clonado -- generico para CUALQUIER libreria npm bajo esta
+    estrategia, no solo vm2."""
+    return (
+        f"FROM node:20-bullseye\n"
+        f"ENV DEBIAN_FRONTEND=noninteractive\n"
+        f"WORKDIR /src\n"
+        f"RUN git clone {repo_url}.git . || git clone {repo_url} .\n"
+        f"RUN git checkout {commit_hash}\n"
+        f"RUN git submodule update --init --recursive --depth 1 || true\n"
+        f"RUN (npm ci || npm install) || true\n"
+        f"RUN (test -f tsconfig.json && npx tsc) || true\n"
+        f"RUN node -e \"const n=require('./package.json').name; const fs=require('fs'); "
+        f"fs.mkdirSync('node_modules',{{recursive:true}}); "
+        f"try{{fs.symlinkSync('/src','node_modules/'+n,'dir')}}catch(e){{}}\" || true\n"
+    )
+
+
+def _capture_binary_verify_screenshot(
+        result: "ChainResult", cve_id: str, title_suffix: str, content: str,
+        highlight: str, step: Callable) -> None:
+    """Anade una captura visual (estilo terminal) de la evidencia REAL de una verificacion
+    binaria a `result.evidence['screenshots']`, para que _run_report_stage la incruste en el
+    informe final como imagen -- exactamente el mismo mecanismo que ya usa el camino web
+    (wpverify._screenshot_terminal_step + cve_agent.render_investigation, con
+    `inv.verified_evidence['screenshots']`), que hasta ahora nunca se alcanzaba para una CVE
+    de memoria/binario: _auto_binary_stage nunca crea un objeto Investigation (`result.inv`
+    se queda en None), asi que _run_report_stage ni intenta generate_report ni
+    render_investigation para este camino, y el motor nunca producia NINGUNA captura para un
+    CVE de memoria pese a producirlas de forma rutinaria para uno web. No anade evidencia
+    nueva: solo renderiza como imagen la MISMA salida (wr.detail/stdout/stderr del contenedor)
+    que el informe ya muestra como bloque de codigo de texto.
+
+    Best-effort con timeout corto (igual que el sitio ya existente en cve_agent.py que hace
+    esto para el camino web): Playwright/Chromium puede colgarse con contencion de recursos
+    (Docker ya activo), nunca debe bloquear ni hacer fallar la verificacion en si."""
+    try:
+        import concurrent.futures as _cf_bin
+        from .wpverify import _screenshot_terminal_step
+        with _cf_bin.ThreadPoolExecutor(max_workers=1) as _ex_bin:
+            _fut_bin = _ex_bin.submit(
+                _screenshot_terminal_step,
+                title=f"{cve_id} · {title_suffix}",
+                content=content,
+                highlight=highlight,
+                lang="es",
+            )
+            try:
+                png = _fut_bin.result(timeout=15)
+            except Exception:
+                png = None
+        if png:
+            result.evidence.setdefault("screenshots", [])
+            result.evidence["screenshots"].append({
+                "png_b64": png,
+                "caption_es": f"{cve_id}: {title_suffix}",
+                "caption_en": f"{cve_id}: {title_suffix}",
+            })
+            step(f"  captura de evidencia visual anadida ({title_suffix})")
+    except Exception:
+        pass
+
+
+def _format_real_run_evidence(ev: dict) -> str:
+    """Formatea la evidencia REAL de una ejecucion (`WpVerifyResult.evidence`, de
+    verify_binary_crash_via_dockerfile) para una captura paso a paso: comando ejecutado, exit
+    code/señal real, y stdout/stderr reales del contenedor (nunca inventados ni resumidos por
+    un LLM) -- los mismos campos que ya se guardan en evidence, solo re-presentados para la
+    imagen en vez de dejarlos solo en el dict interno."""
+    if not ev:
+        return "(sin evidencia)"
+    from .binaryverify import _CRASH_SIGNAL_NAMES
+    lines = []
+    if ev.get("poc_cmd"):
+        lines.append(f"$ {ev['poc_cmd']}")
+    exit_code = ev.get("exit_code")
+    if exit_code is not None:
+        sig_name = _CRASH_SIGNAL_NAMES.get(exit_code)
+        lines.append(f"[exit code: {exit_code}" + (f" -- {sig_name}]" if sig_name else "]"))
+    for key in ("stdout", "stderr"):
+        v = (ev.get(key) or "").strip()
+        if v:
+            lines.append(f"\n--- {key} ---\n{v[:1500]}")
+    return "\n".join(lines) if lines else "(sin salida)"
+
+
+def _capture_binary_verify_steps_screenshots(
+        result: "ChainResult", cve_id: str, pkg_name: str, poc_cmd: str,
+        wr: "WpVerifyResult", step: Callable) -> None:
+    """Genera una captura REAL por cada paso de la verificacion build-desde-fuente +
+    control-negativo, en vez de una sola imagen con un resumen de una linea (lo que habia
+    antes). Pedido explicitamente tras revisar el resultado de esta sesion: la evidencia de
+    texto YA era real de principio a fin (stdout/stderr/exit_code de un contenedor Docker de
+    verdad, nunca inventada), pero solo se mostraba una captura con wr.detail (un resumen
+    corto) -- nunca la salida REAL completa de cada ejecucion por separado. Genera:
+    (1) PASO 1/2 -- el PoC real contra el commit VULNERABLE (la evidencia ya en wr.evidence).
+    (2) PASO 2/2 -- el MISMO PoC contra el commit PARCHEADO (control negativo), usando la
+        evidencia preservada en wr.evidence['patched_control_evidence'] (ver
+        _try_build_from_source_strategy, donde se guarda en vez de descartarse tras solo
+        comprobar wr_patched.verified)."""
+    _capture_binary_verify_screenshot(
+        result, cve_id, "PASO 1/2 -- PoC contra el commit VULNERABLE",
+        f"Proyecto: {pkg_name}\n\n{_format_real_run_evidence(wr.evidence)}",
+        "VERIFICADO", step)
+    _patched_ev = wr.evidence.get("patched_control_evidence")
+    if _patched_ev:
+        _capture_binary_verify_screenshot(
+            result, cve_id, "PASO 2/2 -- Control negativo (commit PARCHEADO)",
+            f"Proyecto: {pkg_name}\n\n{_format_real_run_evidence(_patched_ev)}",
+            "CONTROL NEGATIVO OK", step)
+
+
+def _try_build_from_source_strategy(
+        cve_info, poc_cmd: str, crash_pattern: str, setup_cmds: List[str],
+        step: Callable) -> Optional[WpVerifyResult]:
+    """Estrategia de lab PREFERIDA sobre el apt-install/harness-inventado de abajo, cuando
+    (y SOLO cuando) ambas piezas estan disponibles: el commit git EXACTO donde vive el bug
+    (de la propia descripcion de la CVE, ver _extract_vulnerable_commit_hash) y el commit del
+    PARCHE real (ya extraido en otro sitio del pipeline por _find_patch_urls, reutilizado aqui
+    tal cual). Construye el proyecto REAL sin modificar en el commit vulnerable, y si crashea,
+    exige un CONTROL NEGATIVO: el MISMO PoC contra el MISMO proyecto en el commit del parche NO
+    debe crashear. Sin esas dos piezas, o si el control negativo no se puede ejecutar o tambien
+    crashea, nunca se marca verified=True -- devuelve None cuando la estrategia ni siquiera
+    aplica (deja que _auto_binary_stage siga con sus estrategias existentes, sin cambiar nada).
+
+    Disenada directamente a partir de la verificacion MANUAL de CVE-2026-15520 (LibreDWG) de
+    esta misma sesion (ver ROADMAP.md): dwgread real, commit vulnerable real (0b573035) ->
+    malloc(): invalid size (unsorted), Aborted; commit del parche real (3d0f9fc2...) -> exit
+    limpio, sin crash. Esta funcion automatiza exactamente esos pasos, genericamente (ningun
+    nombre de proyecto/bandera de build especifico de LibreDWG en el codigo).
+
+    Fallback generico cuando la CVE no nombra un commit vulnerable exacto (confirmado, caso
+    real: CVE-2026-9501/CVE-2026-9502, la MISMA funcion `decompress_R2004_section` de
+    LibreDWG, descritas solo como "up to 0.14" -- sin version 'git describe', pero CON un
+    commit de parche real resuelto por _find_patch_urls): si no hay commit vulnerable
+    explicito pero SI hay un commit de parche conocido, usa el PADRE de ese commit
+    (`<hash>~1`, sintaxis de git) como commit vulnerable -- por definicion, el commit
+    inmediatamente anterior al que arregla el bug todavia lo tiene (salvo el caso raro de un
+    revert/merge, que simplemente produciria un control negativo que tampoco crashea y la
+    estrategia se degradaria honestamente a 'no confirmado', nunca a un falso positivo)."""
+    from .binaryverify import verify_binary_crash_via_dockerfile
+
+    if not poc_cmd:
+        return None
+    repo_url, patch_commit = _repo_and_patch_commit_from_patch_urls(_find_patch_urls(cve_info))
+    if not repo_url or not patch_commit:
+        return None
+    vulnerable_commit = _extract_vulnerable_commit_hash(cve_info) or f"{patch_commit}~1"
+
+    _rewritten_poc_cmd = _bare_command_path_for_build_from_source(poc_cmd)
+    if _rewritten_poc_cmd != poc_cmd:
+        step(f"  '{poc_cmd}' referenciaba una ruta absoluta de sistema para el binario -- "
+            f"reescrito a '{_rewritten_poc_cmd}' (make install/cmake --install lo deja en "
+            f"/usr/local/bin, que SI esta en el PATH, nunca en /usr/bin de la distro)")
+        poc_cmd = _rewritten_poc_cmd
+
+    step(f"  commit vulnerable exacto en la descripcion de la CVE ({vulnerable_commit}) + "
+         f"commit del parche conocido ({patch_commit[:12]}) en {repo_url} -- construyendo el "
+         f"proyecto REAL desde el codigo fuente en vez de un paquete apt o un harness C "
+         f"inventado por el LLM...")
+    _is_node_project = _repo_is_nodejs_project(repo_url)
+    if _is_node_project:
+        step(f"  '{repo_url}' tiene package.json en su raiz -- es un proyecto Node.js/npm, "
+            f"no C/C++; usando un Dockerfile 'FROM node:20' en vez del generico de "
+            f"autotools/cmake (que nunca instala Node)")
+    dockerfile_fn = _build_from_source_dockerfile_node if _is_node_project \
+        else _build_from_source_dockerfile
+    crash_patterns = [crash_pattern] if crash_pattern else []
+    wr_vuln = verify_binary_crash_via_dockerfile(
+        dockerfile_body=dockerfile_fn(repo_url, vulnerable_commit),
+        poc_cmd=poc_cmd, crash_patterns=crash_patterns,
+        setup_cmds=setup_cmds, on_step=step, timeout_seconds=30, budget_s=1800.0,
+        no_cache=True)
+    if not wr_vuln.verified:
+        # CVE-2026-9504 real (LibreDWG, bit_convert_TU, heap-OOB-read de 1-2 bytes): el build
+        # normal compilo y corrio el PoC real sin problema (no es un fallo de Dockerfile), pero
+        # no crasheo -- un OOB read de pocos bytes casi nunca pisa una pagina no mapeada sin
+        # instrumentacion. Antes de rendirse, reintenta UNA vez con AddressSanitizer (ver
+        # _build_from_source_dockerfile_asan): si el build SIN ASan fallo por otra razon
+        # ("docker build fallo" en el detail), ASan no la arregla, no tiene sentido reintentar.
+        # ASan nunca aplica a un proyecto Node.js puro (ver _is_node_project arriba) -- es
+        # una flag de compilador C/C++, y _build_from_source_dockerfile_asan asume ese mismo
+        # toolchain que ya sabemos que no aplica aqui. Reintentar con el seria repetir
+        # exactamente el mismo build de antes (o peor, volver a 'FROM ubuntu:22.04' sin
+        # Node), nunca una segunda oportunidad real.
+        if _is_node_project:
+            pass
+        elif "docker build fallo" not in (wr_vuln.detail or ""):
+            step(f"  build-desde-fuente (commit vulnerable, sin ASan) no confirmo crash: "
+                 f"{(wr_vuln.detail or '')[:150]} -- reintentando con AddressSanitizer (algunos "
+                 f"bugs de memoria reales no pisan pagina no mapeada sin instrumentacion)...")
+            dockerfile_fn = _build_from_source_dockerfile_asan
+            crash_patterns = crash_patterns + ["AddressSanitizer"]
+            wr_vuln_asan = verify_binary_crash_via_dockerfile(
+                dockerfile_body=dockerfile_fn(repo_url, vulnerable_commit),
+                poc_cmd=poc_cmd, crash_patterns=crash_patterns,
+                setup_cmds=setup_cmds, on_step=step, timeout_seconds=30, budget_s=1800.0,
+                no_cache=True)
+            if wr_vuln_asan.verified:
+                wr_vuln = wr_vuln_asan
+            else:
+                step(f"  build-desde-fuente (commit vulnerable, con ASan) tampoco confirmo "
+                     f"crash: {(wr_vuln_asan.detail or '')[:150]}")
+                return wr_vuln_asan
+        else:
+            step(f"  build-desde-fuente (commit vulnerable) no confirmo crash: "
+                 f"{(wr_vuln.detail or '')[:150]}")
+            return wr_vuln
+
+    step(f"  crash confirmado en el commit vulnerable -- CONTROL NEGATIVO obligatorio: mismo "
+         f"PoC contra el commit del parche ({patch_commit[:12]})...")
+    wr_patched = verify_binary_crash_via_dockerfile(
+        dockerfile_body=dockerfile_fn(repo_url, patch_commit),
+        poc_cmd=poc_cmd, crash_patterns=crash_patterns,
+        setup_cmds=setup_cmds, on_step=step, timeout_seconds=30, budget_s=1800.0,
+        no_cache=True)
+
+    if "docker build fallo" in (wr_patched.detail or ""):
+        step("  el control negativo no pudo construirse (commit del parche) -- NO se marca "
+             "verificado sin el, pese al crash real del commit vulnerable")
+        wr_vuln.verified = False
+        wr_vuln.detail = (f"{wr_vuln.detail} -- el control negativo contra el commit del "
+                          f"parche no pudo construirse, asi que no se puede confirmar que el "
+                          f"crash sea especifico de esta CVE")
+        return wr_vuln
+    if wr_patched.verified:
+        step("  el commit PARCHEADO tambien crashea con el mismo PoC -- el crash no distingue "
+             "version, no se puede atribuir especificamente a esta CVE")
+        wr_vuln.verified = False
+        wr_vuln.detail = (f"{wr_vuln.detail} -- el commit del parche TAMBIEN crashea con el "
+                          f"mismo PoC, el crash no es especifico de esta CVE")
+        return wr_vuln
+
+    step("  CONTROL NEGATIVO OK: el commit parcheado NO crashea con el mismo PoC -- el crash "
+         "del commit vulnerable es version-dependiente, consistente con esta CVE real")
+    wr_vuln.detail = f"{wr_vuln.detail} (control negativo OK: el commit parcheado no crashea)"
+    # Conserva la evidencia REAL del control negativo (stdout/stderr/exit_code del commit
+    # PARCHEADO) -- hasta ahora se descartaba entera en cuanto se comprobaba wr_patched.verified,
+    # asi que el informe/las capturas solo podian mostrar el lado vulnerable, nunca el "antes y
+    # despues" completo que de verdad demuestra el control negativo. _capture_binary_verify_
+    # screenshot (ver _auto_binary_stage) la usa para generar una captura real PASO A PASO
+    # separada, con la salida real del commit parcheado, no solo un resumen de una linea.
+    wr_vuln.evidence["patched_control_evidence"] = dict(wr_patched.evidence)
+    return wr_vuln
+
+
+_LIBC_COMMON_FUNCS = frozenset({
+    "main", "printf", "fprintf", "sprintf", "snprintf", "vprintf", "vfprintf",
+    "malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp",
+    "strcpy", "strncpy", "strcat", "strncat", "strlen", "strcmp", "strncmp", "strdup",
+    "strtol", "strtoul", "atoi", "atol", "atof", "fopen", "fclose", "fread", "fwrite",
+    "fseek", "ftell", "rewind", "fgets", "fputs", "fflush", "perror", "exit", "abort",
+    "assert", "rand", "srand", "time", "getenv", "sizeof", "if", "for", "while",
+    "switch", "return", "sleep", "read", "write", "open", "close",
+})
+_C_TYPE_KEYWORDS = frozenset({
+    "void", "int", "char", "float", "double", "long", "short", "unsigned", "signed",
+    "const", "static", "struct", "union", "enum", "typedef", "extern", "volatile",
+    "inline", "size_t", "bool",
+})
+
+
+def _driver_calls_undefined_library_symbol(
+        src: str, repo_url: str, timeout: float = 60.0) -> Tuple[str, str]:
+    """Clona superficialmente el repo REAL (HEAD, no necesita ser el commit exacto -- la API
+    publica que un driver deberia llamar es mucho mas estable en el tiempo que los detalles
+    internos que el diff parchea) y comprueba que cada identificador que el driver generado
+    llama como funcion ('nombre(' en el C generado, excluyendo libc comun) aparece REALMENTE
+    en algun sitio del codigo fuente del proyecto, de dos formas: ausente del todo (probable
+    alucinacion) o presente solo como una definicion 'static' (real, pero nunca exportada, asi
+    que un driver externo no puede enlazarla). Devuelve (nombre, motivo) para el PRIMER
+    candidato sospechoso -- motivo es "no existe en el codigo fuente real" o "es 'static', no
+    exportada" segun cual de los dos -- o ("", "") si todos los candidatos aparecen de forma
+    exportable o no hay ningun candidato que comprobar (best-effort: nunca bloquea por un
+    fallo de red/clone en si mismo, solo cuando SI se pudo clonar y hay evidencia positiva).
+
+    Confirmado en vivo (CVE-2026-15520, GNU LibreDWG): un driver generado llamaba a
+    'read_2004_compressed_section' -- un nombre plausible pero que NO existe en el proyecto
+    real (la funcion real que el diff parchea es 'decompress_R2004_section', ademas interna/
+    static, nunca pensada para llamarse desde fuera) -- la compilacion fallaba con 'undefined
+    reference', un sintoma indistinguible de muchos otros fallos de infraestructura ya vistos
+    esta sesion. Verificar el nombre ANTES de aceptar el driver, en vez de descubrirlo tras
+    gastar varios minutos en un build real, degrada el mismo resultado final honestamente
+    pero mucho mas rapido y con una causa clara en el log."""
+    if not repo_url:
+        return "", ""
+    # El propio driver puede definirse sus propios helpers (p.ej. 'static void
+    # dump_hex(unsigned char *buf, int n)') -- esos NUNCA van a aparecer en el repo real de
+    # la biblioteca (viven solo en el driver) y no deberian tratarse como una llamada a la
+    # API de la biblioteca en absoluto. Sin excluirlos, un driver por lo demas correcto que
+    # SI llama a la API real pero ademas define un helper local propio se rechazaria como si
+    # ese helper fuera un nombre alucinado.
+    _defined_in_driver = {
+        m.group(1) for m in re.finditer(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*\{', src)
+    } | {
+        m.group(1) for m in re.finditer(r'^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(',
+                                        src, re.MULTILINE)
+    }
+    _candidates = sorted({
+        m.group(1) for m in re.finditer(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*\(', src)
+        if m.group(1).lower() not in _LIBC_COMMON_FUNCS and len(m.group(1)) > 2
+        and m.group(1) not in _defined_in_driver})
+    if not _candidates:
+        return "", ""
+    try:
+        import subprocess
+        from .websource import fetch_git_source
+        fr = fetch_git_source(repo_url, timeout=timeout)
+        if not fr.ok or not fr.local_path:
+            return "", ""
+        # Dos pasadas, deliberado: la primera solo CLASIFICA cada candidato (encontrado/no
+        # encontrado), nunca decide todavia -- decidir en una sola pasada (rechazar en cuanto
+        # se ve el primer no-encontrado) se equivocaba si ESE primer candidato pasaba a ser
+        # no-encontrado antes de que el grep/clone hubiera demostrado ser fiable viendo
+        # encontrarse OTRO candidato mas adelante en la lista; el orden de los candidatos
+        # nunca deberia importar para esta decision.
+        import time as _time
+        _deadline = _time.monotonic() + timeout
+        _not_found = []   # lista de (nombre, motivo) -- distinguir "no existe" de "static"
+        _found_any = False
+        for _name in _candidates:
+            # El 'timeout' del parametro cubre el presupuesto TOTAL de esta funcion, no solo
+            # el clone -- sin este corte, un driver con muchos identificadores candidatos
+            # (decenas de helpers propios mas llamadas reales) podia encadenar muchos greps
+            # de 30s cada uno y superar por mucho el presupuesto que el nombre del parametro
+            # promete al que llama.
+            if _time.monotonic() > _deadline:
+                break
+            _grep = subprocess.run(
+                ["grep", "-r", "-l", "-F", "--include=*.c", "--include=*.h",
+                 "--include=*.cc", "--include=*.cpp", "--include=*.hpp", _name, fr.local_path],
+                capture_output=True, text=True, timeout=30)
+            if _grep.returncode == 0 and _grep.stdout.strip():
+                _found_any = True
+                if _symbol_is_only_static(_name, fr.local_path):
+                    # Segundo caso real distinto, mismo sintoma (CVE-2026-15520, GNU
+                    # LibreDWG): 'read_2004_compressed_section' SI es un nombre real del
+                    # proyecto -- el nombre en si no estaba alucinado -- pero es 'static'
+                    # (interna a su fichero .c, nunca exportada), asi que un driver externo
+                    # NUNCA puede enlazarla ('undefined reference' igual que un nombre
+                    # inventado desde cero). "existe en el codigo fuente" y "es llamable
+                    # desde fuera" son chequeos DISTINTOS -- el primero por si solo no basta.
+                    _not_found.append((_name, "es 'static', no exportada"))
+            else:
+                _not_found.append((_name, "no existe en el codigo fuente real"))
+        # Solo se rechaza si al menos UN candidato SI aparece en el proyecto real (confirma
+        # que el grep/clone funciono de verdad) -- si NINGUNO aparece, es mas probable que el
+        # grep/clone tenga un problema (ej. extensiones de fichero distintas de un proyecto
+        # no-C) que que TODOS los nombres sean alucinados a la vez.
+        return _not_found[0] if (_found_any and _not_found) else ("", "")
+    except Exception:
+        return "", ""
+
+
+def _symbol_is_only_static(name: str, local_path: str) -> bool:
+    """True si TODAS las lineas que parecen la DEFINICION de 'name' (un '{name} (' o
+    '{name}(' al principio de linea, la convencion K&R que el propio LibreDWG real usa --
+    'static int\\nread_2004_compressed_section (...)') tienen 'static' en la linea
+    INMEDIATAMENTE anterior -- es decir, el simbolo existe mecanicamente en el codigo fuente
+    pero nunca se exporta para que un programa externo pueda enlazarlo. Si no se encuentra
+    ninguna linea que parezca una definicion (solo llamadas/declaraciones en headers, lo mas
+    comun para una funcion SI exportada), se asume exportable -- esta funcion solo debe
+    rechazar cuando hay evidencia POSITIVA de que es 'static', nunca por ausencia de
+    evidencia."""
+    import subprocess
+    _grep = subprocess.run(
+        ["grep", "-rn", "-B1", "-E", rf"^{re.escape(name)}\s*\(",
+         "--include=*.c", "--include=*.cc", "--include=*.cpp", local_path],
+        capture_output=True, text=True, timeout=30)
+    if _grep.returncode != 0 or not _grep.stdout.strip():
+        return False
+    # Bug real del propio arreglo, encontrado escribiendo su test de regresion: grep usa ':'
+    # como separador SOLO en la linea que de verdad coincide, pero '-' en las lineas de
+    # CONTEXTO que trae '-B1' -- 'split(\":\", 2)' nunca separaba esas lineas de contexto del
+    # resto de la ruta/numero de linea, asi que 'static' en el PROPIO directorio temporal
+    # (p.ej. el nombre de la funcion de test de pytest, que puede contener 'static' por
+    # casualidad -- el mismo riesgo de contaminacion ya visto con 'poc'/'bug' en rutas
+    # absolutas) se colaba como si fuera parte del CODIGO. Extraer el contenido real de la
+    # linea con una regex que acepta AMBOS separadores (':' o '-') entre ruta, numero de
+    # linea y contenido, nunca asumiendo cual de los dos usa grep para esa linea en concreto.
+    _line_fmt_re = re.compile(r'^.*?[:-]\d+[:-](.*)$')
+    _def_blocks = _grep.stdout.strip().split("--\n")
+    _saw_a_definition = False
+    for _block in _def_blocks:
+        _lines = [ln for ln in _block.split("\n") if ln.strip()]
+        if len(_lines) < 2:
+            continue
+        # Una llamada suelta ('foo(x);') o una declaracion adelantada ('int foo(int x);')
+        # tambien empiezan por '{name} (' en columna 0 pero, a diferencia de una definicion
+        # de verdad, terminan en ';' en esa misma linea -- descartarlas aqui evita que su
+        # linea anterior (que puede contener 'static' por una razon totalmente ajena, o NO
+        # contenerlo aunque la definicion real SI sea static y viva en otro sitio) decida el
+        # veredicto en su lugar.
+        _match_m = _line_fmt_re.match(_lines[-1])
+        _match_line_content = _match_m.group(1) if _match_m else _lines[-1]
+        if _match_line_content.rstrip().endswith(";"):
+            continue
+        _saw_a_definition = True
+        _prev_m = _line_fmt_re.match(_lines[-2])
+        _prev_line_content = _prev_m.group(1) if _prev_m else _lines[-2]
+        if "static" not in _prev_line_content:
+            return False
+    return _saw_a_definition
+
+
+def _real_public_api_candidates(repo_url: str, max_candidates: int = 25,
+                                timeout: float = 45.0) -> list:
+    """Clona superficialmente el repo REAL y extrae nombres de funcion declarados en sus
+    ficheros .h -- una convencion de C casi universal es que la API PUBLICA de una biblioteca
+    se declara en sus cabeceras instalables, mientras que el detalle interno que un parche de
+    seguridad toca vive en los .c (a menudo 'static', como 'read_2004_compressed_section' de
+    LibreDWG). Pedirle al LLM que elija entre nombres REALES conocidos de antemano, en vez de
+    solo mostrarle el diff y esperar que adivine el nombre correcto de la API publica, ataca
+    la causa raiz de la alucinacion de nombres (ver `_driver_calls_undefined_library_symbol`,
+    que solo la DETECTA despues del hecho) en vez de solo descartar el resultado despues de
+    gastar una llamada entera a la LLM en un nombre inventado. Best-effort: lista vacia si no
+    se puede clonar o no se encuentra nada, nunca lanza."""
+    if not repo_url:
+        return []
+    try:
+        from .websource import fetch_git_source
+        fr = fetch_git_source(repo_url, timeout=timeout)
+        if not fr.ok or not fr.local_path:
+            return []
+        # Lee cada .h directamente y usa una regex MULTILINEA (DOTALL), en vez de 'grep'
+        # linea-a-linea -- bug real encontrado probando esto contra LibreDWG: su propia
+        # cabecera publica real declara 'dwg_read_file' partida en dos lineas ('EXPORT int
+        # dwg_read_file (const char *restrict filename,\n Dwg_Data *restrict dwg);'), un
+        # estilo de continuacion de parametros larguisimos nada raro en C real -- un grep
+        # por lineas NUNCA ve el ';' de cierre en la misma linea que el nombre, asi que
+        # justo la funcion publica mas obviamente correcta para esta libreria se perdia
+        # por completo de la lista de candidatos.
+        _decl_re = re.compile(
+            r'^[A-Za-z_][A-Za-z0-9_ ]*[ *]([a-zA-Z_][a-zA-Z0-9_]*)\s*\(([^;{}]{0,300})\)\s*;',
+            re.MULTILINE)
+        _names = []
+        _seen = set()
+        _h_files = []
+        for _root, _dirs, _files in os.walk(fr.local_path):
+            # Las cabeceras de test/benchmark propio (test/, tests/, unit-testing/) declaran
+            # sus propios helpers ('numpassed', 'is_make_silent'...) que coinciden con el
+            # mismo patron de declaracion pero NUNCA son la API publica real de la
+            # biblioteca -- se recorren las cabeceras de la API real primero.
+            if re.search(r'(?:^|/)tests?(?:/|$)|unit-testing', _root, re.IGNORECASE):
+                continue
+            # Mismo motivo, bug real confirmado en vivo contra OpenJPEG: su arbol empaqueta
+            # LCMS (gestion de color) entero bajo 'thirdparty/' -- esas cabeceras del
+            # VENDOR se recorrian ANTES que 'src/lib/openjp2/openjpeg.h' (la cabecera
+            # publica real), llenando el limite de candidatos con 'opj_tgt_destroy'/
+            # '_cmsDestroyMutex' antes de llegar siquiera a 'opj_image_destroy'/
+            # 'opj_decode' -- las funciones reales mas obvias de la propia libreria.
+            if re.search(r'(?:^|/)(?:thirdparty|third_party|vendor|3rdparty|external|deps)'
+                        r'(?:/|$)', _root, re.IGNORECASE):
+                continue
+            for _f in _files:
+                if _f.endswith(".h"):
+                    _h_files.append(os.path.join(_root, _f))
+        # Prioriza la cabecera cuyo NOMBRE coincide con el del propio proyecto (p.ej.
+        # 'openjpeg.h' para openjpeg, 'dwg.h' para libredwg) -- bug real, mismo caso
+        # OpenJPEG: 'src/bin/' (herramientas de linea de comandos: 'imagetotga',
+        # 'color_sycc_to_rgb'...) se recorria ANTES que 'src/lib/openjp2/openjpeg.h' (la
+        # cabecera publica real) por puro orden de os.walk, llenando el limite de
+        # candidatos con utilidades de CLI antes de llegar siquiera a 'opj_decode'/
+        # 'opj_image_destroy'. El nombre del repo (ultimo segmento de la URL) es casi
+        # siempre tambien el nombre de su cabecera publica principal, por convencion.
+        _repo_name = (repo_url.rstrip("/").rsplit("/", 1)[-1]
+                     .removesuffix(".git").lower())
+        _h_files.sort(key=lambda p: 0 if os.path.basename(p).lower().removesuffix(".h")
+                      == _repo_name else 1)
+        for _hf in _h_files:
+            try:
+                with open(_hf, "r", errors="replace") as _fh:
+                    _content = _fh.read()
+            except OSError:
+                continue
+            for _m in _decl_re.finditer(_content):
+                _name = _m.group(1)
+                # Descarta palabras clave de C/convenciones que no son nombres de funcion
+                # real: todo-mayusculas es casi siempre una macro (p.ej. 'ATTRIBUTE_FORMAT'),
+                # nunca el nombre de una funcion real en la convencion de C habitual.
+                if _name.isupper():
+                    continue
+                if (_name.lower() in _LIBC_COMMON_FUNCS
+                        or _name.lower() in _C_TYPE_KEYWORDS
+                        or _name in _seen or len(_name) < 3):
+                    continue
+                _seen.add(_name)
+                _names.append(_name)
+                if len(_names) >= max_candidates:
+                    return _names
+        return _names
+    except Exception:
+        return []
+
+
+_AUTOMAKE_BIN_PROGRAMS_RE = re.compile(
+    # '[ \t]*' (nunca '\s*') tras el '=': '\s' incluye '\n', asi que un '\s*' ahi dejaba que
+    # 'noinst_PROGRAMS =' (valor vacio en SU linea, el patron real cuando la lista se rellena
+    # despues con '+=') se "comiera" el salto de linea y capturase la linea SIGUIENTE entera
+    # como si fuera su propio valor -- bug real confirmado contra extras/Makefile.am real de
+    # libwebp (linea 16 vacia, linea 17 'noinst_PROGRAMS += webp_quality'), colando el
+    # literal 'noinst_PROGRAMS += webp_quality' como "nombre de programa".
+    r'^[ \t]*(?:bin|noinst)_PROGRAMS[ \t]*[+]?=[ \t]*(.+?)(?<!\\)$', re.MULTILINE)
+_CMAKE_ADD_EXECUTABLE_RE = re.compile(r'add_executable\s*\(\s*([A-Za-z0-9_.\-]+)', re.IGNORECASE)
+
+
+def _real_cli_tool_candidates(repo_url: str, max_candidates: int = 15,
+                              timeout: float = 45.0) -> list:
+    """Clona superficialmente el repo REAL y extrae nombres de binario CLI declarados en sus
+    propios ficheros de build (automake 'bin_PROGRAMS'/'noinst_PROGRAMS' en Makefile.am, o
+    CMake 'add_executable(...)') -- el mismo principio que `_real_public_api_candidates` mas
+    arriba, aplicado a nombres de EJECUTABLE en vez de nombres de funcion C.
+
+    Bug real confirmado en vivo (CVE-2023-4863, libwebp heap-buffer-overflow): sin esto, el
+    LLM adivino poc_cmd='webp-decode /tmp/poc.webp' -- 'webp-decode' es un nombre plausible
+    pero INVENTADO; el binario CLI real de libwebp para decodificar .webp es 'dwebp'
+    (declarado literalmente como 'bin_PROGRAMS += dwebp cwebp' en examples/Makefile.am, y
+    como 'add_executable(dwebp ...)' en CMakeLists.txt). Darle al LLM los nombres reales
+    conocidos de antemano ataca la causa raiz de la alucinacion en vez de solo detectarla
+    despues (como ya hace `_bare_command_path_for_build_from_source` para el caso distinto
+    de una ruta absoluta equivocada). Best-effort: lista vacia si no se puede clonar o no se
+    encuentra nada, nunca lanza."""
+    if not repo_url:
+        return []
+    try:
+        from .websource import fetch_git_source
+        fr = fetch_git_source(repo_url, timeout=timeout)
+        if not fr.ok or not fr.local_path:
+            return []
+        _names: list = []
+        _seen: set = set()
+        for _root, _dirs, _files in os.walk(fr.local_path):
+            if re.search(r'(?:^|/)(?:tests?|unit-testing|thirdparty|third_party|vendor|'
+                        r'3rdparty|external|deps)(?:/|$)', _root, re.IGNORECASE):
+                continue
+            for _f in _files:
+                if _f not in ("Makefile.am", "CMakeLists.txt"):
+                    continue
+                _fp = os.path.join(_root, _f)
+                try:
+                    with open(_fp, "r", errors="replace") as _fh:
+                        _content = _fh.read()
+                except OSError:
+                    continue
+                if _f == "Makefile.am":
+                    for _m in _AUTOMAKE_BIN_PROGRAMS_RE.finditer(_content):
+                        for _tok in _m.group(1).replace("\\", " ").split():
+                            if _tok and _tok not in _seen:
+                                _seen.add(_tok)
+                                _names.append(_tok)
+                else:
+                    for _m in _CMAKE_ADD_EXECUTABLE_RE.finditer(_content):
+                        _tok = _m.group(1)
+                        if _tok and _tok not in _seen:
+                            _seen.add(_tok)
+                            _names.append(_tok)
+                if len(_names) >= max_candidates:
+                    return _names[:max_candidates]
+        return _names
+    except Exception:
+        return []
+
+
+def _generate_poc_driver_from_patch_diff(
+        cve_id: str, cve_info, llm_notes: dict, llm, step: Callable,
+        repo_url: str = "") -> Tuple[str, str]:
+    """Ultimo recurso, pedido explicitamente, cuando NINGUN PoC publico real es alcanzable
+    por ningun canal conocido (NVD, adjunto de issue, blob enlazado en texto, repo generico de
+    benchmark/tooling -- todos probados y agotados antes de llegar aqui): generar un driver
+    C que intente disparar la CVE, pero NUNCA desde cero/sin fundamento -- siempre anclado al
+    DIFF REAL del parche (`llm_notes['patch_diff_analysis']['raw_diff_snippet']`, las lineas
+    -/+ reales ya extraidas en la Etapa 4), nunca solo la descripcion en prosa de la CVE.
+
+    Devuelve (driver_source, description) -- o ("", "") si no hay diff real del que partir
+    (sin un diff real, ni siquiera se intenta: inventar un driver sin ANINGUNA base real
+    seria exactamente el "harness C inventado por el LLM" que este mismo pipeline ya evito
+    deliberadamente en todos los demas caminos).
+
+    CRITICO, y la razon por la que esto es seguro pese a ser generado: el driver que esta
+    funcion devuelve pasa por el MISMO _try_build_from_source_strategy que cualquier otro
+    poc_cmd -- el control negativo obligatorio (el commit PARCHEADO, con el MISMO driver
+    compilado, NO debe crashear) sigue aplicando exactamente igual. Un driver generado que
+    "funciona por casualidad" (p.ej. crashea por un bug DISTINTO, no relacionado con esta CVE)
+    fallaria el control negativo tan pronto como el commit parcheado tambien crasheara con el
+    mismo input -- degradando honestamente a 'no confirmado', nunca a un falso positivo. La
+    unica diferencia real frente a un PoC real descargado es la PROVENIENCIA: se marca
+    explicitamente en result.evidence['poc_provenance']='generated_by_engine' para que el
+    informe final SIEMPRE distinga un PoC real de uno generado, nunca los mezcle como si
+    fueran la misma clase de evidencia."""
+    _pd = llm_notes.get("patch_diff_analysis") or {}
+    _raw_diff = (_pd.get("raw_diff_snippet") or "").strip()
+    if not _raw_diff or len(_raw_diff) < 30:
+        step("  generacion desde el diff: sin un diff real del parche del que partir -- "
+            "no se intenta (nunca se inventa un driver sin ninguna base real)")
+        return "", ""
+    # Ataca la causa raiz de la alucinacion de nombres de funcion (hasta ahora solo
+    # DETECTADA despues de generar, en `_driver_calls_undefined_library_symbol`) dandole al
+    # LLM una lista de nombres REALES extraidos de las cabeceras publicas del propio repo --
+    # elegir entre nombres conocidos de antemano es mucho mas fiable para un modelo local
+    # pequeno que inventar el nombre correcto desde cero a partir solo del diff.
+    _real_api_names = _real_public_api_candidates(repo_url)
+    _api_hint = (
+        f"\n\nKnown REAL public function names from this library's own header files "
+        f"(call ONE of these, or a name you are certain is real from the diff's own "
+        f"context -- never invent a name not in this list without being certain): "
+        f"{', '.join(_real_api_names)}" if _real_api_names else "")
+    try:
+        from ..llm.base import Message
+        resp = llm.chat([Message("system",
+            "You are given the REAL diff of the exact commit that fixes a security "
+            "vulnerability (the lines below, prefixed with '-' for code that was REMOVED "
+            "because it was vulnerable, and '+' for the new, fixed code that replaces it). "
+            "No public exploit/PoC exists for this CVE through any known channel -- write a "
+            "minimal, STANDALONE C driver program that exercises the EXACT code path the "
+            "removed lines show, in a way that would trigger a crash (segfault/abort/ASan "
+            "error) on the OLD, vulnerable code but NOT on the fixed code -- base this "
+            "strictly on what the diff itself shows is missing (a bounds check, a null "
+            "check, a size validation, etc.), never on generic guessing about the CVE class. "
+            "The driver MUST call the library's own REAL public entry point (#include its "
+            "real header, link its real library, call the actual function a normal caller "
+            "of this library would use to open/parse a file or buffer of this format -- "
+            "e.g. a 'read_file'/'decode'/'parse' style function, NEVER the internal static "
+            "function the diff itself patches, which is usually not even exported) and let "
+            "that real call reach the vulnerable code path naturally through the library's "
+            "own normal control flow. Do NOT redefine, reimplement, or 'simulate' the "
+            "library's own internal types, structs, or functions with fake/local versions "
+            "that only pretend to behave the same way -- if you cannot determine the real "
+            "public entry point and the real types/headers from the diff's file/function "
+            "context, reply with the single word NONE instead of guessing or faking one. "
+            "Success must come ONLY from a real crash/ASan error triggered by that real "
+            "call; never print an invented 'vulnerability triggered'-style message based on "
+            "your own made-up logic. Prefer a SELF-CONTAINED driver that constructs the "
+            "malicious input entirely in C (a hardcoded byte array, a crafted struct, a "
+            "malicious size/length value passed to the real API) and needs no separate "
+            "input file -- only read a file from argv[1] if the vulnerability genuinely "
+            "requires parsing a specific on-disk file format that would be impractical to "
+            "embed inline, and even then pass that file to the library's own real "
+            "file-reading entry point, never parse it yourself. "
+            "Reply with ONLY the complete C source code, no explanation, no markdown fence."),
+            Message("user", f"CVE: {cve_id}\n{str(cve_info)[:800]}\n\n"
+                   f"--- REAL PATCH DIFF (added/removed lines) ---\n{_raw_diff[:3000]}\n"
+                   f"--- END DIFF ---{_api_hint}")],
+            # Bug real, confirmado en vivo (CVE-2026-15520, GNU LibreDWG): esta llamada se
+            # quedaba colgada varios minutos, consumiendo el wall-clock cap entero sin
+            # producir nada util -- el mismo problema ya documentado y arreglado para la
+            # llamada de inferencia de paquete (ver el comentario cerca de esa llamada): sin
+            # 'max_tokens', un modelo local pequeno que se atasca divagando/repitiendo nunca
+            # para por su cuenta.
+            json_mode=False, max_tokens=1800)
+        _src = (resp or "").strip()
+        if _src.upper() == "NONE" or _src.upper().startswith("NONE"):
+            step("  el motor no pudo determinar la API publica real de la biblioteca desde "
+                "el diff -- se niega a generar un driver simulado/inventado")
+            return "", ""
+        # Mismo bug real ya arreglado para poc_cmd (CVE-2026-15520/2026-50811): el modelo a
+        # veces envuelve la respuesta en un fence de markdown pese a la instruccion explicita.
+        _fence_m = re.match(r'^```[a-zA-Z]*\s*\n(.*?)(?:\n```)?\s*$', _src, re.DOTALL)
+        if _fence_m:
+            _src = _fence_m.group(1).strip()
+        # Variante real distinta del mismo problema, confirmada en vivo (CVE-2026-15520):
+        # SIN fence de apertura, el LLM a veces anade de todos modos un '```' SUELTO (sin
+        # pareja) al final del codigo, seguido de un parrafo de explicacion en prosa -- pese
+        # a la instruccion explicita de responder "ONLY the complete C source code, no
+        # explanation". El regex de arriba (que exige un fence de APERTURA balanceado) nunca
+        # detecta esto. Ninguna linea de C real consiste SOLO en tres backticks -- si
+        # aparece una, todo lo que venga despues (el propio '```' y la prosa que lo sigue)
+        # se descarta, quedandose solo con el codigo real que precede.
+        _stray_fence_m = re.search(r'\n```\s*$|\n```\s*\n', _src)
+        if _stray_fence_m:
+            _src = _src[:_stray_fence_m.start()].strip()
+        if len(_src) < 50 or "#include" not in _src:
+            step("  el driver generado por el LLM no parece C valido -- descartado")
+            return "", ""
+        # Confirmado en vivo (CVE-2026-15520, GNU LibreDWG): pese a la instruccion explicita,
+        # el LLM genero un driver que REDEFINE sus propias structs/funciones locales
+        # ('struct Bit_Chain {...}' dentro de la funcion, una funcion local llamada igual que
+        # la real de la libreria) y nunca llama a la API real en absoluto -- solo imprime un
+        # mensaje de "vulnerabilidad disparada" basado en su propia logica inventada, sin
+        # tocar el codigo real de la biblioteca ni una vez. Esto NUNCA produciria un falso
+        # positivo (el control negativo fallaria igual en ambos commits, ya que ninguno
+        # ejecuta codigo real de la libreria) -- pero tampoco podria ENCONTRAR nunca un bug
+        # real. Rechazo mecanico, basado en las mismas palabras que el propio LLM usa cuando
+        # hace esto (sus propios comentarios lo admiten: "Simulated"/"simulate"), mas fiable
+        # que confiar solo en la instruccion del prompt.
+        if re.search(r'\b(?:simulat\w*|mock\w*|fake\w*|pretend\w*)\b', _src, re.IGNORECASE):
+            step("  el driver generado parece una SIMULACION (logica inventada que nunca "
+                "llama a la API real de la biblioteca) en vez de un driver real -- "
+                "descartado")
+            return "", ""
+        _bad_symbol, _bad_reason = _driver_calls_undefined_library_symbol(_src, repo_url)
+        if _bad_symbol:
+            step(f"  el driver generado llama a '{_bad_symbol}' ({_bad_reason}) -- "
+                f"nunca se podria enlazar un driver externo contra ella, descartado antes "
+                f"de gastar un build real en ello")
+            return "", ""
+        step(f"  driver generado por el motor, anclado al diff REAL del parche de {cve_id} "
+            f"(ningun PoC publico alcanzable por ningun canal -- sigue exigiendose el "
+            f"control negativo real antes de marcar verificado)")
+        return _src, f"generado por el motor a partir del diff real del parche de {cve_id}"
+    except Exception as _e_gen:
+        step(f"  no se pudo generar un driver desde el diff del parche: {_e_gen}")
+        return "", ""
+
+
 def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                         result: "ChainResult", step: Callable, llm=None) -> str:
     """Auto-investigate a binary CVE when no --binary path was provided.
@@ -1300,18 +3638,361 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
     pkg_version = (llm_notes.get("vulnerable_version") or
                    llm_notes.get("affected_version") or "")
 
+    # Leer el PoC publico real ANTES de pedirle nada al LLM -- mismo principio que ya usa el
+    # motor web (_extract_hints_from_real_poc: "el autor del PoC ya resolvio como explotarla de
+    # verdad, asi que pesa mas que una hipotesis generada solo desde el resumen de la CVE"),
+    # pero esta ruta binaria nunca lo aplicaba: pedia poc_cmd/setup_cmds al LLM a partir de
+    # str(cve_info)[:2000] (solo la descripcion de la NVD) sin mirar si ya existia un exploit
+    # publico real con el comando/payload exacto. Confirmado en vivo (CVE-2018-20346, SQLite
+    # 'Magellan'): el motor WEB si encontro y leyo un PoC real para esta misma CVE un paso antes
+    # (log: "el exploit publico existe: descargando y leyendo el PoC real"), pero esa lectura se
+    # tiraba -- la rama binaria generaba su propio 'sqlite3 -init poc.sql :memory:' sin ningun
+    # 'poc.sql' real, porque nunca vio el contenido SQL real del exploit que el PoC publico ya
+    # traia. Pedir a un modelo local de 7B que INVENTE SQL tecnicamente correcto para un bug de
+    # integer overflow en FTS3 desde una frase de la NVD es pedirle mucho mas de lo que un
+    # modelo asi puede dar de forma fiable -- transcribir/adaptar el PoC REAL es la via realista.
+    _real_poc_text = ""
+    _real_poc_binary_name = ""
+    _real_poc_binary_bytes = b""
+    _real_poc_binary_path = ""
+    _real_driver_bytes = b""
+    _real_driver_path = ""
+    if getattr(cve_info, "has_public_exploit", False) and getattr(cve_info, "exploit_refs", None):
+        step("  exploit publico existe: descargando y leyendo el PoC real para el lab de "
+             "binario (antes de pedir poc_cmd/setup_cmds al LLM)...")
+        try:
+            from .cve_agent import fetch_public_poc_source
+            _real_poc_text = fetch_public_poc_source(cve_info.exploit_refs, on_step=step) or ""
+        except Exception as _e_poc:
+            step(f"  no se pudo leer el PoC publico: {_e_poc}")
+        # Bug real encontrado en vivo (CVE-2026-9501/9502 LibreDWG, CVE-2026-84383 libheif):
+        # fetch_public_poc_source de arriba SOLO lee ficheros de _POC_TEXT_EXT (.py/.sh/.md/...)
+        # -- un .dwg/.heic/.png real manipulado (el payload que de verdad dispara el crash en
+        # CUALQUIER CVE de parser de formato/memoria) es invisible para esa funcion por completo,
+        # asi que el LLM de abajo nunca ve el payload real y tiene que inventarlo desde cero
+        # dentro de un heredoc de texto -- algo que no puede hacer de forma fiable para bytes
+        # binarios arbitrarios (la causa raiz real del falso positivo de CVE-2022-37434/zlib,
+        # aplicada aqui a una clase de CVE distinta: no "harness C inventado", sino "payload de
+        # fichero inventado"). fetch_public_poc_binary_files SI trae esos bytes crudos, sin pasar
+        # por ninguna decodificacion de texto que los corrompa.
+        try:
+            from .cve_agent import fetch_public_poc_binary_files
+            _bin_files = fetch_public_poc_binary_files(cve_info.exploit_refs, on_step=step)
+            if _bin_files:
+                _real_poc_binary_name, _real_poc_binary_bytes = _bin_files[0]
+                _ext = os.path.splitext(_real_poc_binary_name)[1] or ".bin"
+                _real_poc_binary_path = f"/tmp/poc{_ext}"
+                step(f"  payload binario real encontrado ({_real_poc_binary_name}, "
+                     f"{len(_real_poc_binary_bytes)} bytes) -- se inyectara tal cual en "
+                     f"{_real_poc_binary_path} dentro del contenedor, sin pedirle al LLM que "
+                     f"reconstruya su contenido")
+        except Exception as _e_bin:
+            step(f"  no se pudo buscar PoC binario real: {_e_bin}")
+
+        # Confirmado en vivo (CVE-2025-14957, WebAssembly Binaryen): fetch_public_poc_binary_
+        # files de arriba solo mira las URLs de 'exploit_refs' (adjuntos listados como
+        # referencia NVD) -- nunca el TEXTO del propio cuerpo de la issue, que aqui enlazaba
+        # el payload real desde un repo de scratch distinto ('Download Link: [repro](...)').
+        # Sin esto, poc_cmd='./wasm-opt repro -o /dev/null' (correctamente derivado del texto
+        # real) siempre fallaba con "Fatal: Failed opening 'repro'" -- el comando era
+        # correcto, el fichero que referenciaba simplemente nunca se escribia en ningun sitio.
+        if not _real_poc_binary_bytes and _real_poc_text:
+            try:
+                _blob = _fetch_poc_blob_link_from_text(_real_poc_text)
+                if _blob:
+                    _real_poc_binary_name, _real_poc_binary_bytes = _blob
+                    _real_poc_binary_path = f"/tmp/{_real_poc_binary_name}"
+                    step(f"  payload real encontrado via enlace en el cuerpo de la issue "
+                        f"({_real_poc_binary_name}, {len(_real_poc_binary_bytes)} bytes) -- "
+                        f"se inyectara tal cual en {_real_poc_binary_path}")
+            except Exception as _e_blob:
+                step(f"  no se pudo descargar el PoC enlazado en el texto: {_e_blob}")
+
+    # Ultimo recurso cuando NADA de lo anterior encontro un PoC real -- incluso cuando NVD no
+    # marca esta CVE como "has_public_exploit" en absoluto (confirmado en vivo, CVE-2026-23865:
+    # NVD nunca enlaza ningun PoC para esta CVE, asi que el bloque de arriba ni se intentaba).
+    # El commit del parche SI suele existir (lo resuelve _find_patch_urls/_repo_and_patch_
+    # commit_from_patch_urls, el mismo par que usa _try_build_from_source_strategy mas abajo) y
+    # su propio mensaje a veces cierra una issue con un PoC real adjunto que NVD nunca
+    # referencia -- ver fetch_poc_members_via_issue_attachment para la cadena completa.
+    #
+    # 'not _real_poc_text' por si solo no basta (CVE-2024-56827, OpenJPEG): fetch_public_poc_
+    # source ya devuelve SIEMPRE "algo" no vacio como ultimo recurso (ver su propio arreglo de
+    # weak/strong), aunque sea boilerplate generico de un repo de tooling sin relacion real
+    # con la CVE -- sin este chequeo, ESTE fallback (que SI podria encontrar un PoC real
+    # adjunto a una issue) nunca se intentaba. Se reutiliza la misma señal de relevancia de
+    # nombre de fichero contra las cabeceras '# <ruta>' que fetch_public_poc_source antepone.
+    from .cve_agent import _POC_RELEVANCE_RE as _poc_rel_re
+    _poc_text_is_weak = bool(_real_poc_text) and not bool(_poc_rel_re.search(_real_poc_text))
+    if not _real_poc_binary_bytes and (not _real_poc_text or _poc_text_is_weak):
+        try:
+            _repo_url_fb, _patch_commit_fb = _repo_and_patch_commit_from_patch_urls(
+                _find_patch_urls(cve_info))
+            if _repo_url_fb and _patch_commit_fb:
+                _issue_members = fetch_poc_members_via_issue_attachment(
+                    _repo_url_fb, _patch_commit_fb)
+                if _issue_members:
+                    # El PRIMER miembro no es necesariamente el payload (puede ser el driver
+                    # .c/.py, ver _POC_ARCHIVE_MEMBER_EXT -- confirmado a mano, CVE-2026-50811:
+                    # el orden real trae el driver .c antes que la fuente .font). Prioriza un
+                    # miembro de formato de PAYLOAD real (imagen/fuente/documento/etc., nunca
+                    # .c/.cc/.cpp/.h/.hpp/.py) como el fichero a inyectar; los .c/.py restantes
+                    # son drivers/generadores -- se registran para el informe, no se inyectan
+                    # (compilarlos ya lo intenta el LLM via setup_cmds mas abajo si hace falta).
+                    _driver_ext = (".c", ".cc", ".cpp", ".h", ".hpp", ".py")
+                    _payload_members = [(n, d) for n, d in _issue_members
+                                        if not n.lower().endswith(_driver_ext)]
+                    _primary = _payload_members[0] if _payload_members else _issue_members[0]
+                    _real_poc_binary_name, _real_poc_binary_bytes = _primary
+                    _ext = os.path.splitext(_real_poc_binary_name)[1] or ".bin"
+                    _real_poc_binary_path = f"/tmp/poc{_ext}"
+                    _others = [n for n, _d in _issue_members if n != _real_poc_binary_name]
+                    step(f"  PoC real encontrado via adjunto de issue (NVD no lo enlazaba): "
+                        f"{_real_poc_binary_name} ({len(_real_poc_binary_bytes)} bytes) en "
+                        f"{_repo_url_fb} -- se inyectara tal cual en {_real_poc_binary_path}")
+                    if _others:
+                        step(f"  ficheros adicionales del mismo adjunto (posible driver/"
+                            f"generador, no inyectados automaticamente): {', '.join(_others)}")
+                    # Confirmado en vivo (CVE-2026-23865, FreeType, tras arreglar lo de arriba):
+                    # inyectar SOLO el payload (poc.ttf) no basta -- sin ver el driver REAL
+                    # (runner.c: abre el fichero, llama FT_Init_FreeType/FT_New_Face/
+                    # FT_Set_Var_Design_Coordinates), el LLM inventa un poc_cmd generico sin
+                    # sentido ('freetype-config --cflags | xargs gcc -o /tmp/poc /tmp/poc.c',
+                    # un /tmp/poc.c que nunca se escribe en ningun sitio). Prioriza un .c/.cpp
+                    # (el driver que de verdad llama a la API vulnerable) sobre un .py (que
+                    # suele ser solo el GENERADOR del payload, no el disparador del crash) y
+                    # se lo da al LLM como _real_poc_text -- el mismo mecanismo ya usado para
+                    # un PoC de GitHub con codigo fuente real, para que adapte poc_cmd/
+                    # setup_cmds a partir del driver real en vez de inventar uno desde cero.
+                    if not _real_poc_text:
+                        _driver_candidates = [(n, d) for n, d in _issue_members
+                                              if n.lower().endswith((".c", ".cc", ".cpp"))]
+                        if not _driver_candidates:
+                            _driver_candidates = [(n, d) for n, d in _issue_members
+                                                  if n.lower().endswith(".py")]
+                        # Confirmado en vivo (CVE-2026-50811, FreeType): el mismo adjunto
+                        # traia DOS .c -- 'ft_get_design_dump.c' (una utilidad de inspeccion
+                        # generica, siempre sale limpio/exit=0, nunca dispara el bug real) y
+                        # 'ft_info_leak_poc.c' (el disparador real de la CVE -- heap spray +
+                        # FT_Get_Var_Design_Coordinates con num_coords fuera de rango ->
+                        # fuga de un puntero de libc). Tomar simplemente el primero del orden
+                        # de la lista eligio el utilitario por casualidad. Si hay varios
+                        # candidatos, prioriza el que tenga 'poc'/'crash'/'exploit'/'trigger'/
+                        # 'repro' en el nombre -- la misma señal de nombre de fichero que
+                        # _is_poc_path ya usa para elegir el PAYLOAD, aplicada aqui al DRIVER.
+                        if len(_driver_candidates) > 1:
+                            def _driver_name_score(pair):
+                                n = pair[0].lower()
+                                return 0 if re.search(
+                                    r'poc|crash|exploit|trigger|repro', n) else 1
+                            _driver_candidates = sorted(_driver_candidates,
+                                                        key=_driver_name_score)
+                        if _driver_candidates:
+                            _driver_name, _driver_bytes = _driver_candidates[0]
+                            try:
+                                _real_poc_text = _driver_bytes.decode("utf-8", errors="replace")
+                                # Confirmado en vivo (CVE-2026-50811, FreeType, 10ma-11ma
+                                # pasada): dar el driver como TEXTO DE CONTEXTO para que el
+                                # LLM lo "reescriba" via heredoc en setup_cmds es poco fiable
+                                # -- un modelo local de 7B no siempre transcribe 200+ lineas de
+                                # C caracter a caracter sin error; confirmado a mano: el .c
+                                # escrito dentro del contenedor tenia una cadena sin cerrar en
+                                # una linea que el fichero real NUNCA tiene, un error de
+                                # transcripcion del LLM, no del fichero original. Si el driver
+                                # viene de un adjunto REAL (bytes exactos, no una descripcion),
+                                # se escribe el mismo VERBATIM via el mecanismo ya usado para
+                                # el payload binario (_chunked_base64_write_cmds, nunca
+                                # corrompe nada porque nunca pasa por la generacion del LLM) --
+                                # el LLM solo necesita generar el paso de COMPILAR ese fichero
+                                # ya escrito, nunca reescribirlo.
+                                _real_driver_bytes = _driver_bytes
+                                _driver_ext2 = os.path.splitext(_driver_name)[1] or ".c"
+                                _real_driver_path = f"/tmp/driver{_driver_ext2}"
+                                step(f"  driver real del mismo adjunto ({_driver_name}) -- se "
+                                    f"escribira VERBATIM en {_real_driver_path} (nunca via "
+                                    f"heredoc generado por el LLM, para evitar errores de "
+                                    f"transcripcion); dado tambien como contexto para que el "
+                                    f"LLM genere el paso de compilacion y poc_cmd")
+                            except Exception:
+                                pass
+        except Exception as _e_issue:
+            step(f"  no se pudo buscar PoC via adjunto de issue: {_e_issue}")
+
+    # Ultimo recurso de TODOS, pedido explicitamente: cuando NINGUN PoC publico real es
+    # alcanzable por ningun canal de los de arriba (NVD, adjunto de issue, blob enlazado en
+    # texto, repo generico de tooling/benchmark -- todos agotados), generar un driver C
+    # anclado al diff REAL del parche en vez de dejar que el LLM derive poc_cmd solo de la
+    # descripcion en prosa de la CVE (lo que ya hacia antes, de forma mucho menos fiable).
+    # Nunca se marca verificado sin pasar por el MISMO control negativo obligatorio que
+    # cualquier otro PoC -- ver _generate_poc_driver_from_patch_diff y _try_build_from_source_
+    # strategy. La proveniencia se marca explicitamente para que el informe nunca confunda
+    # esto con un PoC publico real.
+    # Bug real, confirmado en vivo (CVE-2024-56827, OpenJPEG): 'not _real_poc_text' por si
+    # solo nunca basta como condicion -- fetch_public_poc_source ya devuelve SIEMPRE "algo"
+    # no vacio como ultimo recurso (ver el arreglo de weak/strong de arriba, para esta misma
+    # CVE), aunque sea boilerplate generico de un repo de tooling (requirements.txt,
+    # README.md...) sin ninguna relacion real con la CVE -- asi que este fallback NUNCA se
+    # alcanzaba, pese a que generar desde el diff real del parche es estrictamente mejor que
+    # derivar poc_cmd de boilerplate irrelevante. Se reutiliza la MISMA señal de relevancia
+    # de nombre de fichero (cve_agent._POC_RELEVANCE_RE) contra las cabeceras '# <ruta>' que
+    # fetch_public_poc_source ya antepone a cada fragmento, para distinguir un texto
+    # genuinamente relacionado con el PoC de puro boilerplate de repo.
+    from .cve_agent import _POC_RELEVANCE_RE as _poc_rel_re
+    _poc_text_is_weak = bool(_real_poc_text) and not bool(_poc_rel_re.search(_real_poc_text))
+    if not _real_poc_binary_bytes and (not _real_poc_text or _poc_text_is_weak):
+        _gen_repo_url, _ = _repo_and_patch_commit_from_patch_urls(_find_patch_urls(cve_info))
+        _gen_src, _gen_desc = _generate_poc_driver_from_patch_diff(
+            cve_id, cve_info, llm_notes, llm, step, repo_url=_gen_repo_url)
+        if _gen_src:
+            if _poc_text_is_weak:
+                step("  el PoC publico leido no parecia relevante para esta CVE (solo "
+                    "boilerplate generico) -- se prefiere el driver generado desde el diff "
+                    "real del parche")
+            _real_poc_text = _gen_src
+            result.evidence["poc_provenance"] = "generated_by_engine"
+            result.evidence["poc_provenance_detail"] = _gen_desc
+            # Mismo mecanismo de inyeccion VERBATIM ya construido para un driver REAL
+            # (_real_driver_path/_real_driver_bytes), aplicado aqui al driver GENERADO --
+            # confirmado en vivo (CVE-2026-15520, GNU LibreDWG): dar el driver generado como
+            # CONTEXTO para que la LLM lo "reescriba" via su propio heredoc en setup_cmds es
+            # exactamente igual de poco fiable que para un driver real (ver el mismo
+            # problema arreglado para CVE-2026-50811) -- en este caso concreto, la LLM ni
+            # siquiera incluyo el heredoc en absoluto (solo el paso de compilacion,
+            # referenciando un fichero que nunca se escribia en ningun sitio), un modelo
+            # local pequeno no siempre encadena de forma fiable un plan de varios pasos.
+            # Escribiendolo nosotros mismos, byte a byte, en una ruta FIJA conocida,
+            # elimina esta clase ENTERA de fallos para el driver generado tambien.
+            _real_driver_bytes = _gen_src.encode("utf-8", errors="replace")
+            _real_driver_path = "/tmp/generated_driver.c"
+        else:
+            # Hueco real de transparencia encontrado verificando en vivo CVE-2024-56827
+            # (OpenJPEG): cuando la generacion se intenta pero se niega o se rechaza (sin
+            # diff real, 'NONE', salida no-C, simulacion, simbolo invalido -- cada uno de
+            # ellos YA tiene su propio step() dentro de la funcion), este 'else' no logueaba
+            # nada en absoluto y el flujo seguia en silencio con el texto debil anterior --
+            # un intento de generacion rechazado quedaba indistinguible en el log de uno que
+            # nunca se intento siquiera.
+            step("  generacion desde el diff del parche intentada pero no produjo un driver "
+                "usable (ver el motivo arriba) -- siguiendo con el PoC publico encontrado, "
+                "aunque sea poco relevante")
+
     if not pkg_name:
         step("  sin nombre de paquete en llm_notes — infiriendo del CVE...")
+        # Mismo mecanismo de grounding ya usado para nombres de funcion C
+        # (_real_public_api_candidates): si hay un repo real conocido, le damos al LLM los
+        # nombres REALES de binario CLI que ese repo declara en su propio build (Makefile.am/
+        # CMakeLists.txt), para que poc_cmd invoque uno de ellos en vez de adivinar un nombre
+        # plausible pero inventado -- ver _real_cli_tool_candidates para el bug real que
+        # motivo esto (CVE-2023-4863, libwebp: 'webp-decode' inventado en vez del 'dwebp' real).
+        _cli_repo_url, _ = _repo_and_patch_commit_from_patch_urls(_find_patch_urls(cve_info))
+        _real_cli_names = _real_cli_tool_candidates(_cli_repo_url) if _cli_repo_url else []
+        _cli_hint = ((" The REAL command-line tool names this project's own build declares "
+                     "are: " + ", ".join(_real_cli_names) + " -- poc_cmd MUST invoke one of "
+                     "these exact names, never a plausible-sounding invented one.")
+                    if _real_cli_names else "")
         try:
             from ..llm.base import Message
             resp = llm.chat([Message("system",
                 "Extract the vulnerable package name and version from this CVE. "
                 "Reply JSON: {\"package\": \"<apt/apk name>\", \"version\": \"<version>\", "
                 "\"os\": \"ubuntu|debian|alpine|centos|generic\", "
-                "\"poc_cmd\": \"<shell command to trigger the bug>\", "
-                "\"crash_pattern\": \"<string in stderr/stdout that confirms crash>\"}"),
-                Message("user", str(cve_info)[:2000])],
-                json_mode=True)
+                "\"docker_image\": \"<a REAL, publicly pullable Docker Hub or vendor-registry "
+                "image:tag for this EXACT vulnerable version, ONLY if the package is "
+                "proprietary/commercial software that is NOT installable via apt/apk (e.g. "
+                "Oracle Database, a specific commercial appliance) -- otherwise null/omit. "
+                "Example: 'gvenzl/oracle-free:23-slim' for Oracle Database Free 23. Must be a "
+                "real image you know actually exists and is pullable, never invented.\", "
+                "\"setup_cmds\": [\"<optional shell command(s) to run BEFORE poc_cmd, e.g. to "
+                "start a background service>\"], "
+                "\"poc_cmd\": \"<a REAL, directly runnable shell command that triggers the bug>\", "
+                "\"crash_pattern\": \"<string in stderr/stdout that confirms the bug actually "
+                "triggered>\"}. crash_pattern does NOT have to mean an OS-level crash (SIGSEGV/"
+                "SIGABRT) -- for a bug class that doesn't crash by design (an info leak, an "
+                "out-of-bounds READ that just prints wrong data, a logic/auth bypass), it is "
+                "whatever distinctive string the vulnerable code path itself prints ONLY when "
+                "successfully triggered. If a real driver's source is given below, look at its "
+                "actual success-path print statements (e.g. a literal \"LEAK_SUCCESS\"/"
+                "\"ASLR_BYPASS=CONFIRMED\"/similar marker the driver itself prints when it "
+                "worked) and use ONE of those verbatim -- never leave crash_pattern empty just "
+                "because the PoC's own process exits with code 0; a clean exit is completely "
+                "normal for an info-leak PoC that never corrupts memory. "
+                "poc_cmd (and each setup_cmds entry) runs via 'docker exec' INSIDE THE SAME "
+                "container as the installed vulnerable package (not a separate client machine): "
+                "if the PoC needs a network target, that target is always 127.0.0.1/localhost on "
+                "whatever port the vulnerable service actually listens on -- write that literal "
+                "host and the real port number directly in poc_cmd. Confirmed live (CVE-2014-"
+                "0160, Heartbleed): an earlier version of this prompt let the model write angle-"
+                "bracket placeholders like '<target_host>:<target_port>' into poc_cmd itself, "
+                "which the shell then tried to parse as real syntax ('<target_host>' as input "
+                "redirection) instead of a real address -- always emit concrete, directly-"
+                "executable values, never placeholder/template notation of any kind in poc_cmd. "
+                "If the vulnerability is in a NETWORK SERVICE/daemon (e.g. a TLS server, not a "
+                "CLI parser/tool that crashes on a local input file), setup_cmds MUST start that "
+                "service listening in the background before poc_cmd connects to it -- each "
+                "setup_cmds entry that backgrounds a process should end with '& sleep 1' (the "
+                "'&' detaches it inside that single docker exec, the sleep gives the port time "
+                "to come up before the next command runs); leave setup_cmds empty ([]) for CVEs "
+                "that don't need a running service. "
+                "If the vulnerable code is an internal LIBRARY FUNCTION with no end-user CLI "
+                "exposing it directly (e.g. a specific C API like inflateGetHeader() that no "
+                "installed binary calls) -- confirmed live, CVE-2022-37434 (zlib): the package "
+                "install alone is NOT enough, poc_cmd needs a small COMPILED test harness that "
+                "calls that exact API -- setup_cmds MUST then (1) install a build toolchain "
+                "('apt-get install -y build-essential' or 'apk add build-base', NOT assumed "
+                "present), (2) write the harness source via a heredoc exactly like an input "
+                "file above (reuse the real PoC's actual C/C++ source if given below, never "
+                "invent the vulnerable call sequence from scratch), and (3) compile it ('gcc "
+                "-o /tmp/poc /tmp/poc.c -lz' or similar, linking whatever library this CVE is "
+                "in); poc_cmd is then simply running that compiled binary ('/tmp/poc'). Do NOT "
+                "emit a bare poc_cmd like 'make test' or 'make check' unless a real Makefile "
+                "for that exact target is ALSO written by setup_cmds -- running a build tool "
+                "with no source tree and no toolchain installed always fails with a generic "
+                "'command not found', proving nothing either way. "
+                + (f"The REAL driver/harness source given below has ALREADY been written "
+                   f"VERBATIM, byte-for-byte, at '{_real_driver_path}' -- do NOT write a "
+                   f"heredoc for it yourself (retyping 100+ lines of real C from memory risks "
+                   f"introducing a transcription error, like a broken string literal, that "
+                   f"breaks compilation of an otherwise-correct file). setup_cmds only needs "
+                   f"the compile step for that exact path (e.g. 'gcc -O0 -g {_real_driver_path} "
+                   f"-o /tmp/driver $(pkg-config --cflags --libs <pkg> 2>/dev/null)'), and "
+                   f"poc_cmd runs the resulting compiled binary. "
+                   if _real_driver_path else "")
+                + ("If a REAL PUBLIC PoC's source is included below (between ---POC--- markers), "
+                   "it already contains the exact working command/payload -- DERIVE poc_cmd/"
+                   "setup_cmds/crash_pattern from its ACTUAL content (reuse its real file "
+                   "contents, SQL, shell commands, or expected error text verbatim/adapted), "
+                   "don't invent a generic one from scratch when the real one is right there. "
+                   "If poc_cmd needs an input FILE (not just a shell one-liner), add a "
+                   "setup_cmds entry that writes that file's REAL content via a heredoc "
+                   "('cat > name <<'EOF'\\n<real content from the PoC>\\nEOF'), then poc_cmd "
+                   "reads it."
+                   if _real_poc_text else
+                   "No real public PoC source was found for this CVE -- derive poc_cmd/"
+                   "setup_cmds from the CVE description as a best-effort fallback.")
+                + (f" A REAL crafted input file for this exact PoC was already found and will "
+                   f"be written automatically (with its real, unmodified bytes) at "
+                   f"'{_real_poc_binary_path}' BEFORE poc_cmd runs -- do NOT add any setup_cmds "
+                   f"entry to create, write, or heredoc that file yourself (you cannot "
+                   f"reconstruct real binary bytes in a text heredoc anyway), just write poc_cmd "
+                   f"to invoke the vulnerable tool/binary with '{_real_poc_binary_path}' as its "
+                   f"input argument."
+                   if _real_poc_binary_path else "")
+                + _cli_hint),
+                Message("user", str(cve_info)[:2000] +
+                       (f"\n\n---POC---\n{_real_poc_text[:4000]}\n---END POC---"
+                        if _real_poc_text else ""))],
+                json_mode=True, max_tokens=1200)
+            # Confirmado en vivo investigando CVE-2026-15520 (LibreDWG, heap-based buffer
+            # overflow): esta llamada NO tenia max_tokens (a diferencia de otras extracciones
+            # JSON equivalentes de cve_agent.py, que SI lo acotan entre 800 y 1800) -- sin
+            # tope, un modelo local pequeno que se atasca repitiendo/divagando antes de emitir
+            # el JSON esperado consume el wall-clock cap ENTERO (600s por defecto,
+            # config.request_timeout) sin producir nada util, y la unica senal que llega de
+            # vuelta es "probably stuck in a reasoning loop" -- indistinguible de un problema
+            # de prompt real. Acotar la generacion no evita que un modelo lento necesite mas
+            # tiempo (esto no sustituye reducir la complejidad del prompt si hiciera falta),
+            # pero SI evita que una respuesta que ya diverjio seguir generando basura durante
+            # minutos -- la misma logica que ya usan las llamadas JSON de cve_agent.py.
             import json as _j
             from ._llm_json import strip_json_fences as _strip_json_fences
             data = _j.loads(_strip_json_fences(resp))
@@ -1337,23 +4018,77 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             # SOLO "package" (cae en la rama "sin paquete determinado" de mas abajo), nunca
             # se inventa ni se bloquea poc_cmd/crash_pattern por esto.
             if pkg_name:
-                from .cve_agent import _value_grounded_in_text
-                if not _value_grounded_in_text(pkg_name, str(cve_info)[:2000]):
+                if _pkg_name_looks_like_a_file_path(pkg_name):
+                    step(f"  paquete '{pkg_name}' propuesto por el LLM parece una ruta de "
+                         f"fichero de codigo fuente, no un nombre de paquete real -- "
+                         f"descartado")
+                    pkg_name = ""
+                elif not _pkg_name_grounded_in_text(pkg_name, str(cve_info)[:2000]):
                     step(f"  paquete '{pkg_name}' propuesto por el LLM NO aparece en el texto "
                          f"del CVE dado -- descartado (posible alucinacion)")
                     pkg_name = ""
             pkg_version = data.get("version") or pkg_version
+            if pkg_version and _pkg_version_looks_like_a_version_range(pkg_version):
+                step(f"  version '{pkg_version[:60]}' propuesta por el LLM es un rango "
+                     f"completo copiado de la CVE, no una version apt/apk instalable -- "
+                     f"descartada (se instalara el paquete sin version fijada)")
+                pkg_version = ""
             poc_cmd = data.get("poc_cmd") or ""
             crash_pattern = data.get("crash_pattern") or ""
             os_hint = data.get("os") or "ubuntu"
+            # Tercera estrategia de lab (ver docstring de _auto_binary_stage): software
+            # propietario (Oracle Database, etc.) nunca es un paquete apt/apk -- si el LLM dio
+            # una imagen Docker real conocida, se usa DIRECTAMENTE (verify_binary_crash_in_
+            # docker) en vez de intentar generar un Dockerfile con apt-get install, que para
+            # este tipo de software no tiene ningun paquete que instalar.
+            known_docker_image = (data.get("docker_image") or "").strip()
+            _setup_cmds_raw = data.get("setup_cmds")
+            setup_cmds = ([str(c) for c in _setup_cmds_raw if str(c).strip()]
+                          if isinstance(_setup_cmds_raw, list) else [])
         except Exception as e:
-            step(f"  LLM error extrayendo paquete: {e}")
-            result.add_step("binary_auto_lab", "error", str(e)[:100])
-            return ""
+            # Recuperacion de ultimo recurso: confirmado en vivo corriendo el pipeline 100%
+            # autonomo end-to-end (CVE-2026-23865) con `json_mode=True` -- el backend Ollama
+            # no SIEMPRE devuelve JSON valido pese al flag (un modelo local pequeno puede
+            # cortarse a mitad de un string si la respuesta se acerca a max_tokens=1200, dando
+            # exactamente "Unterminated string..."), y antes de este fix CUALQUIER fallo de
+            # json.loads() tiraba TODA la etapa binary_auto_lab entera (return "" aqui, fuera
+            # todo "package"/"poc_cmd"/"crash_pattern"/etc. ya extraidos con exito), aunque el
+            # texto crudo SI contuviera el campo "package" de forma literal y recuperable con
+            # una regex simple -- la cadena entera entonces degrada a un fallback de
+            # investigacion WEB que no tiene sentido para una CVE de libreria C nativa.
+            # Intenta recuperar SOLO "package" del texto crudo (el unico campo con guardarraíl
+            # de grounding real, ver el comentario de arriba) antes de rendirse; "poc_cmd"/
+            # "crash_pattern"/etc. NO se intentan recuperar asi -- son generativos, y una regex
+            # sobre JSON truncado para esos campos arriesgaria cortar un valor a mitad de
+            # cadena sin que nada lo detecte, peor que no tener nada.
+            _m_pkg = re.search(r'"package"\s*:\s*"([^"]*)"', locals().get("resp", "") or "")
+            pkg_name = _m_pkg.group(1).strip() if _m_pkg else ""
+            if pkg_name and _pkg_name_looks_like_a_file_path(pkg_name):
+                pkg_name = ""
+            elif pkg_name and not _pkg_name_grounded_in_text(pkg_name, str(cve_info)[:2000]):
+                pkg_name = ""
+            if pkg_name:
+                # El resto de campos que normalmente vendrian del mismo JSON (poc_cmd,
+                # crash_pattern, os_hint, known_docker_image, setup_cmds, pkg_version) se
+                # quedan en su valor por defecto/vacio -- generativos, nunca se recuperan por
+                # regex (ver comentario de arriba). El codigo de mas abajo ya maneja poc_cmd
+                # vacio generandolo via una segunda llamada LLM mas simple.
+                poc_cmd, crash_pattern, known_docker_image = "", "", ""
+                os_hint, setup_cmds = "ubuntu", []
+                step(f"  LLM error extrayendo paquete ({e}) -- recuperado 'package'={pkg_name!r} "
+                     f"con regex de respaldo sobre el JSON crudo")
+            else:
+                step(f"  LLM error extrayendo paquete: {e}")
+                result.add_step("binary_auto_lab", "error", str(e)[:100])
+                return ""
     else:
         poc_cmd = llm_notes.get("poc_cmd") or llm_notes.get("command") or ""
         crash_pattern = llm_notes.get("crash_pattern") or llm_notes.get("confirm_string") or ""
         os_hint = llm_notes.get("os") or "ubuntu"
+        known_docker_image = (llm_notes.get("docker_image") or "").strip()
+        _setup_cmds_raw = llm_notes.get("setup_cmds")
+        setup_cmds = ([str(c) for c in _setup_cmds_raw if str(c).strip()]
+                      if isinstance(_setup_cmds_raw, list) else [])
 
     if not pkg_name:
         step("  no se pudo determinar el paquete — saltando lab de binario")
@@ -1414,10 +4149,37 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             f"RUN apt-get update -qq && apt-get install -y --no-install-recommends "
             f"{pkg_spec} 2>/dev/null || "
             f"apt-get install -y --no-install-recommends '{pkg_prefix}' 2>/dev/null || "
-            f"apt-get install -y --no-install-recommends {pkg_name}"
+            f"apt-get install -y --no-install-recommends {pkg_name} 2>/dev/null || "
+            # Confirmado en vivo investigando CVE-2022-37434 (zlib): los tres intentos de
+            # arriba fallan SIEMPRE para una libreria C cuyo nombre de producto en la NVD no
+            # coincide literalmente con el nombre real del paquete Debian/Ubuntu -- "zlib" (el
+            # nombre que el LLM da, correcto y grounded en el texto del CVE) nunca es un
+            # paquete instalable; el real es "zlib1g"/"zlib1g-dev". `docker build` real contra
+            # ubuntu:22.04 confirma el fallo exacto ('E: Unable to locate package zlib') con
+            # los tres intentos anteriores, y confirma que `apt-get install 'zlib*'` (glob,
+            # que apt SI soporta de forma nativa) SI instala zlib1g/zlib1g-dev. Mismo patron ya
+            # tolerado en el otro sentido por `_pkg_name_grounded_in_text` (sqlite->sqlite3,
+            # xml2->libxml2) para VALIDAR un nombre propuesto por el LLM -- este es el
+            # complementario necesario al CONSTRUIR el Dockerfile: un wildcard de prefijo SIN
+            # version (a diferencia de pkg_prefix de arriba, que SI lleva version) para que
+            # 'zlib' encuentre 'zlib1g'/'zlib1g-dev' sin que el `=version` exacto, que ningun
+            # paquete de sufijo numerico real tendria de todas formas, bloquee el match.
+            f"apt-get install -y --no-install-recommends '{pkg_name}*'"
         )
 
-    dockerfile_body = f"FROM {base_img}\n{install_cmd}\n"
+    # ENV DEBIAN_FRONTEND=noninteractive: bug real confirmado en vivo (CVE-2024-4577,
+    # PHP-CGI RCE) con un 'docker build' real reproducido a mano: sin esto, cualquier
+    # paquete apt que arrastre 'tzdata' como dependencia transitiva (php lo hace) deja a
+    # dpkg lanzando el prompt interactivo de debconf para configurar la zona horaria
+    # (tzdata.config), que se queda colgado para siempre sin una TTY a la que responder --
+    # el build entero nunca falla con un error claro, simplemente cuelga hasta que el
+    # caller lo mata por timeout (confirmado: el proceso real seguia vivo en
+    # 'tzdata.config configure' pasados 7 minutos). Esto explica, con alta probabilidad,
+    # los dos "docker build no pudo completarse (TimeoutExpired)" de esta CVE Y de
+    # CVE-2019-11043 (tambien PHP) en esta misma sesion -- ninguno de los dos era
+    # necesariamente un apt-get genuinamente lento.
+    _frontend = "" if "alpine" in base_img else "ENV DEBIAN_FRONTEND=noninteractive\n"
+    dockerfile_body = f"FROM {base_img}\n{_frontend}{install_cmd}\n"
 
     if not poc_cmd:
         step("  generando PoC shell con LLM...")
@@ -1425,28 +4187,437 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
             from ..llm.base import Message
             resp2 = llm.chat([Message("system",
                 "Write a minimal shell command to trigger this vulnerability in a Docker container. "
-                "Reply with ONLY the shell command, no explanation."),
-                Message("user", f"CVE: {cve_id}\n{str(cve_info)[:1500]}")], json_mode=False)
-            poc_cmd = resp2.strip().split("\n")[0][:200]
+                "This command runs via 'docker exec' INSIDE THE SAME container as the installed "
+                "vulnerable package: if it needs a network target, that is always 127.0.0.1/"
+                "localhost on the real port the service listens on -- write concrete, directly-"
+                "executable values (a literal host:port if needed), never angle-bracket "
+                "placeholders like '<target_host>' (the shell would try to parse that as real "
+                "syntax, not substitute it). "
+                + ("A real public PoC's source is included below (between ---POC--- markers) -- "
+                   "base this command on its actual working command/payload, don't invent a "
+                   "generic one."
+                   if _real_poc_text else "")
+                + (f" A REAL crafted input file for this exact PoC will be written "
+                   f"automatically at '{_real_poc_binary_path}' before this command runs -- "
+                   f"just write a command that invokes the vulnerable tool/binary with "
+                   f"'{_real_poc_binary_path}' as its input argument, don't try to create that "
+                   f"file yourself."
+                   if _real_poc_binary_path else "") +
+                " Reply with ONLY the shell command, no explanation."),
+                Message("user", f"CVE: {cve_id}\n{str(cve_info)[:1500]}" +
+                       (f"\n\n---POC---\n{_real_poc_text[:4000]}\n---END POC---"
+                        if _real_poc_text else ""))], json_mode=False)
+            # Bug real (confirmado en vivo, CVE-2026-50811): pese a pedir explicitamente
+            # "ONLY the shell command, no explanation", el modelo local a veces envuelve la
+            # respuesta en un fence de markdown ('```sh\n<comando>\n```'). Tomar sin mas la
+            # primera linea del texto crudo se quedaba literalmente con el fence de apertura
+            # ('```sh'), nunca con el comando real -- poc_cmd pasaba a ser '```sh', un comando
+            # inexistente que siempre falla con 'not found' (exit 127), un falso negativo de
+            # formato, no una propiedad real de la CVE.
+            _resp2 = resp2.strip()
+            _fence_m = re.match(r'^```[a-zA-Z]*\s*\n(.*?)(?:\n```)?\s*$', _resp2, re.DOTALL)
+            if _fence_m:
+                _resp2 = _fence_m.group(1).strip()
+            # Segundo bug real del mismo tipo (CVE-2026-15520, LibreDWG, sin PoC publico
+            # alcanzable por ningun canal conocido): el modelo a veces envuelve el comando
+            # entero en un unico par de backticks de "codigo inline" en vez de un fence de
+            # bloque ('`./libredwg -d /path/to/vulnerable/file.dwg`', una sola linea, backtick
+            # inicial y final, nunca un '```' de bloque) -- el fence de arriba no lo detecta
+            # (exige triple backtick + salto de linea). Sin esto, poc_cmd se quedaba con el
+            # backtick inicial pegado al nombre del binario ('`./libredwg'), rompiendo la
+            # invocacion del shell igual que el bug del fence de bloque.
+            _inline_m = re.match(r'^`([^`\n]+)`$', _resp2)
+            if _inline_m:
+                _resp2 = _inline_m.group(1).strip()
+            poc_cmd = _resp2.split("\n")[0][:200]
         except Exception:
             poc_cmd = f"{pkg_name} --version"
 
-    step(f"  levantando lab efímero Docker para {pkg_name}...")
-    try:
-        from .binaryverify import verify_binary_crash_via_dockerfile
-        # Bug real: poc_command/timeout_s no son los parametros reales de esta funcion
-        # (son poc_cmd/timeout_seconds) -- TypeError inmediato, tragado por el except
-        # generico de mas abajo. Este paso "binary_auto_lab" (auto-genera un laboratorio
-        # Docker para un paquete, verifica el crash y extrae el binario para el analisis
-        # completo con ROP) nunca se habia ejecutado con exito.
-        wr = verify_binary_crash_via_dockerfile(
-            dockerfile_body=dockerfile_body,
-            poc_cmd=poc_cmd,
-            crash_patterns=[crash_pattern] if crash_pattern else [],
-            on_step=step,
-            timeout_seconds=30,
-        )
+    poc_cmd, _poc_cmd_blocked = _sanitize_poc_cmd_placeholders(poc_cmd, dockerfile_body)
+    if _poc_cmd_blocked:
+        # Bug real (confirmado en vivo, CVE-2026-127507): 'elapsed=t()' -- 't' NUNCA se define
+        # dentro de esta funcion (es una variable local de OTRAS funciones de este fichero,
+        # asignada via 't = _t()'), asi que esto lanzaba NameError en cuanto el sanitizador de
+        # placeholders bloqueaba algo de verdad, tragado por el except generico de mas arriba
+        # ("error inesperado: name 't' is not defined") -- el "decline honesto" nunca
+        # completaba limpio. add_step() ya tiene elapsed=0.0 por defecto; no hace falta medir
+        # tiempo aqui.
+        step(f"  {_poc_cmd_blocked}")
+        result.add_step("binary_auto_lab", "skip", _poc_cmd_blocked)
+        return ""
+    # setup_cmds corre por el mismo 'docker exec' que poc_cmd (ver verify_binary_crash_in_docker)
+    # -- mismo riesgo de placeholder sin resolver (p.ej. 'openssl s_server -accept <port> &'),
+    # misma red de seguridad.
+    _clean_setup_cmds = []
+    for _sc in setup_cmds:
+        _sc_clean, _sc_blocked = _sanitize_poc_cmd_placeholders(_sc, dockerfile_body)
+        if _sc_blocked:
+            # Confirmado en vivo (CVE-2026-50811, FreeType, 9na pasada): el LLM copio
+            # LITERALMENTE la notacion de placeholder del propio comentario de documentacion
+            # del driver ("Build: gcc -O2 -o ft_leak_standalone ft_leak_standalone.c
+            # -I<ft-include> -L<ft-lib> ...") como si fuera un comando de compilacion real --
+            # esta red de seguridad lo detecto correctamente (bien: nunca se ejecuta a ciegas
+            # con <ft-include> sin resolver), pero abortar la fase ENTERA tira tambien el
+            # heredoc que SI escribio bien el .c, dejando que
+            # _ensure_compile_step_for_written_c_source nunca llegue a aplicarse -- ese
+            # guardarrail YA SABE compilar genericamente sin depender de este intento roto del
+            # LLM. Si el comando bloqueado es especificamente una invocacion de compilador
+            # (gcc/cc/clang/g++/c++), basta con DESCARTAR esa linea sola (nunca abortar la fase
+            # entera por ella) y dejar que el guardarrail de compilacion, que corre mas abajo,
+            # anada su propio intento en cascada en su lugar. Para cualquier otro tipo de
+            # comando bloqueado (p.ej. un placeholder de host/puerto de red), el abort total
+            # sigue siendo el comportamiento correcto -- no hay un guardarrail generico
+            # equivalente para eso.
+            if re.search(r'\b(?:gcc|cc|clang|g\+\+|c\+\+)\b', _sc):
+                step(f"  descartando comando de compilacion con placeholder sin resolver "
+                    f"(el guardarrail de compilacion generico anadira el suyo propio): "
+                    f"{_sc_blocked} (setup_cmds: {_sc[:60]!r})")
+                continue
+            step(f"  {_sc_blocked} (setup_cmds: {_sc[:60]!r})")
+            result.add_step("binary_auto_lab", "skip", _sc_blocked)
+            return ""
+        _clean_setup_cmds.append(_sc_clean)
+    setup_cmds = _clean_setup_cmds
+
+    # Bug real confirmado en vivo (CVE-2022-24834, Redis/Lua cjson heap overflow): poc_cmd ya
+    # finalizado y saneado arriba era un PoC publico real en Python ('python exploit.py ...'),
+    # pero dockerfile_body (construido mas arriba, antes de conocer poc_cmd) solo instala el
+    # paquete vulnerable ('redis-server') -- nunca un interprete. Exit 127 'python: not
+    # found', pese a que el paquete vulnerable y el PoC real se habian identificado
+    # correctamente los dos. Ver _interpreter_apt_packages_for_poc_cmd -- misma clase de bug
+    # que 'node: not found' en _build_from_source_dockerfile_node, pero en este otro camino
+    # (apt-install del paquete vulnerable, nunca build-desde-fuente). Apk (alpine) usa los
+    # mismos nombres de paquete para perl/ruby/php (php81 en alpine moderno, pero 'php' via
+    # el repo community tambien resuelve en la mayoria de versiones) salvo python-is-python3,
+    # que no existe en alpine -- se omite ahi, python3 a secas basta para 'python3 script.py'.
+    _interp_pkgs = _interpreter_apt_packages_for_poc_cmd(poc_cmd)
+    if _interp_pkgs:
+        step(f"  '{poc_cmd[:40]}' necesita un interprete que el Dockerfile generico no "
+            f"instalaba -- anadiendo {', '.join(_interp_pkgs)}")
+        if "alpine" in base_img:
+            _interp_pkgs = [p for p in _interp_pkgs if p != "python-is-python3"]
+            dockerfile_body += f"RUN apk add --no-cache {' '.join(_interp_pkgs)} || true\n"
+        else:
+            dockerfile_body += (f"RUN apt-get update -qq && apt-get install -y "
+                                f"--no-install-recommends {' '.join(_interp_pkgs)} || true\n")
+
+    # Bug real confirmado en vivo (CVE-2024-32002, Git RCE via submodulos maliciosos): el LLM
+    # referencio correctamente 'bash create_poc.sh' en poc_cmd -- create_poc.sh es el nombre
+    # REAL del script en el repo de PoC (amalmurali47/git_rce) que _real_poc_text ya trae
+    # completo, leido por fetch_public_poc_source -- pero ningun setup_cmds de los que genero
+    # el mismo LLM escribia ese fichero en ningun sitio: exit=127 'No such file or directory'.
+    # Mismo problema de fondo ya documentado y arreglado para el driver .c
+    # (_real_driver_path/_bytes, mas abajo) y el payload binario (_real_poc_binary_path): un
+    # modelo local de 7B no encadena de forma fiable un plan de "escribir fichero + luego
+    # ejecutarlo" en varios pasos independientes.
+    _missing_script = _missing_poc_script_from_real_text(poc_cmd, _real_poc_text, setup_cmds)
+    if _missing_script:
+        _script_basename, _script_content = _missing_script
+        step(f"  '{_script_basename}' referenciado en poc_cmd pero ningun setup_cmds lo "
+            f"escribia -- se escribira VERBATIM desde el PoC real leido (nunca via heredoc "
+            f"del LLM)")
+        setup_cmds = _chunked_base64_write_cmds(_script_basename, _script_content) + setup_cmds
+        if _script_basename.endswith(".py"):
+            _pip_pkgs = _python_pip_packages_for_script(
+                _script_content.decode("utf-8", errors="replace"))
+            if _pip_pkgs:
+                step(f"  '{_script_basename}' importa {', '.join(_pip_pkgs)} (libreria de "
+                    f"terceros, no de la libreria estandar) -- instalando con pip en el "
+                    f"Dockerfile (setup_cmds corre con --network none)")
+                # python3-pip explicito: python3 a secas (instalado por
+                # _interpreter_apt_packages_for_poc_cmd) no trae pip -- sin esto 'pip3
+                # install' fallaria con 'pip3: not found', el mismo tipo de bug de fondo
+                # otra vez (un paso da por hecho que el anterior dejo algo que en realidad
+                # no dejo).
+                dockerfile_body += (
+                    f"RUN apt-get update -qq && apt-get install -y --no-install-recommends "
+                    f"python3-pip || true\n"
+                    f"RUN (pip3 install --quiet {' '.join(_pip_pkgs)} || "
+                    f"pip install --quiet {' '.join(_pip_pkgs)}) || true\n")
+
+    # Inyecta el payload binario REAL (ver fetch_public_poc_binary_files mas arriba) tal cual,
+    # en bytes, ANTES de cualquier otro setup_cmd -- generados con _chunked_base64_write_cmds
+    # (ya usado y confirmado en vivo validando CVE-2026-9502/84383), no por el LLM, que nunca
+    # podria reconstruir bytes binarios arbitrarios de forma fiable dentro de un heredoc de
+    # texto. Se antepone (no se deja que el LLM decida el orden) porque poc_cmd ya referencia
+    # la ruta fija '_real_poc_binary_path' por instruccion del propio prompt de arriba -- el
+    # fichero tiene que existir antes de que poc_cmd lo lea.
+    if _real_poc_binary_path and _real_poc_binary_bytes:
+        setup_cmds = (_chunked_base64_write_cmds(_real_poc_binary_path, _real_poc_binary_bytes)
+                       + setup_cmds)
+    # Mismo mecanismo, ahora para el DRIVER/harness .c real (ver el comentario arriba donde se
+    # fija _real_driver_path/_real_driver_bytes): escrito VERBATIM, nunca via un heredoc
+    # generado por el LLM, que confirmado en vivo (CVE-2026-50811) puede introducir un error de
+    # transcripcion real (una cadena sin cerrar) al "reescribir" 100+ lineas de C de memoria. Si
+    # el LLM, pese a la instruccion del prompt, TAMBIEN escribio su propio heredoc para el mismo
+    # fichero (un setup_cmds entry que coincide con _HEREDOC_C_SOURCE_RE para esta misma ruta),
+    # se descarta ese heredoc del LLM -- la version verbatim ya antepuesta gana siempre.
+    if _real_driver_path and _real_driver_bytes:
+        setup_cmds = [c for c in setup_cmds
+                     if not (_HEREDOC_C_SOURCE_RE.search(c) and
+                             _HEREDOC_C_SOURCE_RE.search(c).group(1) == _real_driver_path)]
+        setup_cmds = (_chunked_base64_write_cmds(_real_driver_path, _real_driver_bytes)
+                       + setup_cmds)
+
+    # Estrategia PREFERIDA cuando aplica -- ver _try_build_from_source_strategy: clonar y
+    # compilar el proyecto REAL en el commit exacto que la CVE nombra, con control negativo
+    # obligatorio contra el commit del parche. Se comprueba aqui, ya con poc_cmd/setup_cmds
+    # saneados y ANTES de known_docker_image/apt, porque cuando aplica es categoricamente mas
+    # fiable que ambas: codigo real sin modificar (nunca un harness C inventado por el LLM,
+    # la causa raiz real del falso positivo de CVE-2022-37434/zlib) en el commit EXACTO (nunca
+    # un paquete de distro que podria ya traer el parche backporteado, el otro falso positivo
+    # real evitado en CVE-2022-37434), mas un control negativo real contra el commit del parche
+    # (la pieza que CVE-2022-37434 demostro que faltaba). Devuelve None sin tocar nada cuando no
+    # hay un commit vulnerable exacto o un commit de parche conocidos -- la inmensa mayoria de
+    # CVEs, que siguen el resto de estrategias exactamente igual que antes.
+    # Saneado especifico de esta estrategia, SOLO sobre una copia de setup_cmds (nunca sobre
+    # la variable original: las demas estrategias mas abajo siguen necesitando su propio
+    # 'setup_cmds'/'dockerfile_body' sin tocar si esta no aplica). Dos problemas reales
+    # confirmados en vivo corriendo el pipeline 100% autonomo de principio a fin, 6 y 7 veces
+    # seguidas (CVE-2026-23865, FreeType):
+    #   (1) el LLM a veces anade 'apt-get install -y lib<pkg>-dev' a setup_cmds para poder
+    #       enlazar el driver que el mismo escribio -- pero _try_build_from_source_strategy
+    #       ya corre 'make install' DENTRO del Dockerfile que construye (con red, durante
+    #       docker build), asi que la libreria real recien compilada ya esta instalada antes
+    #       de que ningun setup_cmd corra; ese apt-get es redundante Y esta condenado a
+    #       fallar sin excepcion contra el contenedor ya lanzado (--network none, exit 100).
+    #       _move_pkg_installs_from_setup_to_dockerfile ya detecta este patron de comando,
+    #       pero solo se llamaba mas abajo, DESPUES de esta estrategia -- nunca a tiempo para
+    #       ella. Aqui se descarta sin mas (nunca se mueve a ningun Dockerfile: esta
+    #       estrategia construye el suyo propio, generico, en _build_from_source_dockerfile*,
+    #       no el 'dockerfile_body' que usan las demas estrategias).
+    #   (2) _ensure_compile_step_for_written_c_source (ver arriba) tenia el mismo problema de
+    #       orden -- solo se llamaba mas abajo, nunca a tiempo para esta estrategia.
+    _setup_cmds_for_source_build, _, _moved_for_source_build = (
+        _move_pkg_installs_from_setup_to_dockerfile(setup_cmds, ""))
+    if _moved_for_source_build:
+        step(f"  descartando instalacion(es) de paquete redundante(s) para el build-desde-"
+            f"fuente ('make install' ya deja la libreria real recien compilada disponible): "
+            f"{', '.join(c[:50] for c in _moved_for_source_build)}")
+    _setup_cmds_for_source_build = _discard_redundant_project_build_steps(
+        _setup_cmds_for_source_build, step)
+    _setup_cmds_for_source_build = _ensure_compile_step_for_written_c_source(
+        _setup_cmds_for_source_build, poc_cmd, pkg_name,
+        extra_written_sources=[_real_driver_path] if _real_driver_path else None)
+    _poc_cmd_for_source_build = _ensure_poc_cmd_passes_real_poc_path(
+        poc_cmd, _real_poc_binary_path)
+    if _poc_cmd_for_source_build != poc_cmd:
+        step(f"  poc_cmd no mencionaba la ruta real del PoC inyectado -- anadiendola como "
+            f"argumento: {_poc_cmd_for_source_build}")
+    # Mismo nombre de binario conocido que para el driver VERBATIM (_real_driver_path) --
+    # pero generalizado al driver que el LLM escribio via heredoc NORMAL (sin bytes exactos
+    # que proteger, p.ej. el generado desde el diff real del parche cuando no hay PoC
+    # publico, ver _generate_poc_driver_from_patch_diff). Bug real, confirmado en vivo
+    # (CVE-2026-15520, GNU LibreDWG, driver generado desde el diff): poc_cmd='vulnerable_
+    # program' -- un nombre generico que la LLM invento en una llamada SEPARADA, sin
+    # relacion alguna con el fichero que la OTRA llamada de verdad escribio y compilo via
+    # heredoc -- exit 127 'not found' pese a que el driver SI se compilo correctamente, solo
+    # que con otro nombre. Si no hay driver verbatim, se usa el PRIMER .c/.cc/.cpp detectado
+    # por heredoc en los setup_cmds ya saneados como la ruta de binario conocida.
+    _known_driver_binary_path = (
+        os.path.splitext(_real_driver_path)[0] if _real_driver_path else "")
+    if not _known_driver_binary_path:
+        for _sc in _setup_cmds_for_source_build:
+            _hd_m = _HEREDOC_C_SOURCE_RE.search(_sc)
+            if _hd_m:
+                _known_driver_binary_path = os.path.splitext(_hd_m.group(1))[0]
+                break
+    if _known_driver_binary_path:
+        _poc_cmd_before_driver_fix = _poc_cmd_for_source_build
+        _poc_cmd_for_source_build = _ensure_poc_cmd_uses_real_driver_binary(
+            _poc_cmd_for_source_build, _known_driver_binary_path)
+        if _poc_cmd_for_source_build != _poc_cmd_before_driver_fix:
+            step(f"  poc_cmd invocaba un ejecutable distinto del que de verdad se compila "
+                f"({_known_driver_binary_path}) -- corrigiendo: {_poc_cmd_for_source_build}")
+    _poc_cmd_before_dotslash_fix = _poc_cmd_for_source_build
+    _poc_cmd_for_source_build = _strip_relative_dot_slash_from_poc_cmd(_poc_cmd_for_source_build)
+    if _poc_cmd_for_source_build != _poc_cmd_before_dotslash_fix:
+        step(f"  poc_cmd usaba una ruta relativa ('./') al ejecutable -- 'make install' ya "
+            f"lo deja en el PATH estandar, no en el directorio de trabajo actual: "
+            f"{_poc_cmd_for_source_build}")
+    _source_build_wr = _try_build_from_source_strategy(
+        cve_info, _poc_cmd_for_source_build, crash_pattern, _setup_cmds_for_source_build, step)
+    if _source_build_wr is not None:
+        wr = _source_build_wr
         if wr.verified:
+            # La proveniencia del PoC (real descargado vs generado por el motor desde el
+            # diff del parche, ver _generate_poc_driver_from_patch_diff) se marca SIEMPRE de
+            # forma explicita en el informe -- el control negativo real es la misma barrera
+            # de seguridad en ambos casos (nunca se confia en un crash sin probar primero que
+            # el commit parcheado NO crashea con el mismo PoC exacto), pero un triager/lector
+            # humano tiene derecho a saber si esta leyendo un exploit publicado por alguien
+            # mas o uno que el motor construyo el mismo a partir del diff.
+            _is_generated_poc = result.evidence.get("poc_provenance") == "generated_by_engine"
+            _poc_provenance_note = (
+                "**⚙ PoC generado por el motor** (ningún PoC público fue alcanzable por "
+                "ningún canal conocido; el driver se construyó a partir del DIFF REAL del "
+                "parche, nunca inventado desde cero -- el control negativo de abajo sigue "
+                "siendo la misma prueba obligatoria que para un PoC real)  \n"
+                if _is_generated_poc else "")
+            step(f"  BINARIO VERIFICADO (build desde fuente real + control negativo"
+                 f"{', PoC generado por el motor' if _is_generated_poc else ''}): "
+                 f"{pkg_name} crash confirmado")
+            result.verified = True
+            result.add_step("binary_auto_lab", "verified",
+                            f"{pkg_name} crash via build-from-source + negative control"
+                            + (" (generated PoC)" if _is_generated_poc else ""))
+            parts.append(
+                f"## Lab Binario Auto-generado (build desde código fuente real)\n\n"
+                f"{_poc_provenance_note}"
+                f"**Proyecto**: `{pkg_name}`  \n"
+                f"**PoC**: `{_poc_cmd_for_source_build}`  \n"
+                f"**Resultado**: VERIFICADO — crash confirmado compilando el proyecto REAL en "
+                f"el commit vulnerable exacto que nombra la CVE, sin crash en el commit del "
+                f"parche con el mismo PoC (control negativo)\n\n"
+                f"```\n{wr.detail}\n```")
+            _capture_binary_verify_steps_screenshots(
+                result, cve_id, pkg_name, _poc_cmd_for_source_build, wr, step)
+        else:
+            step(f"  build-desde-fuente-real no confirmó: "
+                 f"{wr.detail[:150] if wr.detail else '?'}")
+            result.add_step("binary_auto_lab", "unconfirmed",
+                            wr.detail[:150] if wr.detail else "")
+            parts.append(
+                f"## Lab Binario Auto-generado (build desde código fuente real)\n\n"
+                f"**Proyecto**: `{pkg_name}`  \n"
+                f"**PoC**: `{_poc_cmd_for_source_build}`  \n"
+                f"**Resultado**: no confirmado — {wr.detail[:300] if wr.detail else '?'}")
+        parts.append("\n*Auto-lab: proyecto clonado y compilado desde su código fuente real en "
+                     "el commit exacto que nombra la CVE, con control negativo obligatorio "
+                     "contra el commit del parche*")
+        return "\n\n".join(parts)
+
+    # Ver _move_pkg_installs_from_setup_to_dockerfile arriba: solo aplica cuando SI se va a
+    # construir un Dockerfile propio (ese build tiene red); con known_docker_image (imagen
+    # pre-existente, software propietario) no hay ningun build que pueda instalar nada, asi que
+    # mover el comando no cambiaria su destino -- se deja tal cual, ya falla honestamente.
+    _moved_installs: List[str] = []
+    if not known_docker_image:
+        setup_cmds, dockerfile_body, _moved_installs = _move_pkg_installs_from_setup_to_dockerfile(
+            setup_cmds, dockerfile_body, also_move_network_fetches=True)
+        if _moved_installs:
+            step(f"  moviendo {len(_moved_installs)} instalacion(es) de paquete de setup_cmds "
+                 f"al Dockerfile (setup_cmds corre sin red, --network none): "
+                 f"{', '.join(c[:50] for c in _moved_installs)}")
+
+    _setup_cmds_before_compile_fix = len(setup_cmds)
+    setup_cmds = _ensure_compile_step_for_written_c_source(
+        setup_cmds, poc_cmd, pkg_name,
+        extra_written_sources=[_real_driver_path] if _real_driver_path else None)
+    if len(setup_cmds) > _setup_cmds_before_compile_fix:
+        step("  el LLM escribio un driver .c/.cpp pero nunca lo compilo en su plan -- "
+            "anadiendo un paso de compilacion generico de respaldo antes de ejecutar el PoC")
+
+    _setup_cmds_before_service_start = len(setup_cmds)
+    setup_cmds = _maybe_prepend_service_start(poc_cmd, setup_cmds, pkg_name)
+    if len(setup_cmds) > _setup_cmds_before_service_start:
+        step(f"  '{poc_cmd[:40]}' se conecta a un servicio de red local pero 'apt-get "
+            f"install' solo instala {pkg_name!r}, nunca lo arranca (no hay systemd en un "
+            f"contenedor efimero) -- anadiendo un intento generico de arrancarlo antes "
+            f"del PoC")
+
+    try:
+        # Tercera estrategia de lab -- ver docstring de _auto_binary_stage y el comentario
+        # junto a 'known_docker_image' mas arriba: software propietario (Oracle Database
+        # confirmado en vivo, CVE-2026-127507) no tiene NINGUN paquete apt/apk que instalar,
+        # asi que generar un Dockerfile con apt-get install siempre fallaria para este tipo de
+        # CVE -- se usa en su lugar la imagen Docker REAL conocida directamente, sin generar
+        # ningun Dockerfile.
+        if known_docker_image:
+            from .binaryverify import is_image_not_found, verify_binary_crash_in_docker
+            step(f"  levantando lab efímero Docker para {pkg_name} desde la imagen conocida "
+                 f"{known_docker_image!r} (software propietario, sin paquete apt/apk)...")
+            wr = verify_binary_crash_in_docker(
+                docker_image=known_docker_image,
+                poc_cmd=poc_cmd,
+                crash_patterns=[crash_pattern] if crash_pattern else [],
+                setup_cmds=setup_cmds,
+                on_step=step,
+                timeout_seconds=30,
+                budget_s=180.0,
+            )
+            # Bug real confirmado en vivo (CVE-2021-3449, OpenSSL): el LLM afirmo
+            # 'docker_image'='openssl:1.1.1j' pese a que el prompt pide ESTO solo para
+            # software propietario SIN paquete apt/apk -- OpenSSL es exactamente lo
+            # contrario, instalable con un simple 'apt-get install openssl' en cualquier
+            # distro. La imagen inventada nunca existio en Docker Hub ("Unable to find
+            # image 'openssl:1.1.1j' locally... pull access denied"), y sin este
+            # fallback el lab entero se rendia ahi mismo, aunque el Dockerfile normal
+            # basado en apt (ya construido mas arriba como 'dockerfile_body', nunca
+            # usado en esta rama) habria funcionado perfectamente. is_image_not_found
+            # distingue esto (una imagen que genuinamente no existe) de un hipo
+            # transitorio de red/daemon -- solo en ese caso concreto vale la pena
+            # reintentar con la via apt normal en vez de rendirse.
+            if is_image_not_found(wr):
+                step(f"  la imagen conocida {known_docker_image!r} no existe de verdad en el "
+                    f"registro (afirmacion de 'software propietario' del LLM probablemente "
+                    f"equivocada) -- reintentando con el Dockerfile normal basado en apt/apk "
+                    f"para '{pkg_name}'...")
+                from .binaryverify import verify_binary_crash_via_dockerfile
+                _fb_setup_cmds, _fb_dockerfile_body, _fb_moved = (
+                    _move_pkg_installs_from_setup_to_dockerfile(
+                        setup_cmds, dockerfile_body, also_move_network_fetches=True))
+                wr = verify_binary_crash_via_dockerfile(
+                    dockerfile_body=_fb_dockerfile_body,
+                    poc_cmd=poc_cmd,
+                    crash_patterns=[crash_pattern] if crash_pattern else [],
+                    setup_cmds=_fb_setup_cmds,
+                    on_step=step,
+                    timeout_seconds=30,
+                )
+        else:
+            from .binaryverify import verify_binary_crash_via_dockerfile
+            step(f"  levantando lab efímero Docker para {pkg_name}...")
+            # Bug real: poc_command/timeout_s no son los parametros reales de esta funcion
+            # (son poc_cmd/timeout_seconds) -- TypeError inmediato, tragado por el except
+            # generico de mas abajo. Este paso "binary_auto_lab" (auto-genera un laboratorio
+            # Docker para un paquete, verifica el crash y extrae el binario para el analisis
+            # completo con ROP) nunca se habia ejecutado con exito.
+            wr = verify_binary_crash_via_dockerfile(
+                dockerfile_body=dockerfile_body,
+                poc_cmd=poc_cmd,
+                crash_patterns=[crash_pattern] if crash_pattern else [],
+                setup_cmds=setup_cmds,
+                on_step=step,
+                timeout_seconds=30,
+            )
+        # Confirmado en vivo investigando CVE-2022-37434 (zlib): tras arreglar el empate de
+        # clasificacion y el wildcard de apt, el lab llego por primera vez a compilar y correr
+        # un harness C propio escrito por el LLM -- crasheo con SIGSEGV y el motor lo marco
+        # VERIFICADO al 98%. Investigacion posterior encontro que ES UN FALSO POSITIVO: el
+        # paquete 'zlib1g' real que `apt-get install 'zlib*'` instala en ubuntu:22.04
+        # (1:1.2.11.dfsg-2ubuntu9.2) es la version con el backport de ESTA MISMA CVE ya
+        # aplicado -- confirmado contra el security tracker/USN-5570-2 de Ubuntu (no
+        # alucinado). Un harness C minimo y CORRECTO (inflateInit2 + inflateGetHeader bien
+        # inicializados) NO crashea contra ese mismo paquete (exit=0, probado en vivo) -- asi
+        # que el SIGSEGV real que dio 'VERIFICADO' solo puede venir de un bug en el propio
+        # C que el LLM improviso (z_stream/gz_header mal inicializados, etc.), no de la
+        # vulnerabilidad real. `_CRASH_EXIT_CODES` (binaryverify.py) es un oraculo SOLIDO
+        # para un binario REAL y conocido (sudo, curl, un CLI del sistema) donde un crash no
+        # tiene otra explicacion razonable -- pero para un harness C recien escrito por un
+        # modelo de 7B, un SIGSEGV no distingue "la CVE real" de "el harness tiene un bug
+        # propio", y el proyecto exige CERO falsos positivos por construccion. Degradacion
+        # honesta: cuando el lab necesito compilar un harness propio (_moved_installs no
+        # vacio es la señal mecanica de eso -- solo se mueve un comando de instalacion
+        # cuando hubo que instalar un toolchain de compilacion), un crash NUNCA se acepta
+        # como prueba suficiente por si solo.
+        if wr.verified and _moved_installs:
+            step("  crash SIGSEGV detectado, pero el PoC compilo un harness C PROPIO (no un "
+                 "binario real conocido) -- un crash alli no distingue la vulnerabilidad real "
+                 "de un bug del propio harness; NO se marca verificado sin evidencia mas "
+                 "fuerte (p.ej. un crash_pattern especifico, no solo el exit code de señal)")
+            result.add_step("binary_auto_lab", "unconfirmed",
+                            f"{pkg_name}: crash en harness compilado, evidencia insuficiente "
+                            f"para distinguirlo de un bug del harness")
+            parts.append(f"## Lab Binario Auto-generado\n\n"
+                         f"**Paquete**: `{pkg_name}=={pkg_version}`  \n"
+                         f"**PoC**: `{poc_cmd}`  \n"
+                         f"**Resultado**: NO CONFIRMADO — el harness C compilado crasheó "
+                         f"(`{wr.detail}`), pero un crash en un harness recien escrito por el "
+                         f"LLM (no un binario conocido) no es evidencia suficiente de la CVE "
+                         f"real: podria ser un bug del propio harness. Revision manual "
+                         f"necesaria antes de reportar esto como vulnerabilidad confirmada.")
+        elif wr.verified:
             step(f"  BINARIO VERIFICADO: {pkg_name} crash confirmado")
             result.verified = True
             result.add_step("binary_auto_lab", "verified",
@@ -1456,6 +4627,11 @@ def _auto_binary_stage(cve_id: str, cve_info, llm_notes: dict,
                          f"**PoC**: `{poc_cmd}`  \n"
                          f"**Resultado**: VERIFICADO — crash confirmado en Docker\n\n"
                          f"```\n{wr.detail}\n```")
+            _capture_binary_verify_screenshot(
+                result, cve_id, "VERIFICADO (lab Docker)",
+                f"Paquete: {pkg_name}=={pkg_version}\n\n"
+                f"{_format_real_run_evidence(wr.evidence)}",
+                "VERIFICADO", step)
             # Try to extract the binary from the container and run full analysis
             # (triage + mitigations + ROP chain via _run_binary_stage)
             _container_id = getattr(wr, "container_id", "") or getattr(wr, "evidence", {}).get("container", "")
@@ -2882,6 +6058,26 @@ def _run_report_stage(result: ChainResult, step: Callable,
         ]
         md_parts.append("\n".join(_ywh_lines))
 
+    # Visual evidence (screenshots) from the binary/memory-CVE auto-lab
+    # (_capture_binary_verify_screenshot) -- result.inv stays None for this path, so
+    # generate_report/render_investigation above never ran and never rendered the
+    # inv.verified_evidence["screenshots"] section a web CVE gets; this is the equivalent
+    # section for the binary path, same embed mechanism (base64 PNG data URI).
+    _bin_shots = (result.evidence or {}).get("screenshots") or []
+    if _bin_shots:
+        _bs_es = lang == "es"
+        _bs_lines = ["## " + ("Evidencia visual (capturas)" if _bs_es else
+                              "Visual evidence (screenshots)"), ""]
+        for _sh in _bin_shots:
+            _cap = _sh.get("caption_es" if _bs_es else "caption_en") or ""
+            _png = _sh.get("png_b64")
+            if not _png:
+                continue
+            _bs_lines.append(f"_{_cap}_")
+            _bs_lines.append(f"![evidencia](data:image/png;base64,{_png})")
+        if len(_bs_lines) > 2:
+            md_parts.append("\n".join(_bs_lines))
+
     # Mitigation bypass
     if result.mitigation_report:
         md_parts.append(result.mitigation_report)
@@ -2951,7 +6147,13 @@ def _render_timeline(result: ChainResult, lang: str = "es") -> str:
             "| Etapa | Estado | Duración |" if es else "| Stage | Status | Duration |",
             "|-------|--------|----------|"]
     for s in result.steps:
-        icon = "✓" if s.status == "ok" else ("⊘" if s.status == "skip" else
+        # 'verified' tambien es un estado de EXITO (ver add_step("binary_auto_lab",
+        # "verified", ...)) -- confirmado en vivo (CVE-2025-14957, WebAssembly Binaryen): un
+        # CVE verificado al 98% de confianza, con un crash real confirmado, mostraba este
+        # paso con el icono de FALLO (solo "ok" caia en la rama de exito, "verified" caia
+        # por defecto en la de fallo) -- contradiciendo el veredicto real justo al lado, en
+        # el propio texto del detalle ("crash via build-from-source + negative control").
+        icon = "✓" if s.status in ("ok", "verified") else ("⊘" if s.status == "skip" else
                "⚠" if s.status == "warn" else "✗")
         rows.append(f"| `{s.name}` | {icon} {s.status} | {s.elapsed:.1f}s |")
     rows.append(f"| **Total** | | **{result.elapsed_s:.1f}s** |")
@@ -3089,7 +6291,13 @@ def _render_chain_log(result: ChainResult, lang: str = "es",
 
     out.append("\n### " + ("Pasos" if es else "Steps"))
     for s in result.steps:
-        icon = "✓" if s.status == "ok" else ("⊘" if s.status == "skip" else
+        # 'verified' tambien es un estado de EXITO (ver add_step("binary_auto_lab",
+        # "verified", ...)) -- confirmado en vivo (CVE-2025-14957, WebAssembly Binaryen): un
+        # CVE verificado al 98% de confianza, con un crash real confirmado, mostraba este
+        # paso con el icono de FALLO (solo "ok" caia en la rama de exito, "verified" caia
+        # por defecto en la de fallo) -- contradiciendo el veredicto real justo al lado, en
+        # el propio texto del detalle ("crash via build-from-source + negative control").
+        icon = "✓" if s.status in ("ok", "verified") else ("⊘" if s.status == "skip" else
                "⚠" if s.status == "warn" else "✗")
         out.append(f"- {icon} `{s.name}` — {s.detail} [{s.elapsed:.1f}s]")
     parts.append("\n".join(out))
@@ -5070,6 +8278,53 @@ def _run_full_chain_impl(
         step("  [6/8] enrich: presupuesto agotado — omitido")
         result.add_step("enrich", "skip", "budget exhausted")
 
+    # ── Engine confidence score (movido ANTES del informe: confirmado en vivo que
+    # dependia de senales -- result.verified/patch_summary/cvss_score/etc. -- que ya
+    # estan todas fijadas a estas alturas, asi que no hay motivo real para calcularlo
+    # DESPUES de guardar el informe. Bug real: el informe en disco mostraba 'Confianza
+    # del motor: 0% (BAJO)' pese a que la salida final de la CLI, segundos despues,
+    # imprimia el 98% correcto -- el informe se generaba y GUARDABA con el valor por
+    # defecto (0.0) de ChainResult, antes de que este bloque llegara a tocarlo. Para
+    # cualquier lector que solo vea el .md guardado (el caso normal de un triager de
+    # bug bounty), el numero mostrado era sistematicamente erroneo para TODA CVE
+    # binaria/nativa verificada por este camino -- no un caso aislado.
+    # ── Engine confidence score ───────────────────────────────────────────────
+    # Composite score (0–1) summarizing how trustworthy the result is:
+    # - verified dynamically → 0.90 base
+    # - LLM-only hypothesis  → 0.30 base
+    # Bonuses: has patch diff (+0.05), has CVSS (+0.03), CISA KEV (+0.07)
+    # Penalty: error present (-0.20), class=unknown (-0.10)
+    _conf = 0.90 if result.verified else 0.30
+    if result.patch_summary:
+        _conf += 0.05
+    if result.cvss_score:
+        _conf += 0.03
+    if result.in_cisa_kev:
+        _conf += 0.07
+    if result.error:
+        _conf -= 0.20
+    if result.cve_class == "unknown":
+        _conf -= 0.10
+    # Additional evidence bonuses
+    if result.evidence.get("differential_test", {}).get("diff_reason"):
+        _conf += 0.08   # differential confirms with irrefutable evidence
+    if result.evidence.get("autofuzz", {}).get("verified_by_fuzz"):
+        _conf += 0.05   # fuzzer found injection point with ≥90% confidence
+    if result.evidence.get("impact_escalation", {}).get("impact_class") in (
+            "credential_exposure", "admin_access"):
+        _conf += 0.05   # actual credential/admin exposure proven
+    if result.evidence.get("patch_analysis", {}).get("confidence", 0) >= 0.80:
+        _conf += 0.03   # precise patch diff analysis available
+    if result.evidence.get("correlation_hint", {}).get("relevance", 0) >= 0.70:
+        _conf += 0.02   # similar CVE in same project confirmed the pattern
+    # Semantic response analysis bonus: partial match without exact confirm_string
+    _resp_analysis = result.evidence.get("response_analysis", {})
+    if not result.verified and _resp_analysis.get("interesting"):
+        _partial_conf = float(_resp_analysis.get("partial_confidence", 0.0))
+        # Cap contribution at +0.15 so LLM-only cases don't exceed 0.55
+        _conf += min(0.15, _partial_conf * 0.20)
+    result.engine_confidence = round(max(0.0, min(1.0, _conf)), 2)
+
     # ── Stage 7: Report ───────────────────────────────────────────────────────
     result.elapsed_s = time.time() - t0
     result.report_md = _run_report_stage(result, step, lang=lang, save=save_report,
@@ -5127,43 +8382,6 @@ def _run_full_chain_impl(
     step(result.banner())
     if result.report_path:
         step(f"  informe: {result.report_path}")
-
-    # ── Engine confidence score ───────────────────────────────────────────────
-    # Composite score (0–1) summarizing how trustworthy the result is:
-    # - verified dynamically → 0.90 base
-    # - LLM-only hypothesis  → 0.30 base
-    # Bonuses: has patch diff (+0.05), has CVSS (+0.03), CISA KEV (+0.07)
-    # Penalty: error present (-0.20), class=unknown (-0.10)
-    _conf = 0.90 if result.verified else 0.30
-    if result.patch_summary:
-        _conf += 0.05
-    if result.cvss_score:
-        _conf += 0.03
-    if result.in_cisa_kev:
-        _conf += 0.07
-    if result.error:
-        _conf -= 0.20
-    if result.cve_class == "unknown":
-        _conf -= 0.10
-    # Additional evidence bonuses
-    if result.evidence.get("differential_test", {}).get("diff_reason"):
-        _conf += 0.08   # differential confirms with irrefutable evidence
-    if result.evidence.get("autofuzz", {}).get("verified_by_fuzz"):
-        _conf += 0.05   # fuzzer found injection point with ≥90% confidence
-    if result.evidence.get("impact_escalation", {}).get("impact_class") in (
-            "credential_exposure", "admin_access"):
-        _conf += 0.05   # actual credential/admin exposure proven
-    if result.evidence.get("patch_analysis", {}).get("confidence", 0) >= 0.80:
-        _conf += 0.03   # precise patch diff analysis available
-    if result.evidence.get("correlation_hint", {}).get("relevance", 0) >= 0.70:
-        _conf += 0.02   # similar CVE in same project confirmed the pattern
-    # Semantic response analysis bonus: partial match without exact confirm_string
-    _resp_analysis = result.evidence.get("response_analysis", {})
-    if not result.verified and _resp_analysis.get("interesting"):
-        _partial_conf = float(_resp_analysis.get("partial_confidence", 0.0))
-        # Cap contribution at +0.15 so LLM-only cases don't exceed 0.55
-        _conf += min(0.15, _partial_conf * 0.20)
-    result.engine_confidence = round(max(0.0, min(1.0, _conf)), 2)
 
     # ── Lessons: record this CVE's outcome for future runs ────────────────────
     try:

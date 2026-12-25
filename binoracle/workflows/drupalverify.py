@@ -31,7 +31,10 @@ import subprocess
 import tarfile
 import time
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import requests
 
 from .wpverify import (WpVerifyResult, _docker_daemon_ok, _http_request, _lab_host, _pick_param,
                        _redirect_location_is_external, _screenshot_response, _token,
@@ -428,8 +431,11 @@ class _DrupalLabSession:
     admin_pass: str
     sub_user: str
     sub_pass: str
-    sub_sess: object
-    admin_sess: object
+    # Mismo fix que wpverify.py/joomlaverify.py: estaban tipados 'object' pese a ser siempre
+    # requests.Session en runtime -- causa raiz de ruido mypy attr-defined (.request/.get/.post/
+    # .cookies). Type-only, sin cambio de comportamiento.
+    sub_sess: "requests.Session"
+    admin_sess: "requests.Session"
     shots: list = field(default_factory=list)
     oauth_bearer: Optional[str] = None  # Set if Simple OAuth module is active
 

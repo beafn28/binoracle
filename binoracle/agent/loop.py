@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, List, Optional
+from typing import Any, Callable, List, Optional
 
 from ..llm.base import LLMBackend, Message
 from ..oracles.base import ToolRegistry
@@ -29,6 +29,18 @@ class AgentResult:
     ledger: GroundingLedger
     steps: int
     stopped_reason: str
+    # Las cinco siguientes las anade audit.py dinamicamente (res.dyntrace = ..., etc.) sobre una
+    # instancia ya construida -- funciona en runtime (dataclass no-slotted), pero no estaban
+    # declaradas, asi que mypy no sabia que existen (causa raiz de 8 avisos attr-defined).
+    # Tipadas Any (no 'object'): cada una termina siendo un objeto real distinto segun el modulo
+    # que la rellena (DynTrace, dict de triage, lista de funciones decompiladas, CFG, resultado
+    # del analizador de cadenas) y audit.py ya accede a sus atributos reales mas abajo -- 'object'
+    # solo trasladaria el mismo ruido a esos accesos en vez de resolverlo.
+    dyntrace: Optional[Any] = None
+    triage: Optional[Any] = None
+    decompiled: Optional[Any] = None
+    cfg: Optional[Any] = None
+    chains: Optional[Any] = None
 
 
 class AgentLoop:
