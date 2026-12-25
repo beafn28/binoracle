@@ -238,3 +238,50 @@ def test_fix_copy_filename_mismatch_noop_without_extra_files_or_copy():
     assert _fix_copy_filename_mismatch(df, None, lambda m: None) == df
     assert _fix_copy_filename_mismatch("FROM node:18\n", {"a": "1"}, lambda m: None) == \
         "FROM node:18\n"
+
+
+def test_add_exploit_evidence_reports_whether_a_screenshot_was_really_captured():
+    # Bug real confirmado en vivo (CVE-2021-41773, Apache path traversal, VERIFICADO con
+    # evidencia dura real -- el secreto plantado SI aparecio en la respuesta HTTP): el
+    # caller logueaba "captura HTTP guardada en el informe" de forma INCONDICIONAL justo
+    # despues de llamar a _add_exploit_evidence, sin comprobar si Playwright realmente
+    # produjo una imagen -- el informe final guardado no tenia NINGUNA captura embebida
+    # (0 'data:image' en el .md), solo el texto estructurado (http_captures), que SI se
+    # guarda siempre con o sin Playwright. El mensaje de log afirmaba exito de imagen
+    # cuando solo se garantizaba texto. _add_exploit_evidence ahora devuelve si de verdad
+    # se añadio al menos una imagen real, para que el caller pueda ser honesto.
+    import pytest
+    try:
+        import playwright  # noqa: F401
+    except ImportError:
+        pytest.skip("playwright no instalado en este entorno")
+    from binoracle.workflows.genericverify import _add_exploit_evidence
+    from binoracle.workflows.wpverify import WpVerifyResult
+
+    res = WpVerifyResult()
+    added = _add_exploit_evidence(
+        res=res, method="GET", url="http://example.test/x",
+        resp_or_body="hello secret world", highlight="secret",
+        caption_es="test", caption_en="test",
+        extra_terminal="some terminal evidence with secret",
+    )
+    # Contrato: el valor de retorno debe coincidir con la realidad de evidence['screenshots']
+    assert added is bool(res.evidence.get("screenshots"))
+    # http_captures (texto estructurado) SIEMPRE se guarda, con o sin Playwright -- el bug
+    # real no estaba aqui, estaba en el mensaje de log que asumia que esto SIEMPRE incluia
+    # una imagen.
+    assert res.evidence.get("http_captures")
+
+
+def test_add_exploit_evidence_screenshot_uses_a_bounded_timeout():
+    # El camino binario (auto_chain.py::_capture_binary_verify_screenshot) ya envuelve su
+    # llamada a Playwright en un ThreadPoolExecutor con timeout=15 -- Playwright/Chromium
+    # puede COLGARSE (no solo lanzar una excepcion) con contencion de recursos, y un
+    # try/except a secas no protege contra un hang. Confirma que el camino web
+    # (_add_exploit_evidence) usa la MISMA red de seguridad, no una llamada directa sin
+    # limite -- mismo motor, mismo formato de robustez en ambos caminos.
+    import inspect
+    from binoracle.workflows.genericverify import _add_exploit_evidence
+    src = inspect.getsource(_add_exploit_evidence)
+    assert "ThreadPoolExecutor" in src
+    assert "timeout=15" in src

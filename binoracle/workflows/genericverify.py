@@ -4611,7 +4611,7 @@ def verify_generic_path_traversal(
                         step(f"VERIFICADO (modo /etc/passwd): root:x:0:0: visible en la "
                              f"respuesta con {payload_desc}.")
                         _shot_url = (base_url + cand_ep + payload_value) if cand_up else (base_url + cand_ep)
-                        _add_exploit_evidence(
+                        _shot_ok = _add_exploit_evidence(
                             res=res, method=cand_meth, url=_shot_url,
                             resp_or_body=resp,
                             highlight="root:x:0:0:",
@@ -4626,7 +4626,7 @@ def verify_generic_path_traversal(
                         step(f"VERIFICADO: el secreto plantado aparecio literal en la respuesta con "
                              f"{payload_desc}.")
                         _shot_url = (base_url + cand_ep + payload_value) if cand_up else (base_url + cand_ep)
-                        _add_exploit_evidence(
+                        _shot_ok = _add_exploit_evidence(
                             res=res, method=cand_meth, url=_shot_url,
                             resp_or_body=resp,
                             highlight=secret,
@@ -4639,7 +4639,15 @@ def verify_generic_path_traversal(
                                             f"Payload: {payload_value}\n"
                                             f"Response body:\n{_resp_body[:400]}"),
                         )
-                    step("captura HTTP guardada en el informe.")
+                    # Bug real confirmado en vivo (CVE-2021-41773): este mensaje se logueaba
+                    # INCONDICIONALMENTE, afirmando que una IMAGEN se guardo cuando
+                    # _add_exploit_evidence solo garantiza el texto estructurado
+                    # (http_captures) -- Playwright puede fallar/colgar en silencio (ver su
+                    # propio docstring) y el informe final se quedaba sin ninguna captura
+                    # pese al mensaje de exito. Ahora refleja lo que de verdad paso.
+                    step("captura HTTP guardada en el informe." if _shot_ok else
+                        "evidencia HTTP guardada en el informe (captura Playwright no "
+                        "disponible esta vez -- solo texto estructurado)")
                     break
             tried_all.extend(tried)
             if found:
@@ -4714,7 +4722,7 @@ def verify_generic_path_traversal(
                                      f"via URL_PATH={bp!r} -- el middleware sirve ficheros fuera "
                                      f"del prefijo URL configurado.")
                                 _bp_url = target_url
-                                _add_exploit_evidence(
+                                _shot_ok = _add_exploit_evidence(
                                     res=res, method="GET", url=_bp_url,
                                     resp_or_body=resp, highlight=secret2,
                                     caption_es=(f"Bypass de prefijo URL confirmado: "
@@ -4727,7 +4735,10 @@ def verify_generic_path_traversal(
                                                     f"URL: {_bp_url}\n"
                                                     f"Response:\n{(resp.text or '')[:300]}"),
                                 )
-                                step("captura HTTP guardada en el informe.")
+                                step("captura HTTP guardada en el informe." if _shot_ok else
+                                    "evidencia HTTP guardada en el informe (captura "
+                                    "Playwright no disponible esta vez -- solo texto "
+                                    "estructurado)")
                                 break
                         except Exception as e:
                             tried_all.append({"payload": f"[bypass]{bp}", "error": str(e)})
@@ -6400,10 +6411,24 @@ def _confirm_string_in_baseline(
 def _add_exploit_evidence(res: "WpVerifyResult", method: str, url: str,
                           resp_or_body, highlight: str,
                           caption_es: str, caption_en: str,
-                          extra_terminal: str = "") -> None:
+                          extra_terminal: str = "") -> bool:
     """Helper universal: tras confirmar la explotacion, captura screenshot HTTP + http_capture.
     Llama a _screenshot_response (Playwright), almacena en res.evidence independientemente de
-    si Playwright esta disponible (el http_capture siempre se guarda)."""
+    si Playwright esta disponible (el http_capture siempre se guarda).
+
+    Devuelve True solo si de verdad se anadio al menos una imagen PNG real a
+    res.evidence['screenshots'] (Playwright funciono), False si Playwright fallo/colgo
+    (ambos ya tolerados con try/except, nunca rompen la verificacion en si) o si no habia
+    `extra_terminal` que capturar.
+
+    Bug real confirmado en vivo (CVE-2021-41773, Apache path traversal, VERIFICADO con
+    evidencia dura real -- el secreto plantado SI aparecio en la respuesta): cada call site
+    logueaba 'captura HTTP guardada en el informe' de forma INCONDICIONAL justo despues de
+    llamar a esta funcion, sin comprobar si Playwright realmente produjo una imagen -- el
+    informe final NO tenia ninguna captura embebida (0 'data:image' en el .md guardado), solo
+    el 'http_captures' de texto estructurado (que SI se guarda siempre, con o sin
+    Playwright). El mensaje de log afirmaba exito de imagen cuando solo se garantizaba texto."""
+    _screenshot_added = False
     if isinstance(resp_or_body, str):
         status = 200
         body = resp_or_body[:6000]
@@ -6443,9 +6468,22 @@ def _add_exploit_evidence(res: "WpVerifyResult", method: str, url: str,
         "highlight": highlight,
     })
 
-    # Try Playwright screenshot
-    try:
-        _png = _screenshot_response(url, method.upper(), status, body, highlight=highlight)
+    # Try Playwright screenshot. Mismo mecanismo de robustez ya usado por el camino binario
+    # (auto_chain.py::_capture_binary_verify_screenshot): un ThreadPoolExecutor con timeout
+    # corto, nunca una llamada directa sin limite -- Playwright/Chromium puede COLGARSE (no
+    # solo lanzar una excepcion) con contencion de recursos (un contenedor Docker ya activo
+    # a la vez, exactamente el momento en que esta funcion corre), y un try/except a secas
+    # no protege contra un hang, solo contra una excepcion. Sin esto, el camino web no tenia
+    # la misma red de seguridad que el camino binario ya tiene -- mismo motor, formato
+    # distinto de robustez.
+    import concurrent.futures as _cf_web
+    with _cf_web.ThreadPoolExecutor(max_workers=1) as _ex_web:
+        try:
+            _fut_png = _ex_web.submit(
+                _screenshot_response, url, method.upper(), status, body, highlight=highlight)
+            _png = _fut_png.result(timeout=15)
+        except Exception:
+            _png = None
         if _png:
             res.evidence.setdefault("screenshots", []).append({
                 "png_b64": _png,
@@ -6453,16 +6491,18 @@ def _add_exploit_evidence(res: "WpVerifyResult", method: str, url: str,
                 "caption_es": caption_es,
                 "caption_en": caption_en,
             })
-    except Exception:
-        pass
+            _screenshot_added = True
 
     # Optional terminal screenshot (for canary-type verification)
     if extra_terminal:
-        try:
-            _tpng = _screenshot_terminal_step(
-                "binoracle · explotacion confirmada", extra_terminal,
-                highlight=highlight,
-            )
+        with _cf_web.ThreadPoolExecutor(max_workers=1) as _ex_web2:
+            try:
+                _fut_tpng = _ex_web2.submit(
+                    _screenshot_terminal_step, "binoracle · explotacion confirmada",
+                    extra_terminal, highlight=highlight)
+                _tpng = _fut_tpng.result(timeout=15)
+            except Exception:
+                _tpng = None
             if _tpng:
                 res.evidence.setdefault("screenshots", []).append({
                     "png_b64": _tpng,
@@ -6470,8 +6510,9 @@ def _add_exploit_evidence(res: "WpVerifyResult", method: str, url: str,
                     "caption_es": caption_es + " (evidencia terminal)",
                     "caption_en": caption_en + " (terminal evidence)",
                 })
-        except Exception:
-            pass
+                _screenshot_added = True
+
+    return _screenshot_added
 
 
 def _take_generic_screenshots_sqli(
@@ -9058,7 +9099,7 @@ def verify_generic_ssti(
                     step(f"VERIFICADO: la respuesta contiene {payload_expected}, calculado por el "
                          f"motor de plantillas -- ese numero no aparece en el payload enviado.")
                     _ssti_url = base_url + ep_path
-                    _add_exploit_evidence(
+                    _shot_ok = _add_exploit_evidence(
                         res=res, method=cand_meth, url=_ssti_url,
                         resp_or_body=resp, highlight=str(payload_expected),
                         caption_es=(f"SSTI CONFIRMADA: '{cand_p}'={payload_value!r} — "
@@ -9068,7 +9109,9 @@ def verify_generic_ssti(
                                     f"engine evaluated expression and returned {payload_expected} "
                                     f"(not in the sent payload)."),
                     )
-                    step("captura HTTP guardada en el informe.")
+                    step("captura HTTP guardada en el informe." if _shot_ok else
+                        "evidencia HTTP guardada en el informe (captura Playwright no "
+                        "disponible esta vez -- solo texto estructurado)")
                     break
             tried_all.extend(tried)
             if found:
