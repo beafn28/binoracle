@@ -3099,6 +3099,38 @@ class _DockerLab:
         return None
 
 
+def _build_error_means_image_missing(build_err_lower: str) -> bool:
+    """True cuando `build_err_lower` (la salida de 'docker build', YA en minusculas) describe
+    una imagen base que genuinamente no existe/no se pudo resolver -- nunca un fallo
+    DISTINTO mas adelante en el mismo build (COPY a un fichero inexistente, un RUN que
+    falla, etc.) que simplemente comparte alguna palabra suelta con ese escenario.
+
+    Bug real GRAVE confirmado en vivo, dos veces (CVE-2017-5638/Apache Struts con la imagen
+    base 'tomcat:9.0', y CVE-2016-10033/PHPMailer con 'php:7.4-cli' -- AMBAS imagenes
+    confirmadas reales y descargables a mano con 'docker pull'): la condicion anterior
+    buscaba "load metadata for" en CUALQUIER parte del log completo Y "not found" en
+    CUALQUIER OTRA parte, sin relacion alguna entre ambas apariciones. buildkit SIEMPRE
+    imprime una linea '#N [internal] load metadata for <imagen>' para CUALQUIER FROM,
+    exista o no la imagen -- y 'not found' puede venir de un fallo COMPLETAMENTE distinto
+    mas adelante en el MISMO build (confirmado reproduciendo el build real: un COPY a un
+    fichero que el LLM nunca escribio, 'failed to calculate checksum...: "/server.php": not
+    found'). El resultado real: Qwen fue informado de que la imagen base "no existe" y
+    regenero el Dockerfile entero sin exito, cuando el unico problema real era un nombre de
+    fichero COPY equivocado. Las otras cuatro frases ya cubren por completo el caso real de
+    una imagen genuinamente ausente (confirmadas con un build real contra una imagen
+    inexistente: SIEMPRE aparecen 'pull access denied'/'repository does not exist' juntas).
+    Aqui se exige que 'not found' aparezca en la MISMA linea que 'load metadata for' (el
+    formato real de un fallo de metadata autentico), nunca en cualquier punto del log."""
+    return (
+        "pull access denied" in build_err_lower
+        or "repository does not exist" in build_err_lower
+        or "manifest unknown" in build_err_lower
+        or "failed to resolve source metadata" in build_err_lower
+        or any("load metadata for" in _line and "not found" in _line
+              for _line in build_err_lower.splitlines())
+    )
+
+
 def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
                            budget_s: float, setup_commands: Optional[List[str]] = None,
                            dockerfile_body: str = "",
@@ -3381,15 +3413,11 @@ def _bootstrap_generic_lab(source_dir: str, step, res: WpVerifyResult,
                     except Exception as _e_npm:
                         step(f"recuperacion npm: {_e_npm}")
         if not _recovered:
-            # Enrich the error message for common Docker pull failures
+            # Enrich the error message for common Docker pull failures -- ver el docstring
+            # de _build_error_means_image_missing para el falso positivo real que motivo
+            # separar esto en su propia funcion (verificable con sus propios tests).
             _be_low = (_build_err or "").lower()
-            _is_image_missing = (
-                "pull access denied" in _be_low
-                or "repository does not exist" in _be_low
-                or "manifest unknown" in _be_low
-                or "failed to resolve source metadata" in _be_low
-                or ("load metadata for" in _be_low and "not found" in _be_low)
-            )
+            _is_image_missing = _build_error_means_image_missing(_be_low)
             if _is_image_missing:
                 _img_in_err = re.search(r'for\s+([\w./-]+:\S+)', _build_err)
                 _img_name = _img_in_err.group(1) if _img_in_err else docker_image or "la imagen base"

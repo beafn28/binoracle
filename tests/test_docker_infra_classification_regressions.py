@@ -132,3 +132,53 @@ def test_binaryverify_genuine_missing_image_still_classified_as_image_not_found(
 
     assert bvr.evidence.get("infra_error") is None
     assert binaryverify.is_image_not_found(bvr) is True
+
+
+def test_build_error_means_image_missing_ignores_an_unrelated_copy_failure():
+    # Bug real GRAVE confirmado en vivo, dos veces (CVE-2017-5638/Apache Struts con la
+    # imagen base 'tomcat:9.0', y CVE-2016-10033/PHPMailer con 'php:7.4-cli' -- AMBAS
+    # imagenes confirmadas reales y descargables a mano con 'docker pull'): la condicion
+    # vieja buscaba "load metadata for" en CUALQUIER parte del log completo Y "not found"
+    # en CUALQUIER OTRA parte, sin relacion entre ambas. buildkit SIEMPRE imprime una
+    # linea '#N [internal] load metadata for <imagen>' para cualquier FROM, exista o no la
+    # imagen -- y 'not found' puede venir de un fallo COMPLETAMENTE distinto mas adelante
+    # en el MISMO build. Texto real, reproducido a mano contra un build real: un COPY a un
+    # fichero que el LLM nunca escribio (generó 'index.php', el Dockerfile pedia
+    # 'server.php').
+    from binoracle.workflows.genericverify import _build_error_means_image_missing
+
+    real_copy_failure = """
+#2 [internal] load metadata for docker.io/library/php:7.4-cli
+#2 DONE 0.6s
+#6 [3/3] COPY server.php /var/www/html/server.php
+#6 ERROR: failed to calculate checksum of ref xyz: "/server.php": not found
+#7 [1/3] FROM docker.io/library/php:7.4-cli@sha256:620a6b9f...
+#7 resolve docker.io/library/php:7.4-cli@sha256:620a6b9f... done
+#7 CANCELED
+""".lower()
+    assert _build_error_means_image_missing(real_copy_failure) is False
+
+
+def test_build_error_means_image_missing_still_detects_a_real_missing_image():
+    # Control: el caso real que esta funcion SI debe detectar -- texto real, reproducido a
+    # mano contra un 'docker build' con una imagen base que genuinamente no existe.
+    from binoracle.workflows.genericverify import _build_error_means_image_missing
+
+    real_missing_image = """
+#2 [internal] load metadata for docker.io/library/this-image-definitely-does-not-exist:latest
+#2 ERROR: pull access denied, repository does not exist or may require authorization: \
+server message: insufficient_scope: authorization failed
+""".lower()
+    assert _build_error_means_image_missing(real_missing_image) is True
+
+
+def test_build_error_means_image_missing_requires_same_line_co_occurrence():
+    # El fix exige que 'not found' aparezca en la MISMA linea que 'load metadata for' --
+    # confirma que lineas separadas, aunque ambas contengan su subcadena respectiva, no
+    # disparan un falso positivo (el caso exacto arreglado arriba, aislado).
+    from binoracle.workflows.genericverify import _build_error_means_image_missing
+
+    assert _build_error_means_image_missing(
+        "load metadata for some/image\nsomething unrelated not found later\n") is False
+    assert _build_error_means_image_missing(
+        "load metadata for some/image: manifest not found\n") is True
