@@ -7409,6 +7409,30 @@ def test_websource_fetch_source_respects_explicit_cms_hint(monkeypatch):
     assert calls == ["wp"]
 
 
+def test_websource_fetch_source_clones_gitlab_from_gitlab_com_not_github(monkeypatch):
+    # Bug real confirmado en vivo (CVE-2021-22205, GitLab ExifTool RCE): "gitlab" estaba en
+    # _GITHUB_CMS_REPOS como "gitlab-org/gitlab", pero ese repo NO existe en GitHub (404
+    # real, confirmado) -- GitLab aloja su propio codigo principal en gitlab.com, nunca un
+    # espejo en GitHub. El motor intentaba descargar un tarball de release de GitHub que
+    # siempre fallaba, y acababa sin ningun codigo fuente real para esta CVE.
+    from binoracle.workflows import websource as ws
+
+    assert "gitlab" not in ws._GITHUB_CMS_REPOS, (
+        "gitlab' no deberia estar en el dict de 'release tarball oficial en GitHub' -- "
+        "nunca tuvo uno")
+
+    calls = []
+
+    def fake_fetch_git_source(url, ref="", on_step=None, timeout=90.0):
+        calls.append((url, ref))
+        return ws.SourceFetchResult(ok=True, kind="git", source=url)
+
+    monkeypatch.setattr(ws, "fetch_git_source", fake_fetch_git_source)
+    r = ws.fetch_source("gitlab", version="13.10.3", cms_hint="gitlab")
+    assert r.ok
+    assert calls == [("https://gitlab.com/gitlab-org/gitlab", "13.10.3")]
+
+
 def test_drupalverify_check_prereqs_degrades_without_docker(monkeypatch):
     import binoracle.workflows.drupalverify as dv
     monkeypatch.setattr(dv, "_docker_daemon_ok", lambda timeout=8.0: False)
