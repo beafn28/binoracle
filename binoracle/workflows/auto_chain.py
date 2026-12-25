@@ -719,6 +719,8 @@ _WEB_SIGNALS = [
     "libwebp",
     "vcenter server plugin",
     "pulse connect secure",
+    "phpmailer",
+    "vbulletin",
 ]
 _BIN_SIGNALS = [
     "buffer overflow", "heap overflow", "stack overflow", "heap corruption",
@@ -2649,6 +2651,55 @@ def _build_from_source_dockerfile_asan(repo_url: str, commit_hash: str) -> str:
     )
 
 
+def _repo_is_nodejs_project(repo_url: str, timeout: float = 45.0) -> bool:
+    """True cuando el repo REAL tiene un 'package.json' en su raiz -- senal fiable de que es
+    un paquete Node.js/npm, nunca un proyecto C/C++ (que es lo que
+    _build_from_source_dockerfile/_asan asumen incondicionalmente).
+
+    Bug real confirmado en vivo (CVE-2023-29017, vm2 -- sandbox escape de Node.js, codigo
+    100% JavaScript, sin binding.gyp ni dependencias nativas): _try_build_from_source_
+    strategy encontro un commit vulnerable + parche reales y eligio correctamente esta
+    estrategia sobre el apt-install/harness-inventado -- pero el Dockerfile generico que
+    genera asume SIEMPRE un toolchain C/C++ (autoreconf/cmake/make contra 'FROM
+    ubuntu:22.04'), que nunca instala Node.js. poc_cmd='node /tmp/exploit.js' fallo con
+    'node: not found' (exit 127), dos veces (sin y con ASan, que tampoco aplica a JS puro),
+    pese a que el proyecto real y el commit exacto SI se identificaron correctamente.
+    Best-effort: False si no se puede clonar o si hay cualquier error, nunca lanza."""
+    if not repo_url:
+        return False
+    try:
+        from .websource import fetch_git_source
+        fr = fetch_git_source(repo_url, timeout=timeout)
+        if not fr.ok or not fr.local_path:
+            return False
+        return os.path.isfile(os.path.join(fr.local_path, "package.json"))
+    except Exception:
+        return False
+
+
+def _build_from_source_dockerfile_node(repo_url: str, commit_hash: str) -> str:
+    """Analogo de _build_from_source_dockerfile, pero para un proyecto Node.js/npm real (ver
+    _repo_is_nodejs_project) -- 'FROM node:20' en vez de 'FROM ubuntu:22.04', 'npm install'/
+    'npm ci' en vez de autoreconf/cmake/make. Incluye build-essential/python3 de todas formas
+    (image node:20-bullseye ya los trae via node-gyp, pero mantenerlos explicitos es barato y
+    generico): muchos paquetes npm con dependencias nativas via node-gyp los necesitan en
+    tiempo de 'npm install', aunque el proyecto concreto bajo prueba no los use.
+
+    Motivado por CVE-2023-29017 (vm2): confirmado en vivo que el proyecto real es 100%
+    JavaScript (sin binding.gyp), asi que esto no es una suposicion especifica de vm2 -- es
+    el equivalente generico, para Node.js, del mismo Dockerfile C/C++ de arriba."""
+    return (
+        f"FROM node:20-bullseye\n"
+        f"ENV DEBIAN_FRONTEND=noninteractive\n"
+        f"WORKDIR /src\n"
+        f"RUN git clone {repo_url}.git . || git clone {repo_url} .\n"
+        f"RUN git checkout {commit_hash}\n"
+        f"RUN git submodule update --init --recursive --depth 1 || true\n"
+        f"RUN (npm ci || npm install) || true\n"
+        f"RUN (test -f tsconfig.json && npx tsc) || true\n"
+    )
+
+
 def _capture_binary_verify_screenshot(
         result: "ChainResult", cve_id: str, title_suffix: str, content: str,
         highlight: str, step: Callable) -> None:
@@ -2791,7 +2842,13 @@ def _try_build_from_source_strategy(
          f"commit del parche conocido ({patch_commit[:12]}) en {repo_url} -- construyendo el "
          f"proyecto REAL desde el codigo fuente en vez de un paquete apt o un harness C "
          f"inventado por el LLM...")
-    dockerfile_fn = _build_from_source_dockerfile
+    _is_node_project = _repo_is_nodejs_project(repo_url)
+    if _is_node_project:
+        step(f"  '{repo_url}' tiene package.json en su raiz -- es un proyecto Node.js/npm, "
+            f"no C/C++; usando un Dockerfile 'FROM node:20' en vez del generico de "
+            f"autotools/cmake (que nunca instala Node)")
+    dockerfile_fn = _build_from_source_dockerfile_node if _is_node_project \
+        else _build_from_source_dockerfile
     crash_patterns = [crash_pattern] if crash_pattern else []
     wr_vuln = verify_binary_crash_via_dockerfile(
         dockerfile_body=dockerfile_fn(repo_url, vulnerable_commit),
@@ -2805,7 +2862,14 @@ def _try_build_from_source_strategy(
         # instrumentacion. Antes de rendirse, reintenta UNA vez con AddressSanitizer (ver
         # _build_from_source_dockerfile_asan): si el build SIN ASan fallo por otra razon
         # ("docker build fallo" en el detail), ASan no la arregla, no tiene sentido reintentar.
-        if "docker build fallo" not in (wr_vuln.detail or ""):
+        # ASan nunca aplica a un proyecto Node.js puro (ver _is_node_project arriba) -- es
+        # una flag de compilador C/C++, y _build_from_source_dockerfile_asan asume ese mismo
+        # toolchain que ya sabemos que no aplica aqui. Reintentar con el seria repetir
+        # exactamente el mismo build de antes (o peor, volver a 'FROM ubuntu:22.04' sin
+        # Node), nunca una segunda oportunidad real.
+        if _is_node_project:
+            pass
+        elif "docker build fallo" not in (wr_vuln.detail or ""):
             step(f"  build-desde-fuente (commit vulnerable, sin ASan) no confirmo crash: "
                  f"{(wr_vuln.detail or '')[:150]} -- reintentando con AddressSanitizer (algunos "
                  f"bugs de memoria reales no pisan pagina no mapeada sin instrumentacion)...")

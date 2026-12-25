@@ -1379,3 +1379,79 @@ def test_real_cli_tool_candidates_skips_test_and_vendor_dirs(monkeypatch, tmp_pa
 def test_real_cli_tool_candidates_empty_without_repo_url():
     from binoracle.workflows.auto_chain import _real_cli_tool_candidates
     assert _real_cli_tool_candidates("") == []
+
+
+def test_repo_is_nodejs_project_detects_package_json(monkeypatch, tmp_path):
+    # Bug real confirmado en vivo (CVE-2023-29017, vm2 -- sandbox escape de Node.js, codigo
+    # 100% JavaScript, sin binding.gyp ni dependencias nativas): _try_build_from_source_
+    # strategy encontro un commit vulnerable + parche reales y eligio correctamente esta
+    # estrategia -- pero el Dockerfile generico asume SIEMPRE un toolchain C/C++
+    # (autoreconf/cmake/make contra 'FROM ubuntu:22.04'), que nunca instala Node.js.
+    # poc_cmd='node /tmp/exploit.js' fallo con 'node: not found' (exit 127), dos veces (sin
+    # y con ASan, que tampoco aplica a JS puro), pese a que el proyecto y el commit exacto
+    # SI se identificaron correctamente. Confirmado reproduciendo el build real: el
+    # Dockerfile 'FROM node:20-bullseye' + 'npm install' SI instala y carga vm2 en el
+    # commit vulnerable exacto.
+    from binoracle.workflows import auto_chain, websource
+
+    (tmp_path / "package.json").write_text('{"name": "vm2"}')
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=str(tmp_path))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    assert auto_chain._repo_is_nodejs_project("https://github.com/patriksimek/vm2") is True
+
+
+def test_repo_is_nodejs_project_false_for_a_c_project(monkeypatch, tmp_path):
+    from binoracle.workflows import auto_chain, websource
+
+    (tmp_path / "configure.ac").write_text("AC_INIT([libwebp])")
+
+    def fake_fetch_git_source(url, ref="", dest_dir="", on_step=None, timeout=90.0):
+        return websource.SourceFetchResult(ok=True, kind="git", source=url, local_path=str(tmp_path))
+    monkeypatch.setattr(websource, "fetch_git_source", fake_fetch_git_source)
+
+    assert auto_chain._repo_is_nodejs_project("https://github.com/webmproject/libwebp") is False
+
+
+def test_repo_is_nodejs_project_empty_without_repo_url():
+    from binoracle.workflows.auto_chain import _repo_is_nodejs_project
+    assert _repo_is_nodejs_project("") is False
+
+
+def test_build_from_source_dockerfile_node_uses_npm_not_autotools():
+    from binoracle.workflows.auto_chain import _build_from_source_dockerfile_node
+    df = _build_from_source_dockerfile_node("https://github.com/patriksimek/vm2", "abc123")
+    assert df.startswith("FROM node:20")
+    assert "npm" in df
+    assert "autoreconf" not in df and "cmake" not in df
+    assert "abc123" in df
+
+
+def test_source_build_strategy_uses_node_dockerfile_for_a_nodejs_project(monkeypatch):
+    # Integracion: cuando el repo real es un proyecto Node.js, _try_build_from_source_
+    # strategy debe construir el Dockerfile 'FROM node:...', nunca el generico de
+    # autotools/cmake que nunca instala Node.
+    from binoracle.workflows import auto_chain, binaryverify
+
+    monkeypatch.setattr(auto_chain, "_repo_is_nodejs_project", lambda repo_url, timeout=45.0: True)
+
+    captured = []
+
+    def fake_verify(dockerfile_body, poc_cmd, **kw):
+        captured.append(dockerfile_body)
+        return WpVerifyResult(ok=True, available=True, verified=False, detail="no confirmado")
+
+    monkeypatch.setattr(binaryverify, "verify_binary_crash_via_dockerfile", fake_verify)
+
+    cve_info = _Info(
+        description="vm2 sandbox escape via Promise handling",
+        references=[{"url": "https://github.com/patriksimek/vm2/commit/"
+                            "d534e5785f38307b70d3aac1945260a261a94d50"}])
+    out = auto_chain._try_build_from_source_strategy(
+        cve_info, "node /tmp/exploit.js", "", [], lambda m: None)
+    assert out is not None
+    assert captured, "verify_binary_crash_via_dockerfile nunca se llamo"
+    for df in captured:
+        assert df.startswith("FROM node:20"), df[:60]
