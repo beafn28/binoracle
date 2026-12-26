@@ -10422,7 +10422,22 @@ def run_request_chain(
                 _2xx = status in range(200, 300)
                 _status_ok = (_2xx if expect_status is None
                               else status == expect_status)
-                _confirm_ok = (not confirm) or (confirm in body)
+                # Strip any echo of this step's own request values (query/body/params/path)
+                # before matching: an app that reflects input (or a 5xx page that re-prints it)
+                # must not "confirm" a string the attacker merely sent.
+                _echo_srcs: list = [_qparams, _step_params, ep, url]
+                try:
+                    import json as _jb
+                    _echo_srcs.append(_jb.loads(body_raw) if body_raw else None)
+                except Exception:
+                    from urllib.parse import parse_qsl as _pq
+                    _echo_srcs.append(dict(_pq(str(body_raw or ""), keep_blank_values=True))
+                                      if body_raw else None)
+                    _echo_srcs.append(body_raw)
+                _echo_srcs.append(hdrs)
+                _body_cmp = (_strip_payload_echo(body, confirm, *_echo_srcs)
+                             if confirm else body)
+                _confirm_ok = (not confirm) or (confirm in _body_cmp)
                 # confirm_timing: response must take at least N seconds (blind SQLi SLEEP)
                 if _confirm_timing is not None:
                     _timing_ok = _elapsed >= _confirm_timing
