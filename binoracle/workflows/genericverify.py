@@ -11872,6 +11872,44 @@ def _try_weaponize_generic(
     return result
 
 
+def _strip_payload_echo(text: str, confirm_string: str, *sources) -> str:
+    """Remove from `text` any echo of the REQUEST values (query/body params) that themselves
+    contain `confirm_string`. An app that reflects its input (or a 4xx/5xx page that
+    re-prints it) would otherwise "confirm" a string the attacker merely sent. Echo forms
+    removed: raw, HTML-escaped, URL-encoded, '+'-encoded and JSON-escaped. Content the server
+    produced on its own (command output, file content) is left untouched."""
+    if not text or not confirm_string:
+        return text
+    import html as _h
+    import json as _j
+    from urllib.parse import quote as _q
+    cs = confirm_string.lower()
+    vals: list = []
+
+    def _collect(o):
+        if isinstance(o, dict):
+            for v in o.values():
+                _collect(v)
+        elif isinstance(o, (list, tuple)):
+            for v in o:
+                _collect(v)
+        elif o is not None:
+            v = str(o)
+            if v and cs in v.lower():
+                vals.append(v)
+
+    for src in sources:
+        _collect(src)
+    out = text
+    for v in vals:
+        forms = {v, _h.escape(v), _h.escape(v, quote=False), _q(v), _q(v, safe=""),
+                 v.replace(" ", "+"), _j.dumps(v)[1:-1]}
+        for f in sorted(forms, key=len, reverse=True):
+            if f:
+                out = out.replace(f, "")
+    return out
+
+
 def verify_generic_http_confirm(
     source_dir: str, endpoint: str, http_method: str = "GET",
     confirm_string: str = "", patched_patterns: Optional[List[str]] = None,
@@ -11968,7 +12006,10 @@ def verify_generic_http_confirm(
         except Exception:
             pass
         _headers_str = " ".join(f"{k}: {v}" for k, v in _resp_headers.items())
-        _searchable = body + "\n" + _headers_str
+        # Strip echo of the request's own params that carry confirm_string (reflection / error
+        # page re-printing the input is not exploit evidence).
+        _searchable = _strip_payload_echo(body + "\n" + _headers_str, confirm_string,
+                                          query_params, post_data)
 
         if patched_patterns and any(pat.lower() in body.lower() for pat in patched_patterns):
             matched = next(p for p in patched_patterns if p.lower() in body.lower())
@@ -12083,7 +12124,9 @@ def verify_generic_http_confirm(
                     _ct_headers_str = " ".join(
                         f"{k}: {v}" for k, v in
                         (dict(_ct_resp.headers) if hasattr(_ct_resp, "headers") else {}).items())
-                    _ct_searchable = _ct_body + "\n" + _ct_headers_str
+                    _ct_searchable = _strip_payload_echo(
+                        _ct_body + "\n" + _ct_headers_str, confirm_string,
+                        query_params, post_data)
                     if confirm_string.lower() in _ct_searchable.lower():
                         step(f"Content-Type retry encontro confirm_string con "
                              f"{'form-encoded' if _ct_is_json else 'JSON'}")
@@ -12158,7 +12201,8 @@ def verify_generic_http_confirm(
                     _alt_kwargs["data"] = post_data
                 _alt_resp = _http_request(m, _alt_url, **_alt_kwargs)
                 _alt_body = _alt_resp.text if hasattr(_alt_resp, "text") else ""
-                if confirm_string.lower() in _alt_body.lower():
+                if confirm_string.lower() in _strip_payload_echo(
+                        _alt_body, confirm_string, query_params, post_data).lower():
                     # Same baseline/negative-control guard as the primary endpoint match
                     # above (~linea 11698-11746): this alt-endpoint variant (trailing-slash
                     # toggle or parent-path truncation) can land on a totally different page
