@@ -14707,10 +14707,12 @@ def verify_generic_php_object_injection(
                     step(f"VERIFICADO: POI canary via param={param}")
                     return res
 
-                if confirm_string and confirm_string in body and (
+                if confirm_string and confirm_string in body and 200 <= st < 400 and (
                         _confirm_string_in_baseline(
                             confirm_string, base_url, endpoint, method=m,
                             target_url=full_url) is not True):
+                    # A 4xx/5xx page is a rejection (it can re-print request fields);
+                    # only a 2xx/3xx response counts as confirm_string evidence.
                     # Baseline guard: bare endpoint (no injected param) must NOT already
                     # contain confirm_string, else it is boilerplate, not unserialize() proof.
                     res.verified = True
