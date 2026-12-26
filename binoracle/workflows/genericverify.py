@@ -12863,7 +12863,10 @@ def verify_generic_jwt_bypass(
             # boilerplate on EVERY response to this endpoint (error page, generic nav text)
             # produced a guaranteed false VERIFIED regardless of whether the forged JWT was
             # actually accepted.
-            if confirm_string and confirm_string in body and confirm_string not in _baseline_body:
+            # Require a 2xx/3xx status: a 4xx/5xx page that echoes the request (or an error
+            # template containing confirm_string) is a rejection, not an accepted token.
+            if (confirm_string and confirm_string in body and confirm_string not in _baseline_body
+                    and 200 <= st < 400):
                 confirmed = True
             elif not confirm_string and st in (200, 201, 202, 204):
                 # Only flag if the endpoint was NOT already publicly accessible
@@ -13007,7 +13010,10 @@ def verify_generic_nosql_injection(
             # the other confirm_string call sites. NoSQL already fetches its own control
             # response (body_ctrl) above as the negative control for the status/length diffs
             # below, so that SAME response is reused here instead of a second generic probe.
-            if confirm_string and confirm_string in body and confirm_string not in body_ctrl:
+            # Require a 2xx/3xx status: a 4xx/5xx rejection page that echoes the request is
+            # not evidence of a successful injection.
+            if (confirm_string and confirm_string in body and confirm_string not in body_ctrl
+                    and 200 <= st < 400):
                 confirmed = True
             elif not confirm_string and st in (200, 201, 202) and _is_access_denied_status(st_ctrl):
                 confirmed = True
@@ -13211,7 +13217,10 @@ def verify_generic_ldap_injection(
             # that SAME response is reused here instead of calling _confirm_string_in_baseline
             # (which would issue a SECOND, generic no-body request through a different
             # transport -- not an equivalent or better negative control for an auth form).
-            if confirm_string and confirm_string in body and confirm_string not in body_ctrl:
+            # Require a 2xx/3xx status: a 4xx/5xx rejection page that echoes the request is
+            # not evidence of a successful injection.
+            if (confirm_string and confirm_string in body and confirm_string not in body_ctrl
+                    and 200 <= st < 400):
                 confirmed = True
             elif not confirm_string and st in (200, 201, 202) and _is_access_denied_status(st_ctrl):
                 confirmed = True
