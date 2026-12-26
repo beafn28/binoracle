@@ -14655,6 +14655,13 @@ def verify_generic_php_object_injection(
                         headers={"Content-Type": "application/json"}, timeout=12)
                 body = getattr(r, "text", "") or ""
                 st = r.status_code
+                # An app that merely reflects the param (or a 4xx page that re-prints
+                # the request) echoes the canary class name we sent; strip that echo so
+                # only server-produced evidence (PHP class-not-found/incomplete-class
+                # warnings, confirm_string) counts.
+                body = _strip_payload_echo(body, "BinOracleCanary", canary_payload)
+                if confirm_string:
+                    body = _strip_payload_echo(body, confirm_string, canary_payload)
 
                 # Canary class name in PHP error/warning = unserialize ran
                 if ("BinOracleCanary" in body or
@@ -14773,6 +14780,8 @@ def verify_generic_php_object_injection(
                             data=_json.dumps({param: gadget_payload}),
                             headers={"Content-Type": "application/json"}, timeout=12)
                     body = getattr(r, "text", "") or ""
+                    if signal:
+                        body = _strip_payload_echo(body, signal, gadget_payload)
                     if signal and signal in body:
                         res.verified = True
                         res.ok = True
