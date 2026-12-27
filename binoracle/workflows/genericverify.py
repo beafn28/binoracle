@@ -15269,7 +15269,7 @@ def verify_generic_information_disclosure(
                         http_method.upper() if http_method else "GET",
                         boot.base_url + endpoint, timeout=10, allow_redirects=False)
                     _cs_body = _cs_resp.text or ""
-                    if _cs_resp.status_code < 500 and confirm_string.lower() in _cs_body.lower():
+                    if 200 <= _cs_resp.status_code < 400 and confirm_string.lower() in _cs_body.lower():
                         # Negative-control baseline guard: the disclosure endpoint IS the probe
                         # here (no payload variant to compare against), so a confirm_string that
                         # is generic/boilerplate text present everywhere on this app (nav, footer,
@@ -16115,7 +16115,8 @@ def verify_generic_broken_access_control(
                     try:
                         _bola_r = _rq.get(_bola_url, timeout=10)
                         _bola_body = _bola_r.text or ""
-                        if confirm_string and not _bac_boilerplate and confirm_string in _bola_body:
+                        if (confirm_string and not _bac_boilerplate and confirm_string in _bola_body
+                                and 200 <= _bola_r.status_code < 400):
                             res.verified = True
                             res.ok = True
                             res.evidence.update({
