@@ -16768,7 +16768,10 @@ def verify_generic_account_takeover(
                 res.detail = f"account-takeover: error al trigger reset: {e}"
                 return res
 
-            if confirm_string and confirm_string in _reset_body:
+            # A 4xx/5xx reset page is a rejection (possibly echoing the request), not
+            # evidence of a working reset flow: require a 2xx/3xx status.
+            if (confirm_string and confirm_string in _reset_body
+                    and 200 <= r_reset.status_code < 400):
                 # Negative-control guard (reuses the same _confirm_string_in_baseline()
                 # helper already relied on by verify_generic_http_confirm's primary/alt-endpoint
                 # matches, generalized here): this request is the BARE, unmodified password-reset
