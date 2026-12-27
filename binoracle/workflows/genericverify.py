@@ -16585,8 +16585,10 @@ def verify_generic_race_condition(
                 # A single response containing confirm_string is the endpoint's normal
                 # success path, not a race: >=2 concurrent responses within the same
                 # burst must carry it to prove the action executed more than once.
+                # A 4xx/5xx rejection page that echoes the request is not an executed action.
                 _burst_hits = [x for x in _batch
-                               if _race_cs and _race_cs in x.get("body", "")]
+                               if _race_cs and _race_cs in x.get("body", "")
+                               and 200 <= x.get("status", -1) < 400]
                 if len(_burst_hits) >= 2:
                     for r in _burst_hits[:1]:
                         _all_statuses = [x["status"] for x in _results]
@@ -16630,7 +16632,8 @@ def verify_generic_race_condition(
                         pass
                 # Count how many bursts saw confirm_string — if ≥2 it's proven
                 _confirm_hits = sum(1 for r in _results
-                                    if _race_cs and _race_cs in r.get("body", ""))
+                                    if _race_cs and _race_cs in r.get("body", "")
+                                    and 200 <= r.get("status", -1) < 400)
                 _double_proven = _dr_key_found or _confirm_hits >= 2
                 if not _double_proven:
                     # Can't distinguish race from a naturally idempotent endpoint
