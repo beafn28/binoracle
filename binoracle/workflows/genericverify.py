@@ -14384,7 +14384,10 @@ def verify_generic_mass_assignment(
             # Check confirm_string first -- negative-control guard: must appear in the
             # probe response AND be ABSENT from the clean baseline, otherwise it's just
             # boilerplate every registration returns regardless of the injected fields.
-            string_ok = bool(confirm_string and confirm_string in body_text
+            # A confirm_string that is merely an echo of the submitted request body
+            # (e.g. the injected field value) is not proof: strip that echo first.
+            _body_cmp = _strip_payload_echo(body_text, confirm_string, probe_body)
+            string_ok = bool(confirm_string and confirm_string in _body_cmp
                               and confirm_string not in baseline_body_text)
             # Check for admin field signals in response, same baseline guard applied
             admin_signals = [
