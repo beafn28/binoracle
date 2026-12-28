@@ -17419,6 +17419,17 @@ def verify_generic_missing_authorization(
                         step(f"confirm_string '{confirm_string}' ya presente SIN header de bypass "
                              f"-- no es evidencia del bypass middleware, se ignora")
                         continue
+                    # Without a confirm_string the only evidence is the status flip, so it must
+                    # be a real 2xx whose body differs from the blocked baseline: a 3xx (e.g.
+                    # x-forwarded-proto/host forcing an https/canonical redirect) or an identical
+                    # body is not an authorization bypass.
+                    if (not confirm_string
+                            and (_status not in range(200, 300)
+                                 or (_baseline and len(_baseline) > 1
+                                     and (_baseline[1] or "") == body))):
+                        step(f"middleware header {_hdr_key}: status {_status} sin confirm_string "
+                             f"(redireccion o cuerpo identico al baseline) -- no es bypass")
+                        continue
                     if _base_status in (401, 403) and _status in range(200, 400):
                         res.verified = True
                         res.ok = True
