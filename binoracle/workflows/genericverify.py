@@ -11103,6 +11103,9 @@ def verify_generic_graphql_bypass(
             res.detail = ("GRAPHQL INTROSPECTION anonima habilitada — esquema completo accesible "
                           "sin autenticacion (information disclosure confirmado)")
             step("VERIFICADO: introspection anonima habilitada → confirmed")
+            res.evidence["intro_status"] = s_intro
+            res.evidence["intro_body_recorte"] = b_intro[:200].decode("utf-8", "replace")
+            return res
         step(f"  introspección: status={s_intro} graphql={'SI' if has_gql else 'NO'}")
         res.evidence["intro_status"] = s_intro
         res.evidence["intro_body_recorte"] = b_intro[:200].decode("utf-8", "replace")
