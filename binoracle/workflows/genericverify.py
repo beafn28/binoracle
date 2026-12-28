@@ -17702,7 +17702,9 @@ def verify_generic_user_enumeration(
             res.evidence["nonexist_elapsed_s"] = round(nonexist_elapsed, 3)
 
             # Check confirm_string in existing response
-            if confirm_string and confirm_string in existing_body:
+            # A 5xx page for the existing account is a server error (possibly echoing the
+            # probed username), not an enumeration oracle; login failures are 2xx/3xx/4xx.
+            if confirm_string and confirm_string in existing_body and existing_sc < 500:
                 if confirm_string not in nonexist_body:
                     res.verified = True
                     res.ok = True
