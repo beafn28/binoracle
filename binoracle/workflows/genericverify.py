@@ -13901,24 +13901,28 @@ def verify_generic_zip_slip(
                 body = (body_bytes or b"").decode("utf-8", errors="replace")
                 step(f"  upload response [{_arc_type}]: status={st} len={len(body)}")
 
-            # Check 1: token in upload response (server processes inline)
-            if canary_token in body:
-                res.verified = True
-                res.ok = True
-                res.evidence["zipslip_path"] = traversal_path
-                res.evidence["zipslip_token"] = canary_token
-                res.detail = (f"ZIP-SLIP CONFIRMADO (inline): token {canary_token!r} en "
-                              f"respuesta del upload via entry {traversal_path!r}")
-                step("VERIFICADO: zip-slip — token en respuesta del upload")
-                _add_exploit_evidence(
-                    res=res, method=http_method, url=base_url + upload_endpoint,
-                    resp_or_body=body, highlight=canary_token,
-                    caption_es=(f"ZIP-SLIP CONFIRMADO: entrada {traversal_path!r} "
-                                f"traverso fuera del directorio de extraccion."),
-                    caption_en=(f"ZIP-SLIP CONFIRMED: entry {traversal_path!r} "
-                                f"traversed outside extraction directory."),
-                )
-                return res
+                # Check 1: token in upload response (server processes inline).
+                # Evaluated per archive variant (zip, tar.gz, ...) right after its own
+                # upload — checking only after the inner loop would silently discard
+                # every variant's response except the last one tried.
+                if canary_token in body:
+                    res.verified = True
+                    res.ok = True
+                    res.evidence["zipslip_path"] = traversal_path
+                    res.evidence["zipslip_archive_type"] = _arc_type
+                    res.evidence["zipslip_token"] = canary_token
+                    res.detail = (f"ZIP-SLIP CONFIRMADO (inline, {_arc_type}): token {canary_token!r} en "
+                                  f"respuesta del upload via entry {traversal_path!r}")
+                    step(f"VERIFICADO: zip-slip [{_arc_type}] — token en respuesta del upload")
+                    _add_exploit_evidence(
+                        res=res, method=http_method, url=base_url + upload_endpoint,
+                        resp_or_body=body, highlight=canary_token,
+                        caption_es=(f"ZIP-SLIP CONFIRMADO: entrada {traversal_path!r} "
+                                    f"traverso fuera del directorio de extraccion."),
+                        caption_en=(f"ZIP-SLIP CONFIRMED: entry {traversal_path!r} "
+                                    f"traversed outside extraction directory."),
+                    )
+                    return res
 
             # Check 2: probe confirm_endpoint
             if confirm_endpoint:
