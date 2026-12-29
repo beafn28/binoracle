@@ -16888,13 +16888,18 @@ def verify_generic_account_takeover(
                             # - confirm_string present in response body, OR
                             # - Set-Cookie with a session/auth token name
                             _login_body = r_login.text or ""
+                            # A re-rendered failed-login form can echo the submitted
+                            # email/password (which may contain confirm_string): strip it.
+                            _login_body_cmp = _strip_payload_echo(
+                                _login_body, confirm_string,
+                                {"email": _victim_email, "password": _new_pass})
                             _login_cookies = r_login.headers.get("Set-Cookie", "")
                             _has_session = bool(
                                 re.search(r'(?i)(session|auth|token|jwt|sid)[\w_-]*\s*=\s*[A-Za-z0-9%._-]{8,}',
                                           _login_cookies)
                             )
                             _login_proven = (
-                                (confirm_string and confirm_string in _login_body)
+                                (confirm_string and confirm_string in _login_body_cmp)
                                 or (_has_session and r_login.status_code in (200, 302)
                                     and "invalid" not in _login_body.lower()
                                     and "incorrect" not in _login_body.lower()
