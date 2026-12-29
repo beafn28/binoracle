@@ -15307,7 +15307,10 @@ def verify_generic_information_disclosure(
                     _cs_resp = _rq_cs.request(
                         http_method.upper() if http_method else "GET",
                         boot.base_url + endpoint, timeout=10, allow_redirects=False)
-                    _cs_body = _cs_resp.text or ""
+                    # Strip any echo of the requested endpoint/URL (a page that merely
+                    # re-prints the path we asked for must not "confirm" the string).
+                    _cs_body = _strip_payload_echo(
+                        _cs_resp.text or "", confirm_string, endpoint, boot.base_url + endpoint)
                     if 200 <= _cs_resp.status_code < 400 and confirm_string.lower() in _cs_body.lower():
                         # Negative-control baseline guard: the disclosure endpoint IS the probe
                         # here (no payload variant to compare against), so a confirm_string that
