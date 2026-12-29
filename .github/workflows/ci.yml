@@ -31,6 +31,20 @@ on:
       - ".github/workflows/ci.yml"
       - "pyproject.toml"
       - "setup.cfg"
+# Serializar runs de este workflow (no por rama): el flake recurrente de
+# test_autocanary_verifies_leakable_sample (ver el comentario de timeout_native en
+# binoracle/workflows/_sandbox.py) no es un bug de la logica de verificacion -- es contencion
+# real de CPU/IO cuando varios runs de `ci` caen al mismo tiempo en el pool de runners
+# compartido (confirmado en vivo: 3 runs concurrentes el 2026-12-x, y de nuevo el 2026-12-29
+# tras subir timeout_native 90->180->240 dos veces para el MISMO sintoma). Subir el timeout
+# por tercera vez solo pospone el mismo fallo bajo mas contencion y alarga aun mas una suite
+# que ya tarda ~54 min; serializar los runs (en vez de dejarlos competir por el mismo runner)
+# ataca la causa real sin tocar ninguna logica de verificacion ni de autocanary. No cancela
+# un run en curso (cancel-in-progress: false) para no perder una verificacion real a medio
+# terminar -- solo evita que un run NUEVO arranque mientras otro ya esta usando el pool.
+concurrency:
+  group: ci-shared-runner-pool
+  cancel-in-progress: false
 jobs:
   test:
     # Pinned to 24.04, NOT ubuntu-latest: confirmado en vivo (2026-12-14) que ubuntu-latest paso
