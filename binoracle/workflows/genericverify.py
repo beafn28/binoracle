@@ -12948,8 +12948,14 @@ def verify_generic_jwt_bypass(
             # actually accepted.
             # Require a 2xx/3xx status: a 4xx/5xx page that echoes the request (or an error
             # template containing confirm_string) is a rejection, not an accepted token.
-            if (confirm_string and confirm_string in body and confirm_string not in _baseline_body
-                    and 200 <= st < 400):
+            # Strip any echo of the requested endpoint/URL first: a 2xx/3xx page that merely
+            # re-prints the request path (which may itself contain confirm_string) is not
+            # evidence the forged token was accepted.
+            _jwt_body_cmp = (_strip_payload_echo(body, confirm_string, endpoint,
+                                                 base_url.rstrip("/") + endpoint)
+                             if confirm_string else body)
+            if (confirm_string and confirm_string in _jwt_body_cmp
+                    and confirm_string not in _baseline_body and 200 <= st < 400):
                 confirmed = True
             elif not confirm_string and st in (200, 201, 202, 204):
                 # Only flag if the endpoint was NOT already publicly accessible
@@ -17446,7 +17452,10 @@ def verify_generic_missing_authorization(
                     continue
                 _status, body = _result
                 _hdr_key = list(_mw_hdr.keys())[0]
-                if _status in range(200, 400) and (not confirm_string or confirm_string in body):
+                _mw_body_cmp = (_strip_payload_echo(body, confirm_string, endpoint,
+                                                    boot.base_url + endpoint, _mw_hdr)
+                                if confirm_string else body)
+                if _status in range(200, 400) and (not confirm_string or confirm_string in _mw_body_cmp):
                     _baseline = _probe(boot.base_url + endpoint, http_method.upper(), {})
                     _base_status = _baseline[0] if _baseline else 999
                     # Negative control: a confirm_string already present in the blocked
