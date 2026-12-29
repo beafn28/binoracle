@@ -13089,7 +13089,11 @@ def verify_generic_nosql_injection(
             # below, so that SAME response is reused here instead of a second generic probe.
             # Require a 2xx/3xx status: a 4xx/5xx rejection page that echoes the request is
             # not evidence of a successful injection.
-            if (confirm_string and confirm_string in body and confirm_string not in body_ctrl
+            # Strip any echo of the submitted payload values: an app that reflects the
+            # (injected) username/params in a 2xx page must not "confirm" a string we sent.
+            _body_cs = (_strip_payload_echo(body, confirm_string, payload)
+                        if confirm_string else body)
+            if (confirm_string and confirm_string in _body_cs and confirm_string not in body_ctrl
                     and 200 <= st < 400):
                 confirmed = True
             elif not confirm_string and st in (200, 201, 202) and _is_access_denied_status(st_ctrl):
@@ -13296,7 +13300,11 @@ def verify_generic_ldap_injection(
             # transport -- not an equivalent or better negative control for an auth form).
             # Require a 2xx/3xx status: a 4xx/5xx rejection page that echoes the request is
             # not evidence of a successful injection.
-            if (confirm_string and confirm_string in body and confirm_string not in body_ctrl
+            # Strip any echo of the submitted payload values: an app that reflects the
+            # (injected) username/params in a 2xx page must not "confirm" a string we sent.
+            _body_cs = (_strip_payload_echo(body, confirm_string, payload)
+                        if confirm_string else body)
+            if (confirm_string and confirm_string in _body_cs and confirm_string not in body_ctrl
                     and 200 <= st < 400):
                 confirmed = True
             elif not confirm_string and st in (200, 201, 202) and _is_access_denied_status(st_ctrl):
