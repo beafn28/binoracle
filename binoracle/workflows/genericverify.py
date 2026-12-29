@@ -10681,7 +10681,12 @@ def verify_generic_header_bypass_candidates(
             # path or the site root is boilerplate (error-page / layout text), not proof the
             # endpoint leaks data. Unreachable controls -> unknown -> don't block.
             _cs_boiler = False
-            if confirm_string and confirm_string in body_normal:
+            # Echo guard: a page that merely re-prints the requested endpoint/URL (which may
+            # itself contain confirm_string) is not evidence the endpoint leaks data.
+            _body_normal_cmp = (_strip_payload_echo(body_normal, confirm_string,
+                                                    {"e": endpoint, "u": url})
+                                if confirm_string else body_normal)
+            if confirm_string and confirm_string in _body_normal_cmp:
                 _ctrl_paths = ["/" + secrets.token_hex(8) + "-binoracle-nx"]
                 if endpoint.strip("/"):
                     _ctrl_paths.append("/")
@@ -10697,7 +10702,7 @@ def verify_generic_header_bypass_candidates(
                              "-- boilerplate, no es evidencia")
                         break
             string_hit = (bool(confirm_string) and not _cs_boiler
-                          and confirm_string in body_normal) or _body_has_sensitive
+                          and confirm_string in _body_normal_cmp) or _body_has_sensitive
             if string_hit:
                 ok_res = WpVerifyResult()
                 ok_res.verified = True
