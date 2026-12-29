@@ -10747,7 +10747,12 @@ def verify_generic_header_bypass_candidates(
 
             blocked = _is_access_denied_status(status_normal)
             bypassed = status_bypass in range(200, 300) or _cand_redirect_bypass
-            string_ok = (not confirm_string) or (confirm_string in body_bypass)
+            # Echo guard: a page that merely re-prints the bypass header value / endpoint
+            # (which may itself contain confirm_string) is not evidence of protected content.
+            _body_bypass_cmp = (_strip_payload_echo(body_bypass, confirm_string,
+                                                    {"h": hdr, "v": val, "e": endpoint})
+                                if confirm_string else body_bypass)
+            string_ok = (not confirm_string) or (confirm_string in _body_bypass_cmp)
             # Negative control: a confirm_string already in the blocked (un-bypassed) response
             # is generic page text, not evidence the bypass reached protected content.
             if confirm_string and string_ok and confirm_string in body_normal:
