@@ -12047,7 +12047,7 @@ def verify_generic_http_confirm(
         # Strip echo of the request's own params that carry confirm_string (reflection / error
         # page re-printing the input is not exploit evidence).
         _searchable = _strip_payload_echo(body + "\n" + _headers_str, confirm_string,
-                                          query_params, post_data)
+                                          query_params, post_data, endpoint, url)
 
         if patched_patterns and any(pat.lower() in body.lower() for pat in patched_patterns):
             matched = next(p for p in patched_patterns if p.lower() in body.lower())
@@ -12164,7 +12164,7 @@ def verify_generic_http_confirm(
                         (dict(_ct_resp.headers) if hasattr(_ct_resp, "headers") else {}).items())
                     _ct_searchable = _strip_payload_echo(
                         _ct_body + "\n" + _ct_headers_str, confirm_string,
-                        query_params, post_data)
+                        query_params, post_data, endpoint, url)
                     if confirm_string.lower() in _ct_searchable.lower():
                         step(f"Content-Type retry encontro confirm_string con "
                              f"{'form-encoded' if _ct_is_json else 'JSON'}")
@@ -12240,7 +12240,8 @@ def verify_generic_http_confirm(
                 _alt_resp = _http_request(m, _alt_url, **_alt_kwargs)
                 _alt_body = _alt_resp.text if hasattr(_alt_resp, "text") else ""
                 if confirm_string.lower() in _strip_payload_echo(
-                        _alt_body, confirm_string, query_params, post_data).lower():
+                        _alt_body, confirm_string, query_params, post_data,
+                        endpoint, url, _alt_url).lower():
                     # Same baseline/negative-control guard as the primary endpoint match
                     # above (~linea 11698-11746): this alt-endpoint variant (trailing-slash
                     # toggle or parent-path truncation) can land on a totally different page
