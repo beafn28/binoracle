@@ -14156,6 +14156,11 @@ def verify_generic_multistep(
 
         # Final step: check overall confirm_string
         final_body = body_text  # from last step
+        # Strip any echo of the last step's own request values (params/body/headers/URL):
+        # an app that reflects its input must not "confirm" a string the chain merely sent.
+        if confirm_string:
+            final_body = _strip_payload_echo(
+                final_body, confirm_string, params, body_raw, headers, endpoint, url)
         # Same negative-control guard as the other confirm_string call sites: a
         # confirm_string already present on the bare final endpoint (no chain input) is
         # boilerplate, not exploit-specific evidence.
