@@ -4549,7 +4549,12 @@ def verify_generic_path_traversal(
                     # ALSO present on a bare, non-traversal request to this same endpoint is
                     # boilerplate, not proof the traversal payload reached the filesystem.
                     if (not present and confirm_string
-                            and confirm_string.lower() in _resp_body.lower()
+                            # Strip any echo of the request payload/path first: a page that
+                            # reflects the traversal payload must not confirm a confirm_string
+                            # that is merely part of what we sent.
+                            and confirm_string.lower() in _strip_payload_echo(
+                                _resp_body, confirm_string, payload_value,
+                            ).lower()
                             # 4xx/5xx error pages echo the request (path/params); a
                             # confirm_string inside one is not file content.
                             and 200 <= (getattr(resp, "status_code", 0) or 0) < 400
