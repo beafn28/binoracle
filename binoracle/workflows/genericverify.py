@@ -15457,7 +15457,8 @@ def verify_generic_information_disclosure(
                     step(f"VERIFICADO — information disclosure en {_ep}: canario/secreto presente")
                     return res
                 # Check for generic sensitive key leakage
-                if confirm_string and confirm_string in body and (
+                if confirm_string and confirm_string.lower() in _strip_payload_echo(
+                        body, confirm_string, _ep, boot.base_url + _ep).lower() and (
                         _confirm_string_in_baseline(
                             confirm_string, boot.base_url, "/", fallback_to_root=False,
                             target_url=boot.base_url + _ep) is not True):
@@ -16211,7 +16212,9 @@ def verify_generic_broken_access_control(
                     # Success: 200 or 201 where we'd expect 401/403, with confirm_string
                     _is_success = r.status_code in (200, 201, 204)
                     _has_confirm = bool(confirm_string and not _bac_boilerplate
-                                         and confirm_string in body)
+                                         and confirm_string.lower() in _strip_payload_echo(
+                                             body, confirm_string, _ep, boot.base_url + _ep,
+                                             _hdrs).lower())
                     _deny_body = any(w in body.lower() for w in
                                      ("unauthorized", "forbidden", "access denied",
                                       "not allowed", "permission denied"))
