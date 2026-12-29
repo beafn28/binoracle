@@ -13476,7 +13476,12 @@ def verify_generic_csrf(
         # A 4xx/5xx is the server REJECTING the cross-origin request; its error page can
         # echo the submitted form (incl. confirm_string) without any state change.
         _csrf_accepted = isinstance(st, int) and 200 <= st < 400
-        if (confirm_string and confirm_string in body and _csrf_accepted
+        # Strip any echo of the submitted form/headers/URL: an app that re-prints its
+        # input must not "confirm" a string the attacker request merely carried.
+        _csrf_body_cmp = (_strip_payload_echo(
+            body, confirm_string, params, body_data, hdrs, endpoint, base_url.rstrip("/") + endpoint)
+            if confirm_string else body)
+        if (confirm_string and confirm_string in _csrf_body_cmp and _csrf_accepted
                 and _csrf_baseline_hit is not True):
             res.verified = True
             res.ok = True
