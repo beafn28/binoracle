@@ -14736,7 +14736,8 @@ def verify_generic_php_object_injection(
                 # warnings, confirm_string) counts.
                 body = _strip_payload_echo(body, "BinOracleCanary", canary_payload)
                 if confirm_string:
-                    body = _strip_payload_echo(body, confirm_string, canary_payload)
+                    body = _strip_payload_echo(body, confirm_string, canary_payload,
+                                           endpoint, full_url)
 
                 # Canary class name in PHP error/warning = unserialize ran
                 if ("BinOracleCanary" in body or
