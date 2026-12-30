@@ -22654,7 +22654,8 @@ def test_genericverify_csrf_confirm_string_guarded_by_baseline(monkeypatch, tmp_
 
 def test_genericverify_csrf_confirm_string_still_confirms_real_mutation(monkeypatch, tmp_path):
     # Negative regression: confirm_string present ONLY on the cross-origin attack
-    # response (not on the bare baseline) must still verify.
+    # response (not on the bare baseline) and not merely an echo of the submitted
+    # form must still verify.
     import binoracle.workflows.genericverify as gv
 
     class _FakeLab:
@@ -22673,7 +22674,7 @@ def test_genericverify_csrf_confirm_string_still_confirms_real_mutation(monkeypa
 
     def fake_http_lab(base_url, endpoint, method, headers=None, body=None,
                        params=None, files=None, timeout=15.0):
-        return (200, {}, b"<html>bio updated to hacked_via_csrf</html>")
+        return (200, {}, b"<html>profile_saved_marker_7f3a</html>")
 
     def fake_http_request(method, url, headers=None, timeout=15.0, **kw):
         return _FakeResp(200, "<html>no changes</html>", url=url)
@@ -22683,7 +22684,7 @@ def test_genericverify_csrf_confirm_string_still_confirms_real_mutation(monkeypa
 
     res = gv.verify_generic_csrf(
         str(tmp_path), "/profile/update", "POST",
-        confirm_string="hacked_via_csrf",
+        confirm_string="profile_saved_marker_7f3a",
         parameters={"bio": "hacked_via_csrf"},
         on_step=lambda m: None,
     )
