@@ -16834,6 +16834,11 @@ def verify_generic_account_takeover(
 
             # A 4xx/5xx reset page is a rejection (possibly echoing the request), not
             # evidence of a working reset flow: require a 2xx/3xx status.
+            # Strip any echo of the submitted reset params / endpoint / URL: a page that merely
+            # re-prints the victim's email or the request URL must not "confirm" a string we sent.
+            if confirm_string:
+                _reset_body = _strip_payload_echo(
+                    _reset_body, confirm_string, _params, endpoint, boot.base_url + endpoint)
             if (confirm_string and confirm_string in _reset_body
                     and 200 <= r_reset.status_code < 400):
                 # Negative-control guard (reuses the same _confirm_string_in_baseline()
