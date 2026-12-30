@@ -16174,7 +16174,10 @@ def verify_generic_broken_access_control(
                     try:
                         _bola_r = _rq.get(_bola_url, timeout=10)
                         _bola_body = _bola_r.text or ""
-                        if (confirm_string and not _bac_boilerplate and confirm_string in _bola_body
+                        if (confirm_string and not _bac_boilerplate
+                                and confirm_string in _strip_payload_echo(
+                                    _bola_body, confirm_string, _bola_url, _bola_ep,
+                                    bola_id_param, _victim_id)
                                 and 200 <= _bola_r.status_code < 400):
                             res.verified = True
                             res.ok = True
@@ -16196,7 +16199,9 @@ def verify_generic_broken_access_control(
                 try:
                     _pv_r = _rq.request(http_method.upper(), boot.base_url + _pv, timeout=10)
                     _pv_body = _pv_r.text or ""
-                    if (confirm_string and not _bac_boilerplate and confirm_string in _pv_body
+                    if (confirm_string and not _bac_boilerplate
+                            and confirm_string in _strip_payload_echo(
+                                _pv_body, confirm_string, _pv, boot.base_url + _pv)
                             and _pv_r.status_code in range(200, 400)):
                         res.verified = True
                         res.ok = True
