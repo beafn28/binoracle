@@ -13757,6 +13757,11 @@ def verify_generic_business_logic(
                  "no son evidencia fiable en este target, se requiere confirm_string explicito")
 
         def _is_success(st: int, body: str) -> bool:
+            if confirm_string:
+                # Strip any echo of the submitted params/URL: an app that re-prints its
+                # input must not "confirm" a string the attack request merely carried.
+                body = _strip_payload_echo(
+                    body, confirm_string, base_params, endpoint, base_url.rstrip("/") + endpoint)
             if confirm_string and confirm_string in body:
                 # A 4xx/5xx page is a rejection (possibly echoing the request), not
                 # acceptance of the manipulated values: require a 2xx/3xx status.
