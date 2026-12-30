@@ -17348,8 +17348,18 @@ def verify_generic_missing_authorization(
                              "-- boilerplate, no es evidencia")
                         break
 
-            def _cs_hit(_b: str) -> bool:
-                return bool(confirm_string) and not _cs_boiler and confirm_string in _b
+            def _cs_hit(_b: str, *extra_sources) -> bool:
+                # Strip any echo of the request itself (endpoint/URL, plus whatever
+                # bypass header/body/path variant this probe sent) before matching:
+                # a page that merely re-prints what we sent (error page, reflected
+                # path) must not "confirm" a string the probe happened to carry.
+                # Mirrors the echo guard Phase 1d (middleware-header bypass) already
+                # applies inline, generalized here for every phase in this function.
+                if not confirm_string or _cs_boiler:
+                    return False
+                _b_cmp = _strip_payload_echo(
+                    _b, confirm_string, endpoint, boot.base_url + endpoint, *extra_sources)
+                return confirm_string in _b_cmp
 
             # --- Phase 1: unauthenticated (original method) ---
             for _m in _METHODS_TO_TRY[:3]:
@@ -17414,7 +17424,7 @@ def verify_generic_missing_authorization(
                 if _result is None:
                     continue
                 _status, body = _result
-                if _cs_hit(body) and _status in range(200, 400):
+                if _cs_hit(body, _override_hdr) and _status in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -17434,7 +17444,7 @@ def verify_generic_missing_authorization(
                 if _result is None:
                     continue
                 _status, body = _result
-                if _cs_hit(body) and _status in range(200, 400):
+                if _cs_hit(body, _path_v) and _status in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -17519,7 +17529,7 @@ def verify_generic_missing_authorization(
                              "Accept": "application/json"},
                     timeout=10, allow_redirects=False)
                 _jstatus, _jbody = _r_json.status_code, _r_json.text or ""
-                if _cs_hit(_jbody) and _jstatus in range(200, 400):
+                if _cs_hit(_jbody, _json_post_params) and _jstatus in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -17596,7 +17606,7 @@ def verify_generic_missing_authorization(
                 if _result is None:
                     continue
                 _status, body = _result
-                if _cs_hit(body) and _status in range(200, 400):
+                if _cs_hit(body, _hdrs) and _status in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
@@ -17616,7 +17626,7 @@ def verify_generic_missing_authorization(
                 if _result is None:
                     continue
                 _status, body = _result
-                if _cs_hit(body) and _status in range(200, 400):
+                if _cs_hit(body, _ip_hdr) and _status in range(200, 400):
                     res.verified = True
                     res.ok = True
                     res.evidence.update({
