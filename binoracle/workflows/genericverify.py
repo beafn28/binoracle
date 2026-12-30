@@ -9531,14 +9531,14 @@ def verify_generic_header_bypass(
         blocked_normally = _is_access_denied_status(status_normal)
         bypassed = status_bypass in range(200, 300) or _redirect_bypass
         # For XSS payloads in confirm_string, also check unescaped reflection
-        _xss_reflected = (confirm_string and
-                          any(c in confirm_string for c in ("<", "alert(", "onerror")) and
-                          _check_xss_reflected(body_bypass, confirm_string))
         # Echo guard: a 2xx page that merely re-prints the manipulated URL / bypass header value
         # (which may itself contain confirm_string, e.g. '/admin/..;/') is not exploit evidence.
         _body_bypass_cmp = (_strip_payload_echo(body_bypass, confirm_string,
                                                 {"u": bypass_url, "v": bypass_value})
                             if confirm_string else body_bypass)
+        _xss_reflected = (confirm_string and
+                          any(c in confirm_string for c in ("<", "alert(", "onerror")) and
+                          _check_xss_reflected(_body_bypass_cmp, confirm_string))
         string_ok = (not confirm_string) or (confirm_string in _body_bypass_cmp) or _xss_reflected
         # Negative control: the un-bypassed (blocked) response is already in hand. If it ALREADY
         # contains confirm_string (generic error/login-page text), the string says nothing about
