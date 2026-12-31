@@ -17784,6 +17784,12 @@ def verify_generic_user_enumeration(
             # Check confirm_string in existing response
             # A 5xx page for the existing account is a server error (possibly echoing the
             # probed username), not an enumeration oracle; login failures are 2xx/3xx/4xx.
+            # Strip any echo of the probed username/param/URL: an app that re-prints the
+            # submitted account (e.g. "Invalid password for admin") must not "confirm" a
+            # confirm_string that is merely the probe value we sent.
+            if confirm_string and existing_body:
+                existing_body = _strip_payload_echo(
+                    existing_body, confirm_string, {_probe_param: user}, user, ep, url)
             if confirm_string and confirm_string in existing_body and existing_sc < 500:
                 if confirm_string not in nonexist_body:
                     res.verified = True
