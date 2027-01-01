@@ -15015,7 +15015,19 @@ def verify_wordpress_missing_auth_probe(
             # a la home page (sin el endpoint/exploit) — si aparece alli, es boilerplate, no
             # evidencia especifica de information-disclosure. Mismo patron que
             # _confirm_string_in_baseline en genericverify.py.
-            _confirm_hit = bool(confirm_string and confirm_string.lower() in body.lower())
+            # Eco de peticion: una pagina que simplemente refleja los parametros/nonce que
+            # nosotros mismos enviamos (error 2xx que re-imprime el request, endpoint/URL en
+            # un mensaje, etc.) no debe "confirmar" un confirm_string que viajaba en esos
+            # mismos parametros. Quitar esas formas de eco antes de comparar -- mismo guard
+            # que _strip_payload_echo aplica en todos los puntos de confirm_string de
+            # genericverify.py, generalizado aqui para cualquier variante de parametros que
+            # esta sonda haya llegado a enviar (params_dict original, reintento con nonce).
+            from .genericverify import _strip_payload_echo as _sp_echo
+            _body_cmp = (_sp_echo(body, confirm_string, params_dict,
+                                  locals().get("_params_with_nonce"), endpoint,
+                                  boot.base_url + endpoint)
+                         if confirm_string else body)
+            _confirm_hit = bool(confirm_string and confirm_string.lower() in _body_cmp.lower())
             _confirm_in_baseline = False
             if _confirm_hit:
                 try:
@@ -16042,8 +16054,15 @@ def verify_wordpress_idor(
         # request, already fetched) gives a baseline from the SAME site with no exploit —
         # if confirm_string is already there, it isn't exploit-specific. Same pattern as
         # _confirm_string_in_baseline in genericverify.py.
+        # Eco de peticion: el endpoint puede simplemente reflejar el id/parametros que
+        # nosotros mismos enviamos (_exploit_params) en una pagina de error o de rechazo;
+        # eso no debe "confirmar" un confirm_string que viajaba en esos mismos parametros.
+        from .genericverify import _strip_payload_echo as _sp_echo2
+        _exploit_body_cmp = (_sp_echo2(_exploit_body, confirm_string, _exploit_params,
+                                       endpoint, boot.base_url + endpoint)
+                              if confirm_string else _exploit_body)
         _confirm_found = bool(
-            confirm_string and confirm_string.lower() in _exploit_body.lower()
+            confirm_string and confirm_string.lower() in _exploit_body_cmp.lower()
             and confirm_string.lower() not in (_permalink_r.text or "").lower())
         _idor_succeeded = _secret_found or _confirm_found
 
