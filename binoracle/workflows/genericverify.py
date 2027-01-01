@@ -19022,7 +19022,15 @@ def verify_generic_websocket_hijacking(
             step(f"websocket-hijacking: sin baseline — {res.detail}")
             return res
 
-        if confirm_string and confirm_string not in control["frame_payload"]:
+        # A WS server that echoes the probe frame (send_message) back must not "confirm" a
+        # confirm_string that we ourselves sent: strip request echo from every frame payload.
+        def _ws_frame(_d: dict) -> str:
+            _fp = _d.get("frame_payload") or ""
+            if confirm_string and send_message:
+                _fp = _strip_payload_echo(_fp, confirm_string, send_message, ws_path)
+            return _fp
+
+        if confirm_string and confirm_string not in _ws_frame(control):
             res.ok = True
             res.detail = (f"websocket-hijacking: el handshake de CONTROL subio a WS pero el "
                           f"confirm_string '{confirm_string[:40]}' no aparecio en la respuesta "
@@ -19039,7 +19047,7 @@ def verify_generic_websocket_hijacking(
         res.evidence["attacker_origin"] = attacker_origin
 
         _attack_confirmed = attack["upgraded"] and (
-            not confirm_string or confirm_string in attack["frame_payload"])
+            not confirm_string or confirm_string in _ws_frame(attack))
 
         # Negative control: CSWSH needs the victim's AMBIENT credential to matter. Without any
         # cookie, or if the same handshake works anonymously (legit Origin, no cookie), the WS
@@ -19054,7 +19062,7 @@ def verify_generic_websocket_hijacking(
                                                "", send_message)
                 res.evidence["anon_status_line"] = anon["status_line"]
                 if anon["upgraded"] and (
-                        not confirm_string or confirm_string in anon["frame_payload"]):
+                        not confirm_string or confirm_string in _ws_frame(anon)):
                     _attack_confirmed = False
                     res.limitations.append("el handshake SIN cookie tambien reproduce la "
                                            "evidencia: el WS es publico, la cookie no es lo "
