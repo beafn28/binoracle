@@ -9750,8 +9750,13 @@ def _analyze_response_body(
                 score += 0.70
                 signals.append(f"SQL error signature: '{_err[:40]}'")
                 break
-        # Row count or data exfiltration
-        if confirm_string and confirm_string in _body:
+        # Row count or data exfiltration. A payload that embeds confirm_string itself
+        # (e.g. a UNION SELECT literal matching it) would otherwise be "confirmed" by a
+        # page that merely echoes the submitted query/param — strip that echo first,
+        # same guard _strip_payload_echo already applies at every other confirm_string
+        # call site in this file.
+        _body_sqli_cmp = _strip_payload_echo(_body, confirm_string, payload)
+        if confirm_string and confirm_string in _body_sqli_cmp:
             score += 0.80
             signals.append(f"confirm_string '{confirm_string[:40]}' found")
         elif any(pat in _body for pat in ("binoracle", "0x62696e6f", "sleep(5)", "SLEEP(5)")):
