@@ -966,10 +966,14 @@ def verify_drupal_exposure(
             step(f"respuesta: HTTP {resp.status_code}, {len(body)}B")
             # Check confirm_string; for XSS also verify it's not HTML-escaped
             _cs_lower = (confirm_string or "").lower()
-            _cs_in_body = _cs_lower in body.lower()
+            # Eco de peticion: si la pagina solo refleja la URL/params enviados, el
+            # confirm_string no es evidencia de explotacion (mismo guard que genericverify).
+            from .genericverify import _strip_payload_echo as _sp_echo_drupal
+            _cmp = _sp_echo_drupal(body, confirm_string, url, _params_dict) if confirm_string else body
+            _cs_in_body = _cs_lower in _cmp.lower()
             # For XSS: reject if the string appears only HTML-escaped (&lt;...&gt;)
-            _body_escaped = body.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&#039;", "'").replace("&quot;", '"')
-            _cs_unescaped = _cs_lower in _body_escaped.lower() and "&lt;" + _cs_lower[:3] not in body.lower()
+            _body_escaped = _cmp.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&#039;", "'").replace("&quot;", '"')
+            _cs_unescaped = _cs_lower in _body_escaped.lower() and "&lt;" + _cs_lower[:3] not in _cmp.lower()
             _static_hit = None
             if (_cs_in_body or _cs_unescaped) and _params_dict:
                 # Negative control: with attacker-supplied params, the confirm string must
