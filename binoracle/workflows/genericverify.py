@@ -9519,7 +9519,9 @@ def verify_generic_header_bypass(
             "location_sin_bypass": _loc_normal,
             "location_con_bypass": _loc_bypass,
             "confirm_string": confirm_string,
-            "confirm_string_presente": bool(confirm_string and confirm_string in body_bypass),
+            "confirm_string_presente": bool(
+                confirm_string and confirm_string in _strip_payload_echo(
+                    body_bypass, confirm_string, {"u": bypass_url, "v": bypass_value})),
             "respuesta_cuerpo_recorte": body_bypass[:500],
         }
 
@@ -11441,7 +11443,10 @@ def verify_generic_cors_misconfig(
                 # positivos p.ej. Origin "null" dentro de "nullable.example" o una lista.
                 reflected = acao.strip().lower() == _test_origin.strip().lower()
                 credentials_true = acac == "true"
-                confirm_found = bool(confirm_string and confirm_string in resp_body)
+                # Strip request echo (Origin / URL) so a page re-printing them is not "found".
+                confirm_found = bool(
+                    confirm_string and confirm_string in _strip_payload_echo(
+                        resp_body, confirm_string, {"o": _test_origin, "u": url}))
                 tried.append({"endpoint": ep, "origin": _test_origin, "acao": acao, "acac": acac,
                               "reflejado": reflected, "credentials": credentials_true,
                               "confirm_found": confirm_found, "status": r.status_code})
