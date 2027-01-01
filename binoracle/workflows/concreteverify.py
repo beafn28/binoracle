@@ -139,7 +139,13 @@ def verify_concrete_web_cve(
 
         if r.status_code in (200, 201):
             _static_hit = None
-            if confirm_string and confirm_string in (r.text or ""):
+            # Eco de peticion: quitar del cuerpo lo que solo refleja los params/URL enviados
+            # antes de comparar confirm_string (mismo guard que genericverify).
+            from .genericverify import _strip_payload_echo as _sp_echo
+            _body_cmp = (_sp_echo(r.text or "", confirm_string, parameters, payload,
+                                  endpoint, target_url)
+                         if confirm_string else (r.text or ""))
+            if confirm_string and confirm_string in _body_cmp:
                 from .genericverify import _confirm_string_in_baseline
                 _static_hit = _confirm_string_in_baseline(
                     confirm_string, base_url, endpoint, method=http_method,
@@ -150,7 +156,7 @@ def verify_concrete_web_cve(
                     "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
                     "contenido generico de la pagina, no prueba de explotacion")
                 res.detail = "LEAD (no confirmado): confirm_string presente tambien en baseline"
-            elif confirm_string and confirm_string in (r.text or ""):
+            elif confirm_string and confirm_string in _body_cmp:
                 res.verified = True
                 res.ok = True
                 res.confidence = "confirmed"
