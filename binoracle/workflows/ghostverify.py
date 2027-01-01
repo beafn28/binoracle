@@ -323,7 +323,11 @@ def _ghost_run_request_chain(base_url: str, chain: list,
                     return True, f"SSRF VERIFICADO: callback recibido (token={_ssrf_token[:8]}…)", final_evidence
                 return False, f"SSRF no verificado: callback no recibido — HTTP {status}", final_evidence
             if cs:
-                if cs in body_text:
+                # Eco de peticion: la URL/body/headers del paso ya contienen cs; un endpoint que
+                # solo refleja su propia peticion no debe confirmar (mismo guard que genericverify).
+                from .genericverify import _strip_payload_echo as _sp_echo_ghost_chain
+                _cmp_body = _sp_echo_ghost_chain(body_text, cs, url, body_data, hdrs)
+                if cs in _cmp_body:
                     if (not expect_status
                             and _chain_final_confirm_is_baseline(cs, base_url, ep, method, hdrs, url)):
                         final_evidence["confirm_in_baseline"] = True
@@ -851,7 +855,10 @@ def verify_ghost_cve(
         # Negative-control baseline guard: confirm_string also present on the same endpoint with
         # no payload applied is generic page text, not exploit evidence.
         _static_hit = None
-        if r.status_code in (200, 201) and confirm_string and confirm_string in (r.text or ""):
+        from .genericverify import _strip_payload_echo as _sp_echo_ghost
+        _resp_cmp = (_sp_echo_ghost(r.text or "", confirm_string, target_url, body, headers)
+                     if confirm_string else (r.text or ""))
+        if r.status_code in (200, 201) and confirm_string and confirm_string in _resp_cmp:
             from .genericverify import _confirm_string_in_baseline
             _static_hit = _confirm_string_in_baseline(
                 confirm_string, base_url, endpoint, method=http_method.upper(),
@@ -861,7 +868,7 @@ def verify_ghost_cve(
                     "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
                     "contenido generico, no prueba de explotacion")
         if r.status_code in (200, 201):
-            if confirm_string and not _static_hit and confirm_string in (r.text or ""):
+            if confirm_string and not _static_hit and confirm_string in _resp_cmp:
                 res.verified = True
                 res.ok = True
                 res.confidence = "confirmed"
