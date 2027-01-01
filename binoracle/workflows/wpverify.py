@@ -735,7 +735,13 @@ def _wp_run_request_chain(
                 final_evidence["elapsed_s"] = round(_elapsed_chain, 2)
             cs = sd.get("confirm_string", "")
             if cs:
-                if cs in body_text:
+                # Eco de peticion: URL/params/body/headers del paso pueden contener cs; un
+                # endpoint que solo refleja su peticion no debe confirmar (guard de genericverify).
+                from .genericverify import _strip_payload_echo as _sp_echo_wpchain
+                _cmp_body = _sp_echo_wpchain(
+                    body_text, cs, url, body_data, hdrs,
+                    {k: _sub(str(v)) for k, v in (sd.get("params") or {}).items()})
+                if cs in _cmp_body:
                     if (not expect_st and _confirm_timing is None
                             and _chain_final_confirm_is_baseline(cs, base_url, ep, method, hdrs, url)):
                         final_evidence["confirm_in_baseline"] = True
