@@ -16623,7 +16623,13 @@ def verify_generic_race_condition(
                                           json=_params if _use_json else None,
                                           timeout=15)
                         with _blast_lock:
-                            _burst_results.append({"status": r.status_code, "body": (r.text or "")[:400]})
+                            # A response that merely echoes the race params / requested URL
+                            # (which may themselves contain confirm_string) is not proof
+                            # the action executed: strip the request echo before storing.
+                            _rb = (_strip_payload_echo(r.text or "", confirm_string,
+                                                       _params, _url, endpoint)
+                                   if confirm_string else (r.text or ""))
+                            _burst_results.append({"status": r.status_code, "body": _rb[:400]})
                     except Exception as exc:
                         with _blast_lock:
                             _burst_results.append({"status": -1, "error": str(exc)})
