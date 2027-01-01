@@ -297,7 +297,12 @@ def verify_cockpit_cve(
         # extrajo un confirm_string para el CVE (algo frecuente). Ahora
         # string_ok solo es True cuando SI hay confirm_string y aparece en el
         # cuerpo -- prueba dura real, no un 2xx cualquiera.
-        string_ok = bool(confirm_string) and (confirm_string in body)
+        # Eco de peticion: quitar del cuerpo lo que solo refleja payload/URL/valor de bypass enviados
+        # antes de comparar confirm_string (mismo guard que genericverify).
+        from .genericverify import _strip_payload_echo as _sp_echo
+        _body_cmp = (_sp_echo(body, confirm_string, payload, endpoint, url, bypass_value)
+                     if confirm_string else body)
+        string_ok = bool(confirm_string) and (confirm_string in _body_cmp)
         bypassed = status in range(200, 300)
 
         # Negative-control baseline guard: a confirm_string that also appears on the

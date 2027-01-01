@@ -260,7 +260,12 @@ def verify_statamic_cve(
 
         # string_ok solo es True con confirm_string real presente en el cuerpo: sin el,
         # 'bypassed and string_ok' se reducia a 'cualquier 2xx' => verified=True sin prueba.
-        string_ok = bool(confirm_string) and (confirm_string in body)
+        # Eco de peticion: quitar del cuerpo lo que solo refleja payload/URL/valor de bypass enviados
+        # antes de comparar confirm_string (mismo guard que genericverify).
+        from .genericverify import _strip_payload_echo as _sp_echo
+        _body_cmp = (_sp_echo(body, confirm_string, payload, endpoint, url, bypass_value)
+                     if confirm_string else body)
+        string_ok = bool(confirm_string) and (confirm_string in _body_cmp)
         bypassed = status in range(200, 300)
 
         # Negative-control baseline guard: a confirm_string that is also present on the same
