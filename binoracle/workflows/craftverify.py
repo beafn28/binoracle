@@ -317,9 +317,17 @@ def verify_craft_web_cve(
 
             body_text = r.text or ""
             _effective_confirm = confirm_string or _nonce_confirm
+            # Eco de peticion: craftverify envia confirm_string/nonce como parte de
+            # target_url/body/headers (construidos arriba); un endpoint que simplemente
+            # refleja esos mismos valores en un 2xx/500 no debe "confirmar" la vulnerabilidad.
+            # Mismo patron que _strip_payload_echo aplica en genericverify.py/wpverify.py.
+            from .genericverify import _strip_payload_echo as _sp_echo_craft
+            body_text_cmp = (_sp_echo_craft(body_text, _effective_confirm, target_url,
+                                             body, headers, parameters)
+                              if _effective_confirm else body_text)
             if r.status_code in (200, 201, 500):
                 _static_hit = None
-                if (_effective_confirm and _effective_confirm in body_text
+                if (_effective_confirm and _effective_confirm in body_text_cmp
                         and _confirm_is_static and _effective_confirm == confirm_string):
                     from .genericverify import _confirm_string_in_baseline
                     _static_hit = _confirm_string_in_baseline(
@@ -331,7 +339,7 @@ def verify_craft_web_cve(
                         "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
                         "contenido generico de la pagina, no prueba de explotacion")
                     res.detail = "LEAD (no confirmado): confirm_string presente tambien en baseline"
-                elif _effective_confirm and _effective_confirm in body_text:
+                elif _effective_confirm and _effective_confirm in body_text_cmp:
                     res.verified = True
                     res.ok = True
                     res.confidence = "confirmed"
@@ -547,9 +555,16 @@ def verify_craft_web_cve(
 
             body_text = r.text or ""
             _effective_confirm = confirm_string or _nonce_confirm
+            # Eco de peticion: ver comentario identico en el bloque de arriba (path
+            # lab generico) -- mismo guard _strip_payload_echo, aplicado aqui para el
+            # path de Docker Craft-especifico.
+            from .genericverify import _strip_payload_echo as _sp_echo_craft2
+            body_text_cmp = (_sp_echo_craft2(body_text, _effective_confirm, target_url,
+                                              body, headers, parameters)
+                              if _effective_confirm else body_text)
             if r.status_code in (200, 201, 500):
                 _static_hit = None
-                if (_effective_confirm and _effective_confirm in body_text
+                if (_effective_confirm and _effective_confirm in body_text_cmp
                         and _confirm_is_static and _effective_confirm == confirm_string):
                     from .genericverify import _confirm_string_in_baseline
                     _static_hit = _confirm_string_in_baseline(
@@ -561,7 +576,7 @@ def verify_craft_web_cve(
                         "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
                         "contenido generico de la pagina, no prueba de explotacion")
                     res.detail = "LEAD (no confirmado): confirm_string presente tambien en baseline"
-                elif _effective_confirm and _effective_confirm in body_text:
+                elif _effective_confirm and _effective_confirm in body_text_cmp:
                     res.verified = True
                     res.ok = True
                     res.confidence = "confirmed"
