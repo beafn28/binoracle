@@ -2581,9 +2581,13 @@ def verify_joomla_exposure(
             body = resp.text or ""
             step(f"respuesta: HTTP {resp.status_code}, {len(body)}B")
             _cs_lower = (confirm_string or "").lower()
-            _cs_in_body = _cs_lower in body.lower()
-            _body_escaped = body.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&#039;", "'").replace("&quot;", '"')
-            _cs_unescaped = _cs_lower in _body_escaped.lower() and "&lt;" + _cs_lower[:3] not in body.lower()
+            # Eco de peticion: si la pagina solo refleja la URL/params enviados, el
+            # confirm_string no es evidencia de explotacion (mismo guard que genericverify).
+            from .genericverify import _strip_payload_echo as _sp_echo_joomla
+            _cmp = _sp_echo_joomla(body, confirm_string, url, _params_dict) if confirm_string else body
+            _cs_in_body = _cs_lower in _cmp.lower()
+            _body_escaped = _cmp.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&#039;", "'").replace("&quot;", '"')
+            _cs_unescaped = _cs_lower in _body_escaped.lower() and "&lt;" + _cs_lower[:3] not in _cmp.lower()
             _static_hit = None
             if (_cs_in_body or _cs_unescaped) and _params_dict:
                 # Negative control: with attacker-supplied params, the confirm string must

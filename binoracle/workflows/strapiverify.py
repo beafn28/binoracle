@@ -303,8 +303,12 @@ def verify_strapi_web_cve(
 
         # Negative-control baseline guard: confirm_string also present on the same endpoint with no
         # payload applied is generic page text, not exploit evidence.
+        # Eco de peticion: si la respuesta solo refleja la URL/params/payload enviados, el
+        # confirm_string no es evidencia de explotacion (mismo guard que genericverify).
+        from .genericverify import _strip_payload_echo as _sp_echo
+        _rtext = _sp_echo(r2.text or "", confirm_string, target_url, body_data, payload) if confirm_string else (r2.text or "")
         _static_hit = None
-        if r2.status_code < 500 and confirm_string in (r2.text or "") and confirm_string:
+        if r2.status_code < 500 and confirm_string in _rtext and confirm_string:
             from .genericverify import _confirm_string_in_baseline
             _static_hit = _confirm_string_in_baseline(
                 confirm_string, base_url, endpoint, method=http_method.upper(), target_url=target_url)
@@ -313,7 +317,7 @@ def verify_strapi_web_cve(
                     "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
                     "contenido generico, no prueba de explotacion")
         if r2.status_code < 500:
-            if confirm_string and not _static_hit and confirm_string in (r2.text or ""):
+            if confirm_string and not _static_hit and confirm_string in _rtext:
                 res.verified = True
                 res.ok = True
                 res.detail = (f"VERIFICADO: '{confirm_string}' presente en la respuesta — "
@@ -454,6 +458,9 @@ def verify_strapi_unauth(
                                      headers=headers, timeout=15)
             unauth_status = r_unauth.status_code
             unauth_body = r_unauth.text or ""
+            from .genericverify import _strip_payload_echo as _sp_echo_u
+            # Eco de peticion: solo el contenido propio del servidor cuenta como evidencia.
+            unauth_body = _sp_echo_u(unauth_body, confirm_string, target_url, body_data) if confirm_string else unauth_body
         except Exception as e:
             res.detail = f"request sin auth fallida: {e}"
             return res

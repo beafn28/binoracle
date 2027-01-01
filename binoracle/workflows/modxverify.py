@@ -180,10 +180,14 @@ def verify_modx_web_cve(
         res.evidence["body_snippet"] = (r.text or "")[:300]
         res.evidence["endpoint"] = target_url
 
+        # Eco de peticion: si la respuesta solo refleja la URL/params/payload enviados, el
+        # confirm_string no es evidencia de explotacion (mismo guard que genericverify).
+        from .genericverify import _strip_payload_echo as _sp_echo
+        _rtext = _sp_echo(r.text or "", confirm_string, target_url, body, payload) if confirm_string else (r.text or "")
         # Negative-control baseline guard: confirm_string also present on the same endpoint with no
         # payload applied is generic page text, not exploit evidence.
         _static_hit = None
-        if r.status_code in (200, 201) and confirm_string in (r.text or "") and confirm_string:
+        if r.status_code in (200, 201) and confirm_string in _rtext and confirm_string:
             from .genericverify import _confirm_string_in_baseline
             _static_hit = _confirm_string_in_baseline(
                 confirm_string, base_url, endpoint, method=http_method.upper(), target_url=target_url)
@@ -192,7 +196,7 @@ def verify_modx_web_cve(
                     "confirm_string tambien aparece en la respuesta sin payload (baseline) -- "
                     "contenido generico, no prueba de explotacion")
         if r.status_code in (200, 201):
-            if confirm_string and not _static_hit and confirm_string in (r.text or ""):
+            if confirm_string and not _static_hit and confirm_string in _rtext:
                 res.verified = True
                 res.ok = True
                 res.confidence = "confirmed"
