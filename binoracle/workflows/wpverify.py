@@ -13161,7 +13161,20 @@ def verify_wordpress_ssti(
                                 m, boot.base_url + endpoint,
                                 data=_rce_params if m != "GET" else None,
                                 params=_rce_params if m == "GET" else None, timeout=15)
-                            if _rce_confirm in (_rce_resp.text or ""):
+                            # Eco de peticion: el payload SSTI lleva el propio token de
+                            # confirmacion como texto literal dentro de la expresion
+                            # (p.ej. "echo {_ssti_rce_token}"). Un endpoint que NO ejecuta
+                            # la plantilla y simplemente refleja el parametro recibido (error
+                            # 2xx/4xx que re-imprime el input, WAF que devuelve el payload en
+                            # un mensaje, etc.) contendria el token sin haber habido RCE real.
+                            # Quitar el eco del payload/parametros antes de comparar -- mismo
+                            # guard que _strip_payload_echo aplica en todos los demas puntos
+                            # de confirm_string de este modulo y de genericverify.py.
+                            from .genericverify import _strip_payload_echo as _sp_echo_ssti
+                            _rce_body_noecho = _sp_echo_ssti(
+                                _rce_resp.text or "", _rce_confirm, _rce_params, _rce_p,
+                                endpoint, boot.base_url + endpoint)
+                            if _rce_confirm in _rce_body_noecho:
                                 res.evidence["ssti_rce"] = {
                                     "technique": _rce_tech,
                                     "payload": _rce_p[:200],
